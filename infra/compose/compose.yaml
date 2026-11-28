@@ -100,7 +100,7 @@ services:
   # local only. The realm is imported at first start; KC_HOSTNAME fixes the issuer URL.
   keycloak:
     profiles: ["auth"]
-    image: ${KEYCLOAK_IMAGE:-keycloak/keycloak:26.0.8}
+    image: ${KEYCLOAK_IMAGE:-keycloak/keycloak:26.8.2}
     command: ["start-dev", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin

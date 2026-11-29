@@ -33,6 +33,21 @@
     },
     {
       "method": "POST",
+      "path": "/internal/v1/honey/mint",
+      "owner": "rust"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/v1/honey/tokens",
+      "owner": "rust"
+    },
+    {
+      "method": "POST",
+      "path": "/internal/v1/honey/tokens/{secret_id}/reveal",
+      "owner": "rust"
+    },
+    {
+      "method": "POST",
       "path": "/internal/v1/mcp/agent-calls",
       "owner": "rust"
     },
@@ -158,6 +173,46 @@
     },
     {
       "method": "GET",
+      "path": "/v1/notification-channels",
+      "owner": "nest"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/notification-channels",
+      "owner": "nest"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/notification-channels/test",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notification-rules",
+      "owner": "nest"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/notification-rules",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notifications",
+      "owner": "nest"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/notifications/read-all",
+      "owner": "nest"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/notifications/{id}/read",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs",
       "owner": "nest"
     },
@@ -229,6 +284,26 @@
     {
       "method": "PATCH",
       "path": "/v1/projects/{project_id}/environments/{environment_id}",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project_id}/environments/{environment_id}/honey-tokens",
+      "owner": "nest"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/environments/{environment_id}/honey-tokens",
+      "owner": "nest"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/projects/{project_id}/environments/{environment_id}/honey-tokens/{id}",
+      "owner": "nest"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/environments/{environment_id}/honey-tokens/{id}/disable",
       "owner": "nest"
     },
     {

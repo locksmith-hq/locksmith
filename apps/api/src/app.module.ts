@@ -12,6 +12,9 @@ import { SecretsModule } from "./secrets/secrets.module.js";
 import { WorkloadIdentitiesModule } from "./workload-identities/workload-identities.module.js";
 import { AuditReadsModule } from "./audit/audit.module.js";
 import { JobsModule } from "./jobs/jobs.module.js";
+import { HoneyTokensModule } from "./domains/honey-tokens/honey-tokens.module.js";
+import { NotificationsJobsModule } from "./domains/notifications/notifications-jobs.module.js";
+import { NotificationsModule } from "./domains/notifications/notifications.module.js";
 import { CoreModule } from "./core/core.module.js";
 import { DbModule } from "./db/db.module.js";
 import { TenantModule } from "./tenant/tenant.module.js";
@@ -44,6 +47,9 @@ import { REDACT_PATHS, loggerFormatters, loggerSerializers } from "./logging.js"
     WorkloadIdentitiesModule,
     AuditReadsModule,
     JobsModule,
+    NotificationsModule,
+    HoneyTokensModule,
+    NotificationsJobsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_FILTER, useClass: ProblemFilter }],

@@ -18,6 +18,8 @@ import {
   WorkloadIdentitySchema,
 } from "../workload-identities/workload-identities.schemas.js";
 import { NewSecret, Secret, SecretParams, SecretVersionListSchema } from "../secrets/secrets.schemas.js";
+import { honeyTokenRoutes } from "../domains/honey-tokens/honey-token.schemas.js";
+import { notificationRoutes } from "../domains/notifications/notification.schemas.js";
 import { defineRoute, type RouteDef } from "./build.js";
 
 /**
@@ -114,7 +116,7 @@ const projectRoutes: RouteDef[] = [
     responses: { 204: null, ...E(401, 403, 404, 409, 503) },
   }),
 ];
-routes.push(...projectRoutes);
+routes.push(...projectRoutes, ...notificationRoutes, ...honeyTokenRoutes);
 
 // T6 read routes: Nest-only (NC-1), so they are emitted to `openapi.nest.json`.
 routes.push(

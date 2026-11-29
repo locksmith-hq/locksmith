@@ -19,6 +19,11 @@ const envSchema = z
       )
       .optional(),
     JOBS_DATABASE_URL: z.string().min(1).optional(),
+    // Email delivery (N1): the job runs only when all three are set. The relay is plain SMTP with no
+    // credentials in this slice; a credentialed relay comes with the secret-write path.
+    SMTP_HOST: z.string().min(1).optional(),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+    SMTP_FROM: z.string().min(3).optional(),
     // Dev header auth (Rust `LOCKSMITH_DEV_AUTH`): "1" on, unset, "" or "0" off, anything else invalid.
     LOCKSMITH_DEV_AUTH: z.enum(["", "0", "1"]).optional(),
     LOCKSMITH_ALLOW_DEV_AUTH: z.enum(["", "0", "1"]).optional(),

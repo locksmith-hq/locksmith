@@ -2,10 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import type { StatusView } from "@locksmith/api-types";
 import * as api from "./api";
 import {
+  Bell,
   Bot,
   FileText,
   Fingerprint,
   FolderClosed,
+  Droplets,
   KeyRound,
   LayoutGrid,
   Lock,
@@ -46,9 +48,11 @@ import {
   Agents,
   Audit,
   Bindings,
+  HoneyTokens,
   Keys,
   McpClients,
   McpTools,
+  Notifications,
   OrgAudit,
   Overview,
   Projects,
@@ -74,11 +78,13 @@ const TABS = {
   Bindings,
   Projects,
   Secrets,
+  "Honey tokens": HoneyTokens,
   Relays,
   Audit,
   "Org audit": OrgAudit,
   "MCP tools": McpTools,
   "MCP clients": McpClients,
+  Notifications,
 } as const;
 export type Tab = keyof typeof TABS;
 const TAB_ICON: Record<Tab, LucideIcon> = {
@@ -91,11 +97,13 @@ const TAB_ICON: Record<Tab, LucideIcon> = {
   Bindings: Plug,
   Projects: FolderClosed,
   Secrets: Lock,
+  "Honey tokens": Droplets,
   Relays: Waypoints,
   Audit: FileText,
   "Org audit": ScrollText,
   "MCP tools": Wrench,
   "MCP clients": Monitor,
+  Notifications: Bell,
 };
 const POLL_MS = 5000;
 

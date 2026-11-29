@@ -2964,7 +2964,9 @@ version = "0.0.1-alpha.4"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "crc32fast",
  "ed25519-dalek",
+ "getrandom 0.2.17",
  "hex",
  "http",
  "http-body-util",
@@ -3134,6 +3136,7 @@ dependencies = [
 name = "ls-gateway"
 version = "0.0.1-alpha.4"
 dependencies = [
+ "aho-corasick",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -3148,6 +3151,7 @@ dependencies = [
  "ls-pg-test",
  "ls-proxy",
  "ls-redact",
+ "p256",
  "pgwire",
  "proptest",
  "rcgen",

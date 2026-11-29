@@ -15,7 +15,17 @@ import {
   bindingDetails,
   buildWorkloadIdentity,
   hasPrefixCondition,
+  HONEY_TEMPLATES,
+  HONEY_TEMPLATE_LABEL,
+  honeyPlantCommand,
+  type HoneyTemplate,
+  type HoneyToken,
   isPrefixPattern,
+  NOTIFICATION_CHANNELS,
+  NOTIFICATION_KINDS,
+  notificationKindLabel,
+  notificationSummary,
+  toggleRule,
   type AuditOutcomeFilter,
   type Client,
   type Environment,
@@ -1556,6 +1566,12 @@ export function WorkloadIdentities(_: ScreenProps) {
 
 /** The org's control-plane audit ledger (events plus chain status), read-only. */
 
+/** The allow-listed attributes of a ledger event as `key=value` pairs. Identifier-typed values only. */
+const eventFields = (attrs: object) =>
+  Object.entries(attrs)
+    .map(([k, v]) => `${k}=${String(v)}`)
+    .join(" ");
+
 export function OrgAudit(_: ScreenProps) {
   const client = api.agentsClient();
   const [status, setStatus] = useState<api.AuditStatus | null>(null);
@@ -1670,7 +1686,14 @@ export function OrgAudit(_: ScreenProps) {
                     <TableRow key={e.id}>
                       <TableCell className="text-right font-mono text-xs text-muted-foreground">{e.seq}</TableCell>
                       <TableCell className="font-mono text-xs whitespace-nowrap">{e.at}</TableCell>
-                      <TableCell className="font-semibold">{e.kind}</TableCell>
+                      <TableCell className="font-semibold">
+                        {e.kind}
+                        {e.kind === "honey.triggered" && (
+                          <div className="font-mono text-xs font-normal text-muted-foreground">
+                            {eventFields(e.attrs)}
+                          </div>
+                        )}
+                      </TableCell>
                       <TableCell className="font-mono text-xs">{e.actor}</TableCell>
                       <TableCell className="font-mono text-xs min-w-[200px] break-words">
                         {breakable(e.target ?? "")}
@@ -2320,6 +2343,343 @@ export function Bindings(_: ScreenProps) {
             ))}
           </TableBody>
         </Table>
+      )}
+    </section>
+  );
+}
+
+/** The signed-in user's inbox plus the owner's rules matrix and email switch on the shared client. */
+export function Notifications(_: ScreenProps) {
+  const client = api.agentsClient();
+  const [inbox, setInbox] = useState<api.NotificationInbox | null>(null);
+  const [rules, setRules] = useState<api.NotificationRule[] | null>(null);
+  const [channels, setChannels] = useState<api.NotificationChannels | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [err, setErr] = useState("");
+  const load = useCallback(async () => {
+    if (!client) return;
+    try {
+      setInbox(await client.listNotifications());
+    } catch (e) {
+      setErr(msg(e));
+    }
+    try {
+      const [r, c] = await Promise.all([client.getNotificationRules(), client.getNotificationChannels()]);
+      setRules(r.rules);
+      setChannels(c);
+    } catch (e) {
+      // A non-owner gets 403 on rules and channels: show a notice and no controls.
+      if (e instanceof ApiError && e.status === 403) setForbidden(true);
+      else setErr(msg(e));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const run = async (f: () => Promise<unknown>) => {
+    setErr("");
+    try {
+      await f();
+      await load();
+    } catch (e) {
+      setErr(msg(e));
+    }
+  };
+  return (
+    <section aria-label="Notifications">
+      <PageHeader title="Notifications" lede="Security events for you, and who is told about them." />
+      {err && <Alert>{err}</Alert>}
+      {!client ? (
+        <Empty title="Connect a control plane on the Agents screen to see notifications." />
+      ) : !inbox ? (
+        err ? null : (
+          <Loading what="notifications" />
+        )
+      ) : inbox.items.length === 0 ? (
+        <Empty title="No notifications." />
+      ) : (
+        <>
+          <p>
+            {inbox.unread_count} unread{" "}
+            <button
+              type="button"
+              className="btn"
+              disabled={inbox.unread_count === 0}
+              onClick={() => void run(() => client.markAllNotificationsRead())}
+            >
+              Mark all read
+            </button>
+          </p>
+          <ul className="plain">
+            {inbox.items.map((n) => (
+              <li key={n.id} data-unread={n.read_at === null}>
+                <b>{notificationSummary(n)}</b> <time dateTime={n.created_at}>{n.created_at}</time>{" "}
+                {n.read_at === null && (
+                  <button
+                    type="button"
+                    className="btn quiet"
+                    aria-label={`Mark read: ${notificationSummary(n)}`}
+                    onClick={() => void run(() => client.markNotificationRead(n.id))}
+                  >
+                    Mark read
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {client && forbidden && <p>Only an organization owner can change notification settings.</p>}
+      {client && rules && channels && (
+        <div aria-label="Notification settings">
+          {channels.email.delivery_failed && (
+            <p role="alert">Email delivery failed. Check the SMTP relay settings; inbox items are unaffected.</p>
+          )}
+          <label>
+            <input
+              type="checkbox"
+              checked={channels.email.enabled}
+              onChange={(e) => void run(() => client.setEmailChannel(e.target.checked))}
+            />{" "}
+            Email delivery
+          </label>{" "}
+          Slack: {channels.slack.configured ? "configured" : "not configured"}
+          <table className="grid">
+            <caption className="sr-only">Notification rules</caption>
+            <thead>
+              <tr>
+                <th>Event</th>
+                {NOTIFICATION_CHANNELS.map((ch) => (
+                  <th key={ch}>{ch}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {NOTIFICATION_KINDS.map((k) => (
+                <tr key={k}>
+                  <td>{notificationKindLabel(k)}</td>
+                  {NOTIFICATION_CHANNELS.map((ch) => (
+                    <td key={ch}>
+                      <input
+                        type="checkbox"
+                        aria-label={`${notificationKindLabel(k)} to ${ch}`}
+                        checked={rules.some((r) => r.kind === k && r.channel === ch)}
+                        disabled={ch === "slack" && !channels.slack.configured}
+                        onChange={() => void run(() => client.setNotificationRules(toggleRule(rules, k, ch)))}
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function HoneyRow({
+  t,
+  onDisable,
+  onDelete,
+}: {
+  t: HoneyToken;
+  onDisable: () => Promise<unknown>;
+  onDelete: () => Promise<unknown>;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(honeyPlantCommand(t.name));
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <tr>
+      <td className="strong">{t.name}</td>
+      <td>{HONEY_TEMPLATE_LABEL[t.template]}</td>
+      <td className="mono nowrap">{t.last_triggered_at ?? "never"}</td>
+      <td>{t.disabled_at ? "Disabled" : "Active"}</td>
+      <td>
+        <button type="button" className="btn sm" onClick={() => void copy()}>
+          Copy plant command: {t.name}
+        </button>
+        {copied && <span role="status"> Copied</span>}
+        <button type="button" className="btn sm" disabled={t.disabled_at !== null} onClick={() => void onDisable()}>
+          Disable {t.name}
+        </button>
+        {confirming ? (
+          <span role="alertdialog" aria-label={`Delete ${t.name}?`}>
+            Delete {t.name}?{" "}
+            <button
+              type="button"
+              className="btn sm danger-text"
+              onClick={() =>
+                void onDelete().then(
+                  () => setConfirming(false),
+                  () => setConfirming(false),
+                )
+              }
+            >
+              Confirm delete
+            </button>
+            <button type="button" className="btn sm quiet" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </span>
+        ) : (
+          <button type="button" className="btn sm danger-text" onClick={() => setConfirming(true)}>
+            Delete {t.name}
+          </button>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+/** Decoy credentials per environment. Owner only; metadata and the plant command, never a value. */
+export function HoneyTokens(_: ScreenProps) {
+  const client = api.agentsClient();
+  if (!client)
+    return (
+      <section aria-label="Honey tokens">
+        <PageHeader title="Honey tokens" />
+        <NoClient what="honey tokens" />
+      </section>
+    );
+  return <HoneyTokensView client={client} />;
+}
+
+function HoneyTokensView({ client }: { client: Client }) {
+  const [pid, setPid] = useState("");
+  const [eid, setEid] = useState("");
+  const [name, setName] = useState("");
+  const [template, setTemplate] = useState<HoneyTemplate>(HONEY_TEMPLATES[0]!);
+  const ps = useCpList(() => client.listProjects(), [client]);
+  const project = pid || ps.items?.[0]?.id || "";
+  const es = useCpList<Environment>(
+    () => (project ? client.listEnvironments(project) : Promise.resolve([])),
+    [client, project],
+  );
+  const env = eid || es.items?.[0]?.id || "";
+  const hs = useCpList<HoneyToken>(
+    async () => (project && env ? (await client.listHoneyTokens(project, env)).items : []),
+    [client, project, env],
+  );
+  return (
+    <section aria-label="Honey tokens">
+      <PageHeader
+        title="Honey tokens"
+        lede="Decoy credentials that raise an alert when an agent uses one. Values are never shown here."
+      />
+      {(ps.err || es.err || hs.err) && <Alert>{ps.err || es.err || hs.err}</Alert>}
+      {!ps.items ? (
+        <ListWait what="projects" l={ps} />
+      ) : ps.items.length === 0 ? (
+        <Empty title="No projects yet, so no honey tokens." />
+      ) : (
+        <>
+          <label>
+            Project{" "}
+            <select
+              aria-label="Project"
+              value={project}
+              onChange={(e) => {
+                setPid(e.target.value);
+                setEid("");
+              }}
+            >
+              {ps.items.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {es.items && es.items.length === 0 ? (
+            <Empty title="No environments in this project." />
+          ) : (
+            es.items && (
+              <label>
+                Environment{" "}
+                <select aria-label="Environment" value={env} onChange={(e) => setEid(e.target.value)}>
+                  {es.items.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )
+          )}
+          {env && (
+            <form
+              className="card"
+              aria-label="Create honey token"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void hs
+                  .run(() => client.createHoneyToken(project, env, { name, template }))
+                  .then(
+                    () => setName(""),
+                    () => {},
+                  );
+              }}
+            >
+              <input aria-label="Honey token name" required value={name} onChange={(e) => setName(e.target.value)} />
+              <select
+                aria-label="Honey token template"
+                value={template}
+                onChange={(e) => setTemplate(e.target.value as HoneyTemplate)}
+              >
+                {HONEY_TEMPLATES.map((t) => (
+                  <option key={t} value={t}>
+                    {HONEY_TEMPLATE_LABEL[t]}
+                  </option>
+                ))}
+              </select>
+              <button type="submit" className="btn primary sm">
+                Create honey token
+              </button>
+            </form>
+          )}
+          {env &&
+            (!hs.items ? (
+              <ListWait what="honey tokens" l={hs} />
+            ) : hs.items.length === 0 ? (
+              <Empty title="No honey tokens in this environment." />
+            ) : (
+              <div className="table-wrap">
+                <table className="grid">
+                  <caption className="sr-only">Honey tokens</caption>
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Template</th>
+                      <th>Last triggered</th>
+                      <th>State</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {hs.items.map((t) => (
+                      <HoneyRow
+                        key={t.id}
+                        t={t}
+                        onDisable={() => hs.run(() => client.disableHoneyToken(project, env, t.id))}
+                        onDelete={() => hs.run(() => client.deleteHoneyToken(project, env, t.id))}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+        </>
       )}
     </section>
   );

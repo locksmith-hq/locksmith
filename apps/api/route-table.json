@@ -17,6 +17,11 @@
       "owner": "rust"
     },
     {
+      "method": "GET",
+      "path": "/internal/v1/orgs/{org_id}/entitlements",
+      "owner": "rust"
+    },
+    {
       "method": "POST",
       "path": "/internal/v1/audit/events",
       "owner": "rust"

@@ -26,6 +26,7 @@ export const scenarios: Scenario[] = [
       "GET /internal/v1/agents/{agent_id}/grants",
       "POST /internal/v1/audit/events",
       "POST /internal/v1/audit/human-events",
+      "GET /internal/v1/orgs/{org_id}/entitlements",
       "PUT /internal/v1/gateway/bindings",
       "POST /internal/v1/mcp/agent-calls",
       "POST /internal/v1/mcp/agent-clients",
@@ -192,6 +193,13 @@ export const scenarios: Scenario[] = [
         path: "/internal/v1/mcp/upstream-calls",
         headers: internalAuth(org),
         body: {},
+      });
+
+      await both(ctx, "entitlements", 200, { method: "GET", path: `/internal/v1/orgs/${org}/entitlements` });
+      await ctx.expect("entitlements of another org", 404, {
+        method: "GET",
+        path: `/internal/v1/orgs/${missing}/entitlements`,
+        headers: internalAuth(org),
       });
 
       await both(ctx, "tool settings", 200, { method: "GET", path: "/internal/v1/mcp/agent-tool-settings" });

@@ -6,7 +6,7 @@
 //! [`Target`], ids, integers, validated hosts): no string from a request reaches the ledger.
 
 use ls_audit::pg::{Appended, append_in_tx};
-use ls_audit::{Actor, Attrs, Code, Event, Host, Target, attr, kind, outcome};
+use ls_audit::{Actor, Attrs, Code, Event, Host, Target, Text, attr, kind, outcome};
 use time::OffsetDateTime;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -229,6 +229,54 @@ pub fn grant_revoked(actor: Actor, grant_id: Uuid, agent_id: Uuid) -> Event {
     )
 }
 
+/// The attributes both OAuth grant events carry: the connection, the agent and the provider id.
+fn oauth_grant_attrs(connection_id: Uuid, agent_id: Uuid, provider: Text) -> Attrs {
+    Attrs::new()
+        .id(attr::CONNECTION_ID, connection_id)
+        .id(attr::AGENT_ID, agent_id)
+        .text(attr::PROVIDER, provider)
+}
+
+/// `oauth.grant_created` (decision C1-1): `user` granted `agent_id` use of their OAuth connection
+/// `connection_id`. Records the ids, the provider id and the expiry (Unix seconds), if any; never a
+/// token, code or secret.
+pub fn oauth_grant_created(
+    user: Uuid,
+    grant_id: Uuid,
+    connection_id: Uuid,
+    agent_id: Uuid,
+    provider: Text,
+    expires_at: Option<OffsetDateTime>,
+) -> Event {
+    let mut attrs = oauth_grant_attrs(connection_id, agent_id, provider);
+    if let Some(t) = expires_at {
+        attrs = attrs.int(attr::EXPIRES_AT, t.unix_timestamp());
+    }
+    admin(
+        kind::OAUTH_GRANT_CREATED,
+        Actor::User(user),
+        Target::Grant(grant_id),
+        attrs,
+    )
+}
+
+/// `oauth.grant_revoked` (decision C1-1): `user` revoked the agent's grant on their OAuth
+/// connection. Same attributes as [`oauth_grant_created`] without the expiry.
+pub fn oauth_grant_revoked(
+    user: Uuid,
+    grant_id: Uuid,
+    connection_id: Uuid,
+    agent_id: Uuid,
+    provider: Text,
+) -> Event {
+    admin(
+        kind::OAUTH_GRANT_REVOKED,
+        Actor::User(user),
+        Target::Grant(grant_id),
+        oauth_grant_attrs(connection_id, agent_id, provider),
+    )
+}
+
 /// `mcp.call`: one remote MCP tool call by `user` in `org_id`. Only the layer, the tool name
 /// (a registry name, or `unknown`), the outcome and a static `reason` are recorded: never the
 /// call's arguments or result.
@@ -339,7 +387,85 @@ pub fn org_personal_created(user: Uuid, org_id: Uuid, issuer: &str) -> Event {
 
 #[cfg(test)]
 mod tests {
-    use super::issuer_host;
+    use ls_audit::{Text, kind, outcome};
+    use serde_json::json;
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+
+    use super::{issuer_host, oauth_grant_created, oauth_grant_revoked};
+
+    const USER: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000c1);
+    const GRANT: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000c3);
+    const CONN: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000c2);
+    const AGENT: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a1);
+
+    /// C1-1: the user is the actor, the grant the target; the ids, the provider and the expiry
+    /// are the only attributes.
+    #[test]
+    fn oauth_grant_created_names_user_grant_ids_provider_and_expiry() {
+        let expires = OffsetDateTime::from_unix_timestamp(1_900_000_000).unwrap();
+        let e = oauth_grant_created(
+            USER,
+            GRANT,
+            CONN,
+            AGENT,
+            Text::parse("github").unwrap(),
+            Some(expires),
+        );
+        assert_eq!(e.kind, kind::OAUTH_GRANT_CREATED);
+        assert_eq!(e.outcome, outcome::OK);
+        assert_eq!(e.actor.to_text(), format!("user:{USER}"));
+        assert_eq!(
+            e.target.as_ref().map(|t| t.to_text()),
+            Some(format!("grant:{GRANT}"))
+        );
+        assert_eq!(
+            e.attrs.stored().to_json(),
+            json!({
+                "connection_id": {"id": CONN},
+                "agent_id": {"id": AGENT},
+                "provider": {"text": "github"},
+                "expires_at": {"int": 1_900_000_000},
+            })
+        );
+        let no_expiry = oauth_grant_created(
+            USER,
+            GRANT,
+            CONN,
+            AGENT,
+            Text::parse("github").unwrap(),
+            None,
+        );
+        assert!(
+            no_expiry
+                .attrs
+                .stored()
+                .to_json()
+                .get("expires_at")
+                .is_none()
+        );
+    }
+
+    /// C1-1: same actor, target and attributes as the create, without the expiry.
+    #[test]
+    fn oauth_grant_revoked_names_user_grant_ids_and_provider() {
+        let e = oauth_grant_revoked(USER, GRANT, CONN, AGENT, Text::parse("github").unwrap());
+        assert_eq!(e.kind, kind::OAUTH_GRANT_REVOKED);
+        assert_eq!(e.outcome, outcome::OK);
+        assert_eq!(e.actor.to_text(), format!("user:{USER}"));
+        assert_eq!(
+            e.target.as_ref().map(|t| t.to_text()),
+            Some(format!("grant:{GRANT}"))
+        );
+        assert_eq!(
+            e.attrs.stored().to_json(),
+            json!({
+                "connection_id": {"id": CONN},
+                "agent_id": {"id": AGENT},
+                "provider": {"text": "github"},
+            })
+        );
+    }
 
     #[test]
     fn issuer_host_parses_names_ports_and_ipv6() {

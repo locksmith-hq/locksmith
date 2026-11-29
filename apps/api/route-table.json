@@ -27,6 +27,11 @@
       "owner": "rust"
     },
     {
+      "method": "POST",
+      "path": "/internal/v1/audit/oauth-grant-events",
+      "owner": "rust"
+    },
+    {
       "method": "PUT",
       "path": "/internal/v1/gateway/bindings",
       "owner": "rust"
@@ -34,11 +39,6 @@
     {
       "method": "POST",
       "path": "/internal/v1/mcp/agent-calls",
-      "owner": "rust"
-    },
-    {
-      "method": "POST",
-      "path": "/internal/v1/mcp/upstream-calls",
       "owner": "rust"
     },
     {
@@ -54,6 +54,11 @@
     {
       "method": "GET",
       "path": "/internal/v1/mcp/revoked-agent-clients",
+      "owner": "rust"
+    },
+    {
+      "method": "POST",
+      "path": "/internal/v1/mcp/upstream-calls",
       "owner": "rust"
     },
     {
@@ -155,6 +160,31 @@
       "method": "PUT",
       "path": "/v1/mcp/tools/{layer}/{tool}",
       "owner": "rust"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/oauth/connection-grants",
+      "owner": "nest"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/oauth/connection-grants",
+      "owner": "nest"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/oauth/connection-grants/{id}",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/oauth/connections",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/oauth/providers",
+      "owner": "nest"
     },
     {
       "method": "GET",

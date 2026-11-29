@@ -13,6 +13,7 @@
     "format:check": "oxfmt --check -c ../../.oxfmtrc.json ."
   },
   "dependencies": {
+    "@locksmith/control-plane-client": "*",
     "@locksmith-hq/ui": "*",
     "@locksmith/control-plane-client": "*",
     "cn": "^0.5.2",

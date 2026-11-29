@@ -140,6 +140,13 @@ async fn sign_out() -> Result<auth::AuthStatus> {
     blocking(|| auth::sign_out(&auth::KeyringTokenStore).map_err(auth_cmd_err)).await
 }
 
+/// Opens a provider's authorize URL in the system browser (c1 6.3). Only http(s) URLs.
+#[tauri::command]
+async fn open_external(url: String) -> Result<()> {
+    use auth::BrowserOpener;
+    blocking(move || auth::SystemBrowser.open(&url).map_err(auth_cmd_err)).await
+}
+
 #[tauri::command]
 async fn auth_status() -> Result<auth::AuthStatus> {
     blocking(|| auth::status(&auth::KeyringTokenStore).map_err(auth_cmd_err)).await
@@ -184,7 +191,8 @@ fn main() {
             relay_info,
             sign_in,
             sign_out,
-            auth_status
+            auth_status,
+            open_external
         ])
         .setup(|app| Ok(tray::setup(app)?))
         // Closing the window keeps the tray app running; "Quit" is in the tray menu.

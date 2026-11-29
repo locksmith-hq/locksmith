@@ -1,7 +1,12 @@
 // The only module that talks to the Rust side. No command carries a secret value:
 // the *Secure commands open a native prompt in Rust.
 import { invoke } from "@tauri-apps/api/core";
-import { createClient, type Client as AgentsClientT } from "@locksmith/control-plane-client";
+import {
+  createClient,
+  createConnectionsApi,
+  type Client as AgentsClientT,
+  type ConnectionsApi,
+} from "@locksmith/control-plane-client";
 import type {
   AuditEvent,
   AuditVerifyView,
@@ -74,3 +79,10 @@ export const agentsClient = (): AgentsClientT | null => {
   const org = controlPlane.org();
   return org ? createClient(org, controlPlane.url()) : null;
 };
+
+// Connections (c1): metadata only. Connect opens the provider's authorize URL in the system browser and the
+// person confirms in the web console; this window just refreshes the list when it regains focus.
+export const openExternal = (url: string) => call<null>("open_external", { url });
+// No bearer yet: the webview never holds a token (Rust keeps it in the OS keystore), so the API call
+// path for an authenticated desktop is a decision for the lead (see the c1 needs-rescue issue).
+export const connectionsApi = (): ConnectionsApi => createConnectionsApi(controlPlane.url(), controlPlane.url());

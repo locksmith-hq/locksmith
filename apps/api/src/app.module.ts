@@ -14,6 +14,7 @@ import { AuditReadsModule } from "./audit/audit.module.js";
 import { JobsModule } from "./jobs/jobs.module.js";
 import { CoreModule } from "./core/core.module.js";
 import { DbModule } from "./db/db.module.js";
+import { OauthConnectionsModule } from "./domains/oauth-connections/oauth-connections.module.js";
 import { TenantModule } from "./tenant/tenant.module.js";
 import { ProblemFilter } from "./platform/problem.js";
 import { validateEnv } from "./env.js";
@@ -43,6 +44,7 @@ import { REDACT_PATHS, loggerFormatters, loggerSerializers } from "./logging.js"
     SecretsModule,
     WorkloadIdentitiesModule,
     AuditReadsModule,
+    OauthConnectionsModule,
     JobsModule,
   ],
   controllers: [HealthController],

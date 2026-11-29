@@ -443,6 +443,13 @@ mod tests {
     use sha2::{Digest, Sha256};
     use std::sync::Mutex;
 
+    #[test]
+    fn system_browser_refuses_non_http_urls() {
+        for u in ["file:///etc/passwd", "javascript:alert(1)", "ftp://x", ""] {
+            assert!(SystemBrowser.open(u).is_err(), "{u}");
+        }
+    }
+
     fn cfg(issuer: &str) -> AuthConfig {
         AuthConfig {
             issuer: issuer.into(),

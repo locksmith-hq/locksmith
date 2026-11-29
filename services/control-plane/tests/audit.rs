@@ -1602,3 +1602,168 @@ async fn human_events_append_per_kind_in_the_named_org_only() {
         "the event lands only in the org named by the header"
     );
 }
+
+const OAUTH_GRANT_EVENTS: &str = "/internal/v1/audit/oauth-grant-events";
+
+/// `POST /internal/v1/audit/oauth-grant-events` with optional `Authorization` and
+/// `X-Locksmith-Org`.
+async fn post_oauth_grant(
+    app: &Router,
+    auth: Option<&str>,
+    org: Option<Uuid>,
+    body: &Value,
+) -> Reply {
+    let mut b = Request::builder()
+        .method("POST")
+        .uri(OAUTH_GRANT_EVENTS)
+        .header("content-type", "application/json");
+    if let Some(a) = auth {
+        b = b.header("authorization", a);
+    }
+    if let Some(o) = org {
+        b = b.header("x-locksmith-org", o.to_string());
+    }
+    send(app, b.body(Body::from(body.to_string())).unwrap()).await
+}
+
+fn oauth_grant(kind: &str, user: Uuid, grant: Uuid, conn: Uuid, agent: Uuid) -> Value {
+    json!({
+        "kind": kind, "user_id": user, "grant_id": grant,
+        "connection_id": conn, "agent_id": agent, "provider": "github",
+    })
+}
+
+/// C1-1: no token, a wrong token and an agent token are `401` before any database access.
+#[tokio::test]
+async fn oauth_grant_events_need_the_service_token() {
+    let app = app::build(state(common::unreachable_db(), Some(TOKEN)));
+    let org = Some(Uuid::now_v7());
+    let id = Uuid::now_v7;
+    let body = oauth_grant("created", id(), id(), id(), id());
+    let agent = "Bearer eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJhZ2VudCJ9.c2ln";
+    for auth in [None, Some(bearer(WRONG)), Some(agent.to_owned())] {
+        let r = post_oauth_grant(&app, auth.as_deref(), org, &body).await;
+        assert_problem(&r, StatusCode::UNAUTHORIZED, "unauthenticated");
+    }
+    let r = post_oauth_grant(&app, Some(&bearer(TOKEN)), None, &body).await;
+    assert_problem(&r, StatusCode::UNAUTHORIZED, "unauthenticated");
+}
+
+/// C1-1: unknown fields (a token, code or secret among them), unknown kinds, non-UUID ids, a
+/// provider outside `[a-z0-9-]{1,32}` and `expires_at` on a revoke are `400` before any
+/// database access, and the problem never echoes the value.
+#[tokio::test]
+async fn oauth_grant_events_outside_the_allow_list_are_400() {
+    let app = app::build(state(common::unreachable_db(), Some(TOKEN)));
+    let auth = bearer(TOKEN);
+    let org = Some(Uuid::now_v7());
+    let id = Uuid::now_v7;
+    let base = oauth_grant("created", id(), id(), id(), id());
+    let with = |k: &str, v: Value| {
+        let mut b = base.clone();
+        b[k] = v;
+        b
+    };
+    let without = |k: &str| {
+        let mut b = base.clone();
+        b.as_object_mut().unwrap().remove(k);
+        b
+    };
+    let mut revoke_with_expiry = with("kind", json!("revoked"));
+    revoke_with_expiry["expires_at"] = json!(1_900_000_000);
+    for bad in [
+        // Unknown fields.
+        with("token", json!(CANARY)),
+        with("code", json!(CANARY)),
+        with("secret", json!(CANARY)),
+        with("person", json!(id())),
+        // Unknown kinds.
+        with("kind", json!(CANARY)),
+        with("kind", json!("oauth.grant_created")),
+        with("kind", json!("grant.created")),
+        with("kind", json!("Created")),
+        // Not UUIDs.
+        with("user_id", json!(CANARY)),
+        with("grant_id", json!(CANARY)),
+        with("connection_id", json!("not-a-uuid")),
+        with("agent_id", json!(42)),
+        // Not a provider id.
+        with("provider", json!(CANARY)),
+        with("provider", json!("GitHub")),
+        with("provider", json!("")),
+        with("provider", json!("a".repeat(33))),
+        with("expires_at", json!(CANARY)),
+        with("expires_at", json!(i64::MAX)),
+        revoke_with_expiry,
+        without("user_id"),
+        without("grant_id"),
+        without("connection_id"),
+        without("agent_id"),
+        without("provider"),
+        without("kind"),
+    ] {
+        let r = post_oauth_grant(&app, Some(&auth), org, &bad).await;
+        assert_problem(&r, StatusCode::BAD_REQUEST, "validation");
+        assert!(!r.raw.contains(CANARY), "{}", r.raw);
+    }
+}
+
+/// C1-1: each kind appends in the named org's chain with the user as actor, the grant as
+/// target and the ids, provider and (on create) expiry only; the chain verifies, and the other
+/// org sees nothing.
+#[tokio::test]
+async fn oauth_grant_events_append_in_the_named_org_only() {
+    let f = Fixture::start().await;
+    let (a, b) = (f.org("a").await, f.org("b").await);
+    let auth = bearer(TOKEN);
+    let (user, grant, conn, agent) = (
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+    );
+    let mut created = oauth_grant("created", user, grant, conn, agent);
+    created["expires_at"] = json!(1_900_000_000);
+    let revoked = oauth_grant("revoked", user, grant, conn, agent);
+    let mut last = 0;
+    for body in [&created, &revoked] {
+        let r = post_oauth_grant(&f.app, Some(&auth), Some(a), body).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+        let seq = r.body["seq"].as_u64().unwrap();
+        assert!(seq > last, "seq advances: {seq} after {last}");
+        last = seq;
+    }
+    let rows = f.records(a).await;
+    let mine: Vec<_> = rows
+        .iter()
+        .filter(|r| r.actor == format!("user:{user}"))
+        .collect();
+    assert_eq!(mine.len(), 2);
+    let ids = json!({
+        "connection_id": {"id": conn},
+        "agent_id": {"id": agent},
+        "provider": {"text": "github"},
+    });
+    let mut with_expiry = ids.clone();
+    with_expiry["expires_at"] = json!({"int": 1_900_000_000});
+    for (row, (kind, attrs)) in mine.iter().zip([
+        ("oauth.grant_created", with_expiry),
+        ("oauth.grant_revoked", ids),
+    ]) {
+        assert_eq!(row.kind, kind);
+        assert_eq!(row.outcome, "ok");
+        assert_eq!(
+            row.target.as_deref(),
+            Some(format!("grant:{grant}").as_str())
+        );
+        assert_eq!(row.attrs.as_ref().unwrap().to_json(), attrs);
+    }
+    assert_intact(&rows);
+    assert!(
+        f.records(b)
+            .await
+            .iter()
+            .all(|r| r.actor != format!("user:{user}")),
+        "the event lands only in the org named by the header"
+    );
+}

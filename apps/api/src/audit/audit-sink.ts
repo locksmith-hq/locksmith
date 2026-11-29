@@ -42,7 +42,9 @@ export interface AdminAuditEvent {
     | "workload_identity.created"
     | "workload_identity.deleted"
     | "workload_identity.exchanged"
-    | "workload_identity.denied";
+    | "workload_identity.denied"
+    | "oauth.grant_created"
+    | "oauth.grant_revoked";
   orgId: string;
   /** Defaults to `ok`; a refused workload exchange is `denied`. */
   outcome?: "ok" | "denied";

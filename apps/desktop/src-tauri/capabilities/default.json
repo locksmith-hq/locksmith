@@ -19,6 +19,7 @@
     "allow-relay-info",
     "allow-sign-in",
     "allow-sign-out",
-    "allow-auth-status"
+    "allow-auth-status",
+    "allow-open-external"
   ]
 }

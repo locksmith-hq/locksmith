@@ -18,6 +18,14 @@ import {
   WorkloadIdentitySchema,
 } from "../workload-identities/workload-identities.schemas.js";
 import { NewSecret, Secret, SecretParams, SecretVersionListSchema } from "../secrets/secrets.schemas.js";
+import {
+  connectionList,
+  grantIdParams,
+  grantList,
+  grantSummary,
+  newGrant,
+  providerList,
+} from "../domains/oauth-connections/schemas.js";
 import { defineRoute, type RouteDef } from "./build.js";
 
 /**
@@ -115,6 +123,34 @@ const projectRoutes: RouteDef[] = [
   }),
 ];
 routes.push(...projectRoutes);
+
+/** OAuth connections and grants (c1-oauth-connections): Nest-only paths, held to `openapi.nest.json`. */
+const oauthRoutes: RouteDef[] = [
+  defineRoute({ method: "GET", path: "/v1/oauth/providers", responses: { 200: providerList, ...E(401, 403) } }),
+  defineRoute({
+    method: "GET",
+    path: "/v1/oauth/connections",
+    responses: { 200: connectionList, ...E(401, 403) },
+  }),
+  defineRoute({
+    method: "GET",
+    path: "/v1/oauth/connection-grants",
+    responses: { 200: grantList, ...E(401, 403) },
+  }),
+  defineRoute({
+    method: "POST",
+    path: "/v1/oauth/connection-grants",
+    body: newGrant,
+    responses: { 201: grantSummary, ...E(400, 401, 403, 404, 409, 503) },
+  }),
+  defineRoute({
+    method: "DELETE",
+    path: "/v1/oauth/connection-grants/{id}",
+    params: grantIdParams,
+    responses: { 204: null, ...E(401, 403, 404, 503) },
+  }),
+];
+routes.push(...oauthRoutes);
 
 // T6 read routes: Nest-only (NC-1), so they are emitted to `openapi.nest.json`.
 routes.push(

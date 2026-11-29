@@ -9,6 +9,7 @@ import { Input } from "@locksmith-hq/ui/input";
 import { Dropdown, Option } from "../../Dropdown";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { useState } from "react";
+import { UseMyConnection } from "./connections";
 import {
   Crumbs,
   Empty,
@@ -457,6 +458,7 @@ function Grants({ say }: PageProps) {
   const [editing, setEditing] = useState<string | null>(null);
   const [pick, setPick] = useState(0);
   const [adding, setAdding] = useState(false);
+  const [useMine, setUseMine] = useState(false);
   const [addAgent, setAddAgent] = useState(agents[0]?.name ?? "");
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -582,7 +584,11 @@ function Grants({ say }: PageProps) {
           <Icon name="plus" />
           Give an agent access
         </Button>
+        <Button type="button" variant="outline" onClick={() => setUseMine(true)} disabled={useMine}>
+          Use my connection
+        </Button>
       </Head>
+      {useMine && <UseMyConnection say={say} onClose={() => setUseMine(false)} />}
       {gw.paused && (
         <p className="gw-notice" role="status">
           <Icon name="alert" />

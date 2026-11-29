@@ -193,6 +193,22 @@ export function Settings({ ws, say }: { ws: seed.Workspace; say: (note: string) 
       <Card
         className="panel p-5 gap-0 overflow-visible rounded-[14px] text-[length:inherit] shadow-sm [&_h2]:m-0 [&_h2]:text-base/[22px] [&_h2]:font-semibold [&_p]:mx-0 [&_p]:mb-0 [&_p]:mt-0.5 block"
         role="region"
+        aria-labelledby="set-connections"
+      >
+        <h2 id="set-connections">Connections</h2>
+        <Row
+          title="Your connected accounts"
+          about="Connect your own GitHub, Slack and other accounts so agents you allow can act as you, without ever holding the token."
+        >
+          <Button asChild variant="outline" size="sm">
+            <a href="#/settings/connections">Manage</a>
+          </Button>
+        </Row>
+      </Card>
+
+      <Card
+        className="panel p-5 gap-0 overflow-visible rounded-[14px] text-[length:inherit] shadow-sm [&_h2]:m-0 [&_h2]:text-base/[22px] [&_h2]:font-semibold [&_p]:mx-0 [&_p]:mb-0 [&_p]:mt-0.5 block"
+        role="region"
         aria-labelledby="set-audit"
       >
         <h2 id="set-audit">Audit</h2>

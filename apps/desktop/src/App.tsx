@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   Lock,
   LockOpen,
+  Link2,
   Monitor,
   Moon,
   Plug,
@@ -63,6 +64,7 @@ import {
   plural,
   type ScreenProps,
 } from "./screens";
+import { Connections } from "./connections";
 
 const TABS = {
   Overview,
@@ -79,6 +81,7 @@ const TABS = {
   "Org audit": OrgAudit,
   "MCP tools": McpTools,
   "MCP clients": McpClients,
+  Connections,
 } as const;
 export type Tab = keyof typeof TABS;
 const TAB_ICON: Record<Tab, LucideIcon> = {
@@ -96,6 +99,7 @@ const TAB_ICON: Record<Tab, LucideIcon> = {
   "Org audit": ScrollText,
   "MCP tools": Wrench,
   "MCP clients": Monitor,
+  Connections: Link2,
 };
 const POLL_MS = 5000;
 

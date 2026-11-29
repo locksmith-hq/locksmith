@@ -72,7 +72,7 @@ export interface paths {
         put?: never;
         /**
          * Append a relay event to the org's audit ledger (gateway only)
-         * @description The gateway appends `relay.attempt` before any key unwrap and refuses the call when this fails, `relay.outcome` after the upstream call, `relay.denied` for a refused call, and `credential.issued` (with `credential_id` and `expires_at`, no upstream fields) before a short-lived credential becomes usable. Unknown fields, kinds, outcomes and methods are a `400`; so is a host with a port, path or query. `relay.outcome` needs `attempt_id` and is idempotent on it: resending the same outcome returns the stored event with `200`, and a different outcome for the same attempt is a `409`.
+         * @description The gateway appends `relay.attempt` before any key unwrap and refuses the call when this fails, `relay.outcome` after the upstream call, `relay.denied` for a refused call, `credential.issued` (with `credential_id` and `expires_at`, no upstream fields) before a short-lived credential becomes usable, and `oauth.connected`, `oauth.connect_failed`, `oauth.refresh_failed` and `oauth.disconnected` (with `person`, `provider` and `connection_id` only, and `agent_id` for a refresh an agent's relay hit). Unknown fields, kinds, outcomes and methods are a `400`; so is a host with a port, path or query. `relay.outcome` needs `attempt_id` and is idempotent on it: resending the same outcome returns the stored event with `200`, and a different outcome for the same attempt is a `409`.
          */
         post: operations["append_audit_event"];
         delete?: never;
@@ -95,6 +95,26 @@ export interface paths {
          * @description Appends `auth.sign_in`, `auth.sign_out` or `org.personal_created` for a user to the org's audit ledger, built by the same constructors the control plane uses itself. The issuer is a bare host; a port, path, query, userinfo or placeholder is a `400`, as are unknown fields and kinds.
          */
         post: operations["append_human_audit_event"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/audit/oauth-grant-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Append an OAuth grant created or revoked event (NestJS API only)
+         * @description Appends `oauth.grant_created` or `oauth.grant_revoked` (decision C1-1) to the org's audit ledger, built by the same constructors the control plane uses itself: the user as actor, the grant as target, and `connection_id`, `agent_id`, `provider` and, for `created`, `expires_at` (Unix seconds) as attributes. A provider outside `[a-z0-9-]{1,32}`, a non-UUID id, `expires_at` on `revoked`, and unknown fields and kinds are a `400`.
+         */
+        post: operations["append_oauth_grant_audit_event"];
         delete?: never;
         options?: never;
         head?: never;
@@ -827,6 +847,318 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/oauth/connection-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                agent_id: string;
+                                /** Format: uuid */
+                                connection_id: string;
+                                /** Format: date-time */
+                                created_at: string;
+                                /** Format: date-time */
+                                expires_at?: string;
+                                /** Format: uuid */
+                                id: string;
+                                provider: string;
+                            }[];
+                        };
+                    };
+                };
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        agent_id: string;
+                        /** Format: uuid */
+                        connection_id: string;
+                        /** Format: date-time */
+                        expires_at?: string;
+                    };
+                };
+            };
+            responses: {
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            agent_id: string;
+                            /** Format: uuid */
+                            connection_id: string;
+                            /** Format: date-time */
+                            created_at: string;
+                            /** Format: date-time */
+                            expires_at?: string;
+                            /** Format: uuid */
+                            id: string;
+                            provider: string;
+                        };
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/oauth/connection-grants/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/oauth/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                account_id: string;
+                                account_login: string;
+                                /** Format: date-time */
+                                connected_at: string;
+                                /** Format: date-time */
+                                expires_at?: string;
+                                /** Format: uuid */
+                                id: string;
+                                last_error_code?: string;
+                                /** Format: date-time */
+                                last_refreshed_at?: string;
+                                provider: string;
+                                scopes: string[];
+                                /** @enum {string} */
+                                status: "connected" | "refresh_failed" | "revoked";
+                            }[];
+                        };
+                    };
+                };
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/oauth/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                name: string;
+                                provider: string;
+                                revoke_supported: boolean;
+                                scopes: string[];
+                            }[];
+                        };
+                    };
+                };
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/current/members": {
         parameters: {
             query?: never;
@@ -1395,6 +1727,40 @@ export interface components {
             /** @description The upstream's configured name. */
             upstream: string;
         };
+        /**
+         * @description One OAuth grant event. Ids, the provider id and the expiry only: no token, code or secret
+         *     text can reach the ledger.
+         */
+        NewOauthGrantEvent: {
+            /**
+             * Format: uuid
+             * @description The agent the grant is for.
+             */
+            agent_id: string;
+            /**
+             * Format: uuid
+             * @description The person's OAuth connection the grant is on.
+             */
+            connection_id: string;
+            /**
+             * Format: int64
+             * @description When the grant expires, Unix seconds (`created` only; omit for no expiry).
+             */
+            expires_at?: number | null;
+            /**
+             * Format: uuid
+             * @description The grant (the event's target).
+             */
+            grant_id: string;
+            kind: components["schemas"]["OauthGrantEventKind"];
+            /** @description The provider id from the provider registry. */
+            provider: string;
+            /**
+             * Format: uuid
+             * @description The person who granted or revoked (the event's actor).
+             */
+            user_id: string;
+        };
         NewOrg: {
             name: string;
         };
@@ -1404,14 +1770,16 @@ export interface components {
         };
         /**
          * @description One relay event from the gateway. Ids, codes, a host and numbers only: there is no field
-         *     for a URL, path, query string, header, body or value.
+         *     for a URL, path, query string, header, body, value or token.
          */
         NewRelayEvent: {
             /**
              * Format: uuid
-             * @description The agent whose verified token made the call (the event's actor).
+             * @description The agent whose verified token made the call (the event's actor). Required for every
+             *     kind but `oauth.*`; optional for `oauth.refresh_failed` and refused for the other
+             *     `oauth.*` kinds.
              */
-            agent_id: string;
+            agent_id?: string | null;
             /**
              * Format: uuid
              * @description Links the `relay.outcome` event to its `relay.attempt` event (the `id` the attempt's
@@ -1429,6 +1797,11 @@ export interface components {
              * @description Bytes relayed upstream to client (`db.session.closed` only).
              */
             bytes_out?: number | null;
+            /**
+             * Format: uuid
+             * @description The OAuth connection (`oauth.*` only; required there except for `oauth.connect_failed`).
+             */
+            connection_id?: string | null;
             /**
              * Format: uuid
              * @description The id of the short-lived credential (`credential.issued` only; never the credential).
@@ -1458,18 +1831,27 @@ export interface components {
             method?: components["schemas"]["RelayMethod"] | null;
             outcome: components["schemas"]["RelayOutcome"];
             /**
+             * Format: uuid
+             * @description The user id of the connection's person (`oauth.*` only, required there; the actor of
+             *     `oauth.connected`, `oauth.connect_failed` and `oauth.disconnected`).
+             */
+            person?: string | null;
+            /**
              * Format: int32
              * @description Upstream port, when the URL names one explicitly.
              */
             port?: number | null;
+            /** @description The OAuth provider id, `[a-z0-9-]{1,32}` (`oauth.*` only, required there). */
+            provider?: string | null;
             reason?: components["schemas"]["SessionCloseReason"] | null;
             /** @description AWS region of the binding (`aws.credentials.*` only, required there), e.g. `us-east-1`. */
             region?: string | null;
             /**
              * Format: uuid
-             * @description The secret the call used (the event's target).
+             * @description The secret the call used (the event's target). Required for every kind but `oauth.*`,
+             *     refused there.
              */
-            secret_id: string;
+            secret_id?: string | null;
             /**
              * Format: int32
              * @description Upstream HTTP status, when a response was received.
@@ -1512,6 +1894,11 @@ export interface components {
             issuer_kind: string;
             name: string;
         };
+        /**
+         * @description The kind of an OAuth grant event the NestJS API appends (decision C1-1).
+         * @enum {string}
+         */
+        OauthGrantEventKind: "created" | "revoked";
         Org: {
             /** Format: date-time */
             created_at: string;
@@ -1728,7 +2115,7 @@ export interface components {
          * @description The kind of a relay event.
          * @enum {string}
          */
-        RelayEventKind: "relay.attempt" | "relay.outcome" | "relay.denied" | "git.fetch" | "git.push" | "git.denied" | "aws.credentials.issued" | "aws.credentials.denied" | "db.session.denied" | "db.session.opened" | "db.session.closed" | "credential.issued";
+        RelayEventKind: "relay.attempt" | "relay.outcome" | "relay.denied" | "git.fetch" | "git.push" | "git.denied" | "aws.credentials.issued" | "aws.credentials.denied" | "db.session.denied" | "db.session.opened" | "db.session.closed" | "credential.issued" | "oauth.connected" | "oauth.connect_failed" | "oauth.refresh_failed" | "oauth.disconnected";
         /**
          * @description The upstream request method.
          * @enum {string}
@@ -1738,7 +2125,7 @@ export interface components {
          * @description The outcome of a relay event (the gateway's outcome codes, plus `pending` for an attempt).
          * @enum {string}
          */
-        RelayOutcome: "pending" | "ok" | "no_grant" | "grants_unavailable" | "denied" | "denied_address" | "material_error" | "decrypt_failed" | "inject_failed" | "upstream_unreachable" | "upstream_timeout" | "upstream_error" | "redaction_failed";
+        RelayOutcome: "pending" | "ok" | "no_grant" | "grants_unavailable" | "denied" | "denied_address" | "material_error" | "decrypt_failed" | "inject_failed" | "upstream_unreachable" | "upstream_timeout" | "upstream_error" | "redaction_failed" | "wrong_person" | "flow_expired" | "provider_error" | "exchange_failed" | "invalid_grant" | "revoke_failed" | "revoke_unsupported";
         /** @description One agent whose MCP access was revoked. */
         RevokedAgentClient: {
             /** Format: uuid */
@@ -2071,6 +2458,87 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["NewHumanEvent"];
+            };
+        };
+        responses: {
+            /** @description Appended */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppendedEvent"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    append_oauth_grant_audit_event: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the event belongs to */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOauthGrantEvent"];
             };
         };
         responses: {

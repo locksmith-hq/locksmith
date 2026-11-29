@@ -12,6 +12,7 @@ publish = false
 
 # Test tooling (dev-dependencies only; crates opt in with `dep = { workspace = true }`).
 [workspace.dependencies]
+insta = { version = "1.49", features = ["json"] }
 wiremock = "0.6.5"
 testcontainers = "0.28"
 proptest = "1.12"

@@ -17,6 +17,7 @@ const COMMANDS: &[&str] = &[
     "sign_in",
     "sign_out",
     "auth_status",
+    "open_external",
 ];
 
 fn main() {

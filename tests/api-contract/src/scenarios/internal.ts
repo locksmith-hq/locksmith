@@ -26,6 +26,7 @@ export const scenarios: Scenario[] = [
       "GET /internal/v1/agents/{agent_id}/grants",
       "POST /internal/v1/audit/events",
       "POST /internal/v1/audit/human-events",
+      "POST /internal/v1/audit/oauth-grant-events",
       "PUT /internal/v1/gateway/bindings",
       "POST /internal/v1/mcp/agent-calls",
       "POST /internal/v1/mcp/agent-clients",
@@ -123,6 +124,29 @@ export const scenarios: Scenario[] = [
         path: "/internal/v1/audit/human-events",
         headers: internalAuth(org),
         body: { ...human, issuer: "idp.test:8443" },
+      });
+
+      const oauthGrant = {
+        kind: "created",
+        user_id: "00000000-0000-7000-8000-0000000000c1",
+        grant_id: "00000000-0000-7000-8000-0000000000c3",
+        connection_id: "00000000-0000-7000-8000-0000000000c2",
+        agent_id: agentId,
+        provider: "github",
+        expires_at: 1900000000,
+      };
+      await both(
+        ctx,
+        "oauth grant audit event",
+        201,
+        { method: "POST", path: "/internal/v1/audit/oauth-grant-events" },
+        oauthGrant,
+      );
+      await ctx.expect("oauth grant audit event unknown kind", 400, {
+        method: "POST",
+        path: "/internal/v1/audit/oauth-grant-events",
+        headers: internalAuth(org),
+        body: { ...oauthGrant, kind: "deleted" },
       });
 
       const snapshot = {

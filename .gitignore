@@ -42,6 +42,9 @@ override.tf
 crash.log
 .turbo/
 
+# B5 generated api-proxy config (just api-proxy-config)
+infra/compose/api-proxy/caddy.json
+
 # Paid console pages: they live in the private locksmith-cloud repository and are copied here only for its build.
 apps/web/src/console/paid/
 apps/api/src/paid/

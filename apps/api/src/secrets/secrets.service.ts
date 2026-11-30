@@ -9,6 +9,11 @@ import { TenantService, type Tx } from "../tenant/tenant.service.js";
 import type { Secret, SecretVersionList } from "./secrets.schemas.js";
 
 const iso = (d: Date) => new Date(d).toISOString();
+/**
+ * Versions are written by the Rust core, which answers with microseconds and no trailing zeros; `Date` would cut to
+ * milliseconds and the same instant would read differently from the write's response. `YYYY-MM-DDTHH:MI:SS.US` in.
+ */
+const rfc3339Micros = (t: string) => `${t.replace(/\.?0+$/, "")}Z`;
 type Row = {
   id: string;
   project_id: string;
@@ -134,7 +139,11 @@ export class SecretsService {
     await this.get(projectId, environmentId, secretId);
     const rows = await this.tx
       .selectFrom("secret_versions")
-      .select(["version", "key_id", "created_at"])
+      .select([
+        "version",
+        "key_id",
+        sql<string>`to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US')`.as("created_at"),
+      ])
       .where("secret_id", "=", secretId)
       .orderBy("version")
       .execute();
@@ -143,7 +152,7 @@ export class SecretsService {
         secret_id: secretId,
         version: r.version,
         key_id: r.key_id,
-        created_at: iso(r.created_at),
+        created_at: rfc3339Micros(r.created_at),
       })),
     };
   }

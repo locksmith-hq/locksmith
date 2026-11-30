@@ -25,9 +25,21 @@ import { AuditEventSchema, AuditStatusSchema } from "../audit/audit.schemas.js";
 import {
   NewWorkloadIdentity,
   WorkloadIdentityParams,
+  WorkloadTokenRequest,
   WorkloadIdentitySchema,
 } from "../workload-identities/workload-identities.schemas.js";
 import { NewSecret, Secret, SecretParams, SecretVersionListSchema } from "../secrets/secrets.schemas.js";
+import {
+  AgentEnrollmentSchema,
+  AgentGrantParams,
+  AgentGrantSchema,
+  AgentParams,
+  AgentSchema,
+  AgentTokenRequest,
+  AgentTokenSchema,
+  NewAgent,
+  NewAgentGrant,
+} from "../agents/agents.schemas.js";
 import { defineRoute, type RouteDef } from "./build.js";
 
 /**
@@ -203,9 +215,8 @@ routes.push(
 );
 
 /**
- * Workload identity routes (task 6.5 slice). NOT yet in `routes`: the route table still marks them `rust` until
- * a contract diff against the Rust service has been run. Their shape is held to the frozen openapi.json by
- * `workload-identities.contract.test.ts`. On the flip, push them onto `routes` and mark the four paths `nest`.
+ * Workload identity routes (task 6.5): owned by nest in the route table; their shape is held to the frozen
+ * openapi.json by `workload-identities.contract.test.ts`.
  */
 export const workloadIdentityRoutes: RouteDef[] = [
   defineRoute({
@@ -234,7 +245,7 @@ export const workloadIdentityRoutes: RouteDef[] = [
   }),
 ];
 
-/** Audit read routes (task 6.5 slice): held to the frozen contract by `audit.contract.test.ts`; not in `routes` until the flip. */
+/** Audit read routes (task 6.5 slice): held to the frozen contract by `audit.contract.test.ts` and owned by nest in the route table. */
 export const auditRoutes: RouteDef[] = [
   defineRoute({
     method: "GET",
@@ -250,8 +261,8 @@ export const auditRoutes: RouteDef[] = [
 ];
 
 /**
- * Secret metadata routes (task 6.5 slice): held to the frozen contract by `secrets.contract.test.ts`; not in `routes`
- * until the flip. `POST .../versions` seals a value, so it stays on the Rust core and is not listed here.
+ * Secret metadata routes (task 6.5): held to the frozen contract by `secrets.contract.test.ts` and owned by nest in the
+ * route table. `POST .../versions` seals a value, so it stays on the Rust core and is not listed here.
  */
 const secretsPath = `${envPath}/{environment_id}/secrets`;
 export const secretRoutes: RouteDef[] = [
@@ -295,3 +306,79 @@ export const secretRoutes: RouteDef[] = [
     responses: { 200: SecretVersionListSchema, ...E(401, 403, 404, 503) },
   }),
 ];
+routes.push(...secretRoutes);
+routes.push(...workloadIdentityRoutes);
+routes.push(...auditRoutes);
+
+/** Agent, grant, token and session routes (task 6.4): owned by nest in the route table, held to the frozen contract. */
+const agentRoutes: RouteDef[] = [
+  defineRoute({
+    method: "GET",
+    path: "/v1/agents",
+    query: PageQuerySchema,
+    responses: { 200: Paged(AgentSchema), ...E(400, 401, 403, 404, 503) },
+  }),
+  defineRoute({
+    method: "POST",
+    path: "/v1/agents",
+    body: NewAgent,
+    responses: { 201: AgentEnrollmentSchema, ...E(400, 401, 403, 409, 503) },
+  }),
+  defineRoute({
+    method: "GET",
+    path: "/v1/agents/{agent_id}",
+    params: AgentParams,
+    responses: { 200: AgentSchema, ...E(401, 403, 404, 503) },
+  }),
+  defineRoute({
+    method: "DELETE",
+    path: "/v1/agents/{agent_id}",
+    params: AgentParams,
+    responses: { 204: null, ...E(401, 403, 404, 409, 503) },
+  }),
+  defineRoute({
+    method: "POST",
+    path: "/v1/agents/{agent_id}/enrollment-secret",
+    params: AgentParams,
+    responses: { 200: AgentEnrollmentSchema, ...E(401, 403, 404, 503) },
+  }),
+  defineRoute({
+    method: "GET",
+    path: "/v1/agents/{agent_id}/grants",
+    params: AgentParams,
+    query: PageQuerySchema,
+    responses: { 200: Paged(AgentGrantSchema), ...E(400, 401, 403, 404, 503) },
+  }),
+  defineRoute({
+    method: "POST",
+    path: "/v1/agents/{agent_id}/grants",
+    params: AgentParams,
+    body: NewAgentGrant,
+    responses: { 201: AgentGrantSchema, ...E(400, 401, 403, 404, 409, 503) },
+  }),
+  defineRoute({
+    method: "DELETE",
+    path: "/v1/agents/{agent_id}/grants/{grant_id}",
+    params: AgentGrantParams,
+    responses: { 204: null, ...E(401, 403, 404, 409, 503) },
+  }),
+  defineRoute({
+    method: "POST",
+    path: "/v1/agent-tokens",
+    body: AgentTokenRequest,
+    responses: { 200: AgentTokenSchema, ...E(400, 401, 403, 413, 415, 503) },
+  }),
+  defineRoute({ method: "POST", path: "/v1/auth/sign-in", responses: { 204: null, ...E(401, 403, 404, 503) } }),
+  defineRoute({ method: "POST", path: "/v1/auth/sign-out", responses: { 204: null, ...E(401, 403, 404, 503) } }),
+];
+routes.push(...agentRoutes);
+
+/** Workload token exchange (task 6.5): returns the same agent token as `POST /v1/agent-tokens`. */
+routes.push(
+  defineRoute({
+    method: "POST",
+    path: "/v1/workload-tokens",
+    body: WorkloadTokenRequest,
+    responses: { 200: AgentTokenSchema, ...E(400, 401, 403, 413, 415, 503) },
+  }),
+);

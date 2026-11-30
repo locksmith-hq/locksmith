@@ -69,67 +69,67 @@
     {
       "method": "POST",
       "path": "/v1/agent-tokens",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "GET",
       "path": "/v1/agents",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "POST",
       "path": "/v1/agents",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "DELETE",
       "path": "/v1/agents/{agent_id}",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "GET",
       "path": "/v1/agents/{agent_id}",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "POST",
       "path": "/v1/agents/{agent_id}/enrollment-secret",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "GET",
       "path": "/v1/agents/{agent_id}/grants",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "POST",
       "path": "/v1/agents/{agent_id}/grants",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "DELETE",
       "path": "/v1/agents/{agent_id}/grants/{grant_id}",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "GET",
       "path": "/v1/audit/events",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "GET",
       "path": "/v1/audit/status",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "POST",
       "path": "/v1/auth/sign-in",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "POST",
       "path": "/v1/auth/sign-out",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "GET",
@@ -274,32 +274,32 @@
     {
       "method": "GET",
       "path": "/v1/projects/{project_id}/environments/{environment_id}/secrets",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "POST",
       "path": "/v1/projects/{project_id}/environments/{environment_id}/secrets",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "DELETE",
       "path": "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "GET",
       "path": "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "PATCH",
       "path": "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "GET",
       "path": "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/versions",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "POST",
@@ -309,27 +309,27 @@
     {
       "method": "GET",
       "path": "/v1/workload-identities",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "POST",
       "path": "/v1/workload-identities",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "DELETE",
       "path": "/v1/workload-identities/{id}",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "GET",
       "path": "/v1/workload-identities/{id}",
-      "owner": "rust"
+      "owner": "nest"
     },
     {
       "method": "POST",
       "path": "/v1/workload-tokens",
-      "owner": "rust"
+      "owner": "nest"
     }
   ]
 }

@@ -5,7 +5,7 @@
 // (the agent enrollment secret from generateEnrollmentSecret and the org invite token from
 // mintInviteToken are each returned once, for display).
 import createClient, { type Client } from "openapi-fetch";
-import type { components, paths } from "./schema";
+import type { components, paths } from "./schema.js";
 
 export type { components, paths };
 type S = components["schemas"];

@@ -97,6 +97,8 @@ export const scenarios: Scenario[] = [
         path: "/v1/agent-tokens",
         body: { enrollment_secret: secret },
       });
+      // Tokens are deterministic per second (claims: sub, org, aud, iat, exp): wait so the diff does not depend on server speed.
+      await new Promise((r) => setTimeout(r, 1100));
       await ctx.expect("token rotated secret", 200, {
         method: "POST",
         path: "/v1/agent-tokens",

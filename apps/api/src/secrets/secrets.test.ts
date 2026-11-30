@@ -142,6 +142,30 @@ describe("secrets metadata", () => {
     await app.close();
   });
 
+  it("keeps the microseconds the Rust core wrote, without trailing zeros", async () => {
+    const { app, http, a, base } = await setup();
+    const c = (await http.post(base).set(DEV_ORG, a).send({ name: "us" }).expect(201)).body;
+    const admin = new pg.Client({ connectionString: adminUrl });
+    await admin.connect();
+    for (const [v, at] of [
+      [1, "2026-11-29 11:00:21.649140+00"],
+      [2, "2026-11-29 11:00:10+00"],
+      [3, "2026-11-29 11:00:20.000007+00"],
+    ] as const)
+      await admin.query(
+        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id, created_at) VALUES ((SELECT org_id FROM secrets WHERE id = $1), $1, $2, decode(repeat('00', 48), 'hex'), decode(repeat('00', 80), 'hex'), 'k', $3)",
+        [c.id, v, at],
+      );
+    await admin.end();
+    const r = await http.get(`${base}/${c.id}/versions`).set(DEV_ORG, a).expect(200);
+    expect(r.body.items.map((x: { created_at: string }) => x.created_at)).toEqual([
+      "2026-11-29T11:00:21.64914Z",
+      "2026-11-29T11:00:10Z",
+      "2026-11-29T11:00:20.000007Z",
+    ]);
+    await app.close();
+  });
+
   it("lists version metadata oldest first, with no key material", async () => {
     const { app, http, a, b, base } = await setup();
     const c = (await http.post(base).set(DEV_ORG, a).send({ name: "db" }).expect(201)).body;

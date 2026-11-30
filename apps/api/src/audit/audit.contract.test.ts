@@ -14,9 +14,9 @@ describe("audit read routes vs the frozen contract", () => {
     expect(diffAgainstFrozen(auditRoutes, frozen, table)).toEqual([]);
   });
 
-  it("is still owned by rust in the route table", () => {
+  it("is owned by nest in the route table", () => {
     const t = read("../../route-table.json") as RouteTable;
     for (const r of auditRoutes)
-      expect(t.routes.find((x) => x.method === r.method && x.path === r.path)?.owner).toBe("rust");
+      expect(t.routes.find((x) => x.method === r.method && x.path === r.path)?.owner).toBe("nest");
   });
 });

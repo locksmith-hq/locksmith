@@ -1,10 +1,7 @@
 import { Body, Controller, HttpCode, Inject, Post, Req, Res } from "@nestjs/common";
 import type { Request, Response } from "express";
-import { z } from "zod";
+import { WorkloadTokenRequest } from "./workload-identities.schemas.js";
 import { WorkloadTokensService } from "./workload-tokens.service.js";
-
-/** Rust `WorkloadTokenRequest` (`deny_unknown_fields`). */
-const WorkloadTokenRequest = z.strictObject({ policy: z.string(), token: z.string() });
 
 /**
  * `POST /v1/workload-tokens` (Rust `api/workload_tokens.rs`). No guard: the external token in the body is the

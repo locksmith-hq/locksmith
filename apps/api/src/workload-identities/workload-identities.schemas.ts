@@ -52,3 +52,9 @@ export const WorkloadIdentitySchema = z.object({
 });
 
 export const WorkloadIdentityParams = z.object({ id: z.string() });
+
+/** Rust `WorkloadTokenRequest` (`deny_unknown_fields`); the external token is write-only. */
+export const WorkloadTokenRequest = z.strictObject({
+  policy: z.string(),
+  token: z.string().meta({ writeOnly: true }),
+});

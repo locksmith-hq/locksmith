@@ -27,9 +27,9 @@ function normalise(v: Json, doc: Frozen, seen: string[] = []): Json {
   if (Object.keys(o).length === 1 && Array.isArray(alt) && alt.length === 2) {
     const [x, y] = alt.map((a) => normalise(a, doc, seen) as Record<string, Json>);
     const scalar = (a: Record<string, Json> | undefined) =>
-      a && Object.keys(a).length === 1 && typeof a.type === "string";
+      a && typeof a.type === "string" && !("oneOf" in a) && !("anyOf" in a);
     if (scalar(x) && y?.type === "null" && Object.keys(y).length === 1 && x!.type !== "null")
-      return { type: [x!.type, "null"] };
+      return { ...x, type: [x!.type, "null"] };
   }
   return Object.fromEntries(
     Object.entries(o)

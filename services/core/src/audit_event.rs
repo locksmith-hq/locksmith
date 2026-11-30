@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use ls_audit::event::service;
-use ls_audit::{Actor, AttrValue, Attrs, Event, Target, Text, attr, kind, outcome};
+use ls_audit::{Actor, AttrValue, Attrs, Code, Event, Target, Text, attr, kind, outcome};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -79,6 +79,9 @@ impl AppendRequest {
             let key = attr::lookup(k).ok_or(Refused("unknown attribute"))?;
             let value = match v {
                 Value::Number(n) => AttrValue::Int(n.as_i64().ok_or(Refused("bad integer"))?),
+                Value::String(s) if key == attr::MODE && grant_mode(s).is_some() => {
+                    AttrValue::Code(grant_mode(s).ok_or(Refused("bad text"))?)
+                }
                 Value::String(s) => match Uuid::try_parse(s) {
                     Ok(id) => AttrValue::Id(id),
                     Err(_) if s.chars().count() <= 128 => {
@@ -97,6 +100,16 @@ impl AppendRequest {
             outcome,
             attrs,
         })
+    }
+}
+
+/// A grant mode is a code in the ledger, as the control plane records it, so a request string
+/// from the closed vocabulary becomes that code (any other string stays validated text).
+fn grant_mode(s: &str) -> Option<Code> {
+    match s {
+        "relay" => Some(Code::new("relay")),
+        "delegate" => Some(Code::new("delegate")),
+        _ => None,
     }
 }
 
@@ -229,6 +242,15 @@ mod tests {
             v[field] = value;
             assert_eq!(req(v).unwrap().to_event().unwrap_err(), Refused(why));
         }
+    }
+
+    #[test]
+    fn a_grant_mode_is_a_code_like_the_control_plane_records_it() {
+        let mut v = base();
+        v["kind"] = json!("grant.created");
+        v["attrs"] = json!({"mode": "relay"});
+        let direct = Attrs::new().code(attr::MODE, Code::new("relay"));
+        assert_eq!(req(v).unwrap().to_event().unwrap().attrs, direct);
     }
 
     #[test]

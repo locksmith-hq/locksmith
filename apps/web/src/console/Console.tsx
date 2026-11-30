@@ -29,6 +29,7 @@ import { ProjectEnvironments } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
 import { Settings } from "./Settings";
+import { chooseOrg } from "./org-choice";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { Upgrade } from "./Upgrade";
 import { pageFor } from "./pages";
@@ -355,12 +356,18 @@ function Workspace({ at, limit }: { at: number; limit: { best: PlanId; cap: numb
           {seed.workspaces.map((x, i) => (
             <Button
               variant="ghost"
-              key={x.name}
+              key={x.id ?? x.name}
               type="button"
               aria-current={i === at || undefined}
               onClick={() => {
-                // Each workspace is its own account: switching to another one asks to sign in to it.
-                if (i !== at) location.hash = `#/switch/${i}`;
+                if (i !== at && x.id) {
+                  // A real org: remember the choice and reload, so every page reads the new org.
+                  chooseOrg(x.id);
+                  location.reload();
+                } else if (i !== at) {
+                  // Each sample workspace is its own account: switching to another one asks to sign in to it.
+                  location.hash = `#/switch/${i}`;
+                }
                 shut();
               }}
             >
@@ -423,7 +430,7 @@ export function Console() {
   const [paused, setPaused] = useState(false);
   const [note, say] = useState("");
   // The sample data opens on its organization (the second workspace); a real one is the only workspace.
-  const [at, setAt] = useState(seed.workspaces.length > 1 ? 1 : 0);
+  const [at, setAt] = useState(seed.live.on ? seed.live.at : seed.workspaces.length > 1 ? 1 : 0);
   const ws = seed.workspaces[at]!;
   const live = sessions.filter((s) => s.state === "active");
   const page = route[0] ?? "home";

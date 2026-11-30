@@ -19,7 +19,7 @@ export function corsFor(raw: string | undefined): CorsOptions | undefined {
   return {
     origin: list,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["content-type", "authorization", "x-locksmith-dev-org"],
+    allowedHeaders: ["content-type", "authorization", "x-locksmith-dev-org", "x-locksmith-org"],
   };
 }
 

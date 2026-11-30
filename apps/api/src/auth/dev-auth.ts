@@ -7,3 +7,6 @@ export function devAuthEnabled(env: Record<string, string | undefined>): boolean
 }
 
 export const DEV_ORG_HEADER = "x-locksmith-dev-org";
+
+/** The org a signed-in person acts in (T6 decision 2); the server checks their membership on every request. */
+export const ORG_HEADER = "x-locksmith-org";

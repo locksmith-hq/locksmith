@@ -82,7 +82,8 @@ test("load replaces the sample rows with the control plane's and drops what it c
 
   await load(api, "o1", { name: "Ada Lovelace", email: "ada@real.example" });
 
-  expect(seed.workspaces).toEqual([{ name: "Real Org", org: true, sub: "eu" }]);
+  expect(seed.workspaces).toEqual([{ id: "o1", name: "Real Org", org: true, sub: "eu" }]);
+  expect(seed.live.at).toBe(0);
   expect(seed.projects.map((p) => [p.id, p.description, p.envs])).toEqual([["shop", "The shop", ["prod"]]]);
   expect(seed.secrets).toEqual([
     {
@@ -126,6 +127,28 @@ test("load replaces the sample rows with the control plane's and drops what it c
   // A revoked client is not listed; an app the console does not know reads "Other".
   expect(clientList).toMatchObject([{ id: "c1", app: "Cursor", as: "dana" }]);
   expect([notices, hosts]).toEqual([[], []]);
+});
+
+test("a signed-in person's orgs fill the switcher and the bound one is current", async () => {
+  const api = {
+    getOrg: async () => ({ id: "o2", name: "Acme", region: "eu", ...stamp }),
+    listProjects: async () => [],
+    listAgents: async () => [],
+    listAuditEvents: async () => ({ items: [] }),
+    listMcpTools: async () => [],
+    listMcpClients: async () => [],
+    listMembers: async () => [],
+  } as unknown as Client;
+  const orgs = [
+    { id: "o1", name: "Ada", personal: true, role: "owner" as const },
+    { id: "o2", name: "Acme", personal: false, role: "admin" as const },
+  ];
+  await load(api, "current", undefined, orgs);
+  expect(seed.workspaces).toEqual([
+    { id: "o1", name: "Ada", org: false, sub: "Personal" },
+    { id: "o2", name: "Acme", org: true, sub: "admin" },
+  ]);
+  expect(seed.live.at).toBe(1);
 });
 
 test("write calls the API with the API's ids and changes the page only when the call succeeded", async () => {

@@ -209,8 +209,15 @@ export interface Client {
 /**
  * `getToken` supplies the human bearer token (read per request, so a renewed token is used).
  * With a token the dev org header is not sent: the control plane takes the org from the token.
+ * `getOrg` names the org a signed-in person acts in (`X-Locksmith-Org`, read per request); without it, or when it
+ * returns nothing, the control plane uses the person's personal org. The server checks the membership.
  */
-export function createClient(orgId: string, baseUrl = "", getToken?: () => string | undefined): Client {
+export function createClient(
+  orgId: string,
+  baseUrl = "",
+  getToken?: () => string | undefined,
+  getOrg?: () => string | undefined,
+): Client {
   // openapi-fetch builds a Request, which needs an absolute URL: use a placeholder origin for a
   // relative base and strip it again, so the app still fetches `/v1/...` on its own origin.
   const origin = "http://relative.invalid";
@@ -233,6 +240,10 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
   c.use({
     onRequest({ request }) {
       if (!getToken?.()) request.headers.set("x-locksmith-dev-org", orgId);
+      else {
+        const chosen = getOrg?.();
+        if (chosen) request.headers.set("x-locksmith-org", chosen);
+      }
       return request;
     },
   });

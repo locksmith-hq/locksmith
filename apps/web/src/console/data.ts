@@ -3,7 +3,7 @@ import type { IconName } from "./kit";
 import { NOW } from "./time";
 
 /** Set by live.ts when the console shows a real organization: per-project sample rows are then not made up. */
-export const live = { on: false };
+export const live = { on: false, at: 0 };
 
 const m = 60,
   h = 3600,
@@ -365,6 +365,8 @@ export const extras: Product[] = [
 
 /** A workspace is an account: personal, or an organization's. Its icon (the company logo, say) is an uploaded image. */
 export interface Workspace {
+  /** The organization's id when it comes from the control plane. */
+  id?: string;
   name: string;
   org: boolean;
   sub: string;

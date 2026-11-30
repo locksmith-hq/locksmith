@@ -14,6 +14,7 @@ import { Loader } from "@locksmith-hq/ui/loader";
 import { createAuth } from "./auth";
 import { SignIn } from "./SignIn";
 import { load } from "./live";
+import { chooseOrg, chosenOrg } from "./org-choice";
 
 const root = createRoot(document.getElementById("root")!);
 const url: string | undefined = import.meta.env.VITE_API_URL;
@@ -47,14 +48,21 @@ async function open(): Promise<boolean> {
   }
   // A session that ends later (expiry, Sign out) goes back to the sign-in page.
   auth.subscribe((n) => n.status === "signed-out" && page(n.notice));
-  await load(
-    createClient("", base, () => auth.token()),
-    "current",
-    {
-      name: s.user.name ?? s.user.email ?? "",
-      email: s.user.email ?? "",
-    },
+  let picked = chosenOrg();
+  // The list is read in the personal org (no header): a stale remembered org would answer 404 and hide the way out.
+  const orgs = await createClient("", base, () => auth.token()).listOrgs();
+  // A remembered org the person has left (or that no longer exists) falls back to their personal org.
+  if (picked && !orgs.some((o) => o.id === picked)) {
+    picked = undefined;
+    chooseOrg();
+  }
+  const client = createClient(
+    "",
+    base,
+    () => auth.token(),
+    () => picked,
   );
+  await load(client, "current", { name: s.user.name ?? s.user.email ?? "", email: s.user.email ?? "" }, orgs);
   return true;
 }
 

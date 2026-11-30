@@ -3,7 +3,7 @@
 // yet (sessions, members, groups, sharing, integrations) are removed, so nothing invented sits next to real data.
 // shortcut: read once per page load. Changes go through `write`; an action that is not wired to it yet still
 // changes only the page's own copy.
-import type { AuditEvent, Client } from "@locksmith/control-plane-client";
+import type { AuditEvent, Client, OrgMembership } from "@locksmith/control-plane-client";
 import * as seed from "./data";
 import { NOW } from "./time";
 
@@ -126,7 +126,12 @@ export function write<T>(
 }
 
 /** `orgId` is "current" for a signed-in person: the control plane takes the organization from the token. */
-export async function load(client: Client, orgId: string, viewer?: { name: string; email: string }): Promise<void> {
+export async function load(
+  client: Client,
+  orgId: string,
+  viewer?: { name: string; email: string },
+  orgs?: OrgMembership[],
+): Promise<void> {
   const api = client;
   const [org, projects, agents, audit, tools, clients, members] = await Promise.all([
     api.getOrg(orgId),
@@ -191,7 +196,13 @@ export async function load(client: Client, orgId: string, viewer?: { name: strin
   );
   put(seed.events, audit.items.map(toEvent));
   older = audit.next ?? null;
-  put(seed.workspaces, [{ name: org.name, org: true, sub: org.region }]);
+  // A signed-in person lists every org they belong to (the switcher); the bound one is shown as current.
+  const spaces: seed.Workspace[] = orgs?.length
+    ? orgs.map((o) => ({ id: o.id, name: o.name, org: !o.personal, sub: o.personal ? "Personal" : o.role }))
+    : [{ id: org.id, name: org.name, org: true, sub: org.region }];
+  put(seed.workspaces, spaces);
+  const here = spaces.findIndex((w) => w.id === org.id);
+  seed.live.at = here < 0 ? 0 : here;
   // The viewer first: the console reads the first member as "me". The API names nobody, so a member is shown
   // by email, and the viewer by the name in their token. With the dev org header nobody is the viewer.
   const mine = (m: { email?: string | null }) => Boolean(viewer?.email) && m.email === viewer?.email;

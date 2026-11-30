@@ -23,6 +23,29 @@ describe("console client", () => {
     expect((f.mock.calls[0]![1] as RequestInit).headers).toMatchObject({ authorization: "Bearer tok" });
   });
 
+  it("names the chosen org in X-Locksmith-Org only for a signed-in person", async () => {
+    const f = stub(json({ items: [] }), json({ items: [] }), json({ items: [] }));
+    await createClient(
+      "org",
+      "http://x",
+      () => "tok",
+      () => "o2",
+    ).listProjects();
+    await createClient(
+      "org",
+      "http://x",
+      () => "tok",
+      () => undefined,
+    ).listProjects();
+    await createClient("org", "http://x", undefined, () => "o2").listProjects();
+    const h = (i: number) => (f.mock.calls[i]![1] as RequestInit).headers as Record<string, string>;
+    expect(h(0)["x-locksmith-org"]).toBe("o2");
+    expect(h(0)["x-locksmith-dev-org"]).toBeUndefined();
+    expect(h(1)["x-locksmith-org"]).toBeUndefined();
+    expect(h(2)["x-locksmith-org"]).toBeUndefined();
+    expect(h(2)["x-locksmith-dev-org"]).toBe("org");
+  });
+
   it("lists the caller's orgs and the bound org's members", async () => {
     const org = { id: "o1", name: "Personal", personal: true, role: "owner" };
     const member = { user_id: "u1", email: "a@acme.test", role: "member", created_at: "2026-01-01T00:00:00.000Z" };

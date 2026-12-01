@@ -32,10 +32,10 @@ tracing-log = "0.2.0"
 secrecy = "0.10"
 time = { version = "0.3.55", features = ["serde", "formatting"] }
 uuid = { workspace = true, features = ["v4", "v5", "v7", "serde"] }
-http = "1"
+http = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-base64 = "0.22"
+base64 = { workspace = true }
 # Not the sqlx facade: it pulls sqlx-sqlite into resolution, which conflicts with ls-vault's
 # rusqlite (see crates/a0-spikes/Cargo.toml). `_rt-tokio` is the facade's `runtime-tokio`.
 sqlx-core = { version = "0.9.0", default-features = false, features = ["_rt-tokio", "migrate", "uuid", "time"] }
@@ -57,7 +57,7 @@ subtle = "2.6.1"
 # build). Enrollment secrets are hashed with Argon2id through ls-crypto.
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["alloc", "fast", "pkcs8", "zeroize"] }
-sha2 = "0.10"
+sha2 = { workspace = true }
 ls-crypto = { path = "../../crates/ls-crypto" }
 ls-agent-token = { path = "../../crates/ls-agent-token" }
 ls-oidc-verify = { path = "../../crates/ls-oidc-verify" }
@@ -69,13 +69,13 @@ ls-mcp-server = { path = "../../crates/ls-mcp-server" }
 # M1 2.1: MCP protocol and Streamable HTTP transport for the hub `/mcp` route (design.md "OSS used").
 rmcp = { version = "=3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 ls-http = { path = "../../crates/ls-http" }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+reqwest = { workspace = true }
 # D4: the egress address guard (`is_private`, `is_metadata`) for workload issuer fetches.
 ls-proxy = { path = "../../crates/ls-proxy" }
 # D4: bounded TTL caches for the workload `jti` replay cache and rate-limit windows.
 moka = { version = "0.12.16", default-features = false, features = ["sync"] }
 # Hashes in the audit API are shown as lowercase hex.
-hex = "0.4"
+hex = { workspace = true }
 
 [dev-dependencies]
 opentelemetry_sdk = { version = "0.33.1", features = ["testing"] }

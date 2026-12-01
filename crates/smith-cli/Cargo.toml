@@ -37,7 +37,7 @@ ls-redact = { version = "0.0.1-alpha.4", path = "../ls-redact" }
 # locksmith-mcp in ls-connector).
 ls-connector = { path = "../ls-connector" }
 secrecy = "0.10"
-url = "2"
+url = { workspace = true }
 # `smith doctor` db.gateway: TLS probe of the Postgres gateway listener (same pins as ls-proxy).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
@@ -50,7 +50,7 @@ ls-proxy = { version = "0.0.1-alpha.4", path = "../ls-proxy" }
 # sign-in client in `user_login.rs` is built from `ls-http` (reqwest 0.13) instead.
 oauth2 = { version = "5", default-features = false }
 ls-http = { path = "../ls-http", features = ["blocking"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "blocking"] }
+reqwest = { workspace = true, features = ["blocking"] }
 keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 
 # `smith run` pty relay and signal forwarding (Unix only; refused on Windows for now, x1 task 2.1).

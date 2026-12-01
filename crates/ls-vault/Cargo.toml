@@ -20,7 +20,7 @@ hmac = "0.12"
 inventory = "0.3"
 rusqlite = { version = "0.42", features = ["bundled-sqlcipher"] }
 serde = { workspace = true }
-sha2 = "0.10"
+sha2 = { workspace = true }
 
 # Windows has no system libcrypto for SQLCipher: build OpenSSL from source (openssl-src) there only.
 # Same SQLCipher codec as Linux, so the on-disk format does not change. deny.toml lets openssl-sys

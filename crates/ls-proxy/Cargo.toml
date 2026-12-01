@@ -9,7 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-base64 = "0.22"
+base64 = { workspace = true }
 httparse = "1"
 md-5 = "0.10"
 ring = "0.17"

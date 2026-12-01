@@ -10,17 +10,17 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-base64 = "0.22"
+base64 = { workspace = true }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 secrecy = "0.10"
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = "0.10"
+sha2 = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v4", "v7"] }
 tracing = { workspace = true }
-http = "1"
+http = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+reqwest = { workspace = true }
 ls-http = { path = "../ls-http" }
 ls-proxy = { path = "../ls-proxy" }
 moka = { version = "0.12.16", default-features = false, features = ["sync"] }

@@ -29,7 +29,7 @@ secrecy = "0.10"
 serde = { workspace = true }
 toml = "1.2"
 uuid = { workspace = true, features = ["serde", "v4"] }
-url = "2"
+url = { workspace = true }
 # S3 task 3: decrypt (envelope + OpenBao transit), redaction and the network guard, reused as
 # libraries (design decision 1).
 ls-envelope = { path = "../../crates/ls-envelope" }
@@ -37,8 +37,8 @@ ls-redact = { path = "../../crates/ls-redact" }
 ls-proxy = { path = "../../crates/ls-proxy" }
 # TLS policy lives in ls-http.
 ls-http = { path = "../../crates/ls-http" }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "stream"] }
-base64 = "0.22.1"
+reqwest = { workspace = true, features = ["stream"] }
+base64 = { workspace = true }
 bytes = "1.12.1"
 serde_json = { workspace = true }
 zeroize = "1.9.1"
@@ -57,7 +57,7 @@ rmcp = { version = "=3.12.0", default-features = false, features = ["server", "c
 # M1 task 3.3: short-lived credentials are random tokens (OS RNG) kept only as SHA-256 hashes.
 # Same versions the workspace already uses (ls-crypto, ls-envelope, ls-audit).
 getrandom = "0.2"
-sha2 = "0.10"
+sha2 = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

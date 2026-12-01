@@ -16,7 +16,7 @@ todo = "warn"
 unimplemented = "warn"
 
 [dependencies]
-sha2 = "0.10"
+sha2 = { workspace = true }
 zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]

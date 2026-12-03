@@ -8,6 +8,7 @@ import { UsersModule } from "./users/users.module.js";
 import { OrgsModule } from "./orgs/orgs.module.js";
 import { MembersModule } from "./orgs/members.module.js";
 import { AgentsModule } from "./agents/agents.module.js";
+import { GatewayBindingsModule } from "./gateway-bindings/gateway-bindings.module.js";
 import { SessionsModule } from "./sessions/sessions.module.js";
 import { ProjectsModule } from "./projects/projects.module.js";
 import { PlansModule } from "./plans/plans.module.js";
@@ -45,6 +46,7 @@ import { REDACT_PATHS, loggerFormatters, loggerSerializers } from "./logging.js"
     MembersModule,
     AgentsModule,
     SessionsModule,
+    GatewayBindingsModule,
     ProjectsModule,
     PlansModule,
     SecretsModule,

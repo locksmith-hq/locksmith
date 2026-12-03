@@ -203,6 +203,29 @@ mod tests {
         }
     }
 
+    /// GW-1: binding changes target the org with the binding's id, kind and secret.
+    #[test]
+    fn maps_binding_events() {
+        for (kind_in, kind_out) in [
+            ("binding.created", kind::BINDING_CREATED),
+            ("binding.updated", kind::BINDING_UPDATED),
+            ("binding.deleted", kind::BINDING_DELETED),
+        ] {
+            let mut v = base();
+            v["kind"] = json!(kind_in);
+            v["actor"] = json!({"type": "user", "id": "44444444-4444-4444-8444-444444444444"});
+            v["target"] = json!({"type": "org", "id": "11111111-1111-4111-8111-111111111111"});
+            v["attrs"] = json!({
+                "binding_id": "88888888-8888-4888-8888-888888888888",
+                "binding_kind": "http",
+                "secret_id": "22222222-2222-4222-8222-222222222222"
+            });
+            let e = req(v).unwrap().to_event().unwrap();
+            assert_eq!(e.kind, kind_out);
+            assert!(matches!(e.target, Some(Target::Org(_))));
+        }
+    }
+
     /// T6 task 4.2: the org lifecycle kinds are accepted, with the org as target and ids only.
     #[test]
     fn maps_org_lifecycle_events() {

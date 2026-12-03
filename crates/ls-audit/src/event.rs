@@ -184,6 +184,12 @@ pub mod kind {
     /// `group_id`, and `role` (`admin`, `developer`, `viewer`).
     pub const PROJECT_ROLE_SET: Code = Code::new("project_role.set");
     pub const PROJECT_ROLE_REMOVED: Code = Code::new("project_role.removed");
+    /// A member created, changed or deleted one of the org's gateway bindings (GW-1): which secret may go to
+    /// which upstream. Targets the org and records `binding_id`, `binding_kind` and `secret_id`; never the
+    /// binding's origin, header template or rules.
+    pub const BINDING_CREATED: Code = Code::new("binding.created");
+    pub const BINDING_UPDATED: Code = Code::new("binding.updated");
+    pub const BINDING_DELETED: Code = Code::new("binding.deleted");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -239,6 +245,9 @@ pub mod kind {
         GROUP_MEMBER_REMOVED,
         PROJECT_ROLE_SET,
         PROJECT_ROLE_REMOVED,
+        BINDING_CREATED,
+        BINDING_UPDATED,
+        BINDING_DELETED,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -326,6 +335,10 @@ pub mod attr {
     pub const GROUP_ID: Code = Code::new("group_id");
     /// A project, for events about access to it (project roles).
     pub const PROJECT_ID: Code = Code::new("project_id");
+    /// One of the org's gateway bindings (GW-1).
+    pub const BINDING_ID: Code = Code::new("binding_id");
+    /// A gateway binding's kind (`http`, `git`, `aws`, `mcp`).
+    pub const BINDING_KIND: Code = Code::new("binding_kind");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -361,6 +374,8 @@ pub mod attr {
         CHANNEL,
         GROUP_ID,
         PROJECT_ID,
+        BINDING_ID,
+        BINDING_KIND,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

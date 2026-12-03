@@ -6,7 +6,7 @@ import { TenantService, type Tx } from "./tenant.service.js";
 
 /**
  * What a workspace's plan allows (roadmap T12, decision PL-1). The one place in the API that reads a plan: every
- * other module asks `Entitlements`. The plans and their features and limits are rows (migration 0037), so a price or
+ * other module asks `Entitlements`. The plans and their features and limits are rows (migration 0038), so a price or
  * limit change needs no release.
  *
  * The rules this keeps (AGENTS.md, decision OC-1):

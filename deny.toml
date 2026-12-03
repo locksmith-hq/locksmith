@@ -40,8 +40,8 @@ deny = [
   { crate = "ls-control-plane", wrappers = ["ls-gateway"] },
   # ls-gateway is AGPL-3.0 and also a library: no crate may depend on it (the wrapper name matches no crate).
   { crate = "ls-gateway", wrappers = ["no-crate-may-depend-on-ls-gateway"] },
-  # ls-service is AGPL-3.0 (moved out of the control plane): only the AGPL services may depend on it.
-  { crate = "ls-service", wrappers = ["ls-control-plane", "ls-gateway"] },
+  # ls-service (shared service plumbing) is AGPL-3.0: only the AGPL server services may depend on it.
+  { crate = "ls-service", wrappers = ["ls-control-plane", "ls-gateway", "ls-core-service"] },
   # Paid code is not in this repository. Core asks the ls-entitlements trait; a private build injects its own
   # implementation. If the private licence crate ever shows up in this graph, it was added by mistake.
   { crate = "ls-ee-license", wrappers = ["no-crate-here-may-depend-on-paid-code"] },

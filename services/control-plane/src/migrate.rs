@@ -182,8 +182,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         37,
+        "gateway binding defs",
+        include_str!("../migrations/0037_gateway_binding_defs.sql"),
+    ),
+    (
+        38,
         "plans and limits",
-        include_str!("../migrations/0037_plans_and_limits.sql"),
+        include_str!("../migrations/0038_plans_and_limits.sql"),
     ),
 ];
 

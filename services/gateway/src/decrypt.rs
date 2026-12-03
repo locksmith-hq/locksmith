@@ -109,7 +109,7 @@ pub struct ControlPlane {
     client: reqwest::Client,
     base: Url,
     org_id: Uuid,
-    token: SecretString,
+    token: Arc<SecretString>,
     /// Set behind an `AWS_IAM` endpoint ([`crate::config::ENV_CONTROL_PLANE_SIGV4`]).
     sigv4: Option<Arc<AwsSigner>>,
 }
@@ -129,9 +129,26 @@ impl ControlPlane {
             client,
             base,
             org_id,
-            token,
+            token: Arc::new(token),
             sigv4: None,
         })
+    }
+
+    /// The same client (connection pool, token, signer) acting for `org`: every call names that
+    /// org. The shared gateway builds one per org it serves ([`crate::tenants`]).
+    pub fn for_org(&self, org_id: Uuid) -> Self {
+        Self {
+            client: self.client.clone(),
+            base: self.base.clone(),
+            org_id,
+            token: self.token.clone(),
+            sigv4: self.sigv4.clone(),
+        }
+    }
+
+    /// The org this client acts for.
+    pub fn org_id(&self) -> Uuid {
+        self.org_id
     }
 
     /// Sign every call with SigV4; the service token moves to [`SIGNED_TOKEN_HEADER`].

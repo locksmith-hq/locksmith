@@ -1,0 +1,540 @@
+//! The shared gateway: one process for every org (`LOCKSMITH_GATEWAY_ORG_MODE=token`, owner
+//! decision GW-1, change g1-multi-tenant-gateway).
+//!
+//! Each request is routed to the app of the org named by its **verified** agent token, and to
+//! nothing else: no header, path or binding can name the org. An org's app ([`org_app`]) is
+//! built from that org's bindings, read from the control plane
+//! (`GET /internal/v1/gateway/org-bindings`, service token, org header), and holds every per-org
+//! cache in its own instances, so one org's keys, grants or sessions can never answer another
+//! org's request.
+//!
+//! - The token is verified here (signature, audience, expiry, any org) only to pick the org;
+//!   the org's app verifies it again with the org's pause and revoked sessions.
+//! - Bindings are re-read at most every [`TenantSettings::refresh`] (10 s, the grant TTL); the
+//!   app is rebuilt only when they changed, so caches stay warm. When the control plane cannot
+//!   answer, the last good bindings serve for at most [`TenantSettings::stale_limit`], then the
+//!   org's requests get `503`.
+//! - At most [`TenantSettings::max_orgs`] apps are kept; the least recently used goes first.
+//! - A request without a token, or with one that does not verify, goes to a closed app (no
+//!   org, no bindings) that refuses it with the same answer a fixed-org gateway gives.
+//! - Every binding's `allow_private_hosts` is forced off ([`Bindings::from_control_plane`]).
+//! - Not served in this mode: the Postgres listener, and short-lived MCP credentials on `/v1`
+//!   (they are not agent tokens and name no org; hosting plan step 4b).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use crate::auth::AgentAuth;
+use crate::config::Bindings;
+use crate::decrypt::{BoxFuture, ControlPlane, Internal};
+use crate::org_app::{self, OrgApp, Shared};
+
+const PATH: &str = "internal/v1/gateway/org-bindings";
+const MAX_BINDINGS_RESPONSE: usize = 256 * 1024;
+
+/// Why an org's bindings could not be read. Carries no body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingsError {
+    Unavailable,
+    Invalid,
+}
+
+/// Where an org's bindings come from.
+pub trait BindingsSource: Send + Sync {
+    fn bindings(&self, org: Uuid) -> BoxFuture<'_, Result<Bindings, BindingsError>>;
+}
+
+impl BindingsSource for ControlPlane {
+    fn bindings(&self, org: Uuid) -> BoxFuture<'_, Result<Bindings, BindingsError>> {
+        Box::pin(async move {
+            let body = self
+                .for_org(org)
+                .internal_get(PATH, MAX_BINDINGS_RESPONSE)
+                .await
+                .map_err(|e| match e {
+                    Internal::BadResponse => BindingsError::Invalid,
+                    _ => BindingsError::Unavailable,
+                })?;
+            let bindings =
+                Bindings::from_control_plane(&body).map_err(|_| BindingsError::Invalid)?;
+            // The answer must be the org asked for.
+            if bindings.org_id != org {
+                return Err(BindingsError::Invalid);
+            }
+            Ok(bindings)
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TenantSettings {
+    pub refresh: Duration,
+    pub stale_limit: Duration,
+    pub max_orgs: usize,
+}
+
+impl Default for TenantSettings {
+    fn default() -> Self {
+        Self {
+            refresh: Duration::from_secs(10),
+            stale_limit: Duration::from_secs(60),
+            max_orgs: 1024,
+        }
+    }
+}
+
+struct Built {
+    bindings: Bindings,
+    app: Arc<OrgApp>,
+    /// When the bindings were last read successfully.
+    fetched: Instant,
+}
+
+#[derive(Default)]
+struct Slot {
+    /// Serialises the org's refreshes (single flight); requests wait for it.
+    built: tokio::sync::Mutex<Option<Built>>,
+}
+
+/// The shared gateway's org registry. Cheap to share behind an `Arc`.
+pub struct Tenants {
+    shared: Shared,
+    verifier: Arc<AgentAuth>,
+    source: Arc<dyn BindingsSource>,
+    settings: TenantSettings,
+    slots: Mutex<HashMap<Uuid, (Arc<Slot>, Instant)>>,
+    /// Refuses every request: no org, no bindings.
+    closed: Arc<OrgApp>,
+}
+
+impl Tenants {
+    pub async fn new(
+        shared: Shared,
+        verifier: Arc<AgentAuth>,
+        source: Arc<dyn BindingsSource>,
+        settings: TenantSettings,
+    ) -> Self {
+        let closed = Arc::new(org_app::build(Bindings::none(), &shared).await);
+        Self {
+            shared,
+            verifier,
+            source,
+            settings,
+            slots: Mutex::new(HashMap::new()),
+            closed,
+        }
+    }
+
+    /// How many orgs have an app now.
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, (Arc<Slot>, Instant)>> {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The org's slot, marked used now; the least recently used org is dropped past the cap.
+    fn slot(&self, org: Uuid) -> Arc<Slot> {
+        let mut slots = self.lock();
+        let now = Instant::now();
+        if !slots.contains_key(&org)
+            && slots.len() >= self.settings.max_orgs
+            && let Some(oldest) = slots
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(k, _)| *k)
+        {
+            slots.remove(&oldest);
+        }
+        let entry = slots.entry(org).or_insert_with(|| (Arc::default(), now));
+        entry.1 = now;
+        entry.0.clone()
+    }
+
+    /// The app of `org`, refreshed when its bindings are older than the refresh interval.
+    /// `None`: no bindings could be read within the stale limit.
+    pub async fn app(&self, org: Uuid) -> Option<Arc<OrgApp>> {
+        let slot = self.slot(org);
+        let mut built = slot.built.lock().await;
+        let now = Instant::now();
+        if let Some(b) = built.as_ref()
+            && now.duration_since(b.fetched) < self.settings.refresh
+        {
+            return Some(b.app.clone());
+        }
+        match self.source.bindings(org).await {
+            Ok(bindings) => {
+                match built.as_mut() {
+                    // Unchanged: keep the app and its warm caches.
+                    Some(b) if b.bindings == bindings => b.fetched = now,
+                    _ => {
+                        let app = Arc::new(org_app::build(bindings.clone(), &self.shared).await);
+                        *built = Some(Built {
+                            bindings,
+                            app,
+                            fetched: now,
+                        });
+                    }
+                }
+                built.as_ref().map(|b| b.app.clone())
+            }
+            Err(e) => {
+                tracing::warn!(error = ?e, "org bindings could not be read");
+                built
+                    .as_ref()
+                    .filter(|b| now.duration_since(b.fetched) < self.settings.stale_limit)
+                    .map(|b| b.app.clone())
+            }
+        }
+    }
+
+    /// Route one request.
+    pub async fn route(&self, request: Request) -> Response {
+        let org = match agent_token(request.headers()) {
+            Some(token) => self.verifier.verify(&token).await.ok().map(|id| id.org_id),
+            None => None,
+        };
+        let app = match org {
+            // No verified org: the closed app answers as a fixed-org gateway would.
+            None => self.closed.clone(),
+            Some(org) => match self.app(org).await {
+                Some(app) => app,
+                None => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            },
+        };
+        match app.router.clone().oneshot(request).await {
+            Ok(r) => r,
+            Err(never) => match never {},
+        }
+    }
+}
+
+/// The agent token of a request: `Authorization: Bearer`, or the Basic password Git sends.
+fn agent_token(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, rest) = value.split_once(' ')?;
+    if scheme.eq_ignore_ascii_case("bearer") {
+        return Some(rest.trim().to_owned());
+    }
+    if scheme.eq_ignore_ascii_case("basic") {
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(rest.trim())
+            .ok()?;
+        let up = String::from_utf8(raw).ok()?;
+        return up.split_once(':').map(|(_, pw)| pw.to_owned());
+    }
+    None
+}
+
+/// Axum handler: `Router::new().fallback(route).with_state(tenants)`.
+pub async fn route(State(tenants): State<Arc<Tenants>>, request: Request<Body>) -> Response {
+    tenants.route(request).await
+}
+
+/// The shared gateway's router: liveness and readiness here, everything else per org.
+pub fn router(tenants: Arc<Tenants>) -> axum::Router {
+    let readiness = tenants.shared.readiness.clone();
+    axum::Router::new()
+        .route("/healthz", axum::routing::get(|| async { StatusCode::OK }))
+        .route(
+            "/readyz",
+            axum::routing::get(move || {
+                let ready = readiness.is_ready();
+                async move {
+                    if ready {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    }
+                }
+            }),
+        )
+        .fallback(route)
+        .with_state(tenants)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::testkit::StubJwks;
+    use crate::config::Upkeep as UpkeepMode;
+    use axum::http::Request as HttpRequest;
+    use ls_agent_token::{AUDIENCE, AgentClaims, AgentTokenSigner};
+    use ls_envelope::{BaoToken, OpenBaoTransit, WrapKeyId};
+    use ls_service::readiness::ReadyFlag;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use time::OffsetDateTime;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use zeroize::Zeroizing;
+
+    const ORG_A: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a1);
+    const ORG_B: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000b1);
+    const AGENT_A: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a2);
+    const AGENT_B: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000b2);
+
+    fn signer() -> AgentTokenSigner {
+        AgentTokenSigner::from_seed(Zeroizing::new([7; 32])).unwrap()
+    }
+
+    fn token(s: &AgentTokenSigner, org: Uuid, agent: Uuid) -> String {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        s.sign(&AgentClaims {
+            sub: agent,
+            org,
+            aud: AUDIENCE.to_owned(),
+            iat: now,
+            exp: now + 600,
+            jti: None,
+        })
+        .unwrap()
+    }
+
+    fn shared(cp: &str, jwks: Arc<StubJwks>) -> Shared {
+        let control_plane = Arc::new(
+            ControlPlane::new(cp.parse().unwrap(), Uuid::nil(), "t".repeat(32).into()).unwrap(),
+        );
+        let transit = OpenBaoTransit::new(
+            "http://127.0.0.1:1",
+            WrapKeyId::new("k", 1).unwrap(),
+            BaoToken::new("unused".to_owned()),
+        )
+        .unwrap();
+        Shared {
+            control_plane,
+            jwks,
+            unwrapper: Arc::new(transit),
+            readiness: Arc::new(ReadyFlag::new(true)),
+            mcp_allowed_hosts: Vec::new(),
+            mcp_stateless: true,
+            aws: Default::default(),
+            upkeep: UpkeepMode::Request,
+        }
+    }
+
+    fn bindings_json(org: Uuid) -> serde_json::Value {
+        serde_json::json!({ "org_id": org })
+    }
+
+    /// A control plane that answers each org only under its own org header.
+    async fn control_plane() -> MockServer {
+        let cp = MockServer::start().await;
+        for (org, agent) in [(ORG_A, AGENT_A), (ORG_B, AGENT_B)] {
+            let org_h = org.to_string();
+            Mock::given(method("GET"))
+                .and(path("/internal/v1/gateway/org-bindings"))
+                .and(header("x-locksmith-org", org_h.as_str()))
+                .respond_with(ResponseTemplate::new(200).set_body_json(bindings_json(org)))
+                .mount(&cp)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/internal/v1/agent-access"))
+                .and(header("x-locksmith-org", org_h.as_str()))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({ "agents_paused": false, "revoked_jtis": [] }),
+                ))
+                .mount(&cp)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(format!("/internal/v1/agents/{agent}/grants")))
+                .and(header("x-locksmith-org", org_h.as_str()))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({ "agent_id": agent, "items": [] })),
+                )
+                .expect(1)
+                .mount(&cp)
+                .await;
+        }
+        cp
+    }
+
+    async fn tenants(cp: &MockServer, s: &AgentTokenSigner) -> Arc<Tenants> {
+        let jwks = Arc::new(StubJwks::with(vec![s.jwk().clone()]));
+        let shared = shared(&cp.uri(), jwks.clone());
+        let verifier = Arc::new(AgentAuth::any_org(jwks, Default::default()));
+        let source = shared.control_plane.clone();
+        Arc::new(Tenants::new(shared, verifier, source, TenantSettings::default()).await)
+    }
+
+    async fn get(t: &Tenants, path: &str, token: Option<&str>) -> StatusCode {
+        let mut b = HttpRequest::get(path);
+        if let Some(tok) = token {
+            b = b.header("authorization", format!("Bearer {tok}"));
+        }
+        t.route(b.body(Body::empty()).unwrap()).await.status()
+    }
+
+    #[tokio::test]
+    async fn each_request_runs_in_the_org_of_its_token() {
+        let cp = control_plane().await;
+        let s = signer();
+        let t = tenants(&cp, &s).await;
+        // Each grants read reaches the control plane under the token's own org (the mocks
+        // answer an org only under its header, and each is expected exactly once).
+        assert_eq!(
+            get(&t, "/v1/grants", Some(&token(&s, ORG_A, AGENT_A))).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            get(&t, "/v1/grants", Some(&token(&s, ORG_B, AGENT_B))).await,
+            StatusCode::OK
+        );
+        assert_eq!(t.len(), 2);
+        let a = t.app(ORG_A).await.unwrap();
+        let b = t.app(ORG_B).await.unwrap();
+        assert_eq!(a.relay.bindings().org_id, ORG_A);
+        assert_eq!(b.relay.bindings().org_id, ORG_B);
+        assert!(!Arc::ptr_eq(&a, &b));
+    }
+
+    #[tokio::test]
+    async fn no_token_or_a_bad_one_is_refused_without_an_org() {
+        let cp = control_plane().await;
+        let s = signer();
+        let t = tenants(&cp, &s).await;
+        assert_eq!(get(&t, "/v1/grants", None).await, StatusCode::UNAUTHORIZED);
+        let other = AgentTokenSigner::from_seed(Zeroizing::new([9; 32])).unwrap();
+        assert_eq!(
+            get(&t, "/v1/grants", Some(&token(&other, ORG_A, AGENT_A))).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(
+            t.is_empty(),
+            "no org app is built for an unverified request"
+        );
+        assert_eq!(get(&t, "/healthz", None).await, StatusCode::OK);
+        // Unconsumed grant mocks are expected once each; satisfy them so the test is about refusal.
+        let _ = get(&t, "/v1/grants", Some(&token(&s, ORG_A, AGENT_A))).await;
+        let _ = get(&t, "/v1/grants", Some(&token(&s, ORG_B, AGENT_B))).await;
+    }
+
+    /// Bindings from a stub: per org, switchable, counting reads.
+    #[derive(Default)]
+    struct StubSource {
+        fail: std::sync::atomic::AtomicBool,
+        reads: AtomicUsize,
+    }
+
+    impl BindingsSource for StubSource {
+        fn bindings(&self, org: Uuid) -> BoxFuture<'_, Result<Bindings, BindingsError>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let fail = self.fail.load(Ordering::SeqCst);
+            Box::pin(async move {
+                if fail {
+                    return Err(BindingsError::Unavailable);
+                }
+                let mut b = Bindings::none();
+                b.org_id = org;
+                Ok(b)
+            })
+        }
+    }
+
+    async fn stub_tenants(source: Arc<StubSource>, settings: TenantSettings) -> Tenants {
+        let s = signer();
+        let jwks = Arc::new(StubJwks::with(vec![s.jwk().clone()]));
+        let shared = shared("http://127.0.0.1:1", jwks.clone());
+        let verifier = Arc::new(AgentAuth::any_org(jwks, Default::default()));
+        Tenants::new(shared, verifier, source, settings).await
+    }
+
+    #[tokio::test]
+    async fn bindings_are_cached_then_stale_then_refused() {
+        let source = Arc::new(StubSource::default());
+        let settings = TenantSettings {
+            refresh: Duration::from_millis(50),
+            stale_limit: Duration::from_millis(150),
+            max_orgs: 8,
+        };
+        let t = stub_tenants(source.clone(), settings).await;
+        let first = t.app(ORG_A).await.unwrap();
+        let again = t.app(ORG_A).await.unwrap();
+        assert_eq!(
+            source.reads.load(Ordering::SeqCst),
+            1,
+            "served from the cache"
+        );
+        assert!(Arc::ptr_eq(&first, &again));
+        // Past the refresh, unchanged bindings keep the same app (warm caches).
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(Arc::ptr_eq(&first, &t.app(ORG_A).await.unwrap()));
+        assert_eq!(source.reads.load(Ordering::SeqCst), 2);
+        // The control plane fails: the last good app serves until the stale limit, then none.
+        source.fail.store(true, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(t.app(ORG_A).await.is_some());
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(t.app(ORG_A).await.is_none());
+        // An org never read successfully has no app at all.
+        assert!(t.app(ORG_B).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_least_recently_used_org_goes_past_the_cap() {
+        let source = Arc::new(StubSource::default());
+        let settings = TenantSettings {
+            max_orgs: 2,
+            ..TenantSettings::default()
+        };
+        let t = stub_tenants(source, settings).await;
+        t.app(ORG_A).await.unwrap();
+        t.app(ORG_B).await.unwrap();
+        t.app(ORG_A).await.unwrap();
+        let c = Uuid::now_v7();
+        t.app(c).await.unwrap();
+        assert_eq!(t.len(), 2);
+        assert!(t.lock().contains_key(&ORG_A));
+        assert!(!t.lock().contains_key(&ORG_B));
+    }
+
+    #[tokio::test]
+    async fn the_control_plane_must_answer_for_the_org_asked() {
+        let cp = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/internal/v1/gateway/org-bindings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(bindings_json(ORG_A)))
+            .mount(&cp)
+            .await;
+        let control_plane = ControlPlane::new(
+            cp.uri().parse().unwrap(),
+            Uuid::nil(),
+            "t".repeat(32).into(),
+        )
+        .unwrap();
+        assert!(control_plane.bindings(ORG_A).await.is_ok());
+        assert_eq!(
+            control_plane.bindings(ORG_B).await.err(),
+            Some(BindingsError::Invalid)
+        );
+    }
+
+    #[test]
+    fn agent_tokens_come_from_bearer_or_the_git_basic_password() {
+        let mut h = HeaderMap::new();
+        h.insert(header::AUTHORIZATION, "Bearer abc".parse().unwrap());
+        assert_eq!(agent_token(&h).as_deref(), Some("abc"));
+        let basic = base64::engine::general_purpose::STANDARD.encode("x-access-token:def");
+        h.insert(
+            header::AUTHORIZATION,
+            format!("Basic {basic}").parse().unwrap(),
+        );
+        assert_eq!(agent_token(&h).as_deref(), Some("def"));
+        h.insert(header::AUTHORIZATION, "Digest x".parse().unwrap());
+        assert_eq!(agent_token(&h), None);
+    }
+}

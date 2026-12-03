@@ -25,10 +25,12 @@ pub mod mcp_endpoint;
 pub mod mcp_settings;
 mod mcp_tools;
 pub mod mcp_upstream;
+pub mod org_app;
 pub mod pg;
 pub mod relay;
 pub mod short_lived;
 pub mod ssm_env;
+pub mod tenants;
 #[cfg(test)]
 mod test_capture;
 pub mod ttl;

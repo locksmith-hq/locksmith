@@ -58,6 +58,12 @@ pub const ENV_BINDINGS_TOML: &str = "LOCKSMITH_GATEWAY_BINDINGS_TOML";
 /// AWS credentials from the environment (region `AWS_REGION`), and the service token moves to
 /// `X-Locksmith-Authorization`, which the control plane's host moves back to `Authorization`.
 pub const ENV_CONTROL_PLANE_SIGV4: &str = "LOCKSMITH_GATEWAY_CONTROL_PLANE_SIGV4";
+/// Whose requests the gateway serves: `fixed` (default; one org and its bindings from
+/// [`ENV_BINDINGS`] or [`ENV_BINDINGS_TOML`], tokens of any other org refused: self-hosted and
+/// on-premise) or `token` (the cloud: every org, each request in the org of its verified agent
+/// token, that org's bindings read from the control plane; no bindings setting and no Postgres
+/// listener). Owner decision GW-1, change g1-multi-tenant-gateway.
+pub const ENV_ORG_MODE: &str = "LOCKSMITH_GATEWAY_ORG_MODE";
 
 /// Shortest accepted bearer token, in bytes. Shorter values are rejected, not accepted as a
 /// guessable credential.
@@ -128,7 +134,10 @@ pub struct Config {
     pub service_token: SecretString,
     /// Which KMS unwraps DEKs.
     pub unwrap: UnwrapConfig,
-    pub bindings: Bindings,
+    /// The org and its bindings in [`OrgMode::Fixed`]; `None` in [`OrgMode::Token`].
+    pub bindings: Option<Bindings>,
+    /// [`ENV_ORG_MODE`].
+    pub org_mode: OrgMode,
     /// [`ENV_AWS_STS_ENDPOINT`]: tests and the local Floci smoke only.
     pub aws_sts_endpoint: Option<String>,
     /// The Postgres listener (D3), when [`ENV_PG_LISTEN`] is set.
@@ -141,6 +150,13 @@ pub struct Config {
     pub upkeep: Upkeep,
     /// [`ENV_CONTROL_PLANE_SIGV4`]: the SigV4 service name, when control-plane calls are signed.
     pub control_plane_sigv4: Option<String>,
+}
+
+/// [`ENV_ORG_MODE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrgMode {
+    Fixed,
+    Token,
 }
 
 /// [`ENV_UPKEEP`]: where the session heartbeat and the DEK purge run.
@@ -335,11 +351,54 @@ pub struct Bindings {
 }
 
 impl Bindings {
+    /// No org (the nil id) and no bindings: the shared gateway's closed app, which refuses
+    /// every request.
+    pub fn none() -> Self {
+        Self {
+            org_id: Uuid::nil(),
+            bindings: Vec::new(),
+            aws_bindings: Vec::new(),
+            pg: Vec::new(),
+            git_bindings: Vec::new(),
+            mcp_upstreams: Vec::new(),
+        }
+    }
+
     /// Parse and validate a bindings TOML document.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let parsed: Bindings = toml::from_str(text).map_err(|_| ConfigError::BindingsUnreadable)?;
         parsed.validate()?;
         Ok(parsed)
+    }
+
+    /// Parse and validate the same document as JSON: an org's bindings as the control plane
+    /// serves them to a [`OrgMode::Token`] gateway. Every `allow_private_hosts` is forced off,
+    /// so a binding in the shared gateway never reaches a loopback, private or link-local
+    /// address, whatever its row says.
+    pub fn from_control_plane(body: &[u8]) -> Result<Self, ConfigError> {
+        let mut parsed: Bindings =
+            serde_json::from_slice(body).map_err(|_| ConfigError::BindingsUnreadable)?;
+        parsed.forbid_private_hosts();
+        parsed.validate()?;
+        Ok(parsed)
+    }
+
+    /// Turn off every `allow_private_hosts` (and Git's `plain_http`).
+    pub fn forbid_private_hosts(&mut self) {
+        for b in &mut self.bindings {
+            b.allow_private_hosts = false;
+        }
+        for b in &mut self.pg {
+            b.allow_private_hosts = false;
+        }
+        for b in &mut self.git_bindings {
+            b.allow_private_hosts = false;
+            // Plain HTTP is for a local Git server; the shared gateway speaks HTTPS only.
+            b.plain_http = false;
+        }
+        for b in &mut self.mcp_upstreams {
+            b.allow_private_hosts = false;
+        }
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
@@ -527,15 +586,27 @@ impl Config {
             }),
         };
 
+        let org_mode = match get(ENV_ORG_MODE).as_deref().map(str::trim) {
+            None | Some("" | "fixed") => OrgMode::Fixed,
+            Some("token") => OrgMode::Token,
+            Some(_) => return Err(ConfigError::Invalid(ENV_ORG_MODE)),
+        };
         let inline = get(ENV_BINDINGS_TOML).filter(|v| !v.trim().is_empty());
         let path = get(ENV_BINDINGS).filter(|v| !v.trim().is_empty());
-        let text = match (inline, path) {
-            (Some(_), Some(_)) => return Err(ConfigError::Invalid(ENV_BINDINGS_TOML)),
-            (Some(text), None) => text,
-            (None, Some(path)) => read_file(&path).ok_or(ConfigError::BindingsUnreadable)?,
-            (None, None) => return Err(ConfigError::Missing(ENV_BINDINGS)),
+        let bindings = match (org_mode, inline, path) {
+            // The shared gateway never acts for an org named in its settings.
+            (OrgMode::Token, Some(_), _) => return Err(ConfigError::Invalid(ENV_BINDINGS_TOML)),
+            (OrgMode::Token, None, Some(_)) => return Err(ConfigError::Invalid(ENV_BINDINGS)),
+            (OrgMode::Token, None, None) => None,
+            (OrgMode::Fixed, Some(_), Some(_)) => {
+                return Err(ConfigError::Invalid(ENV_BINDINGS_TOML));
+            }
+            (OrgMode::Fixed, Some(text), None) => Some(Bindings::parse(&text)?),
+            (OrgMode::Fixed, None, Some(path)) => Some(Bindings::parse(
+                &read_file(&path).ok_or(ConfigError::BindingsUnreadable)?,
+            )?),
+            (OrgMode::Fixed, None, None) => return Err(ConfigError::Missing(ENV_BINDINGS)),
         };
-        let bindings = Bindings::parse(&text)?;
 
         let aws_sts_endpoint = match get(ENV_AWS_STS_ENDPOINT).filter(|v| !v.trim().is_empty()) {
             None => None,
@@ -555,6 +626,10 @@ impl Config {
 
         let pg_listen = match get(ENV_PG_LISTEN).filter(|v| !v.trim().is_empty()) {
             None => None,
+            // Postgres bindings are per org; the shared gateway has none to listen for.
+            Some(_) if org_mode == OrgMode::Token => {
+                return Err(ConfigError::Invalid(ENV_PG_LISTEN));
+            }
             Some(v) => Some(PgListenConfig {
                 addr: v.parse().map_err(|_| ConfigError::Invalid(ENV_PG_LISTEN))?,
                 cert_path: required(ENV_PG_TLS_CERT)?,
@@ -609,6 +684,7 @@ impl Config {
             service_token,
             unwrap,
             bindings,
+            org_mode,
             aws_sts_endpoint,
             pg_listen,
             mcp_allowed_hosts,
@@ -706,6 +782,62 @@ mod tests {
     }
 
     #[test]
+    fn org_mode_token_takes_no_bindings_and_no_pg_listener() {
+        let toml = bindings_toml("");
+        let mut e = env();
+        e.insert(ENV_ORG_MODE, "token".to_owned());
+        assert_eq!(
+            load(&e, &toml).err(),
+            Some(ConfigError::Invalid(ENV_BINDINGS))
+        );
+        e.remove(ENV_BINDINGS);
+        let c = load(&e, &toml).unwrap();
+        assert_eq!(c.org_mode, OrgMode::Token);
+        assert!(c.bindings.is_none());
+        e.insert(ENV_BINDINGS_TOML, toml.clone());
+        assert_eq!(
+            load(&e, &toml).err(),
+            Some(ConfigError::Invalid(ENV_BINDINGS_TOML))
+        );
+        e.remove(ENV_BINDINGS_TOML);
+        e.insert(ENV_PG_LISTEN, "127.0.0.1:5433".to_owned());
+        assert_eq!(
+            load(&e, &toml).err(),
+            Some(ConfigError::Invalid(ENV_PG_LISTEN))
+        );
+        let mut e = env();
+        e.insert(ENV_ORG_MODE, "shared".to_owned());
+        assert_eq!(
+            load(&e, &toml).err(),
+            Some(ConfigError::Invalid(ENV_ORG_MODE))
+        );
+        assert_eq!(load(&env(), &toml).unwrap().org_mode, OrgMode::Fixed);
+    }
+
+    #[test]
+    fn control_plane_bindings_never_allow_private_hosts() {
+        let body = serde_json::json!({
+            "org_id": ORG,
+            "binding": [{
+                "secret_id": SECRET,
+                "origin": "https://api.example.com",
+                "header": "Authorization",
+                "template": "Bearer {secret}",
+                "allow_private_hosts": true,
+            }],
+        });
+        let b = Bindings::from_control_plane(&serde_json::to_vec(&body).unwrap()).unwrap();
+        assert!(!b.bindings[0].allow_private_hosts);
+        assert!(Bindings::from_control_plane(b"{\"org_id\": 1}").is_err());
+        assert!(
+            Bindings::from_control_plane(
+                br#"{"org_id": "0197c1f0-0000-7000-8000-000000000001", "extra": 1}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn bindings_come_inline_or_from_a_file_never_both() {
         let toml = bindings_toml("");
         let mut e = env();
@@ -713,7 +845,7 @@ mod tests {
         e.insert(ENV_BINDINGS_TOML, toml.clone());
         // No file is read for inline bindings.
         let c = Config::from_lookup(|k| e.get(k).cloned(), |_| None).unwrap();
-        assert_eq!(c.bindings.org_id.to_string(), ORG);
+        assert_eq!(c.bindings.as_ref().unwrap().org_id.to_string(), ORG);
         e.insert(ENV_BINDINGS, "/etc/bindings.toml".to_owned());
         assert_eq!(
             load(&e, &toml).err(),
@@ -781,9 +913,15 @@ mod tests {
             UnwrapConfig::AwsKms(_) => panic!("OpenBao is the default"),
         }
         assert_eq!(c.upkeep, Upkeep::Timer);
-        assert_eq!(c.bindings.bindings.len(), 1);
-        assert!(!c.bindings.bindings[0].allow_private_hosts);
-        assert!(c.bindings.for_secret(SECRET.parse().unwrap()).is_some());
+        assert_eq!(c.bindings.as_ref().unwrap().bindings.len(), 1);
+        assert!(!c.bindings.as_ref().unwrap().bindings[0].allow_private_hosts);
+        assert!(
+            c.bindings
+                .as_ref()
+                .unwrap()
+                .for_secret(SECRET.parse().unwrap())
+                .is_some()
+        );
     }
 
     #[test]
@@ -831,7 +969,12 @@ mod tests {
     #[test]
     fn pg_config_accepts_fixture_and_defaults() {
         let c = load(&env(), &bindings_toml(PG)).expect("valid");
-        let b = c.bindings.pg_by_name("app").expect("binding");
+        let b = c
+            .bindings
+            .as_ref()
+            .unwrap()
+            .pg_by_name("app")
+            .expect("binding");
         assert_eq!(
             (b.port, b.tls, b.allow_private_hosts, b.version),
             (5432, PgTls::Require, false, 1)

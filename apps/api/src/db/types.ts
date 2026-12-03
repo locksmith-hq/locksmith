@@ -195,6 +195,17 @@ export interface GatewayAudit {
   version: number | null;
 }
 
+export interface GatewayBindingDefs {
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  id: Generated<string>;
+  kind: string;
+  name: string;
+  org_id: string;
+  spec: Json;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface GatewayBindings {
   items: Json;
   org_id: string;
@@ -471,6 +482,7 @@ export interface DB {
   environment_seal_keys: EnvironmentSealKeys;
   environments: Environments;
   gateway_audit: GatewayAudit;
+  gateway_binding_defs: GatewayBindingDefs;
   gateway_bindings: GatewayBindings;
   group_members: GroupMembers;
   groups: Groups;

@@ -1,0 +1,142 @@
+//! Everything the gateway builds for one org: its control-plane client, agent auth (with the
+//! org's pause and revoked sessions), DEK cache, grants, MCP settings and clients, audit, relay
+//! and router.
+//!
+//! A fixed-org gateway builds this once at start. The shared gateway ([`crate::tenants`]) builds
+//! one per org it serves, so no cache, set or session list is ever shared between orgs: an
+//! org's state lives in its own instances, isolated by construction.
+
+use std::sync::Arc;
+
+use axum::Router;
+use ls_service::readiness::Readiness;
+use tokio::task::JoinHandle;
+
+use crate::agent_access::{AccessCheck, HEARTBEAT};
+use crate::app::{self, AppState};
+use crate::audit::HttpAudit;
+use crate::auth::{AgentAuth, JwksSettings, JwksSource};
+use crate::aws::AwsOptions;
+use crate::config::{Bindings, Upkeep as UpkeepMode};
+use crate::decrypt::{CacheSettings, ControlPlane, Decryptor, DekCache, Unwrapper};
+use crate::egress::SystemResolver;
+use crate::grants::{GrantCache, GrantCacheSettings};
+use crate::mcp_clients::ClientsCache;
+use crate::mcp_endpoint::McpEndpoint;
+use crate::mcp_settings::SettingsCache;
+use crate::relay::{Relay, RelayOptions};
+use crate::ttl::MAX_CACHE_TTL;
+use crate::upkeep::{self, Upkeep};
+
+/// How often expired DEKs are purged on the timer path (the TTL is 60 s).
+pub const CACHE_SWEEP: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What every org's app shares: the process's clients and settings, never per-org state.
+#[derive(Clone)]
+pub struct Shared {
+    /// The control-plane client; [`ControlPlane::for_org`] gives each org its own.
+    pub control_plane: Arc<ControlPlane>,
+    pub jwks: Arc<dyn JwksSource>,
+    pub unwrapper: Arc<dyn Unwrapper>,
+    pub readiness: Arc<dyn Readiness>,
+    pub mcp_allowed_hosts: Vec<String>,
+    pub mcp_stateless: bool,
+    pub aws: AwsOptions,
+    pub upkeep: UpkeepMode,
+}
+
+/// One org's router and what it runs in the background.
+pub struct OrgApp {
+    pub router: Router,
+    /// The relay, for the Postgres listener of a fixed-org gateway.
+    pub relay: Arc<Relay>,
+    /// Timers ([`UpkeepMode::Timer`]); aborted when the app is dropped from the shared gateway.
+    pub timers: Vec<JoinHandle<()>>,
+}
+
+impl Drop for OrgApp {
+    fn drop(&mut self) {
+        for t in &self.timers {
+            t.abort();
+        }
+    }
+}
+
+/// Build `bindings.org_id`'s app. Warms the org's JWKS keys (a failure is retried on the first
+/// request).
+pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
+    let org = bindings.org_id;
+    let control_plane = Arc::new(shared.control_plane.for_org(org));
+    // T8: every verified token is refused while the org's agents are paused or its session is
+    // revoked. Every request refused while paused is recorded (`agent.refused`).
+    let auth = Arc::new(
+        AgentAuth::new(org, shared.jwks.clone(), JwksSettings::default()).with_access(
+            AccessCheck::new(control_plane.clone(), HEARTBEAT).with_refusals(control_plane.clone()),
+        ),
+    );
+    auth.refresh().await;
+    let cache = Arc::new(DekCache::new(CacheSettings::default()));
+    // Session heartbeat and DEK purge: on timers, or from the request path on a host that freezes
+    // the process between requests.
+    let (timers, upkeep) = match shared.upkeep {
+        UpkeepMode::Timer => (
+            vec![
+                auth.sessions().spawn(control_plane.clone()),
+                cache.spawn_sweeper(CACHE_SWEEP),
+            ],
+            None,
+        ),
+        UpkeepMode::Request => (
+            Vec::new(),
+            Some(Upkeep::new(
+                auth.sessions(),
+                control_plane.clone(),
+                cache.clone(),
+            )),
+        ),
+    };
+    let decryptor = Decryptor::new(org, control_plane.clone(), shared.unwrapper.clone(), cache);
+    // Grants, MCP tool switches and MCP clients: cached for at most 10 s.
+    let grants = Arc::new(GrantCache::new(
+        control_plane.clone(),
+        GrantCacheSettings::default(),
+    ));
+    let tool_settings = Arc::new(SettingsCache::new(control_plane.clone(), MAX_CACHE_TTL));
+    let clients = Arc::new(ClientsCache::new(control_plane.clone(), MAX_CACHE_TTL));
+    let audit = Arc::new(HttpAudit::new(control_plane));
+    let mcp = McpEndpoint::new(auth.clone(), &shared.mcp_allowed_hosts)
+        .with_settings_source(tool_settings)
+        .with_clients(clients.clone())
+        .with_stateless(shared.mcp_stateless);
+    let tool_policy: Arc<dyn ls_mcp_server::upstream::ToolPolicy> = Arc::new(
+        crate::mcp_upstream::policy::StaticToolPolicy::new(&bindings.mcp_upstreams),
+    );
+    let relay = Arc::new(
+        Relay::new(
+            auth,
+            grants,
+            bindings,
+            decryptor,
+            Arc::new(SystemResolver),
+            audit,
+            RelayOptions::default(),
+        )
+        // Short-lived credentials of a revoked agent are refused on `/v1` too.
+        .with_revoked_agents(clients)
+        .with_aws(shared.aws.clone()),
+    );
+    let mut router = app::build(
+        AppState::new(shared.readiness.clone())
+            .with_relay(relay.clone())
+            .with_mcp(mcp)
+            .with_tool_policy(tool_policy),
+    );
+    if let Some(upkeep) = upkeep {
+        router = router.layer(axum::middleware::from_fn_with_state(upkeep, upkeep::layer));
+    }
+    OrgApp {
+        router,
+        relay,
+        timers,
+    }
+}

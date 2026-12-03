@@ -60,13 +60,13 @@ rmcp = { version = "=3.12.0", default-features = false, features = ["server", "c
 # Same versions the workspace already uses (ls-crypto, ls-envelope, ls-audit).
 getrandom = "0.2"
 sha2 = "0.10"
+tower = { version = "0.5", features = ["util"] }
 
 [dev-dependencies]
 # Tests only: the relay ledger tests run a real control plane in-process.
 ls-control-plane = { path = "../control-plane" }
 proptest = { workspace = true }
 http-body-util = "0.1"
-tower = { version = "0.5", features = ["util"] }
 wiremock = { workspace = true }
 ls-pg-test = { path = "../../crates/ls-pg-test" }
 # S5 task 3.2: read the ledger back and walk the chain in the relay's ledger tests.

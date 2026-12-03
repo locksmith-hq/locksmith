@@ -274,9 +274,11 @@ impl KeyState {
     }
 }
 
-/// Verifies agent tokens for one org. No `Clone`; shared behind an `Arc`.
+/// Verifies agent tokens for one org, or (only to route a request to its org in the shared
+/// gateway) for any org. No `Clone`; shared behind an `Arc`.
 pub struct AgentAuth {
-    org_id: Uuid,
+    /// `None`: any org ([`Self::any_org`]).
+    org_id: Option<Uuid>,
     source: Arc<dyn JwksSource>,
     settings: JwksSettings,
     state: Mutex<KeyState>,
@@ -290,6 +292,17 @@ pub struct AgentAuth {
 
 impl AgentAuth {
     pub fn new(org_id: Uuid, source: Arc<dyn JwksSource>, settings: JwksSettings) -> Self {
+        Self::with_org(Some(org_id), source, settings)
+    }
+
+    /// Verifies the token (signature, audience, expiry) of any org and reports its org. Used by
+    /// the shared gateway ([`crate::tenants`]) only to pick the org a request belongs to; the
+    /// org's own [`AgentAuth`] then verifies it again with the org's pause and revoke checks.
+    pub fn any_org(source: Arc<dyn JwksSource>, settings: JwksSettings) -> Self {
+        Self::with_org(None, source, settings)
+    }
+
+    fn with_org(org_id: Option<Uuid>, source: Arc<dyn JwksSource>, settings: JwksSettings) -> Self {
         Self {
             org_id,
             source,
@@ -378,7 +391,7 @@ impl AgentAuth {
             VerifyError::BadSignature => AuthError::BadSignature,
             VerifyError::Malformed => AuthError::Malformed,
         })?;
-        if claims.org != self.org_id {
+        if self.org_id.is_some_and(|org| claims.org != org) {
             return Err(AuthError::WrongOrg);
         }
         // Paused and revoked are checked before anything else is done for the agent.

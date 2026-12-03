@@ -450,6 +450,31 @@
       "method": "POST",
       "path": "/v1/notification-channels/test",
       "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/v1/gateway/org-bindings",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/gateway-bindings",
+      "owner": "nest"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/gateway-bindings",
+      "owner": "nest"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/gateway-bindings/{binding_id}",
+      "owner": "nest"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/gateway-bindings/{binding_id}",
+      "owner": "nest"
     }
   ]
 }

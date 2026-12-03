@@ -5,6 +5,78 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/internal/v1/gateway/org-bindings": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "additionalProperties": false,
+                  "properties": {
+                    "aws_binding": {
+                      "items": {
+                        "additionalProperties": {},
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "binding": {
+                      "items": {
+                        "additionalProperties": {},
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "git_binding": {
+                      "items": {
+                        "additionalProperties": {},
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "mcp_upstream": {
+                      "items": {
+                        "additionalProperties": {},
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "org_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "org_id",
+                    "binding",
+                    "git_binding",
+                    "aws_binding",
+                    "mcp_upstream"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {},
+          "503": {}
+        }
+      }
+    },
     "/v1/agent-sessions": {
       "get": {
         "parameters": [],
@@ -354,6 +426,525 @@
           "401": {},
           "403": {},
           "404": {},
+          "503": {}
+        }
+      }
+    },
+    "/v1/gateway-bindings": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "created_at": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "http",
+                              "git",
+                              "aws",
+                              "mcp"
+                            ],
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "spec": {
+                            "additionalProperties": {},
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "type": "object"
+                          },
+                          "updated_at": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "name",
+                          "spec",
+                          "created_at",
+                          "updated_at"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "503": {}
+        }
+      },
+      "post": {
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "http",
+                        "type": "string"
+                      },
+                      "name": {
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+                        "type": "string"
+                      },
+                      "spec": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "header": {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9-]+$",
+                            "type": "string"
+                          },
+                          "origin": {
+                            "maxLength": 512,
+                            "type": "string"
+                          },
+                          "secret_id": {
+                            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "template": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "secret_id",
+                          "origin",
+                          "header",
+                          "template"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name",
+                      "spec"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "git",
+                        "type": "string"
+                      },
+                      "name": {
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+                        "type": "string"
+                      },
+                      "spec": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "host": {
+                            "maxLength": 253,
+                            "minLength": 1,
+                            "pattern": "^[a-z0-9.-]+$",
+                            "type": "string"
+                          },
+                          "port": {
+                            "maximum": 65535,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "repo_prefix": {
+                            "maxLength": 201,
+                            "type": "string"
+                          },
+                          "secret_id": {
+                            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "services": {
+                            "items": {
+                              "enum": [
+                                "fetch",
+                                "push"
+                              ],
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          "version": {
+                            "maximum": 4294967295,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "secret_id",
+                          "host",
+                          "repo_prefix",
+                          "services"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name",
+                      "spec"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "aws",
+                        "type": "string"
+                      },
+                      "name": {
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+                        "type": "string"
+                      },
+                      "spec": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "external_id": {
+                            "maxLength": 1224,
+                            "minLength": 2,
+                            "type": "string"
+                          },
+                          "max_duration_secs": {
+                            "maximum": 3600,
+                            "minimum": 900,
+                            "type": "integer"
+                          },
+                          "region": {
+                            "maxLength": 32,
+                            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)+$",
+                            "type": "string"
+                          },
+                          "role_arn": {
+                            "maxLength": 600,
+                            "pattern": "^arn:aws[a-z-]*:iam::\\d{12}:role\\/[A-Za-z0-9+=,.@_/-]{1,512}$",
+                            "type": "string"
+                          },
+                          "secret_id": {
+                            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "unrestricted": {
+                            "type": "boolean"
+                          },
+                          "vend": {
+                            "type": "boolean"
+                          },
+                          "version": {
+                            "maximum": 4294967295,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "secret_id",
+                          "role_arn",
+                          "region"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name",
+                      "spec"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "mcp",
+                        "type": "string"
+                      },
+                      "name": {
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+                        "type": "string"
+                      },
+                      "spec": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "default": {
+                            "enum": [
+                              "allow",
+                              "hide",
+                              "deny",
+                              "hold"
+                            ],
+                            "type": "string"
+                          },
+                          "header": {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9-]+$",
+                            "type": "string"
+                          },
+                          "secret_id": {
+                            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "template": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "tools": {
+                            "additionalProperties": {
+                              "enum": [
+                                "allow",
+                                "hide",
+                                "deny",
+                                "hold"
+                              ],
+                              "type": "string"
+                            },
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "type": "object"
+                          },
+                          "url": {
+                            "maxLength": 2048,
+                            "type": "string"
+                          },
+                          "version": {
+                            "maximum": 4294967295,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "url",
+                          "secret_id",
+                          "header",
+                          "template"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name",
+                      "spec"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "additionalProperties": false,
+                  "properties": {
+                    "created_at": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "http",
+                        "git",
+                        "aws",
+                        "mcp"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "spec": {
+                      "additionalProperties": {},
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "updated_at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "name",
+                    "spec",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {},
+          "409": {},
+          "503": {}
+        }
+      }
+    },
+    "/v1/gateway-bindings/{binding_id}": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "503": {}
+        }
+      },
+      "put": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+                    "type": "string"
+                  },
+                  "spec": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name",
+                  "spec"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "additionalProperties": false,
+                  "properties": {
+                    "created_at": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "http",
+                        "git",
+                        "aws",
+                        "mcp"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "spec": {
+                      "additionalProperties": {},
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "updated_at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "name",
+                    "spec",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "409": {},
           "503": {}
         }
       }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests for commit-email-check.sh in a scratch git repository.
 set -euo pipefail
+unset PR_AUTHOR LINKED ALLOW_FILE # CI exports these for the real check; each case sets its own
 here="$(cd "$(dirname "$0")" && pwd)"
 pass=0; fail=0
 ok() { echo "PASS  $1"; pass=$((pass+1)); }

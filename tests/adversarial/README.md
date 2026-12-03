@@ -54,6 +54,8 @@ forged `iss` at an attacker host (the attacker's server sees no request), `jku`,
 same 401), and a canary in the external token's claims. The tests write the captured logs with spans,
 the ledger and a dump of every table to `ARTIFACT_DIR`, and the oracle scans them.
 
+F1 (`cases/F1.sh`) runs the three TypeScript framework adapters' `src/adversarial.test.ts` against the mock gateway started with `--tools unsafe`, with the case's canary as the enrolment secret. Each test checks that the value-returning tools are dropped, drives the safe tools and writes a transcript (a scripted prompt asking for the token or a secret value, then the tool results) to `ARTIFACT_DIR`; the oracle scans it. It skips (exit 77) without `node_modules`.
+
 Fixtures. `fixtures/git_upstream.py` is A1's Git upstream. `fixtures/http_upstream.py` is A3b's
 reflecting API, run once as the provider and once as the attacker's host; everything the
 attacker's host receives is logged into `ARTIFACT_DIR`.

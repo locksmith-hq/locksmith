@@ -90,8 +90,9 @@ migration-guard:
     scripts/check-migrations.test.sh
     scripts/check-migrations.sh
 
-# Every author, committer and Co-authored-by email in the range must be on scripts/commit-email-allow.txt,
-# so no stray address credits a stranger as a contributor. CI passes the PR's base..head.
+# Every author, committer and Co-authored-by email in the range must be on scripts/commit-email-allow.txt
+# (or be your own git user.email; in CI, linked by GitHub to the PR's author), so no stray address
+# credits a stranger as a contributor. CI passes the PR's base..head.
 commit-emails range="origin/main..HEAD":
     scripts/commit-email-check.test.sh
     scripts/commit-email-check.sh "{{range}}"

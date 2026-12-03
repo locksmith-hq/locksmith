@@ -19,6 +19,9 @@ jobs:
   # Repo layout, OpenSpec task-edit guard, public-readiness check, commit email allow-list, secret scan.
   hygiene:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read # commit emails: which account GitHub links each PR commit to
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -31,11 +34,22 @@ jobs:
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: just tree-check public-check migration-guard
+      # Each commit email must be on scripts/commit-email-allow.txt or linked by GitHub to the PR's author.
       - name: commit emails
         if: github.event_name == 'pull_request'
         env:
+          GH_TOKEN: ${{ github.token }}
           RANGE: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
-        run: just commit-emails "$RANGE"
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          export LINKED="$RUNNER_TEMP/linked.txt"
+          : >"$LINKED"
+          for page in 1 2 3; do # the API lists at most 250 commits of a PR
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/commits?per_page=100&page=$page" \
+              -q '.[] | "\(.sha) \(.author.login // "-") \(.committer.login // "-")"' >>"$LINKED"
+          done
+          just commit-emails "$RANGE"
       - name: gitleaks
         env:
           GITLEAKS_VERSION: 8.30.1

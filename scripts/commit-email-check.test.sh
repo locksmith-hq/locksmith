@@ -32,4 +32,22 @@ new; ( cd "$S" && git commit -q --allow-empty -m "c" -m "Co-authored-by: Bot <bo
 new; commit -c user.email=evil.noreply@anthropic.com.example; expect fail "address must match whole, not a substring"
 new; commit; commit -c user.email=x@users.noreply.github.com; commit; expect fail "one bad commit among good ones fails"
 
+
+# CI mode: PR_AUTHOR plus the logins GitHub links to each commit (LINKED).
+ci() { # ci pass|fail "name" <author-login> <committer-login> [pr-author]
+  local want=$1 name=$2 a=$3 cm=$4 who=${5:-octo}
+  ( cd "$S" && git rev-list main..HEAD | sed "s/\$/ $a $cm/" > linked.txt && git config user.email nobody@example.invalid )
+  if ( cd "$S" && PR_AUTHOR=$who LINKED=linked.txt bash scripts/commit-email-check.sh main..HEAD >/dev/null 2>&1 ); then r=pass; else r=fail; fi
+  if [ "$r" = "$want" ]; then ok "$name"; else no "$name"; fi
+  rm -rf "$S"
+}
+new; commit -c user.email=octo@example.com; ci pass "outside contributor: email linked to the PR author passes" octo octo
+new; commit -c user.email=Octo@Example.com; ci pass "outside contributor: login match ignores case" Octo OCTO octo
+new; commit -c user.email=x@users.noreply.github.com; ci fail "email linked to another account fails (the user-x case)" x x captain-america-locksmith[bot]
+new; commit -c user.email=octo@example.com; ci fail "email linked to no account fails" - -
+new; ( cd "$S" && git -c user.email=octo@example.com commit -q --allow-empty -m c -m "Co-authored-by: Octo <octo@example.com>" ); ci pass "co-author repeating the proved author passes" octo octo
+new; ( cd "$S" && git -c user.email=octo@example.com commit -q --allow-empty -m c -m "Co-authored-by: Pal <pal@example.com>" ); ci fail "unknown co-author fails in CI" octo octo
+new; commit -c user.email=358306025+captain-america-locksmith[bot]@users.noreply.github.com; ci pass "allow-listed bot passes in CI whoever opened the PR" - -
+new; ( cd "$S" && git config user.email me@example.com ) ; commit; ( cd "$S" && bash scripts/commit-email-check.sh main..HEAD >/dev/null 2>&1 ) && ok "local run accepts your own git user.email" || no "local run accepts your own git user.email"; rm -rf "$S"
+
 echo "commit-email-check tests: $pass passed, $fail failed"; [ "$fail" -eq 0 ]

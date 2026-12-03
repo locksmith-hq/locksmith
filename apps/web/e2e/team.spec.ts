@@ -6,8 +6,8 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   const renamed = `Team ${stamp} renamed`;
   await signIn(page);
 
-  // shortcut: the console does not read an organization's plan yet (T12), so every workspace shows Free, which
-  // allows one workspace. The open build's Upgrade button only changes that in the page.
+  // shortcut: the number of workspaces is a console rule the API does not enforce (Free shows one). The open build
+  // has no billing, so its Upgrade button changes the plan only in the page, which is enough to add a workspace.
   await open(page, "#/upgrade");
   await page.getByRole("button", { name: "Upgrade to Team" }).click();
   await open(page, "#/welcome");

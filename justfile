@@ -1,6 +1,6 @@
 set positional-arguments
 
-ci: fmt lint test-rust test-web tree-check public-check migration-guard api-types-check
+ci: fmt lint test-rust test-web tree-check public-check migration-guard commit-emails api-types-check
 
 # Fast local check: fmt + lint only for files committed on this branch since `base`.
 # The full `just ci` runs in GitHub Actions on every PR.
@@ -89,6 +89,12 @@ public-check:
 migration-guard:
     scripts/check-migrations.test.sh
     scripts/check-migrations.sh
+
+# Every author, committer and Co-authored-by email in the range must be on scripts/commit-email-allow.txt,
+# so no stray address credits a stranger as a contributor. CI passes the PR's base..head.
+commit-emails range="origin/main..HEAD":
+    scripts/commit-email-check.test.sh
+    scripts/commit-email-check.sh "{{range}}"
 
 # Install a git pre-push hook that runs the denylist check (see docs/public-private-boundary.md).
 install-hooks:

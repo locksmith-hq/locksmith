@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 jobs:
-  # Repo layout, OpenSpec task-edit guard, public-readiness check, secret scan.
+  # Repo layout, OpenSpec task-edit guard, public-readiness check, commit email allow-list, secret scan.
   hygiene:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -31,6 +31,11 @@ jobs:
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: just tree-check public-check migration-guard
+      - name: commit emails
+        if: github.event_name == 'pull_request'
+        env:
+          RANGE: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
+        run: just commit-emails "$RANGE"
       - name: gitleaks
         env:
           GITLEAKS_VERSION: 8.30.1

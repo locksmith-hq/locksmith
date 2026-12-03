@@ -1,0 +1,25 @@
+# Commit emails allowed in this repository (commit-email-check.sh). One extended regex per line,
+# matched case-insensitively against the whole address. Applies to the author, the committer and
+# every Co-authored-by trailer of each commit in a pull request.
+#
+# Why: GitHub credits a commit to whichever account owns its email. A legacy
+# `<login>@users.noreply.github.com` address credits the GitHub user called <login>, so a typo'd
+# or made-up address puts a stranger on the contributor list, and public history can't be fixed
+# without a rewrite. Only list addresses that map to exactly the right account.
+
+# The maintainer (GitHub noreply form, id-prefixed).
+37261280\+tomer555@users\.noreply\.github\.com
+
+# The crew's GitHub Apps, pinned by bot user id (the slug after the id may change when an App is
+# renamed, the id does not): lead, worker-a, worker-b, worker-c, pm.
+(358305577|358306025|358306063|358306137|358306238)\+[a-z0-9-]+\[bot\]@users\.noreply\.github\.com
+
+# Claude Code (author and Co-authored-by trailers).
+noreply@anthropic\.com
+
+# Renovate and GitHub Actions bots.
+29139614\+renovate\[bot\]@users\.noreply\.github\.com
+41898282\+github-actions\[bot\]@users\.noreply\.github\.com
+
+# GitHub itself: committer of web merges, squash merges and web edits ("web-flow").
+noreply@github\.com

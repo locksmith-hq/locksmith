@@ -12,7 +12,23 @@ const NEST_ONLY_DEFAULTS =
   "Nest-only: the Rust service has no default-environments route to compare; covered by apps/api projects.test.ts";
 const NEST_ONLY_SESSIONS =
   "Nest-only (T8): the Rust service has no sessions or pause route to compare; covered by apps/api sessions.test.ts";
+const NEST_ONLY_NOTIFY =
+  "Nest-only (N1): the Rust service has no notification route to compare; covered by apps/api notifications tests";
+const NEST_ONLY_ICON =
+  "Nest-only (workspace icon): the Rust service has no icon route to compare; covered by apps/api org-actions.test.ts";
 export const EXCLUDED: Record<string, string> = {
+  "GET /v1/orgs/current/icon": NEST_ONLY_ICON,
+  "PUT /v1/orgs/current/icon": NEST_ONLY_ICON,
+  "POST /internal/v1/audit/agent-refusals":
+    "Gateway-only (T8): a service-token route the console never calls; covered by services/control-plane tests/audit.rs",
+  "GET /v1/notifications": NEST_ONLY_NOTIFY,
+  "POST /v1/notifications/{id}/read": NEST_ONLY_NOTIFY,
+  "POST /v1/notifications/read-all": NEST_ONLY_NOTIFY,
+  "GET /v1/notification-rules": NEST_ONLY_NOTIFY,
+  "PUT /v1/notification-rules": NEST_ONLY_NOTIFY,
+  "GET /v1/notification-channels": NEST_ONLY_NOTIFY,
+  "PUT /v1/notification-channels": NEST_ONLY_NOTIFY,
+  "POST /v1/notification-channels/test": NEST_ONLY_NOTIFY,
   "GET /v1/agent-sessions": NEST_ONLY_SESSIONS,
   "POST /v1/agent-sessions/{session_id}/revoke": NEST_ONLY_SESSIONS,
   "POST /v1/agent-sessions/revoke-all": NEST_ONLY_SESSIONS,

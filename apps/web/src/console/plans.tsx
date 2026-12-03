@@ -55,7 +55,8 @@ export const FEATURES = {
   channels: {
     plan: "Team",
     title: "Email, Slack and webhook notifications",
-    about: "Send notifications where your team already looks. The in-app inbox is in every plan.",
+    about:
+      "Send notifications to your team where it already looks. The in-app inbox and email alerts to the workspace owners are in every plan.",
   },
   sso: {
     plan: "Team",

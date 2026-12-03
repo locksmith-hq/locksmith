@@ -45,6 +45,19 @@ const envSchema = z
     // Dev header auth (Rust `LOCKSMITH_DEV_AUTH`): "1" on, unset, "" or "0" off, anything else invalid.
     LOCKSMITH_DEV_AUTH: z.enum(["", "0", "1"]).optional(),
     LOCKSMITH_ALLOW_DEV_AUTH: z.enum(["", "0", "1"]).optional(),
+    // Email (N1). SMTP when SMTP_HOST, SMTP_PORT and SMTP_FROM are set (Mailpit locally, any relay self-hosted);
+    // else the SQS queue a mailer function reads (Locksmith Cloud: Resend); else no email channel. The SMTP
+    // password is a secret: no default, never logged.
+    SMTP_HOST: z.string().min(1).optional(),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+    SMTP_FROM: z.string().min(3).optional(),
+    SMTP_SECURE: z.enum(["", "0", "1"]).optional(),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASSWORD: z.string().optional(),
+    LOCKSMITH_MAIL_QUEUE_URL: z.url().optional(),
+    AWS_REGION: z.string().optional(),
+    // Where the console is, for the "Open in Locksmith" link in emails (no link when unset).
+    LOCKSMITH_CONSOLE_URL: z.url().optional(),
     // Exact origins only: a path, a wildcard or another scheme fails startup instead of widening the rule.
     LOCKSMITH_WEB_ORIGINS: z
       .string()

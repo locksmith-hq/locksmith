@@ -37,6 +37,14 @@ export type EnvironmentPatch = components["schemas"]["EnvironmentPatch"];
 export type DefaultEnvironment = Json<
   paths["/v1/orgs/current/default-environments"]["get"]["responses"][200]
 >["items"][number];
+/** The caller's inbox: newest items first, and how many are unread (N1). */
+export type NotificationPage = Json<paths["/v1/notifications"]["get"]["responses"][200]>;
+export type Notification = NotificationPage["items"][number];
+export type NotifyKind = Notification["kind"];
+/** One row of the org's rules: whether a kind goes to the owners' inbox or email. */
+export type NotificationRule = Json<paths["/v1/notification-rules"]["get"]["responses"][200]>["rules"][number];
+/** The channels this deployment can deliver, and whether email is on for the org. */
+export type NotificationChannels = Json<paths["/v1/notification-channels"]["get"]["responses"][200]>;
 /** One live agent session (T8): ids, a kind, a slug and times; never a token. */
 export type AgentSession = Json<paths["/v1/agent-sessions"]["get"]["responses"][200]>["items"][number];
 export type Secret = components["schemas"]["Secret"];
@@ -252,6 +260,19 @@ export interface Client {
   getAgentPause(): Promise<boolean>;
   /** Pause or resume every agent of the org. */
   setAgentPause(paused: boolean): Promise<boolean>;
+  /** The caller's notifications, newest first (the server brings them up to date first). */
+  listNotifications(opts?: { unread?: boolean }): Promise<NotificationPage>;
+  /** Mark one of the caller's notifications read, or all of them when no id is given. */
+  markNotificationsRead(id?: string): Promise<void>;
+  /** The org's notification rules (owners and admins). */
+  getNotificationRules(): Promise<NotificationRule[]>;
+  /** Switch the listed rules; the rest keep their state. */
+  setNotificationRules(rules: NotificationRule[]): Promise<NotificationRule[]>;
+  getNotificationChannels(): Promise<NotificationChannels>;
+  /** Email alerts on or off for the whole org. */
+  setEmailAlerts(enabled: boolean): Promise<NotificationChannels>;
+  /** Send the caller a test email: `unavailable` when this deployment sends no email. */
+  sendTestEmail(): Promise<"queued" | "unavailable">;
   /** The organization's icon as an image data URL, or null when it has none. */
   getOrgIcon(): Promise<string | null>;
   /** Set the icon (owners and admins), or clear it with null. */
@@ -437,6 +458,17 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     revokeAllAgentSessions: async () => (await run(c.POST("/v1/agent-sessions/revoke-all"))).revoked,
     getAgentPause: async () => (await run(c.GET("/v1/orgs/current/agent-pause"))).paused,
     setAgentPause: async (paused) => (await run(c.PUT("/v1/orgs/current/agent-pause", { body: { paused } }))).paused,
+    listNotifications: (opts) =>
+      run(c.GET("/v1/notifications", { params: { query: opts?.unread ? { unread: "true" } : {} } })),
+    markNotificationsRead: async (id) => {
+      if (id) await run(c.POST("/v1/notifications/{id}/read", { params: { path: { id } } }));
+      else await run(c.POST("/v1/notifications/read-all"));
+    },
+    getNotificationRules: async () => (await run(c.GET("/v1/notification-rules"))).rules,
+    setNotificationRules: async (rules) => (await run(c.PUT("/v1/notification-rules", { body: { rules } }))).rules,
+    getNotificationChannels: () => run(c.GET("/v1/notification-channels")),
+    setEmailAlerts: (enabled) => run(c.PUT("/v1/notification-channels", { body: { email: { enabled } } })),
+    sendTestEmail: async () => (await run(c.POST("/v1/notification-channels/test"))).state,
     getOrgIcon: async () => (await run(c.GET("/v1/orgs/current/icon"))).icon,
     setOrgIcon: async (icon) => (await run(c.PUT("/v1/orgs/current/icon", { body: { icon } }))).icon,
   };

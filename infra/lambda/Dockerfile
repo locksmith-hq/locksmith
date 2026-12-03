@@ -36,6 +36,7 @@ COPY --from=node /app/package.json /app/package.json
 COPY --from=node /app/node_modules /app/node_modules
 COPY --from=node /app/apps/api /app/apps/api
 COPY --from=node /app/packages/core-client /app/packages/core-client
+COPY --from=node /app/packages/emails /app/packages/emails
 # tsx reads apps/api/tsconfig.json (decorators), which extends this one.
 COPY --from=node /app/packages/tsconfig /app/packages/tsconfig
 COPY infra/lambda/supervisor.mjs infra/lambda/supervisor.mjs

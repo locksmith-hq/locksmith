@@ -1,0 +1,31 @@
+{
+  "private": true,
+  "name": "@locksmith/emails",
+  "version": "0.0.1",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "logo": "tsx --tsconfig tsconfig.json scripts/logo.tsx",
+    "lint": "oxlint -c ../../.oxlintrc.json .",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p .",
+    "format:check": "oxfmt --check -c ../../.oxfmtrc.json ."
+  },
+  "dependencies": {
+    "@react-email/components": "1.0.12",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/react": "^19.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "7.0.2",
+    "vitest": "^5.1.0"
+  }
+}

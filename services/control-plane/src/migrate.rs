@@ -165,6 +165,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "workspace icon",
         include_str!("../migrations/0033_org_icon.sql"),
     ),
+    (
+        34,
+        "notification agent controls",
+        include_str!("../migrations/0034_notification_agent_controls.sql"),
+    ),
 ];
 
 /// The migrator over the embedded migrations.

@@ -140,7 +140,13 @@ function NoticeMenu() {
   const [open, setOpen] = useState(false);
   const unread = notices.filter((n) => !n.read).length;
   const latest = [...notices].sort((a, b) => b.at - a.at).slice(0, 5);
-  const read = (id?: string) => setNotices((ns) => ns.map((n) => (!id || n.id === id ? { ...n, read: true } : n)));
+  // Connected, the API records the read first; on sample data only the page changes.
+  const read = (id?: string) =>
+    write(
+      (r) => r.readNotices(id),
+      () => setNotices((ns) => ns.map((n) => (!id || n.id === id ? { ...n, read: true } : n))),
+      () => undefined,
+    );
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>

@@ -8,6 +8,9 @@ import {
   type AgentSession,
   type AuditEvent,
   type Client,
+  type Notification,
+  type NotificationChannels,
+  type NotificationRule,
   type SealKey,
   type WorkloadForm,
   type WorkloadIdentity,
@@ -365,11 +368,75 @@ export const remote = {
   async pauseAgents(paused: boolean) {
     seed.agentPause.on = await api!.setAgentPause(paused);
   },
+  /** Marks one notification read, or all of them; the store follows once the API agreed. */
+  async readNotices(id?: string) {
+    await api!.markNotificationsRead(id);
+  },
+  /** The org's rules and channels, for Notifications > Rules (owners and admins). */
+  async notificationSettings(): Promise<{ rules: NotificationRule[]; channels: NotificationChannels }> {
+    const [rules, channels] = await Promise.all([api!.getNotificationRules(), api!.getNotificationChannels()]);
+    return { rules, channels };
+  },
+  async setNotificationRule(rule: NotificationRule): Promise<NotificationRule[]> {
+    return api!.setNotificationRules([rule]);
+  },
+  async setEmailAlerts(enabled: boolean): Promise<NotificationChannels> {
+    return api!.setEmailAlerts(enabled);
+  },
+  async sendTestEmail(): Promise<"queued" | "unavailable"> {
+    const state = await api!.sendTestEmail();
+    // The server sends what is due when the inbox is next read: read it now, so the email goes out at once.
+    await refreshNotices();
+    return state;
+  },
   /** For an action no endpoint serves: it refuses, so the console never says it saved what it did not. */
   async unsupported(what: string): Promise<never> {
     throw new Error(`${what} is not connected to the control plane yet.`);
   },
 };
+
+/** A notification as the console's stores keep it. The words come from the API, the same as the email's. */
+function toNotice(n: Notification) {
+  return {
+    id: n.id,
+    at: secs(n.created_at),
+    read: n.read_at !== null,
+    title: n.title,
+    body: n.body,
+    product: n.product,
+    level: n.level,
+    href: `#${n.payload.link}`,
+  };
+}
+
+/** Reads the inbox again and replaces the bell's and the inbox's rows. A failed read keeps what is shown. */
+async function refreshNotices(): Promise<void> {
+  if (!api) return;
+  try {
+    const page = await api.listNotifications();
+    const { useNotices } = await import("./pages/platform-store");
+    useNotices.set(page.items.map(toNotice));
+  } catch {
+    // The next poll tries again; the bell keeps its rows meanwhile.
+  }
+}
+
+/** How often an open console reads the inbox. Each read also delivers what email is due. */
+const NOTICE_POLL_MS = 30_000;
+let polling: ReturnType<typeof setInterval> | undefined;
+/**
+ * Reads the inbox every 30 seconds while the page is visible, and at once when it comes back into view. A console
+ * left in a background tab reads nothing, so the API (and its database) can sleep.
+ */
+function pollNotices(): void {
+  if (polling || typeof document === "undefined") return;
+  polling = setInterval(() => {
+    if (document.visibilityState === "visible") void refreshNotices();
+  }, NOTICE_POLL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void refreshNotices();
+  });
+}
 
 /**
  * Make a change: with a control plane, `call` it and run `local` (the page's own update) only once it succeeded,
@@ -421,6 +488,10 @@ export async function load(
     api.getOrgIcon(),
     api.listBindings(),
   ]);
+  // The inbox is not needed to open the console: a failed read shows an empty bell, and the next poll tries again.
+  const notices = await Promise.resolve()
+    .then(() => api.listNotifications())
+    .catch(() => null);
   const envs = await Promise.all(projects.map((p) => api.listEnvironments(p.id)));
   const grants = (await Promise.all(agents.map((a) => api.listGrants(a.id)))).flat();
   const agentName = new Map(agents.map((a) => [a.id, a.name]));
@@ -583,8 +654,8 @@ export async function load(
   );
   gateway.useReqs.set(reqs);
   gateway.useHosts.set(hostsFrom(bindings, reqs, NOW));
-  // No endpoint serves these yet.
-  platform.useNotices.set([]);
+  platform.useNotices.set((notices ?? { items: [] }).items.map(toNotice));
   platform.useChannels.set([]);
   setApi(client);
+  pollNotices();
 }

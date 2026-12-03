@@ -109,6 +109,9 @@ test("each server gets only what it reads", () => {
     "postgres://locksmith_admin:db-master-password-fixture@db.internal:5432/locksmith?sslmode=verify-full&sslrootcert=/etc/ssl/certs/rds-global-bundle.pem",
   );
   assert.equal(e.nest.LOCKSMITH_CORE_URL, "http://127.0.0.1:8090");
+  // No mail queue: the API holds no AWS credentials.
+  assert.equal(e.nest.AWS_ACCESS_KEY_ID, undefined);
+  assert.equal(e.nest.LOCKSMITH_MAIL_QUEUE_URL, undefined);
   assert.match(e.nest.JOBS_DATABASE_URL, /^postgres:\/\/locksmith_owner:db-owner-password-fixture@/);
   assert.match(
     e.rust.DATABASE_URL,
@@ -167,4 +170,25 @@ test("the bearer token comes back from its own header; CloudFront's signature is
     },
   );
   assert.deepEqual(forwardHeaders({ authorization: "AWS4-HMAC-SHA256 fixture" }), {});
+});
+
+test("the API gets the mail queue and the credentials to reach it only when one is set", () => {
+  const e = childEnvs(
+    { "db-app-password": "a", "db-owner-password": "o", "db-master-password": "m" },
+    {
+      DB_HOST: "db.internal",
+      AWS_REGION: "us-east-1",
+      AWS_ACCESS_KEY_ID: "AKIDFIXTURE",
+      AWS_SECRET_ACCESS_KEY: "secret-fixture",
+      LOCKSMITH_MAIL_QUEUE_URL: "https://sqs.us-east-1.amazonaws.com/1/mail",
+      LOCKSMITH_CONSOLE_URL: "https://console.example.test",
+    },
+  );
+  assert.equal(e.nest.LOCKSMITH_MAIL_QUEUE_URL, "https://sqs.us-east-1.amazonaws.com/1/mail");
+  assert.equal(e.nest.AWS_ACCESS_KEY_ID, "AKIDFIXTURE");
+  assert.equal(e.nest.LOCKSMITH_CONSOLE_URL, "https://console.example.test");
+  assert.equal(e.rust.LOCKSMITH_MAIL_QUEUE_URL, undefined);
+  // The console's address may come from a plain parameter instead.
+  const p = childEnvs({ "console-url": "https://d1.cloudfront.net" }, { DB_HOST: "db.internal" });
+  assert.equal(p.nest.LOCKSMITH_CONSOLE_URL, "https://d1.cloudfront.net");
 });

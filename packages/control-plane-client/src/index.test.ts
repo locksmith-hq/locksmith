@@ -175,6 +175,47 @@ describe("console client", () => {
     ]);
   });
 
+  it("reads the inbox and switches rules and email alerts (n1)", async () => {
+    const page = { items: [], unread_count: 0 };
+    const channels = {
+      email: { available: true, enabled: true, delivery_failed: false },
+      slack: { configured: false },
+    };
+    const rule = { kind: "agents.paused", channel: "email", enabled: false } as const;
+    const f = stub(
+      json(page),
+      json(page),
+      new Response(null, { status: 204 }),
+      new Response(null, { status: 204 }),
+      json({ rules: [rule] }),
+      json({ rules: [rule] }),
+      json(channels),
+      json(channels),
+      json({ state: "queued" }),
+    );
+    const c = createClient("org");
+    expect(await c.listNotifications()).toEqual(page);
+    expect(await c.listNotifications({ unread: true })).toEqual(page);
+    await c.markNotificationsRead("n/1");
+    await c.markNotificationsRead();
+    expect(await c.getNotificationRules()).toEqual([rule]);
+    expect(await c.setNotificationRules([rule])).toEqual([rule]);
+    expect(await c.getNotificationChannels()).toEqual(channels);
+    expect(await c.setEmailAlerts(true)).toEqual(channels);
+    expect(await c.sendTestEmail()).toBe("queued");
+    expect(f.mock.calls.map((a) => `${(a[1] as RequestInit).method} ${a[0]}`)).toEqual([
+      "GET /v1/notifications",
+      "GET /v1/notifications?unread=true",
+      "POST /v1/notifications/n%2F1/read",
+      "POST /v1/notifications/read-all",
+      "GET /v1/notification-rules",
+      "PUT /v1/notification-rules",
+      "GET /v1/notification-channels",
+      "PUT /v1/notification-channels",
+      "POST /v1/notification-channels/test",
+    ]);
+  });
+
   it("reads and sets the organization's icon", async () => {
     const png = "data:image/png;base64,iVBORw0KGgo=";
     const f = stub(json({ icon: null }), json({ icon: png }), json({ icon: null }));

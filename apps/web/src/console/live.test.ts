@@ -86,6 +86,29 @@ test("load replaces the sample rows with the control plane's and drops what it c
       { id: "ss2", agent_id: "a1", agent_name: "ci", kind: "mcp", slug: "agent", started_at: at, last_seen_at: at },
     ],
     getAgentPause: async () => true,
+    listNotifications: async () => ({
+      unread_count: 1,
+      items: [
+        {
+          id: "n1",
+          kind: "agents.paused",
+          title: "All agents are paused",
+          body: "ada@real.example paused every agent in this workspace.",
+          level: "urgent",
+          product: "Agent Gateway",
+          payload: {
+            kind: "agents.paused",
+            actor: null,
+            object_name: null,
+            count: null,
+            occurred_at: at,
+            link: "/access/agents",
+          },
+          created_at: at,
+          read_at: null,
+        },
+      ],
+    }),
     getOrgIcon: async () => "data:image/png;base64,iVBORw0KGgo=",
     listBindings: async () => [
       { kind: "http", name: "https://api.example.com", origin: "https://api.example.com", header: "Authorization" },
@@ -179,7 +202,19 @@ test("load replaces the sample rows with the control plane's and drops what it c
   expect(toolList.some((t) => t.layer === "local")).toBe(true);
   // A revoked client is not listed; an app the console does not know reads "Other".
   expect(clientList).toMatchObject([{ id: "c1", app: "Cursor", as: "dana" }]);
-  expect(notices).toEqual([]);
+  // The inbox comes from the API, in its words, with the console route to open.
+  expect(notices).toEqual([
+    {
+      id: "n1",
+      at: 1793491200,
+      read: false,
+      title: "All agents are paused",
+      body: "ada@real.example paused every agent in this workspace.",
+      product: "Agent Gateway",
+      level: "urgent",
+      href: "#/access/agents",
+    },
+  ]);
   // Allowed hosts are the bindings that name a host; the request log says which secret went there.
   expect(hosts).toEqual([{ host: "api.example.com", names: ["DB_URL"], week: expect.any(Number) }]);
   const { useReqs } = await import("./pages/gateway-data");

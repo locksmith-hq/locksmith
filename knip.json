@@ -91,6 +91,15 @@
       "project": [
         "src/**/*.ts"
       ]
+    },
+    "packages/emails": {
+      "entry": [
+        "src/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "scripts/**/*.tsx"
+      ]
     }
   },
   "ignoreIssues": {

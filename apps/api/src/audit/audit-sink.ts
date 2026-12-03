@@ -55,10 +55,12 @@ export interface AdminAuditEvent {
     | "session.revoked"
     | "agents.paused"
     | "agents.resumed"
-    | "secret.version_created";
+    | "secret.version_created"
+    | "notification.rules_changed"
+    | "notification.delivery_failed";
   orgId: string;
   /** Defaults to `ok`; a refused workload exchange is `denied`. */
-  outcome?: "ok" | "denied";
+  outcome?: "ok" | "denied" | "error";
   /** Until the console session lands the actor is the dev-auth service, as in Rust. */
   actor: { type: "service"; code: string } | { type: "user"; id: string } | { type: "agent"; id: string };
   /** Member and invite events (T6) target the org and name the member or invite in `attrs`; a revoke-one (T8)

@@ -279,6 +279,21 @@ export function childEnvs(p, env = process.env) {
       LOCKSMITH_CORE_URL: `http://127.0.0.1:${ports.core}`,
       LOCKSMITH_CORE_SERVICE_TOKEN: p["core-service-token"],
       LOCKSMITH_GATEWAY_SERVICE_TOKEN: p["gateway-service-token"],
+      // Email (n1): the API hands each rendered email to this queue, and a mailer function outside the VPC sends
+      // it. The API gets the function role's credentials only to reach the queue; without a queue it has none.
+      ...(env.LOCKSMITH_MAIL_QUEUE_URL
+        ? {
+            LOCKSMITH_MAIL_QUEUE_URL: env.LOCKSMITH_MAIL_QUEUE_URL,
+            AWS_REGION: env.AWS_REGION,
+            AWS_ACCESS_KEY_ID: env.AWS_ACCESS_KEY_ID,
+            AWS_SECRET_ACCESS_KEY: env.AWS_SECRET_ACCESS_KEY,
+            ...(env.AWS_SESSION_TOKEN ? { AWS_SESSION_TOKEN: env.AWS_SESSION_TOKEN } : {}),
+          }
+        : {}),
+      // Where the console is, for the link in each email: a plain parameter when it depends on the distribution.
+      ...((env.LOCKSMITH_CONSOLE_URL ?? p["console-url"])
+        ? { LOCKSMITH_CONSOLE_URL: env.LOCKSMITH_CONSOLE_URL ?? p["console-url"] }
+        : {}),
     },
   };
 }

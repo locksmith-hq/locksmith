@@ -253,8 +253,10 @@ export interface NotificationDeliveries {
   created_at: Generated<Timestamp>;
   id: Generated<string>;
   last_error_code: string | null;
+  next_attempt_at: Generated<Timestamp>;
   notification_id: string;
   org_id: string;
+  sent_at: Timestamp | null;
   state: Generated<string>;
 }
 

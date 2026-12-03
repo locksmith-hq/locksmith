@@ -181,6 +181,597 @@
         }
       }
     },
+    "/v1/notification-channels": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "additionalProperties": false,
+                  "properties": {
+                    "email": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "delivery_failed": {
+                          "type": "boolean"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "available",
+                        "enabled",
+                        "delivery_failed"
+                      ],
+                      "type": "object"
+                    },
+                    "slack": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "configured": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "configured"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "email",
+                    "slack"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "503": {}
+        }
+      },
+      "put": {
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "additionalProperties": false,
+                "properties": {
+                  "email": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "email"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "additionalProperties": false,
+                  "properties": {
+                    "email": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "delivery_failed": {
+                          "type": "boolean"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "available",
+                        "enabled",
+                        "delivery_failed"
+                      ],
+                      "type": "object"
+                    },
+                    "slack": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "configured": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "configured"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "email",
+                    "slack"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {},
+          "503": {}
+        }
+      }
+    },
+    "/v1/notification-channels/test": {
+      "post": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "additionalProperties": false,
+                  "properties": {
+                    "state": {
+                      "enum": [
+                        "queued",
+                        "unavailable"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "503": {}
+        }
+      }
+    },
+    "/v1/notification-rules": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "additionalProperties": false,
+                  "properties": {
+                    "rules": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "channel": {
+                            "enum": [
+                              "inbox",
+                              "email",
+                              "slack"
+                            ],
+                            "type": "string"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "kind": {
+                            "enum": [
+                              "relay.denied",
+                              "git.denied",
+                              "grant.revoked",
+                              "agent.deleted",
+                              "honey.triggered",
+                              "agents.paused",
+                              "agents.resumed",
+                              "session.revoked",
+                              "notification.test"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "channel",
+                          "enabled"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 100,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "rules"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "503": {}
+        }
+      },
+      "put": {
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "additionalProperties": false,
+                "properties": {
+                  "rules": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "channel": {
+                          "enum": [
+                            "inbox",
+                            "email",
+                            "slack"
+                          ],
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "kind": {
+                          "enum": [
+                            "relay.denied",
+                            "git.denied",
+                            "grant.revoked",
+                            "agent.deleted",
+                            "honey.triggered",
+                            "agents.paused",
+                            "agents.resumed",
+                            "session.revoked",
+                            "notification.test"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "channel",
+                        "enabled"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 100,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "rules"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "additionalProperties": false,
+                  "properties": {
+                    "rules": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "channel": {
+                            "enum": [
+                              "inbox",
+                              "email",
+                              "slack"
+                            ],
+                            "type": "string"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "kind": {
+                            "enum": [
+                              "relay.denied",
+                              "git.denied",
+                              "grant.revoked",
+                              "agent.deleted",
+                              "honey.triggered",
+                              "agents.paused",
+                              "agents.resumed",
+                              "session.revoked",
+                              "notification.test"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "channel",
+                          "enabled"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 100,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "rules"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {},
+          "422": {},
+          "503": {}
+        }
+      }
+    },
+    "/v1/notifications": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "unread",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "body": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "relay.denied",
+                              "git.denied",
+                              "grant.revoked",
+                              "agent.deleted",
+                              "honey.triggered",
+                              "agents.paused",
+                              "agents.resumed",
+                              "session.revoked",
+                              "notification.test"
+                            ],
+                            "type": "string"
+                          },
+                          "level": {
+                            "enum": [
+                              "info",
+                              "action",
+                              "urgent"
+                            ],
+                            "type": "string"
+                          },
+                          "payload": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "actor": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "type": {
+                                        "enum": [
+                                          "user",
+                                          "agent",
+                                          "service"
+                                        ],
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "id",
+                                      "name"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "count": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "kind": {
+                                "enum": [
+                                  "relay.denied",
+                                  "git.denied",
+                                  "grant.revoked",
+                                  "agent.deleted",
+                                  "honey.triggered",
+                                  "agents.paused",
+                                  "agents.resumed",
+                                  "session.revoked",
+                                  "notification.test"
+                                ],
+                                "type": "string"
+                              },
+                              "link": {
+                                "type": "string"
+                              },
+                              "object_name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "occurred_at": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "actor",
+                              "object_name",
+                              "count",
+                              "occurred_at",
+                              "link"
+                            ],
+                            "type": "object"
+                          },
+                          "product": {
+                            "type": "string"
+                          },
+                          "read_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "title",
+                          "body",
+                          "level",
+                          "product",
+                          "payload",
+                          "created_at",
+                          "read_at"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "unread_count": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "unread_count"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {},
+          "503": {}
+        }
+      }
+    },
+    "/v1/notifications/read-all": {
+      "post": {
+        "parameters": [],
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "503": {}
+        }
+      }
+    },
+    "/v1/notifications/{id}/read": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "503": {}
+        }
+      }
+    },
     "/v1/orgs": {
       "get": {
         "parameters": [

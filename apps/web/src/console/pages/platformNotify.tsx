@@ -6,7 +6,13 @@ import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Button } from "@locksmith-hq/ui/button";
 import { Dropdown, Option } from "../../Dropdown";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { useState } from "react";
+import { Switch } from "@locksmith-hq/ui/switch";
+import { SettingRow } from "@locksmith-hq/ui/setting-row";
+import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
+import { useEffect, useState } from "react";
+import type { NotificationChannels, NotificationRule, NotifyKind } from "@locksmith/control-plane-client";
+import { live } from "../data";
+import { remote, write } from "../live";
 import { Crumbs, Empty, Head, Icon, NOW, ago, plural, type IconName, type PageProps, TabLoader } from "../kit";
 import {
   CHANNEL_NAME,
@@ -96,7 +102,7 @@ export function Notifications({ sub, say }: PageProps) {
                 <Locked feature="channels" />
               </>
             ))}
-          {at === "rules" && <Rules unread={unread} />}
+          {at === "rules" && (live.on ? <LiveRules unread={unread} say={say} /> : <Rules unread={unread} />)}
         </>
       )}
     </section>
@@ -112,7 +118,12 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
     .filter((x) => view === "all" || (view === "unread" ? !x.read : needsAction(x)))
     .sort((a, b) => b.at - a.at);
   const days = [...new Set(shown.map((x) => dayOf(x.at)))];
-  const setRead = (id: string, read: boolean) => setNotices((ns) => ns.map((x) => (x.id === id ? { ...x, read } : x)));
+  const setRead = (id: string, read: boolean) =>
+    write(
+      (r) => r.readNotices(id),
+      () => setNotices((ns) => ns.map((x) => (x.id === id ? { ...x, read } : x))),
+      (m) => say(m),
+    );
 
   const row = (x: Notice) => {
     const meta = META[x.id] ?? FALLBACK;
@@ -151,9 +162,12 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
               <a href={x.href}>{meta.action}</a>
             </Button>
           )}
-          <Button variant="ghost" size="sm" type="button" onClick={() => setRead(x.id, !x.read)}>
-            {x.read ? "Mark unread" : "Mark read"}
-          </Button>
+          {/* Connected, read is for good: the API keeps no "mark unread". */}
+          {!(live.on && x.read) && (
+            <Button variant="ghost" size="sm" type="button" onClick={() => setRead(x.id, !x.read)}>
+              {x.read ? "Mark unread" : "Mark read"}
+            </Button>
+          )}
         </span>
       </li>
     );
@@ -168,10 +182,16 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
         <Button
           type="button"
           disabled={unread === 0}
-          onClick={() => {
-            setNotices((ns) => ns.map((x) => ({ ...x, read: true })));
-            say("Marked everything read");
-          }}
+          onClick={() =>
+            write(
+              (r) => r.readNotices(),
+              () => {
+                setNotices((ns) => ns.map((x) => ({ ...x, read: true })));
+                say("Marked everything read");
+              },
+              (m) => say(m),
+            )
+          }
         >
           Mark all read
         </Button>
@@ -399,6 +419,220 @@ function RuleRows({
             </TableCell>
           );
         })}
+      </TableRow>
+    </>
+  );
+}
+
+/* ---------- Rules, connected to the API ---------- */
+
+/** What each kind is, in the words of the rules page, grouped by product as in the sample matrix. */
+const KINDS: { kind: NotifyKind; product: string; label: string; about: string }[] = [
+  {
+    kind: "agents.paused",
+    product: "Agent Gateway",
+    label: "All agents paused",
+    about: "Someone stopped every agent at once.",
+  },
+  { kind: "agents.resumed", product: "Agent Gateway", label: "Agents resumed", about: "The agents may work again." },
+  {
+    kind: "session.revoked",
+    product: "Agent Gateway",
+    label: "Agent session revoked",
+    about: "A live session, or all of them, was ended.",
+  },
+  {
+    kind: "agent.deleted",
+    product: "Agent Gateway",
+    label: "Agent deleted",
+    about: "Its tokens and grants stop working.",
+  },
+  {
+    kind: "grant.revoked",
+    product: "Agent Gateway",
+    label: "Grant revoked",
+    about: "An agent lost access to a secret.",
+  },
+  {
+    kind: "relay.denied",
+    product: "Agent Gateway",
+    label: "Request blocked",
+    about: "The gateway refused an agent's request.",
+  },
+  {
+    kind: "git.denied",
+    product: "Agent Gateway",
+    label: "Git request blocked",
+    about: "The gateway refused a git call.",
+  },
+  { kind: "honey.triggered", product: "Security", label: "Honey token used", about: "Someone used a decoy secret." },
+];
+
+/**
+ * The rules as the API keeps them: for each kind, whether it reaches the owners' inbox and their email. Email alerts
+ * to owners are in every plan; email to other people, Slack and webhooks are the Team plan's channels.
+ */
+function LiveRules({ unread, say }: { unread: number; say: PageProps["say"] }) {
+  const [state, setState] = useState<{ rules: NotificationRule[]; channels: NotificationChannels } | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    remote.notificationSettings().then(setState, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  }, []);
+  const on = (kind: NotifyKind, channel: "inbox" | "email") =>
+    state?.rules.find((r) => r.kind === kind && r.channel === channel)?.enabled ?? false;
+  const toggle = (kind: NotifyKind, channel: "inbox" | "email", enabled: boolean) =>
+    write(
+      (r) => r.setNotificationRule({ kind, channel, enabled }),
+      (rules) => rules && setState((s) => s && { ...s, rules }),
+      (m) => say(m),
+    );
+  const email = state?.channels.email;
+  return (
+    <>
+      <Head title="Notifications" sub="Which events reach the workspace owners, in the inbox and by email." />
+      <Tabs at="rules" unread={unread} />
+      {error ? (
+        <Alert variant="destructive">
+          <AlertDescription>
+            {/forbidden|403/i.test(error) ? "Only owners and admins can see and change the rules." : error}
+          </AlertDescription>
+        </Alert>
+      ) : !state ? null : (
+        <>
+          <Card variant="panel" className="panel block mb-5">
+            <SettingRow
+              title="Email alerts"
+              about={
+                email?.available
+                  ? "Security events also go to the owners by email. Choose which ones below."
+                  : "This server has no email set up, so alerts stay in the inbox."
+              }
+            >
+              <Switch
+                aria-label="Email alerts"
+                checked={!!email?.enabled}
+                disabled={!email?.available}
+                onCheckedChange={(enabled) =>
+                  write(
+                    async (r) => {
+                      await r.setEmailAlerts(enabled);
+                      // Turning email on switches the default kinds back on: read the rules again.
+                      return r.notificationSettings();
+                    },
+                    (next) => next && setState(next),
+                    (m) => say(m),
+                  )
+                }
+              />
+            </SettingRow>
+            {email?.available && (
+              <SettingRow title="Test email" about="Sends one email to you, to check that alerts reach your inbox.">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    write(
+                      (r) => r.sendTestEmail(),
+                      (s) =>
+                        say(s === "queued" ? "Test email sent. It should arrive in a minute." : "Email is not set up"),
+                      (m) => say(m),
+                    )
+                  }
+                >
+                  Send a test email
+                </Button>
+              </SettingRow>
+            )}
+            {email?.delivery_failed && (
+              <Alert variant="destructive" className="mt-3">
+                <AlertDescription>
+                  The last email alert could not be delivered. The inbox copy arrived.
+                </AlertDescription>
+              </Alert>
+            )}
+          </Card>
+          <div className="table-wrap pf-scroll">
+            <Table className="pf-matrix">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Event</TableHead>
+                  <TableHead className="pf-c">In-app</TableHead>
+                  {email?.available && <TableHead className="pf-c">Email</TableHead>}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {KINDS.map((k, i) => (
+                  <LiveRuleRow
+                    key={k.kind}
+                    {...k}
+                    first={k.product !== KINDS[i - 1]?.product}
+                    cols={email?.available ? 3 : 2}
+                    inbox={on(k.kind, "inbox")}
+                    email={email?.available ? on(k.kind, "email") : undefined}
+                    emailOff={!email?.enabled}
+                    toggle={toggle}
+                  />
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <p className="hint">
+            Everything here goes to the workspace owners. Email to other people, Slack and webhooks are under{" "}
+            <a href="#/notifications/channels">Channels</a>.
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+
+function LiveRuleRow(props: {
+  kind: NotifyKind;
+  product: string;
+  label: string;
+  about: string;
+  first: boolean;
+  cols: number;
+  inbox: boolean;
+  email: boolean | undefined;
+  emailOff: boolean;
+  toggle: (kind: NotifyKind, channel: "inbox" | "email", enabled: boolean) => void;
+}) {
+  const { kind, product, label, about, first, cols, inbox, email, emailOff, toggle } = props;
+  return (
+    <>
+      {first && (
+        <TableRow className="area">
+          <TableHead colSpan={cols} scope="colgroup">
+            {product}
+          </TableHead>
+        </TableRow>
+      )}
+      <TableRow>
+        <TableCell>
+          <span className="strong">{label}</span>
+          <br />
+          <span className="text-muted-foreground">{about}</span>
+        </TableCell>
+        <TableCell className="pf-c">
+          <Checkbox
+            checked={inbox}
+            aria-label={`${label}: in-app`}
+            onCheckedChange={(v) => toggle(kind, "inbox", v === true)}
+          />
+        </TableCell>
+        {email !== undefined && (
+          <TableCell className="pf-c">
+            <Checkbox
+              checked={email && !emailOff}
+              disabled={emailOff}
+              aria-label={`${label}: email`}
+              title={emailOff ? "Email alerts are off" : undefined}
+              onCheckedChange={(v) => toggle(kind, "email", v === true)}
+            />
+          </TableCell>
+        )}
       </TableRow>
     </>
   );

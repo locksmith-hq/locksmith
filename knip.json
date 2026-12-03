@@ -15,6 +15,14 @@
         "src/**/*.{ts,tsx}"
       ]
     },
+    "apps/site-v2": {
+      "entry": [
+        "src/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
+    },
     "apps/desktop": {
       "project": [
         "src/**/*.{ts,tsx}"

@@ -98,7 +98,9 @@ export const livePlan: { id?: PlanId; users?: number | null; projects?: number |
 const PLAN_IDS: Record<string, PlanId> = { free: "Free", team: "Team", enterprise: "Enterprise" };
 
 /** Takes the API's answer; an answer it cannot read leaves the console on Free with no limits. */
-export function setLivePlan(e: { plan: { id: string }; limits: { users: number | null; projects: number | null } } | null) {
+export function setLivePlan(
+  e: { plan: { id: string }; limits: { users: number | null; projects: number | null } } | null,
+) {
   for (const k of Object.keys(livePlan)) delete livePlan[k as keyof typeof livePlan];
   if (!e) return;
   Object.assign(livePlan, { id: PLAN_IDS[e.plan.id] ?? "Free", users: e.limits.users, projects: e.limits.projects });

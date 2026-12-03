@@ -46,7 +46,7 @@ export const LIMITS = [
   "relayed_requests_per_month",
   "audit_days",
 ] as const;
-export type Limit = (typeof LIMITS)[number];
+type Limit = (typeof LIMITS)[number];
 
 /** The limits the API counts and enforces when something is created. */
 type Counted = "users" | "projects" | "environments_per_project" | "agents" | "workload_identities";
@@ -59,7 +59,7 @@ const TITLES: Record<Counted, [one: string, many: string]> = {
   workload_identities: ["workload identity", "workload identities"],
 };
 
-export interface Plan {
+interface Plan {
   id: string;
   name: string;
   rank: number;

@@ -49,6 +49,7 @@ import {
   NotificationRules,
   NotificationTestResult,
 } from "../notifications/notifications.schemas.js";
+import { EntitlementsResponse } from "../plans/plans.schemas.js";
 import { defineRoute, type RouteDef } from "./build.js";
 
 /**
@@ -216,6 +217,15 @@ routes.push(
     path: "/v1/orgs/{org_id}",
     params: OrgParams,
     responses: { 204: null, ...E(401, 403, 404, 409, 503) },
+  }),
+);
+
+// T12 plans and limits: Nest-only (NC-1).
+routes.push(
+  defineRoute({
+    method: "GET",
+    path: "/v1/entitlements",
+    responses: { 200: EntitlementsResponse, ...E(401, 403, 404, 503) },
   }),
 );
 

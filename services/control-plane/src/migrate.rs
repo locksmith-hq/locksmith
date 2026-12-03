@@ -180,6 +180,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "drop gateway role",
         include_str!("../migrations/0036_drop_gateway_role.sql"),
     ),
+    (
+        37,
+        "plans and limits",
+        include_str!("../migrations/0037_plans_and_limits.sql"),
+    ),
 ];
 
 /// The migrator over the embedded migrations.

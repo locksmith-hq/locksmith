@@ -5,6 +5,7 @@ import { AUDIT_SINK, type AdminAuditEvent, type AuditSink } from "../audit/audit
 import { CORE_CLIENT } from "../core/core.tokens.js";
 import { type Page, paged } from "../platform/paging.js";
 import { ProblemException } from "../platform/problem.js";
+import { Entitlements } from "../tenant/entitlements.js";
 import { TenantService, type Tx } from "../tenant/tenant.service.js";
 import type { AcceptedInvite, Invite, InviteCreated, Member } from "./members.schemas.js";
 import type { OrgRole } from "./orgs.schemas.js";
@@ -64,6 +65,7 @@ export class MembersService {
     @Inject(TenantService) private readonly tenant: TenantService,
     @Inject(AUDIT_SINK) private readonly audit: AuditSink,
     @Inject(CORE_CLIENT) private readonly core: Pick<CoreClient, "mintInviteToken" | "hashInviteToken">,
+    @Inject(Entitlements) private readonly plan: Entitlements,
   ) {}
 
   private caller(): { me: string; orgId: string; tx: Tx } {
@@ -179,6 +181,8 @@ export class MembersService {
   async invite(email: string, role: OrgRole): Promise<InviteCreated> {
     const { me, orgId, tx, role: mine } = this.manager();
     if (role === "owner" && mine !== "owner") throw new ProblemException("forbidden");
+    // The plan's users count the people in the workspace and the invites still open.
+    await this.plan.room("users");
     const minted = await this.core.mintInviteToken().catch(() => {
       // Never forward the cause: it could echo core response text.
       throw new ServiceUnavailableException();

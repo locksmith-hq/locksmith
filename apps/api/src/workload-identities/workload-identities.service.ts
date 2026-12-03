@@ -3,6 +3,7 @@ import { AUDIT_SINK, type AuditSink, DEV_AUTH_ACTOR, issuerHost } from "../audit
 import { validateName, uuidv7 } from "../orgs/orgs.service.js";
 import { type Page, paged } from "../platform/paging.js";
 import { ProblemException } from "../platform/problem.js";
+import { Entitlements } from "../tenant/entitlements.js";
 import { TenantService, type Tx } from "../tenant/tenant.service.js";
 import type { NewWorkloadIdentity, WorkloadIdentity } from "./workload-identities.schemas.js";
 import {
@@ -66,6 +67,7 @@ export class WorkloadIdentitiesService {
   constructor(
     @Inject(TenantService) private readonly tenant: TenantService,
     @Inject(AUDIT_SINK) private readonly audit: AuditSink,
+    @Inject(Entitlements) private readonly plan: Entitlements,
   ) {}
 
   private get tx(): Tx {
@@ -99,6 +101,7 @@ export class WorkloadIdentitiesService {
 
     const agent = await this.tx.selectFrom("agents").select("id").where("id", "=", input.agent_id).executeTakeFirst();
     if (!agent) throw new ProblemException("not-found");
+    await this.plan.room("workload_identities");
 
     const id = uuidv7();
     let row: Row;

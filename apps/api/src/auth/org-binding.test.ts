@@ -16,6 +16,7 @@ import { MembersModule } from "../orgs/members.module.js";
 import { OrgsModule } from "../orgs/orgs.module.js";
 import { ProblemFilter } from "../platform/problem.js";
 import { TenantModule } from "../tenant/tenant.module.js";
+import { Entitlements, NO_PLAN } from "../tenant/entitlements.js";
 import { HUMAN_AUTH } from "./auth.guard.js";
 import type { HumanIdentity } from "./human-auth.js";
 
@@ -125,6 +126,9 @@ beforeAll(async () => {
   })
   class M {}
   const mod = await Test.createTestingModule({ imports: [M] })
+    // This database has only some migrations (no plans table): the plan check is stubbed, unlimited.
+    .overrideProvider(Entitlements)
+    .useValue(NO_PLAN)
     .overrideProvider(HUMAN_AUTH)
     .useValue(fakeAuth)
     .compile();

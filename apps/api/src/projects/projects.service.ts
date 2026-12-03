@@ -3,6 +3,7 @@ import { sql } from "kysely";
 import { ProblemException } from "../platform/problem.js";
 import { type Page, paged } from "../platform/paging.js";
 import { validateName } from "../orgs/orgs.service.js";
+import { Entitlements } from "../tenant/entitlements.js";
 import { ProjectAccess } from "../tenant/project-access.js";
 import { TenantService, type Tx } from "../tenant/tenant.service.js";
 import type { DefaultEnvironment, Environment, EnvironmentPatch, Patch, Project } from "./projects.schemas.js";
@@ -51,6 +52,7 @@ export class ProjectsService {
   constructor(
     @Inject(TenantService) private readonly tenant: TenantService,
     @Inject(ProjectAccess) private readonly access: ProjectAccess,
+    @Inject(Entitlements) private readonly plan: Entitlements,
   ) {}
 
   private get tx(): Tx {
@@ -60,6 +62,7 @@ export class ProjectsService {
   async createProject(name: string, description: string): Promise<Project> {
     validateName(name);
     validateDescription(description);
+    await this.plan.room("projects");
     const row = await this.tx
       .insertInto("projects")
       .values({ org_id: this.tenant.orgId()!, name, description })
@@ -67,7 +70,10 @@ export class ProjectsService {
       .executeTakeFirstOrThrow();
     // Every project starts with the workspace's environments, in the same transaction, so it can hold a secret at
     // once. One insert, in list order: uuidv7 ids keep that order, which is the order the console shows them in.
-    const envs = await this.defaultEnvironments();
+    // A workspace whose list is longer than its plan's environments per project (it moved to a smaller plan) gets the
+    // first ones; nothing it already has changes.
+    const cap = (await this.plan.current()).limits.environments_per_project;
+    const envs = (await this.defaultEnvironments()).slice(0, cap === null ? undefined : Math.max(cap, 1));
     await this.tx
       .insertInto("environments")
       .values(envs.map((e) => ({ org_id: row.org_id, project_id: row.id, name: e.name, production: e.production })))
@@ -155,6 +161,10 @@ export class ProjectsService {
     for (const i of list) validateName(i.name);
     if (new Set(list.map((i) => i.name)).size !== list.length)
       throw new ProblemException("validation", "each environment name must appear once");
+    const e = await this.plan.current();
+    const cap = e.limits.environments_per_project;
+    if (cap !== null && list.length > cap)
+      throw new ProblemException("plan-limit", `The ${e.plan.name} plan includes ${cap} environments in a project`);
     const orgId = this.tenant.orgId()!;
     // Deleted rows are kept in deleted_rows by the trigger (migration 0032), as for every product table.
     await this.tx.deleteFrom("default_environments").execute();
@@ -175,6 +185,7 @@ export class ProjectsService {
     validateDescription(description);
     await this.access.require(projectId, "admin");
     await this.requireProject(projectId);
+    await this.plan.room("environments_per_project", { projectId });
     const row = await this.tx
       .insertInto("environments")
       .values({ org_id: this.tenant.orgId()!, project_id: projectId, name, description, production })

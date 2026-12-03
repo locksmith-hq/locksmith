@@ -89,9 +89,29 @@ export type Feature = keyof typeof FEATURES;
 /** True when `plan` does not include the feature. */
 export const lacks = (plan: PlanId, feature: Feature) => RANK[plan] < RANK[FEATURES[feature].plan];
 
+/**
+ * The workspace's plan and limits as the API reports them (`GET /v1/entitlements`), set when the console reads a real
+ * workspace. They win over the catalog: the API is what enforces them.
+ */
+export const livePlan: { id?: PlanId; users?: number | null; projects?: number | null } = {};
+
+const PLAN_IDS: Record<string, PlanId> = { free: "Free", team: "Team", enterprise: "Enterprise" };
+
+/** Takes the API's answer; an answer it cannot read leaves the console on Free with no limits. */
+export function setLivePlan(e: { plan: { id: string }; limits: { users: number | null; projects: number | null } } | null) {
+  for (const k of Object.keys(livePlan)) delete livePlan[k as keyof typeof livePlan];
+  if (!e) return;
+  Object.assign(livePlan, { id: PLAN_IDS[e.plan.id] ?? "Free", users: e.limits.users, projects: e.limits.projects });
+}
+
 /** A plan's limits on users and projects. Null is unlimited, which is also the answer with no catalog. */
 export const planOf = (plan: PlanId): Pick<Plan, "users" | "projects"> =>
-  paid.plans?.find((p) => p.id === plan) ?? { users: null, projects: null };
+  livePlan.id === plan
+    ? { users: livePlan.users ?? null, projects: livePlan.projects ?? null }
+    : (paid.plans?.find((p) => p.id === plan) ?? { users: null, projects: null });
+
+/** Problem type the API answers with when a plan's limit stops a create (403). */
+export const PLAN_LIMIT = "urn:locksmith:problem:plan-limit";
 
 /** How many workspaces an account may have on a plan: the catalog's number, else these (null: by arrangement). */
 const WORKSPACES: Record<PlanId, number | null> = { Free: 1, Team: 3, Enterprise: null };

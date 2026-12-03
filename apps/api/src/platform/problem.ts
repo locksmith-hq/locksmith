@@ -15,6 +15,9 @@ const KINDS = {
   unauthenticated: { status: 401, title: "Authentication required" },
   "email-verification-required": { status: 403, title: "Email verification required" },
   forbidden: { status: 403, title: "Forbidden" },
+  // Nest only (T12): the workspace's plan does not include a feature, or a limit stops creating one more.
+  "plan-feature": { status: 403, title: "Not included in this plan" },
+  "plan-limit": { status: 403, title: "Plan limit reached" },
   "not-found": { status: 404, title: "Resource not found" },
   conflict: { status: 409, title: "Conflict" },
   "payload-too-large": { status: 413, title: "Request body too large" },

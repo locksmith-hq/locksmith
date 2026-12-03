@@ -1,10 +1,12 @@
 // The Upgrade page of the open console: what each plan adds, and the way to the next one. It shows no prices:
 // the plan catalog is in the billing module (see paid.ts). With that module the button goes to its page; without
-// it the console, which runs on sample data, just moves the workspace to the plan.
+// it, on sample data the console just moves the workspace to the plan; with a real workspace, whose plan only the API
+// sets, the way to a paid plan is to ask us.
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
 import { Head } from "./kit";
+import { live } from "./data";
 import { paid } from "./paid";
 import { FEATURES, workspaceCap, type PlanId } from "./plans";
 
@@ -48,7 +50,7 @@ export function Upgrade({ name, plan, setPlan }: { name: string; plan: PlanId; s
               )}
               <div className="plan-action">
                 {above &&
-                  (p.id === "Enterprise" ? (
+                  (p.id === "Enterprise" || (live.on && !paid.billing) ? (
                     <Button asChild variant="outline">
                       <a href="mailto:sales@locksmith.example">Talk to us</a>
                     </Button>

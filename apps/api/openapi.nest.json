@@ -122,6 +122,242 @@
         }
       }
     },
+    "/v1/entitlements": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "additionalProperties": false,
+                  "properties": {
+                    "ends_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "features": {
+                      "items": {
+                        "enum": [
+                          "groups",
+                          "approvals",
+                          "notification_channels",
+                          "saml_sso",
+                          "secret_rotation",
+                          "point_in_time_recovery",
+                          "ip_allowlist",
+                          "scim",
+                          "custom_roles",
+                          "approval_policies",
+                          "dynamic_secrets",
+                          "audit_streaming",
+                          "own_key",
+                          "dedicated_database",
+                          "sub_organizations"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "limits": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "agents": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "audit_days": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "environments_per_project": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "projects": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "relayed_requests_per_month": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "users": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "workload_identities": {
+                          "anyOf": [
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "users",
+                        "projects",
+                        "environments_per_project",
+                        "agents",
+                        "workload_identities",
+                        "relayed_requests_per_month",
+                        "audit_days"
+                      ],
+                      "type": "object"
+                    },
+                    "plan": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "rank": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "rank"
+                      ],
+                      "type": "object"
+                    },
+                    "seats": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "source": {
+                      "enum": [
+                        "default",
+                        "assigned",
+                        "trial",
+                        "billing"
+                      ],
+                      "type": "string"
+                    },
+                    "usage": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "agents": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "projects": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "users": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "workload_identities": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "users",
+                        "projects",
+                        "agents",
+                        "workload_identities"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "plan",
+                    "source",
+                    "seats",
+                    "ends_at",
+                    "features",
+                    "limits",
+                    "usage"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {},
+          "503": {}
+        }
+      }
+    },
     "/v1/invites/accept": {
       "post": {
         "parameters": [],

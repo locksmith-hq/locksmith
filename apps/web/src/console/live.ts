@@ -19,6 +19,7 @@ import { buildAuditExport } from "./audit-export";
 import * as seed from "./data";
 import { hostsFrom, requestsFrom } from "./pages/gateway-live";
 import { live } from "./paid";
+import { PLAN_LIMIT, setLivePlan } from "./plans";
 import { NOW } from "./time";
 
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -454,7 +455,14 @@ export function write<T>(
   fail: (message: string) => void,
 ) {
   if (!api) return local();
-  call(remote).then(local, (e: unknown) => fail(e instanceof Error ? e.message : String(e)));
+  call(remote).then(local, (e: unknown) => fail(failure(e)));
+}
+
+/** What a failed change tells the user. A plan's limit says so, and where to go past it. */
+function failure(e: unknown): string {
+  const problem = (e as { problem?: { type?: string } } | null)?.problem;
+  const message = e instanceof Error ? e.message : String(e);
+  return problem?.type === PLAN_LIMIT ? `${message}. Upgrade to add more (Plan and billing).` : message;
 }
 
 /** `orgId` is "current" for a signed-in person: the control plane takes the organization from the token. */
@@ -496,6 +504,13 @@ export async function load(
     api.listBindings(),
     api.projectRoles(),
   ]);
+  // The plan is not needed to open the console either: an API that cannot answer leaves it on Free with no limits,
+  // and the API still enforces whatever the plan says.
+  setLivePlan(
+    await Promise.resolve()
+      .then(() => api.entitlements())
+      .catch(() => null),
+  );
   // The inbox is not needed to open the console: a failed read shows an empty bell, and the next poll tries again.
   const notices = await Promise.resolve()
     .then(() => api.listNotifications())

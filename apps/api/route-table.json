@@ -398,6 +398,11 @@
     },
     {
       "method": "GET",
+      "path": "/v1/entitlements",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/current/agent-pause",
       "owner": "nest"
     },

@@ -48,6 +48,7 @@ import {
   gateOf,
   lacks,
   planOf as limitsOf,
+  livePlan,
   useLocked,
   bestPlan,
   workspaceCap,
@@ -488,9 +489,10 @@ export function Console() {
   }, []);
   const unread = useNotices()[0].filter((n) => !n.read).length;
   const HubPage = pageFor(`hub/${page}`);
-  // One subscription per workspace. shortcut: a real organization's plan is not read yet, so each shows Free.
+  // One subscription per workspace. With a control plane the workspace on screen shows the plan the API reports
+  // (`GET /v1/entitlements`); the others show Free until they are opened.
   const [planOf, setPlanOf] = useState<PlanId[]>(() =>
-    seed.live.on ? seed.workspaces.map(() => "Free") : ["Free", "Team"],
+    seed.live.on ? seed.workspaces.map((_, i) => (i === at ? (livePlan.id ?? "Free") : "Free")) : ["Free", "Team"],
   );
   // The account's best plan sets how many workspaces it may have (Free 1, Team 3, Enterprise by arrangement).
   const best = bestPlan(planOf);

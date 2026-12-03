@@ -18,6 +18,7 @@ import { CORE_CLIENT } from "../core/core.tokens.js";
 import { createKysely, KYSELY, type Database } from "../db/db.module.js";
 import { ProblemFilter } from "../platform/problem.js";
 import { TenantModule } from "../tenant/tenant.module.js";
+import { Entitlements, NO_PLAN } from "../tenant/entitlements.js";
 import { TenantService } from "../tenant/tenant.service.js";
 import { mayManage, MembersService } from "./members.service.js";
 import { MembersModule } from "./members.module.js";
@@ -164,6 +165,9 @@ beforeAll(async () => {
   })
   class M {}
   const mod = await Test.createTestingModule({ imports: [M] })
+    // This database has only some migrations (no plans table): the plan check is stubbed, unlimited.
+    .overrideProvider(Entitlements)
+    .useValue(NO_PLAN)
     .overrideProvider(HUMAN_AUTH)
     .useValue(fakeAuth)
     .compile();

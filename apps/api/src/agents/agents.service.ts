@@ -7,6 +7,7 @@ import { validateName, uuidv7 } from "../orgs/orgs.service.js";
 import { type Page, paged } from "../platform/paging.js";
 import { ProblemException } from "../platform/problem.js";
 import { validateDescription } from "../projects/validate.js";
+import { Entitlements } from "../tenant/entitlements.js";
 import { TenantService, type Tx } from "../tenant/tenant.service.js";
 import type { Agent, AgentGrant, GrantScope, NewAgentGrant } from "./agents.schemas.js";
 
@@ -71,6 +72,7 @@ export class AgentsService {
     @Inject(TenantService) private readonly tenant: TenantService,
     @Inject(CORE_CLIENT) private readonly core: CoreClient,
     @Inject(AUDIT_SINK) private readonly audit: AuditSink,
+    @Inject(Entitlements) private readonly plan: Entitlements,
   ) {}
 
   private get tx(): Tx {
@@ -94,6 +96,7 @@ export class AgentsService {
   async create(name: string, description: string): Promise<{ agent: Agent; enrollment_secret: string }> {
     validateName(name);
     validateDescription(description);
+    await this.plan.room("agents");
     const id = uuidv7();
     const { secret, hash } = await this.newEnrollment(id);
     const row = await this.tx

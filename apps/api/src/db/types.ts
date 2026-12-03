@@ -355,6 +355,17 @@ export interface OauthTokenMaterial {
   wrapped_dek: Buffer;
 }
 
+export interface OrgPlans {
+  created_at: Generated<Timestamp>;
+  ends_at: Timestamp | null;
+  note: Generated<string>;
+  org_id: string;
+  plan_id: string;
+  seats: number | null;
+  source: Generated<string>;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface Orgs {
   agents_paused: Generated<boolean>;
   created_at: Generated<Timestamp>;
@@ -363,6 +374,15 @@ export interface Orgs {
   id: Generated<string>;
   name: string;
   region: Generated<string>;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface Plans {
+  features: Generated<string[]>;
+  id: string;
+  limits: Generated<Json>;
+  name: string;
+  rank: number;
   updated_at: Generated<Timestamp>;
 }
 
@@ -467,7 +487,9 @@ export interface DB {
   oauth_flows: OauthFlows;
   oauth_providers: OauthProviders;
   oauth_token_material: OauthTokenMaterial;
+  org_plans: OrgPlans;
   orgs: Orgs;
+  plans: Plans;
   project_members: ProjectMembers;
   projects: Projects;
   secret_versions: SecretVersions;

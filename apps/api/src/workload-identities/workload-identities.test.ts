@@ -13,6 +13,7 @@ import { CORE_CLIENT } from "../core/core.tokens.js";
 import { createKysely, KYSELY, type Database } from "../db/db.module.js";
 import { ProblemFilter } from "../platform/problem.js";
 import { TenantModule } from "../tenant/tenant.module.js";
+import { Entitlements, NO_PLAN } from "../tenant/entitlements.js";
 import { OrgsModule } from "../orgs/orgs.module.js";
 import { WorkloadIdentitiesModule } from "./workload-identities.module.js";
 
@@ -64,7 +65,11 @@ async function appWith(devAuth: string | undefined): Promise<INestApplication> {
     providers: [{ provide: APP_FILTER, useClass: ProblemFilter }],
   })
   class M {}
-  const mod = await Test.createTestingModule({ imports: [M] }).compile();
+  const mod = await Test.createTestingModule({ imports: [M] })
+    // This database has only some migrations (no plans table): the plan check is stubbed, unlimited.
+    .overrideProvider(Entitlements)
+    .useValue(NO_PLAN)
+    .compile();
   const app = mod.createNestApplication({ logger: false });
   await app.init();
   return app;

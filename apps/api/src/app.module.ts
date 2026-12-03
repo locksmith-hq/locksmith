@@ -10,6 +10,7 @@ import { MembersModule } from "./orgs/members.module.js";
 import { AgentsModule } from "./agents/agents.module.js";
 import { SessionsModule } from "./sessions/sessions.module.js";
 import { ProjectsModule } from "./projects/projects.module.js";
+import { PlansModule } from "./plans/plans.module.js";
 import { SecretsModule } from "./secrets/secrets.module.js";
 import { WorkloadIdentitiesModule } from "./workload-identities/workload-identities.module.js";
 import { AuditReadsModule } from "./audit/audit.module.js";
@@ -45,6 +46,7 @@ import { REDACT_PATHS, loggerFormatters, loggerSerializers } from "./logging.js"
     AgentsModule,
     SessionsModule,
     ProjectsModule,
+    PlansModule,
     SecretsModule,
     WorkloadIdentitiesModule,
     AuditReadsModule,

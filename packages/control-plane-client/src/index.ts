@@ -36,6 +36,8 @@ export type EnvironmentPatch = components["schemas"]["EnvironmentPatch"];
 /** One environment a new project starts with (the workspace's "Default environments"). */
 export type ProjectRoles = Json<paths["/v1/orgs/current/project-roles"]["get"]["responses"][200]>;
 export type ProjectRole = ProjectRoles["projects"][number]["role"];
+/** The bound workspace's plan, its paid features, its limits (null is unlimited) and what it uses (T12). */
+export type Entitlements = Json<paths["/v1/entitlements"]["get"]["responses"][200]>;
 export type DefaultEnvironment = Json<
   paths["/v1/orgs/current/default-environments"]["get"]["responses"][200]
 >["items"][number];
@@ -231,6 +233,8 @@ export interface Client {
   /** The environments a new project starts with, in order. Existing projects keep theirs when it changes. */
   /** The caller's own project roles: one role on every project, and roles on single projects. */
   projectRoles(): Promise<ProjectRoles>;
+  /** What the bound workspace's plan allows. Never gates reading or writing a secret. */
+  entitlements(): Promise<Entitlements>;
   listDefaultEnvironments(): Promise<DefaultEnvironment[]>;
   /** Replaces that list (owners and admins). */
   setDefaultEnvironments(items: { name: string; production?: boolean }[]): Promise<DefaultEnvironment[]>;
@@ -411,6 +415,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
         }),
       ),
     projectRoles: () => run(c.GET("/v1/orgs/current/project-roles")),
+    entitlements: () => run(c.GET("/v1/entitlements")),
     listDefaultEnvironments: async () => (await run(c.GET("/v1/orgs/current/default-environments"))).items,
     setDefaultEnvironments: async (items) =>
       (await run(c.PUT("/v1/orgs/current/default-environments", { body: { items } }))).items,

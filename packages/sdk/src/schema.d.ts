@@ -1171,6 +1171,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/entitlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ends_at: string | null;
+                            features: ("groups" | "approvals" | "notification_channels" | "saml_sso" | "secret_rotation" | "point_in_time_recovery" | "ip_allowlist" | "scim" | "custom_roles" | "approval_policies" | "dynamic_secrets" | "audit_streaming" | "own_key" | "dedicated_database" | "sub_organizations")[];
+                            limits: {
+                                agents: number | null;
+                                audit_days: number | null;
+                                environments_per_project: number | null;
+                                projects: number | null;
+                                relayed_requests_per_month: number | null;
+                                users: number | null;
+                                workload_identities: number | null;
+                            };
+                            plan: {
+                                id: string;
+                                name: string;
+                                rank: number;
+                            };
+                            seats: number | null;
+                            /** @enum {string} */
+                            source: "default" | "assigned" | "trial" | "billing";
+                            usage: {
+                                agents: number;
+                                projects: number;
+                                users: number;
+                                workload_identities: number;
+                            };
+                        };
+                    };
+                };
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/invites/accept": {
         parameters: {
             query?: never;

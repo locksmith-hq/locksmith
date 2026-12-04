@@ -20,7 +20,17 @@ const NEST_ONLY_PROJECT_ROLES =
   "Nest-only (project roles seam): the Rust service has no such route to compare; covered by apps/api projects.test.ts";
 const NEST_ONLY_BINDINGS =
   "Nest-only (GW-1, GW-2): the Rust service has no gateway-bindings route to compare; covered by apps/api gateway-bindings.test.ts";
+const NEST_ONLY_OAUTH =
+  "Nest-only (c1-connect-agent): the Rust service has no OAuth authorization server to compare; covered by apps/api oauth.test.ts";
 export const EXCLUDED: Record<string, string> = {
+  "GET /.well-known/oauth-authorization-server/v1/oauth": NEST_ONLY_OAUTH,
+  "GET /.well-known/openid-configuration/v1/oauth": NEST_ONLY_OAUTH,
+  "GET /v1/oauth/.well-known/oauth-authorization-server": NEST_ONLY_OAUTH,
+  "GET /v1/oauth/.well-known/openid-configuration": NEST_ONLY_OAUTH,
+  "GET /v1/oauth/jwks.json": NEST_ONLY_OAUTH,
+  "POST /v1/oauth/authorize": NEST_ONLY_OAUTH,
+  "POST /v1/oauth/register": NEST_ONLY_OAUTH,
+  "POST /v1/oauth/token": NEST_ONLY_OAUTH,
   "GET /v1/gateway-bindings": NEST_ONLY_BINDINGS,
   "POST /v1/gateway-bindings": NEST_ONLY_BINDINGS,
   "PUT /v1/gateway-bindings/{binding_id}": NEST_ONLY_BINDINGS,

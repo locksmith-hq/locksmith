@@ -45,16 +45,6 @@ export interface AgentGrants {
   secret_id: string;
 }
 
-export interface Agents {
-  created_at: Generated<Timestamp>;
-  description: Generated<string>;
-  enrollment_hash: string;
-  id: Generated<string>;
-  name: string;
-  org_id: string;
-  updated_at: Generated<Timestamp>;
-}
-
 export interface AgentOauthCodes {
   agent_id: string;
   client_id: string;
@@ -67,6 +57,16 @@ export interface AgentOauthCodes {
   org_id: string;
   redirect_uri: string;
   used_at: Timestamp | null;
+}
+
+export interface Agents {
+  created_at: Generated<Timestamp>;
+  description: Generated<string>;
+  enrollment_hash: string;
+  id: Generated<string>;
+  name: string;
+  org_id: string;
+  updated_at: Generated<Timestamp>;
 }
 
 export interface AgentSessions {

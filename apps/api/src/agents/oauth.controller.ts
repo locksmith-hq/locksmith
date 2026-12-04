@@ -29,7 +29,7 @@ function consoleUrl(): string | null {
  * The issuer: `<console>/v1/oauth`, or `LOCKSMITH_OAUTH_ISSUER` when MCP clients reach these routes through another
  * front door (Locksmith Cloud: the gateway, `<gateway>/v1/oauth`, because the API itself is not public there).
  */
-export function issuer(): string | null {
+function issuer(): string | null {
   const c = consoleUrl();
   if (!c) return null;
   const own = process.env["LOCKSMITH_OAUTH_ISSUER"]?.trim().replace(/\/+$/, "");

@@ -33,7 +33,7 @@ export class RegistrationError extends Error {
 }
 
 /** A redirect URI a public client may use: https anywhere, or http on a loopback host (RFC 8252 section 7.3). */
-export function validRedirectUri(raw: unknown): raw is string {
+function validRedirectUri(raw: unknown): raw is string {
   if (typeof raw !== "string" || raw.length > MAX_URI || !URL.canParse(raw)) return false;
   const u = new URL(raw);
   if (u.hash || u.username || u.password) return false;
@@ -42,7 +42,7 @@ export function validRedirectUri(raw: unknown): raw is string {
 }
 
 /** A printable client name; a missing one is "MCP client". */
-export function clientName(raw: unknown): string {
+function clientName(raw: unknown): string {
   if (raw === undefined || raw === null || raw === "") return "MCP client";
   if (typeof raw !== "string") throw new RegistrationError("invalid_client_metadata", "client_name must be a string");
   // Printable characters only, collapsed spaces: the name is shown on the Allow page and names the agent.
@@ -69,7 +69,7 @@ export function register(body: unknown): { clientId: string; client: OAuthClient
   return { clientId: encodeClient(client), client };
 }
 
-export function encodeClient(c: OAuthClient): string {
+function encodeClient(c: OAuthClient): string {
   return CLIENT_PREFIX + Buffer.from(JSON.stringify({ n: c.name, r: c.redirectUris })).toString("base64url");
 }
 

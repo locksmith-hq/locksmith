@@ -190,6 +190,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "binding source",
         include_str!("../migrations/0038_binding_source.sql"),
     ),
+    (
+        39,
+        "agent oauth codes",
+        include_str!("../migrations/0039_agent_oauth_codes.sql"),
+    ),
 ];
 
 /// The migrator over the embedded migrations.

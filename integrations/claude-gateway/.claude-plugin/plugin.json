@@ -1,0 +1,14 @@
+{
+  "name": "locksmith-gateway",
+  "version": "0.0.1-alpha.4",
+  "description": "Locksmith for Claude, connected to a Locksmith gateway: sign in through the Locksmith console once, then call APIs and your company's MCP servers with credentials Claude never sees. No local install.",
+  "author": { "name": "Locksmith" },
+  "userConfig": {
+    "gateway_url": {
+      "type": "string",
+      "title": "Locksmith gateway URL",
+      "description": "Your Locksmith gateway, e.g. https://gateway.example.com (no trailing /mcp). Shown in the console under Agent Gateway.",
+      "required": true
+    }
+  }
+}

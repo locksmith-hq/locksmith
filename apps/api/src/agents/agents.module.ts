@@ -9,10 +9,19 @@ import { AgentsController } from "./agents.controller.js";
 import { AgentsService } from "./agents.service.js";
 import { InternalAgentsController } from "./internal-agents.controller.js";
 import { JwksController } from "./jwks.controller.js";
+import { OAuthController, OAuthMetadataController } from "./oauth.controller.js";
+import { OAuthService } from "./oauth.service.js";
 
 @Module({
   imports: [AuthModule, UsersModule],
-  providers: [AgentsService, AgentTokensService, OrgBindingGuard, ServiceOrgGuard],
-  controllers: [AgentsController, AgentTokensController, InternalAgentsController, JwksController],
+  providers: [AgentsService, AgentTokensService, OAuthService, OrgBindingGuard, ServiceOrgGuard],
+  controllers: [
+    AgentsController,
+    AgentTokensController,
+    InternalAgentsController,
+    JwksController,
+    OAuthController,
+    OAuthMetadataController,
+  ],
 })
 export class AgentsModule {}

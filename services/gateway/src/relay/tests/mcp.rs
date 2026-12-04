@@ -212,6 +212,33 @@ async fn mcp_relay_returns_the_upstream_response_with_the_credential_redacted() 
 }
 
 #[tokio::test]
+async fn mcp_relay_without_a_version_uses_the_current_one_from_the_grant() {
+    let h = harness(Setup::default()).await;
+    Mock::given(method("GET"))
+        .and(path("/latest"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("fine"))
+        .mount(&h.upstream)
+        .await;
+    let sid = session(&h).await;
+    let keys = call_tool(&h, &sid, "list_my_keys", json!({})).await;
+    assert_eq!(
+        structured(&keys)["items"][0]["current_version"],
+        1,
+        "{keys}"
+    );
+    let msg = call_tool(
+        &h,
+        &sid,
+        "relay_http_request",
+        json!({"secret_id": SECRET, "method": "GET", "url": format!("{}/latest", h.origin())}),
+    )
+    .await;
+    assert_ne!(msg["result"]["isError"], true, "{msg}");
+    assert_eq!(structured(&msg)["status"], 200, "{msg}");
+    assert_eq!(h.outcomes(), ["ok"]);
+}
+
+#[tokio::test]
 async fn mcp_relay_without_a_grant_is_a_typed_refusal_and_unwraps_nothing() {
     let h = harness(Setup::default()).await;
     h.grants.set(AGENT, Vec::new());
@@ -249,9 +276,9 @@ async fn mcp_relay_keeps_every_relay_guard() {
     assert_eq!(msg["result"]["isError"], true, "{msg}");
     assert_eq!(structured(&msg)["error"]["code"], "denied");
     assert_eq!(h.kms_calls().await, 0);
-    // A malformed request (unknown field, missing version) is refused before any work.
+    // A malformed request (unknown field, version 0) is refused before any work.
     for args in [
-        json!({"secret_id": SECRET, "method": "GET", "url": h.origin()}),
+        json!({"secret_id": SECRET, "version": 0, "method": "GET", "url": h.origin()}),
         json!({"secret_id": SECRET, "version": 1, "method": "GET", "url": h.origin(), "extra": 1}),
     ] {
         let msg = call_tool(&h, &sid, "relay_http_request", args).await;

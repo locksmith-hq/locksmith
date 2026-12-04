@@ -1077,6 +1077,7 @@ mod tests {
             mode: "relay".to_owned(),
             scope: None,
             expires_at,
+            current_version: Some(1),
         }
     }
 
@@ -2010,6 +2011,7 @@ mod tests {
                     secret_name: "UPSTREAM_KEY".to_owned(),
                     mode: "relay".to_owned(),
                     expires_at: list.grants[0].expires_at,
+                    current_version: Some(1),
                     allowed_origin: Some(h.origin()),
                 },
                 GrantView {
@@ -2017,6 +2019,7 @@ mod tests {
                     secret_name: "NOT_HERE".to_owned(),
                     mode: "relay".to_owned(),
                     expires_at: None,
+                    current_version: Some(1),
                     allowed_origin: None,
                 },
             ]
@@ -2038,6 +2041,7 @@ mod tests {
             keys,
             [
                 "allowed_origin",
+                "current_version",
                 "expires_at",
                 "mode",
                 "secret_id",

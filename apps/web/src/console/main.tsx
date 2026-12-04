@@ -76,6 +76,33 @@ async function open(): Promise<boolean> {
   }
   const mine = await personal.listOrgs();
   const chosen = chooseOrg(mine);
+  // An MCP client signing its agent in (c1-connect-agent): the Connect page instead of the console.
+  if (location.pathname === "/connect") {
+    const { Connect, readRequest } = await import("./Connect");
+    root.render(
+      <StrictMode>
+        <Connect
+          request={readRequest(location.search)}
+          orgs={mine}
+          initialOrg={chosen?.id}
+          approve={(orgId, isPersonal, r) =>
+            (isPersonal ? personal : createClient(orgId, base, token)).send<{ redirect_to: string; granted: number }>(
+              "POST",
+              "/v1/oauth/authorize",
+              {
+                client_id: r.clientId,
+                redirect_uri: r.redirectUri,
+                code_challenge: r.codeChallenge,
+                code_challenge_method: r.codeChallengeMethod,
+                ...(r.state !== undefined ? { state: r.state } : {}),
+              },
+            )
+          }
+        />
+      </StrictMode>,
+    );
+    return false;
+  }
   // The personal organization needs no header; another one is named on every request.
   const api = chosen && !chosen.personal ? createClient(chosen.id, base, token) : personal;
   await load(

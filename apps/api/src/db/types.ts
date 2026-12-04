@@ -55,6 +55,20 @@ export interface Agents {
   updated_at: Generated<Timestamp>;
 }
 
+export interface AgentOauthCodes {
+  agent_id: string;
+  client_id: string;
+  code_challenge: string;
+  code_hash: string;
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  expires_at: Timestamp;
+  id: Generated<string>;
+  org_id: string;
+  redirect_uri: string;
+  used_at: Timestamp | null;
+}
+
 export interface AgentSessions {
   agent_id: string;
   id: Generated<string>;
@@ -450,6 +464,7 @@ export interface WorkloadIdentities {
 export interface DB {
   agent_budget_usage: AgentBudgetUsage;
   agent_grants: AgentGrants;
+  agent_oauth_codes: AgentOauthCodes;
   agent_sessions: AgentSessions;
   agents: Agents;
   audit_checkpoint_jobs: AuditCheckpointJobs;

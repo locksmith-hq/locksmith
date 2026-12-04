@@ -66,6 +66,7 @@ fn grant(secret_id: Uuid) -> Grant {
         secret_name: "DB".to_owned(),
         mode: "relay".to_owned(),
         expires_at: None,
+        current_version: None,
         scope: None,
     }
 }

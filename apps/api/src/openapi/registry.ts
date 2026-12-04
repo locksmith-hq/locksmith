@@ -59,6 +59,16 @@ import {
   PinnedBinding,
   PinRequest,
 } from "../gateway-bindings/gateway-bindings.schemas.js";
+import {
+  AuthorizeRequest,
+  AuthorizeResult,
+  ClientRegistration,
+  Jwks,
+  OAuthMetadata,
+  RegisteredClient,
+  TokenRequest,
+  TokenResult,
+} from "../agents/oauth.schemas.js";
 import { defineRoute, type RouteDef } from "./build.js";
 
 /**
@@ -357,6 +367,35 @@ routes.push(
     body: PinRequest,
     responses: { 200: PinnedBinding, ...E(400, 401, 409, 503) },
   }),
+);
+
+// c1-connect-agent: the agent sign-in for MCP clients (OAuth 2.1 authorization server). Nest-only (NC-1).
+routes.push(
+  ...[
+    "/v1/oauth/.well-known/oauth-authorization-server",
+    "/v1/oauth/.well-known/openid-configuration",
+    "/.well-known/oauth-authorization-server/v1/oauth",
+    "/.well-known/openid-configuration/v1/oauth",
+  ].map((path) => defineRoute({ method: "GET", path, responses: { 200: OAuthMetadata, ...E(404) } })),
+  defineRoute({
+    method: "POST",
+    path: "/v1/oauth/register",
+    body: ClientRegistration,
+    responses: { 201: RegisteredClient, ...E(400, 404) },
+  }),
+  defineRoute({
+    method: "POST",
+    path: "/v1/oauth/authorize",
+    body: AuthorizeRequest,
+    responses: { 200: AuthorizeResult, ...E(400, 401, 404, 503) },
+  }),
+  defineRoute({
+    method: "POST",
+    path: "/v1/oauth/token",
+    body: TokenRequest,
+    responses: { 200: TokenResult, ...E(400, 404, 503) },
+  }),
+  defineRoute({ method: "GET", path: "/v1/oauth/jwks.json", responses: { 200: Jwks, ...E(503) } }),
 );
 
 // N1 notifications: the inbox, rules and channels. Nest-only (NC-1).

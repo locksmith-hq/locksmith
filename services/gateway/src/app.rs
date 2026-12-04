@@ -76,6 +76,7 @@ pub fn build(state: AppState) -> Router {
         .as_ref()
         .map_or(64 * 1024, |r| r.options().max_request_body * 2 + 64 * 1024);
     let mcp = mcp_endpoint::router(&state);
+    let discovery = mcp_endpoint::discovery_router(&state);
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
@@ -102,6 +103,8 @@ pub fn build(state: AppState) -> Router {
         // Which upstreams the calling agent may use (task 6.1): names only.
         .route(mcp_upstream::list::PATH, get(mcp_upstream::list::route))
         .merge(mcp)
+        // OAuth discovery for MCP clients (c1-connect-agent): `404` unless configured.
+        .merge(discovery)
         .with_state(state)
 }
 

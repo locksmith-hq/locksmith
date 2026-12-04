@@ -325,6 +325,7 @@ fn grant(secret_id: Uuid) -> Grant {
         mode: "relay".to_owned(),
         scope: None,
         expires_at: None,
+        current_version: None,
     }
 }
 

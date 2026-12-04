@@ -1,0 +1,29 @@
+{
+  "description": "Locksmith gateway: the rules at session start, and secret-file blocking when the smith CLI is installed",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat \"${CLAUDE_PLUGIN_ROOT}/hooks/session-context.md\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Edit|MultiEdit|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v smith >/dev/null 2>&1 || exit 0; exec smith hook claude-code PreToolUse",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

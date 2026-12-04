@@ -75,6 +75,66 @@ pub struct McpEndpoint {
     swept: Mutex<HashSet<Uuid>>,
     /// Serve every request without a session (see the module docs).
     stateless: bool,
+    /// OAuth discovery for MCP clients ([`McpOAuth`]); without it a `401` names no metadata.
+    oauth: Option<McpOAuth>,
+}
+
+/// Well-known prefix of the protected-resource metadata (RFC 9728 section 3).
+pub const METADATA_PREFIX: &str = "/.well-known/oauth-protected-resource";
+
+/// OAuth discovery for `/mcp` (change c1-connect-agent): any MCP client signs its agent in with
+/// no setup. A `401` names the protected-resource metadata (RFC 9728), which names the
+/// authorization server: the control plane's agent sign-in, whose access token is the agent token
+/// this gateway already verifies. Nothing about verification changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct McpOAuth {
+    /// The gateway's public origin and base path, no trailing slash (`https://gw.example`).
+    public_url: String,
+    /// The authorization server's issuer URL.
+    authorization_server: String,
+}
+
+impl McpOAuth {
+    /// `None` unless both are absolute `http(s)` URLs with a host and no query or fragment.
+    pub fn new(public_url: &str, authorization_server: &str) -> Option<Self> {
+        let ok = |raw: &str| {
+            url::Url::parse(raw).ok().filter(|u| {
+                matches!(u.scheme(), "https" | "http")
+                    && u.host_str().is_some()
+                    && u.query().is_none()
+                    && u.fragment().is_none()
+            })
+        };
+        ok(public_url)?;
+        ok(authorization_server)?;
+        Some(Self {
+            public_url: public_url.trim_end_matches('/').to_owned(),
+            authorization_server: authorization_server.trim_end_matches('/').to_owned(),
+        })
+    }
+
+    /// The metadata URL for the resource at `path` (`/mcp`, `/mcp/upstream/x`).
+    pub fn metadata_url(&self, path: &str) -> String {
+        format!("{}{METADATA_PREFIX}{path}", self.public_url)
+    }
+
+    /// The metadata of the resource at `path`, if it is an MCP resource of this gateway.
+    pub fn document(&self, path: &str) -> Option<serde_json::Value> {
+        let path = path.trim_end_matches('/');
+        let mcp = path == MCP_PATH
+            || path
+                .strip_prefix("/mcp/upstream/")
+                .is_some_and(|n| !n.is_empty() && !n.contains('/'));
+        mcp.then(|| {
+            serde_json::json!({
+                "resource": format!("{}{path}", self.public_url),
+                "authorization_servers": [self.authorization_server],
+                "bearer_methods_supported": ["header"],
+                "scopes_supported": ["agent"],
+                "resource_name": "Locksmith agent gateway",
+            })
+        })
+    }
 }
 
 impl McpEndpoint {
@@ -92,7 +152,20 @@ impl McpEndpoint {
             clients: Arc::new(NoClients),
             swept: Mutex::new(HashSet::new()),
             stateless: false,
+            oauth: None,
         }
+    }
+
+    /// Answer a `401` with OAuth discovery for MCP clients ([`McpOAuth`]).
+    pub fn with_oauth(mut self, oauth: Option<McpOAuth>) -> Self {
+        self.oauth = oauth;
+        self
+    }
+
+    /// The `401` for a request to `path`.
+    pub(crate) fn refuse(&self, token_presented: bool, path: &str) -> Response {
+        let url = self.oauth.as_ref().map(|o| o.metadata_url(path));
+        unauthorized_with(token_presented, url.as_deref())
     }
 
     /// Serve `/mcp` without sessions: no `Mcp-Session-Id`, no held SSE stream, JSON replies for
@@ -308,6 +381,10 @@ impl GatewayMcp {
 }
 
 pub(crate) fn unauthorized(token_presented: bool) -> Response {
+    unauthorized_with(token_presented, None)
+}
+
+fn unauthorized_with(token_presented: bool, resource_metadata: Option<&str>) -> Response {
     let mut response = error(
         StatusCode::UNAUTHORIZED,
         "unauthenticated",
@@ -315,7 +392,7 @@ pub(crate) fn unauthorized(token_presented: bool) -> Response {
     );
     response.headers_mut().insert(
         header::WWW_AUTHENTICATE,
-        ls_service::auth::bearer_challenge(token_presented, None),
+        ls_service::auth::bearer_challenge(token_presented, resource_metadata),
     );
     response
 }
@@ -363,11 +440,16 @@ pub(crate) async fn admit(
     request: &mut Request,
 ) -> Result<AgentIdentity, Box<Response>> {
     let presented = request.headers().contains_key(header::AUTHORIZATION);
+    // `/mcp` is nested: the original path is what the client asked for.
+    let path = request
+        .extensions()
+        .get::<axum::extract::OriginalUri>()
+        .map_or_else(|| request.uri().path().to_owned(), |u| u.path().to_owned());
     match endpoint.auth.authenticate(request.headers()).await {
         Ok(identity) => {
             // A revoked agent is refused like a bad token, on calls and on a fresh initialize.
             if agent_revoked(endpoint, relay, &identity).await {
-                return Err(Box::new(unauthorized(true)));
+                return Err(Box::new(endpoint.refuse(true, &path)));
             }
             endpoint.auth.touch(&identity, "mcp", "agent");
             request.extensions_mut().insert(identity);
@@ -376,7 +458,7 @@ pub(crate) async fn admit(
         Err(e) => {
             // The reason is a fixed label, never token text.
             tracing::debug!(reason = e.as_str(), "mcp request refused");
-            Err(Box::new(unauthorized(presented)))
+            Err(Box::new(endpoint.refuse(presented, &path)))
         }
     }
 }
@@ -389,6 +471,42 @@ async fn require_agent(
     match admit(&endpoint, relay.as_ref(), &mut request).await {
         Ok(_) => next.run(request).await,
         Err(refused) => *refused,
+    }
+}
+
+/// `GET /.well-known/oauth-protected-resource[/<path>]` (RFC 9728): the metadata of `/mcp` (the
+/// root form) or of the MCP resource at `<path>`. `404` when OAuth discovery is not configured.
+pub fn discovery_router(state: &AppState) -> Router<AppState> {
+    let oauth = state.mcp().and_then(|e| e.oauth.clone());
+    let root = oauth.clone();
+    Router::new()
+        .route(
+            METADATA_PREFIX,
+            axum::routing::get(move || {
+                let doc = root.as_ref().and_then(|o| o.document(MCP_PATH));
+                async move { metadata_response(doc) }
+            }),
+        )
+        .route(
+            &format!("{METADATA_PREFIX}/{{*path}}"),
+            axum::routing::get(
+                move |axum::extract::Path(path): axum::extract::Path<String>| {
+                    let doc = oauth.as_ref().and_then(|o| o.document(&format!("/{path}")));
+                    async move { metadata_response(doc) }
+                },
+            ),
+        )
+}
+
+fn metadata_response(doc: Option<serde_json::Value>) -> Response {
+    use axum::response::IntoResponse as _;
+    match doc {
+        Some(doc) => (
+            [(header::CACHE_CONTROL, "public, max-age=300")],
+            axum::Json(doc),
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 

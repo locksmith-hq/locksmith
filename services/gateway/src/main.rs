@@ -160,6 +160,7 @@ async fn main() -> ExitCode {
         readiness: readiness.clone(),
         mcp_allowed_hosts: config.mcp_allowed_hosts.clone(),
         mcp_stateless: config.mcp_stateless,
+        mcp_oauth: config.mcp_oauth.clone(),
         aws: ls_gateway::aws::AwsOptions {
             sts_endpoint: config.aws_sts_endpoint.clone(),
         },

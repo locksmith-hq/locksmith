@@ -41,6 +41,10 @@ pub struct Grant {
     pub scope: Option<crate::aws_policy::AwsGrantScope>,
     #[serde(with = "time::serde::rfc3339::option")]
     pub expires_at: Option<OffsetDateTime>,
+    /// The secret's newest version (c1-connect-agent), so an agent can relay without knowing
+    /// version numbers; `None` from a control plane that does not report it, or with no version.
+    #[serde(default)]
+    pub current_version: Option<u32>,
 }
 
 impl Grant {
@@ -287,6 +291,9 @@ pub struct GrantView {
     /// The origin this gateway sends the secret to; `null` when this gateway has no binding for
     /// it (the grant cannot be used here).
     pub allowed_origin: Option<String>,
+    /// The secret's newest version, when the control plane reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_version: Option<u32>,
 }
 
 /// The agent's unexpired grants as it sees them (shared by `/v1/grants` and the MCP
@@ -305,6 +312,7 @@ pub(crate) fn grant_views(relay: &Relay, grants: Vec<Grant>) -> Vec<GrantView> {
             secret_name: g.secret_name,
             mode: g.mode,
             expires_at: g.expires_at,
+            current_version: g.current_version,
         })
         .collect()
 }
@@ -468,6 +476,7 @@ mod tests {
             mode: mode.to_owned(),
             scope: None,
             expires_at,
+            current_version: None,
         }
     }
 

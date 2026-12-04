@@ -318,6 +318,7 @@ describe("GET /internal/v1/agents/{id}/grants", () => {
       agent_id: agent,
       items: [
         {
+          current_version: null,
           grant_id: live.id,
           secret_id: secret,
           secret_name: "s",

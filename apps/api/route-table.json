@@ -475,6 +475,46 @@
       "method": "POST",
       "path": "/internal/v1/gateway/org-bindings/pin",
       "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/oauth/.well-known/oauth-authorization-server",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/oauth/.well-known/openid-configuration",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/.well-known/oauth-authorization-server/v1/oauth",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/.well-known/openid-configuration/v1/oauth",
+      "owner": "nest"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/oauth/register",
+      "owner": "nest"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/oauth/authorize",
+      "owner": "nest"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/oauth/token",
+      "owner": "nest"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/oauth/jwks.json",
+      "owner": "nest"
     }
   ]
 }

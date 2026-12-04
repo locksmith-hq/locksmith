@@ -41,6 +41,8 @@ pub struct Shared {
     pub readiness: Arc<dyn Readiness>,
     pub mcp_allowed_hosts: Vec<String>,
     pub mcp_stateless: bool,
+    /// OAuth discovery for MCP clients (c1-connect-agent).
+    pub mcp_oauth: Option<crate::mcp_endpoint::McpOAuth>,
     pub aws: AwsOptions,
     pub upkeep: UpkeepMode,
     /// Pin a granted secret with no binding on its first `https` relay (GW-2): the shared
@@ -111,7 +113,8 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     let mcp = McpEndpoint::new(auth.clone(), &shared.mcp_allowed_hosts)
         .with_settings_source(tool_settings)
         .with_clients(clients.clone())
-        .with_stateless(shared.mcp_stateless);
+        .with_stateless(shared.mcp_stateless)
+        .with_oauth(shared.mcp_oauth.clone());
     let tool_policy: Arc<dyn ls_mcp_server::upstream::ToolPolicy> = Arc::new(
         crate::mcp_upstream::policy::StaticToolPolicy::new(&bindings.mcp_upstreams),
     );

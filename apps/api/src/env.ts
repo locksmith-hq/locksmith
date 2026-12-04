@@ -56,7 +56,8 @@ const envSchema = z
     SMTP_PASSWORD: z.string().optional(),
     LOCKSMITH_MAIL_QUEUE_URL: z.url().optional(),
     AWS_REGION: z.string().optional(),
-    // Where the console is, for the "Open in Locksmith" link in emails (no link when unset).
+    // Where the console is, for the "Open in Locksmith" link in emails (no link when unset) and the agent sign-in
+    // for MCP clients (issuer <console>/v1/oauth; off when unset).
     LOCKSMITH_CONSOLE_URL: z.url().optional(),
     // Exact origins only: a path, a wildcard or another scheme fails startup instead of widening the rule.
     LOCKSMITH_WEB_ORIGINS: z

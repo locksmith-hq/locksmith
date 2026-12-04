@@ -321,6 +321,10 @@ mod tests {
             readiness: Arc::new(ReadyFlag::new(true)),
             mcp_allowed_hosts: Vec::new(),
             mcp_stateless: true,
+            mcp_oauth: crate::mcp_endpoint::McpOAuth::new(
+                "https://gw.test",
+                "https://console.test/v1/oauth",
+            ),
             aws: Default::default(),
             upkeep: UpkeepMode::Request,
             first_use_pins: true,
@@ -401,6 +405,58 @@ mod tests {
         assert_eq!(a.relay.bindings().org_id, ORG_A);
         assert_eq!(b.relay.bindings().org_id, ORG_B);
         assert!(!Arc::ptr_eq(&a, &b));
+    }
+
+    #[tokio::test]
+    async fn mcp_clients_discover_the_sign_in_without_a_token() {
+        // Nothing here reaches the control plane: no token, no org.
+        let cp = MockServer::start().await;
+        let s = signer();
+        let t = tenants(&cp, &s).await;
+        // A `401` on `/mcp` names the metadata (RFC 9728), as the MCP authorization spec asks.
+        let r = t
+            .route(
+                HttpRequest::post("/mcp")
+                    .header(header::HOST, "localhost")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            r.headers()[header::WWW_AUTHENTICATE],
+            r#"Bearer resource_metadata="https://gw.test/.well-known/oauth-protected-resource/mcp""#
+        );
+        for (path, resource) in [
+            (
+                "/.well-known/oauth-protected-resource/mcp",
+                "https://gw.test/mcp",
+            ),
+            (
+                "/.well-known/oauth-protected-resource",
+                "https://gw.test/mcp",
+            ),
+            (
+                "/.well-known/oauth-protected-resource/mcp/upstream/github",
+                "https://gw.test/mcp/upstream/github",
+            ),
+        ] {
+            let r = t
+                .route(HttpRequest::get(path).body(Body::empty()).unwrap())
+                .await;
+            assert_eq!(r.status(), StatusCode::OK, "{path}");
+            let body = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+            let doc: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(doc["resource"], resource);
+            assert_eq!(
+                doc["authorization_servers"],
+                serde_json::json!(["https://console.test/v1/oauth"])
+            );
+        }
+        assert_eq!(
+            get(&t, "/.well-known/oauth-protected-resource/v1/relay", None).await,
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[tokio::test]

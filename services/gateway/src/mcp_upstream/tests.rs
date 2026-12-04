@@ -68,6 +68,7 @@ pub(super) fn grant(secret_id: Uuid, mode: &str, expires_at: Option<OffsetDateTi
         mode: mode.to_owned(),
         scope: None,
         expires_at,
+        current_version: None,
     }
 }
 

@@ -1,12 +1,19 @@
 {
   "name": "locksmith",
   "description": "Locksmith plugins for AI coding agents.",
-  "owner": { "name": "Locksmith" },
+  "owner": {
+    "name": "Locksmith"
+  },
   "plugins": [
     {
       "name": "locksmith",
       "source": "./integrations/claude-code",
       "description": "Credential broker for AI coding agents: agents perform authenticated operations without holding the credential."
+    },
+    {
+      "name": "locksmith-gateway",
+      "source": "./integrations/claude-gateway",
+      "description": "Connect Claude to a Locksmith gateway: sign in through the console, use APIs and internal MCP servers without holding the credential. No local install."
     }
   ]
 }

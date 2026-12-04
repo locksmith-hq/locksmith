@@ -262,11 +262,23 @@ export class AgentsService {
       .where((eb) => eb.or([eb("g.expires_at", "is", null), eb("g.expires_at", ">", sql<Date>`now()`)]))
       .orderBy("g.id")
       .execute();
+    // The newest version of each granted secret, so an agent can relay without knowing version numbers.
+    const ids = [...new Set(rows.map((r) => r.secret_id))];
+    const latest = new Map<string, number>();
+    if (ids.length)
+      for (const v of await this.tx
+        .selectFrom("secret_versions")
+        .select(["secret_id", sql<number>`max(version)`.as("v")])
+        .where("secret_id", "in", ids)
+        .groupBy("secret_id")
+        .execute())
+        latest.set(v.secret_id, Number(v.v));
     return {
       agent_id: agentId,
       items: rows.map((r) => {
         const g = toGrant(r);
         return {
+          current_version: latest.get(g.secret_id) ?? null,
           grant_id: g.id,
           secret_id: g.secret_id,
           secret_name: g.secret_name,

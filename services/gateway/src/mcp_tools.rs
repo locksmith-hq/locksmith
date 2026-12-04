@@ -75,6 +75,7 @@ fn key_item(g: &GrantView) -> Value {
         "name": g.secret_name,
         "mode": g.mode,
         "allowed_origin": g.allowed_origin,
+        "current_version": g.current_version,
         "grant_expires_at": g.expires_at.and_then(|t| {
             t.format(&time::format_description::well_known::Rfc3339).ok()
         }),
@@ -124,7 +125,23 @@ async fn relay_http_request(
     args: Option<JsonObject>,
 ) -> Result<CallToolResult, McpError> {
     // The tool arguments are the relay's own request shape (`deny_unknown_fields` there too).
-    let body = serde_json::to_vec(&Value::Object(args.unwrap_or_default()))
+    let mut args = args.unwrap_or_default();
+    // No `version`: the secret's newest one, from the agent's own grant (c1-connect-agent). A
+    // secret the agent holds no grant for is left as it is and refused by the relay's own check.
+    if !args.contains_key("version")
+        && let Some(id) = args
+            .get("secret_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        && let Ok(grants) = relay.grants().grants(agent.agent_id).await
+        && let Some(v) = grants
+            .iter()
+            .find(|g| g.secret_id == id)
+            .and_then(|g| g.current_version)
+    {
+        args.insert("version".to_owned(), json!(v));
+    }
+    let body = serde_json::to_vec(&Value::Object(args))
         .map_err(|_| McpError::invalid_params("invalid arguments", None))?;
     let limit = relay.options().max_response_body.saturating_mul(2) + 64 * 1024;
     let response = relay::handle_as(

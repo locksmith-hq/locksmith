@@ -37,6 +37,10 @@ command needs.
 
 `integrations/claude-code` is a Claude Code plugin (`.claude-plugin/plugin.json`, hooks, `.mcp.json`, `skills/`, `commands/`), listed by the marketplace at `.claude-plugin/marketplace.json` in the repo root. Install with `/plugin marketplace add <repo>` then `/plugin install locksmith@locksmith`; validate with `claude plugin validate .`. `plugin.json` `version` must equal the workspace version (checked by `cargo test -p smith-cli`). Skills and commands are hand-written; only hooks and `.mcp.json` are generated.
 
+## Claude plugin for a Locksmith gateway (no local install)
+
+`integrations/claude-gateway` is a second Claude plugin, `locksmith-gateway@locksmith`, for working through a hosted or self-hosted Locksmith gateway instead of a local vault. It needs no binary: the gateway's `/mcp` is an OAuth-protected MCP server, and Claude signs in through the console's Connect page (the agent is created for the app and granted the secrets its person may use). See its README.
+
 ## Supported agents
 
 `smith init --yes` detects the agents in a repository and merges the hook and MCP entries for each.

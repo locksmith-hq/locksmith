@@ -59,6 +59,8 @@ const envSchema = z
     // Where the console is, for the "Open in Locksmith" link in emails (no link when unset) and the agent sign-in
     // for MCP clients (issuer <console>/v1/oauth; off when unset).
     LOCKSMITH_CONSOLE_URL: z.url().optional(),
+    // The agent sign-in's issuer when MCP clients reach it through another front door (the gateway's /v1/oauth).
+    LOCKSMITH_OAUTH_ISSUER: z.url().optional(),
     // Exact origins only: a path, a wildcard or another scheme fails startup instead of widening the rule.
     LOCKSMITH_WEB_ORIGINS: z
       .string()

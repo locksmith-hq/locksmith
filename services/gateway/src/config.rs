@@ -36,12 +36,15 @@ pub const ENV_MCP_ALLOWED_HOSTS: &str = "LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS";
 /// `true` serves `/mcp` without sessions, so any instance can answer any call (Lambda, several
 /// containers). Default `false`.
 pub const ENV_MCP_STATELESS: &str = "LOCKSMITH_GATEWAY_MCP_STATELESS";
-/// The gateway's public URL (`https://gw.example`). With [`ENV_AUTHORIZATION_SERVER`] it turns on
-/// OAuth discovery for MCP clients (change c1-connect-agent): a `401` on `/mcp` names the
-/// protected-resource metadata, served under `/.well-known/oauth-protected-resource`. Set both or
-/// neither.
+/// The gateway's public URL (`https://gw.example`). Set, it turns on OAuth discovery for MCP
+/// clients (change c1-connect-agent): a `401` on `/mcp` names the protected-resource metadata,
+/// served under `/.well-known/oauth-protected-resource`. Without [`ENV_AUTHORIZATION_SERVER`] the
+/// gateway is the authorization server's front door: `<public>/v1/oauth` and its metadata are
+/// forwarded to the control plane (which may sit behind `AWS_IAM`, where an MCP client could not
+/// call it).
 pub const ENV_PUBLIC_URL: &str = "LOCKSMITH_GATEWAY_PUBLIC_URL";
-/// The issuer of the control plane's agent sign-in (`<console>/v1/oauth`); see [`ENV_PUBLIC_URL`].
+/// The issuer of the control plane's agent sign-in when MCP clients reach it directly
+/// (`<console>/v1/oauth`); see [`ENV_PUBLIC_URL`].
 pub const ENV_AUTHORIZATION_SERVER: &str = "LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER";
 /// ARN (or id) of the AWS KMS key that unwraps DEKs. Set, the gateway unwraps with AWS KMS
 /// (credentials from the AWS environment, e.g. a Lambda function's role) instead of OpenBao,
@@ -678,10 +681,9 @@ impl Config {
         };
         let mcp_oauth = match (nonempty(ENV_PUBLIC_URL), nonempty(ENV_AUTHORIZATION_SERVER)) {
             (None, None) => None,
-            (Some(_), None) => return Err(ConfigError::Missing(ENV_AUTHORIZATION_SERVER)),
             (None, Some(_)) => return Err(ConfigError::Missing(ENV_PUBLIC_URL)),
-            (Some(public), Some(issuer)) => Some(
-                crate::mcp_endpoint::McpOAuth::new(&public, &issuer)
+            (Some(public), issuer) => Some(
+                crate::mcp_endpoint::McpOAuth::new(&public, issuer.as_deref())
                     .ok_or(ConfigError::Invalid(ENV_PUBLIC_URL))?,
             ),
         };

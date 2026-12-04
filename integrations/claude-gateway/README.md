@@ -30,4 +30,4 @@ The sign-in is plain OAuth 2.1 for MCP (dynamic client registration and PKCE), s
 - The client registers itself (RFC 7591), then opens `<console>/connect` with a PKCE challenge. After Allow, the API creates the agent and its grants and returns a one-time code (good for 60 seconds) to the client's redirect URI.
 - `POST <console>/v1/oauth/token` exchanges the code and verifier for an agent token. The refresh token is the agent's enrollment secret, replaced at that moment, so only this client holds it.
 
-Gateway settings: `LOCKSMITH_GATEWAY_PUBLIC_URL` and `LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER`. API setting: `LOCKSMITH_CONSOLE_URL`.
+Settings: the gateway needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. With only that, the gateway is the sign-in's front door: it forwards `<gateway>/v1/oauth` (metadata, register, token) to the control plane, for a control plane MCP clients cannot reach (Locksmith Cloud). The API then needs `LOCKSMITH_OAUTH_ISSUER=<gateway>/v1/oauth`. Where MCP clients can reach the API, set `LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER=<console>/v1/oauth` instead. The API always needs `LOCKSMITH_CONSOLE_URL`, the Connect page's origin.

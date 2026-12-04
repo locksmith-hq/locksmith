@@ -92,11 +92,15 @@ pub struct McpOAuth {
     public_url: String,
     /// The authorization server's issuer URL.
     authorization_server: String,
+    /// The gateway forwards `/v1/oauth` to the control plane ([`crate::oauth_proxy`]).
+    proxy: bool,
 }
 
 impl McpOAuth {
     /// `None` unless both are absolute `http(s)` URLs with a host and no query or fragment.
-    pub fn new(public_url: &str, authorization_server: &str) -> Option<Self> {
+    /// Without an authorization server the gateway fronts the control plane's, at
+    /// `<public>/v1/oauth`.
+    pub fn new(public_url: &str, authorization_server: Option<&str>) -> Option<Self> {
         let ok = |raw: &str| {
             url::Url::parse(raw).ok().filter(|u| {
                 matches!(u.scheme(), "https" | "http")
@@ -106,11 +110,27 @@ impl McpOAuth {
             })
         };
         ok(public_url)?;
-        ok(authorization_server)?;
+        let public_url = public_url.trim_end_matches('/').to_owned();
+        let (authorization_server, proxy) = match authorization_server {
+            Some(a) => {
+                ok(a)?;
+                (a.trim_end_matches('/').to_owned(), false)
+            }
+            None => (
+                format!("{public_url}{}", crate::oauth_proxy::ISSUER_PATH),
+                true,
+            ),
+        };
         Some(Self {
-            public_url: public_url.trim_end_matches('/').to_owned(),
-            authorization_server: authorization_server.trim_end_matches('/').to_owned(),
+            public_url,
+            authorization_server,
+            proxy,
         })
+    }
+
+    /// Whether this gateway forwards the authorization server's routes.
+    pub fn proxies(&self) -> bool {
+        self.proxy
     }
 
     /// The metadata URL for the resource at `path` (`/mcp`, `/mcp/upstream/x`).

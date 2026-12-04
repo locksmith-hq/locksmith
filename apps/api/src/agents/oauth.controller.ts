@@ -25,9 +25,15 @@ function consoleUrl(): string | null {
   return raw.replace(/\/+$/, "");
 }
 
+/**
+ * The issuer: `<console>/v1/oauth`, or `LOCKSMITH_OAUTH_ISSUER` when MCP clients reach these routes through another
+ * front door (Locksmith Cloud: the gateway, `<gateway>/v1/oauth`, because the API itself is not public there).
+ */
 export function issuer(): string | null {
   const c = consoleUrl();
-  return c ? `${c}/v1/oauth` : null;
+  if (!c) return null;
+  const own = process.env["LOCKSMITH_OAUTH_ISSUER"]?.trim().replace(/\/+$/, "");
+  return own || `${c}/v1/oauth`;
 }
 
 function metadata() {

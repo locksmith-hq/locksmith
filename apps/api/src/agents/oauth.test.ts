@@ -234,6 +234,21 @@ describe("agent sign-in for MCP clients", () => {
     }
   });
 
+  it("names another front door as issuer when LOCKSMITH_OAUTH_ISSUER is set", async () => {
+    process.env["LOCKSMITH_OAUTH_ISSUER"] = "https://gw.example/v1/oauth/";
+    try {
+      const h = request((await app()).getHttpServer());
+      const m = (await h.get("/v1/oauth/.well-known/oauth-authorization-server").expect(200)).body;
+      expect(m).toMatchObject({
+        issuer: "https://gw.example/v1/oauth",
+        authorization_endpoint: `${CONSOLE}/connect`,
+        token_endpoint: "https://gw.example/v1/oauth/token",
+      });
+    } finally {
+      delete process.env["LOCKSMITH_OAUTH_ISSUER"];
+    }
+  });
+
   it("connects a client: one agent named after it, the person's secrets granted, tokens for a code", async () => {
     const h = request((await app()).getHttpServer());
     const o = await org(h, "connect-1");

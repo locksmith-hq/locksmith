@@ -294,6 +294,11 @@ export function childEnvs(p, env = process.env) {
       ...((env.LOCKSMITH_CONSOLE_URL ?? p["console-url"])
         ? { LOCKSMITH_CONSOLE_URL: env.LOCKSMITH_CONSOLE_URL ?? p["console-url"] }
         : {}),
+      // The agent sign-in's issuer when MCP clients reach it through the gateway (c1-connect-agent): a parameter,
+      // since the gateway's URL depends on this function.
+      ...((env.LOCKSMITH_OAUTH_ISSUER ?? p["oauth-issuer"])
+        ? { LOCKSMITH_OAUTH_ISSUER: env.LOCKSMITH_OAUTH_ISSUER ?? p["oauth-issuer"] }
+        : {}),
     },
   };
 }

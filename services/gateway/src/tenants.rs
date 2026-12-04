@@ -323,7 +323,7 @@ mod tests {
             mcp_stateless: true,
             mcp_oauth: crate::mcp_endpoint::McpOAuth::new(
                 "https://gw.test",
-                "https://console.test/v1/oauth",
+                Some("https://console.test/v1/oauth"),
             ),
             aws: Default::default(),
             upkeep: UpkeepMode::Request,

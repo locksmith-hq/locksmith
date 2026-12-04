@@ -143,6 +143,10 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     if let Some(upkeep) = upkeep {
         router = router.layer(axum::middleware::from_fn_with_state(upkeep, upkeep::layer));
     }
+    // The authorization server's front door for MCP clients (c1-connect-agent).
+    if shared.mcp_oauth.as_ref().is_some_and(|o| o.proxies()) {
+        router = router.merge(crate::oauth_proxy::router(shared.control_plane.clone()));
+    }
     OrgApp {
         router,
         relay,

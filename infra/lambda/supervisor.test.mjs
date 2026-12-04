@@ -191,4 +191,9 @@ test("the API gets the mail queue and the credentials to reach it only when one 
   // The console's address may come from a plain parameter instead.
   const p = childEnvs({ "console-url": "https://d1.cloudfront.net" }, { DB_HOST: "db.internal" });
   assert.equal(p.nest.LOCKSMITH_CONSOLE_URL, "https://d1.cloudfront.net");
+  assert.equal(p.nest.LOCKSMITH_OAUTH_ISSUER, undefined);
+  // The agent sign-in's issuer, when the gateway fronts it, comes from a parameter too.
+  const o = childEnvs({ "oauth-issuer": "https://gw.example/v1/oauth" }, { DB_HOST: "db.internal" });
+  assert.equal(o.nest.LOCKSMITH_OAUTH_ISSUER, "https://gw.example/v1/oauth");
+  assert.equal(o.rust.LOCKSMITH_OAUTH_ISSUER, undefined);
 });

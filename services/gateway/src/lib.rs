@@ -25,6 +25,7 @@ pub mod mcp_endpoint;
 pub mod mcp_settings;
 mod mcp_tools;
 pub mod mcp_upstream;
+pub mod oauth_proxy;
 pub mod org_app;
 pub mod pg;
 pub mod pin;

@@ -34,7 +34,7 @@ ls-pg-test = { path = "../../crates/ls-pg-test" }
 ls-envelope = { path = "../../crates/ls-envelope" }
 ls-crypto = { path = "../../crates/ls-crypto" }
 base64 = "0.22"
-getrandom = "0.2"
+getrandom = "0.4"
 http = "1"
 http-body-util = "0.1"
 serde_json = { workspace = true }

@@ -20,4 +20,4 @@ hex = "0.4"
 ureq = { version = "3", features = ["json"] }
 
 [dev-dependencies]
-minisign = "0.7"
+minisign = "0.10"

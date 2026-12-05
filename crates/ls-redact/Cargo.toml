@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 aho-corasick = "1"
-base64 = "0.22"
+base64 = "0.23"
 data-encoding = "2"
 inventory = "0.3"
 ls-diag = { path = "../ls-diag" }

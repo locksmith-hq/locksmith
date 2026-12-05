@@ -38,7 +38,7 @@ serde_json = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 # The ledger's allow-listed event types (the core turns request strings into these).
 ls-envelope = { path = "../../crates/ls-envelope" }
-base64 = "0.22"
+base64 = "0.23"
 ls-crypto = { path = "../../crates/ls-crypto" }
 # Same version ls-envelope uses; only for random handles and DEK ids.
 getrandom = "0.2"

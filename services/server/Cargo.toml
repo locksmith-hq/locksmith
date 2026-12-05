@@ -33,7 +33,7 @@ secrecy = "0.10"
 ls-pg-test = { path = "../../crates/ls-pg-test" }
 ls-envelope = { path = "../../crates/ls-envelope" }
 ls-crypto = { path = "../../crates/ls-crypto" }
-base64 = "0.22"
+base64 = "0.23"
 getrandom = "0.2"
 http = "1"
 http-body-util = "0.1"

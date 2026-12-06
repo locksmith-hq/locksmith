@@ -24,7 +24,7 @@ test("a project, its environment and an agent are saved and still there after a 
   await expect(page.getByText(`Created ${project}`, { exact: true })).toBeVisible();
   expect(calls).toContain("201 POST /v1/projects");
 
-  await open(page, `#/secrets/${project}/environments`);
+  await open(page, `#/projects/${project}/settings`);
   await page.getByLabel("New environment name").fill("prod");
   await page.getByRole("button", { name: "Add environment" }).click();
   await expect(page.getByText("prod", { exact: true }).first()).toBeVisible();
@@ -44,7 +44,7 @@ test("a project, its environment and an agent are saved and still there after a 
   await reload(page);
   await open(page, "#/projects");
   await expect(page.getByText(project)).toBeVisible();
-  await open(page, `#/secrets/${project}/environments`);
+  await open(page, `#/projects/${project}/settings`);
   await expect(page.getByText("prod", { exact: true }).first()).toBeVisible();
   await open(page, "#/access/agents");
   await expect(page.getByText(agent).first()).toBeVisible();
@@ -71,7 +71,7 @@ test("a secret's value is sealed in the browser: add, new version, still there a
   await newProject.getByRole("button", { name: "Create project" }).click();
   // The dialog closes and opens the new project.
   await expect(page.getByText(`Created ${project}`, { exact: true })).toBeVisible();
-  await open(page, `#/secrets/${project}/environments`);
+  await open(page, `#/projects/${project}/settings`);
   await page.getByLabel("New environment name").fill("prod");
   await page.getByRole("button", { name: "Add environment" }).click();
   await expect(page.getByText("prod", { exact: true }).first()).toBeVisible();

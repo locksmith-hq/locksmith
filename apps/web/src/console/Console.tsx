@@ -44,7 +44,7 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { pageKey } from "./page-key";
 import { Dashboard } from "./Dashboard";
-import { current, navModel } from "./nav";
+import { current, navModel, scopeHref } from "./nav";
 import { Icon, Logo, TabBusy, TabLoader, warn } from "./kit";
 import { Loader as KitLoader } from "@locksmith-hq/ui/loader";
 import * as seed from "./data";
@@ -609,17 +609,6 @@ export function Console() {
   // shortcut: the console has no data to wait for, so every page change waits a fixed second to show the loading state (?load=5000 tries a slow one).
   const where = route.join("/");
   useEffect(() => setMenu(false), [where]);
-  // On a page with tabs of its own, a change of tab reloads only what is under the tabs (TabLoader), not the page;
-  // the toggle of environments or a filter is not a new page either (pageKey).
-  const whole = pageKey(route);
-  const [loaded, setLoaded] = useState({ whole: "", where: "" });
-  useEffect(() => {
-    const t = setTimeout(
-      () => setLoaded({ whole, where }),
-      Number(new URLSearchParams(location.search).get("load")) || 1000,
-    );
-    return () => clearTimeout(t);
-  }, [whole, where]);
   // For the phone layout (console.css), where a table's rows stack: each cell carries its column's heading.
   // shortcut: read from the rendered table, so every page's table gets it without changes; move it into the
   // kit's Table if another app needs the same.
@@ -680,7 +669,6 @@ export function Console() {
           : undefined;
   // The product's own front door (no project open yet): Projects and Secret sharing.
   const lobby = !product && (page === "secrets" || page === "sharing" || page === "sm");
-  const lobbyTab = page === "secrets" ? "secrets" : page === "sharing" ? "sharing" : (route[1] ?? "");
   // The project scope (ScopeSwitch): one project the viewer can open, or "all". Projects belong to the workspace,
   // not to a product, so the scope sits in the header and every product reads it. Secret Management carries it in
   // the address; elsewhere it is remembered per workspace. Someone in exactly one project is simply in it.
@@ -711,32 +699,30 @@ export function Console() {
     }
     setSaved(opened);
   }, [opened]);
-  const pickScope = (s: string) => {
-    try {
-      localStorage.setItem(scopeKey, s);
-    } catch {
-      // private window: the choice lasts for this page only
-    }
-    setSaved(s);
-    // Secret sharing exists for all projects and for each one: switching keeps you on it.
-    const sharing = (proj && tab === "sharing") || (lobby && lobbyTab === "sharing");
-    if (settingsOf) location.hash = s === "all" ? "#/projects" : `#/projects/${s}/${route[2] ?? "settings"}`;
-    else if (page === "secrets" || lobby)
-      location.hash =
-        s === "all"
-          ? sharing
-            ? "#/sharing"
-            : "#/secrets"
-          : `#/secrets/${s}/${sharing ? "sharing" : proj ? tab : "secrets"}`;
-  };
+  // On a page with tabs of its own, a change of tab reloads only what is under the tabs (TabLoader), not the page;
+  // the toggle of environments or a filter is not a new page either (pageKey). A new scope is: the page shows its
+  // loader, then draws again from that scope's data, so nothing of the old scope shows meanwhile.
+  const whole = `${pageKey(route)}@${scope}`;
+  const [loaded, setLoaded] = useState({ whole: "", where: "" });
+  useEffect(() => {
+    const t = setTimeout(
+      () => setLoaded({ whole, where }),
+      Number(new URLSearchParams(location.search).get("load")) || 1000,
+    );
+    return () => clearTimeout(t);
+  }, [whole, where]);
   // Secret Management with one project in scope opens that project.
   useEffect(() => {
     if (page === "secrets" && !route[1] && scope !== "all") location.replace(`#/secrets/${scope}`);
   }, [page, route[1], scope]);
-  // Old addresses of a project's settings (#/secrets/<project>/environments|settings) move to Administration.
+  // Old addresses of a project's settings (#/secrets/<project>/environments|settings, #/projects/<project>/environments)
+  // move to its one Project Settings page under Administration.
   useEffect(() => {
-    if (page === "secrets" && route[1] && (route[2] === "environments" || route[2] === "settings"))
-      location.replace(`#/projects/${route[1]}/${route[2]}`);
+    if (
+      (page === "secrets" && route[1] && (route[2] === "environments" || route[2] === "settings")) ||
+      (page === "projects" && route[1] && route[1] !== "new" && route[2] !== "settings")
+    )
+      location.replace(`#/projects/${route[1]}/settings`);
   }, [page, route[1], route[2]]);
   // Members and Settings of a project are for its admins only.
   const items = (product ? seed.spaces[product]! : []).filter(
@@ -754,10 +740,29 @@ export function Console() {
     isAdmin,
   });
   const here = current(nav, route);
+  // The project the pages that are not addressed by project (Home, Sessions, Grants, Activity) show, if not all.
+  const inScope = scope === "all" ? undefined : scope;
+  // Picking a scope keeps the open page (and its tab, where the new scope has it); see scopeHref.
+  const pickScope = (s: string) => {
+    try {
+      localStorage.setItem(scopeKey, s);
+    } catch {
+      // private window: the choice lasts for this page only
+    }
+    setSaved(s);
+    const to = scopeHref(route, s, {
+      admin: s !== "all" && acl.roleIn(s) === "Admin",
+      administration: here?.product === nav.workspace,
+      tabs: (seed.spaces.secrets ?? [])
+        .map(([t]) => t)
+        .filter((t) => acl.roleIn(s) === "Admin" || !["members", "machines"].includes(t)),
+    });
+    if (to && to !== location.hash) location.hash = to;
+  };
   const tabs = here && "sections" in here.page && here.page.sections.length > 1 ? here.page.sections : [];
   const countOf = (product: string, pg: string) =>
     product === "access" && pg === "sessions"
-      ? live.length
+      ? live.filter((x) => !inScope || x.project === inScope).length
       : product === "secrets" && pg === "secrets"
         ? secrets.filter((x) => (scope === "all" ? visible.some((p) => p.id === x.project) : x.project === scope))
             .length
@@ -1129,15 +1134,19 @@ export function Console() {
                 tab === "agents" ? (
                   <Agents key={route[2] ?? ""} db={db} />
                 ) : tab === "activity" ? (
-                  <Activity session={route[2] === "session" ? route[3] : undefined} blocked={route[2] === "blocked"} />
+                  <Activity
+                    session={route[2] === "session" ? route[3] : undefined}
+                    blocked={route[2] === "blocked"}
+                    project={inScope}
+                  />
                 ) : tab === "sessions" ? (
                   route[2] ? (
                     <SessionPage key={route[2]} id={decodeURIComponent(route[2])} db={db} />
                   ) : (
-                    <Sessions db={db} />
+                    <Sessions db={db} project={inScope} />
                   )
                 ) : tab === "grants" ? (
-                  <Grants key={route[2] ?? ""} db={db} />
+                  <Grants key={route[2] ?? ""} db={db} project={inScope} />
                 ) : tab === "settings" ? (
                   <GatewaySettings db={db} owner={viewer.role === "Owner"} />
                 ) : (
@@ -1176,8 +1185,6 @@ export function Console() {
                       </Button>
                     }
                   />
-                ) : route[2] === "environments" ? (
-                  <ProjectEnvironments p={settingsOf} />
                 ) : (
                   <ProjectSettings p={settingsOf} db={db} />
                 )
@@ -1249,7 +1256,7 @@ export function Console() {
                   />
                 )
               ) : (
-                <Hub db={db} org={ws.org} name={ws.name} />
+                <Hub db={db} org={ws.org} name={ws.name} project={inScope} />
               )}
             </main>
           </TabBusy>
@@ -1275,7 +1282,9 @@ const Head = ({ title, sub, children }: { title: string; sub?: React.ReactNode; 
     {children}
   </div>
 );
-function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
+/** `project`: the project in the header's scope; the dashboard then counts only its sessions and secrets. */
+function Hub({ db, org, name, project }: { db: Db; org: boolean; name: string; project?: string }) {
+  const mine = <T extends { project: string }>(xs: T[]) => (project ? xs.filter((x) => x.project === project) : xs);
   return (
     <section className="hub">
       <Head
@@ -1287,8 +1296,8 @@ function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
         }
       />
       <Dashboard
-        sessions={db.sessions}
-        secrets={db.secrets}
+        sessions={mine(db.sessions)}
+        secrets={mine(db.secrets)}
         agents={db.agents}
         members={seed.members}
         paused={db.paused}
@@ -2297,7 +2306,7 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
     );
   return (
     <section>
-      <Head title="Settings" sub={`The picture and description of ${p.id}, and deleting it.`} />
+      <Head title="Project Settings" sub={`The picture, description and environments of ${p.id}, and deleting it.`} />
       <ProjectPicture p={p} db={db} />
       <Card variant="panel" className="panel form mb-4">
         <form className="contents" onSubmit={save}>
@@ -2316,6 +2325,7 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
           </div>
         </form>
       </Card>
+      <ProjectEnvironments p={p} embedded />
       <Card variant="panel" className="panel block">
         <h2>Delete project</h2>
         <p className="text-muted-foreground">
@@ -2697,7 +2707,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         title={`${id} has no environments yet`}
         action={
           <Button asChild>
-            <a href={`#/secrets/${id}/environments`}>Add an environment</a>
+            <a href={`#/projects/${id}/settings`}>Add an environment</a>
           </Button>
         }
       >

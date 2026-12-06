@@ -504,7 +504,8 @@ const BLOCKED: FilterValue = { event: ["Secret use (gateway)"], outcome: ["Refus
  * The Agent Gateway's Activity page: what agents did through the gateway and the changes to agents, sessions, grants
  * and bindings. `blocked` opens it on the gateway's refused calls.
  */
-export function Activity({ session, blocked }: { session?: string; blocked?: boolean }) {
+/** `project`: the project in the header's scope; only its events are listed. */
+export function Activity({ session, blocked, project }: { session?: string; blocked?: boolean; project?: string }) {
   return (
     <section>
       <Head
@@ -514,6 +515,7 @@ export function Activity({ session, blocked }: { session?: string; blocked?: boo
       <ActivityLog
         key={`${session ?? ""}${blocked ? ":blocked" : ""}`}
         area="gateway"
+        {...(project ? { scope: [project] } : {})}
         {...(session ? { session } : {})}
         {...(blocked ? { start: BLOCKED } : {})}
       />

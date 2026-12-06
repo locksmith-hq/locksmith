@@ -17,7 +17,8 @@ import { inTime } from "./time";
 
 const without = (xs: string[], x: string) => xs.filter((v) => v !== x);
 
-export function ProjectEnvironments({ p }: { p: seed.Project }) {
+/** `embedded`: a part of the Project Settings page, so it has no page heading of its own. */
+export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded?: boolean }) {
   const [, redraw] = useState(0);
   const [gone, setGone] = useState<string | null>(null);
   // Taking the tag off a production environment asks first: its guards go with it.
@@ -70,12 +71,15 @@ export function ProjectEnvironments({ p }: { p: seed.Project }) {
     setDraft("");
   };
 
+  const Wrap = embedded ? "div" : "section";
   return (
-    <section>
-      <Head
-        title="Environments"
-        sub={`What ${p.id} can keep secrets in. It started with the workspace's default environments; changes here are ${p.id}'s alone.`}
-      />
+    <Wrap className={embedded ? "mb-4 grid gap-4" : undefined}>
+      {!embedded && (
+        <Head
+          title="Environments"
+          sub={`What ${p.id} can keep secrets in. It started with the workspace's default environments; changes here are ${p.id}'s alone.`}
+        />
+      )}
       <Card variant="panel" className="panel form">
         <h2>Environments</h2>
         <p className="muted">
@@ -163,7 +167,7 @@ export function ProjectEnvironments({ p }: { p: seed.Project }) {
         </div>
       </Card>
       {p.prod.length > 0 && <ProductionAccess p={p} />}
-    </section>
+    </Wrap>
   );
 }
 

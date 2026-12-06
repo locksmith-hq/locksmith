@@ -70,10 +70,10 @@ export function personOf(a: Agent | undefined): string {
   return p?.type === "person" || (!p && a?.icon === "s_claude") ? "Unknown user" : "Service";
 }
 
-function rowOf(s: Session, agents: Agent[]): Row {
+function rowOf(s: Session, agents: Agent[], inProject: boolean): Row {
   const agent = agents.find((a) => a.name === s.agent);
   const p = agent?.profile;
-  const where = s.project ? `${s.project} / ${s.env}` : (KIND[s.kind ?? ""] ?? s.kind ?? "");
+  const where = s.project ? (inProject ? s.env : `${s.project} / ${s.env}`) : (KIND[s.kind ?? ""] ?? s.kind ?? "");
   return {
     s,
     agent,
@@ -103,13 +103,18 @@ function matches(r: Row, q: string, f: FilterValue): boolean {
  * The Sessions page: every agent session on one screen, as the landing page shows it. A list of sessions (live first,
  * then the ones that ended in the last day) with filters, and the selected session's details beside it.
  */
-export function Sessions({ db }: { db: SessionsDb }) {
+/** `project`: the project in the header's scope; only the sessions that use its secrets are listed. */
+export function Sessions({ db: whole, project }: { db: SessionsDb; project?: string }) {
+  const db = useMemo(
+    () => (project ? { ...whole, sessions: whole.sessions.filter((s) => s.project === project) } : whole),
+    [whole, project],
+  );
   const [asking, setAsking] = useState<"revoke" | "pause" | null>(null);
   const [q, setQ] = useState("");
   const [filters, setFilters] = useState<FilterValue>({});
   const [picked, setPicked] = useState<string | null>(null);
 
-  const rows = useMemo(() => db.sessions.map((s) => rowOf(s, db.agents)), [db.sessions, db.agents]);
+  const rows = useMemo(() => db.sessions.map((s) => rowOf(s, db.agents, !!project)), [db.sessions, db.agents, project]);
   const live = rows.filter((r) => r.live).sort((a, b) => a.s.expires - b.s.expires);
   const ended = rows.filter((r) => !r.live).sort((a, b) => (b.s.endedAt ?? b.s.expires) - (a.s.endedAt ?? a.s.expires));
   const shownLive = live.filter((r) => matches(r, q, filters));

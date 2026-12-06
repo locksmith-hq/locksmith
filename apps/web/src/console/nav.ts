@@ -146,15 +146,14 @@ export function navModel({ spaces, products, project, projectAdmin, isAdmin }: N
     products: products.filter((p) => !p.planned).map(product),
     planned: products.filter((p) => p.planned).map(product),
     workspace: { id: "workspace", name: "Administration", icon: "s_window", href: "#/integrations", pages: wsPages },
+    // One page, no tabs: its environments sit on it with its picture, description and delete.
     projectSettings:
       project && projectAdmin
         ? {
             id: "project",
-            label: "Project settings",
+            label: "Project Settings",
             icon: "s_window",
-            sections: (spaces.secrets ?? [])
-              .filter(([t]) => t === "environments" || t === "settings")
-              .map(([t, label]) => ({ id: t, label, href: `#/projects/${project}/${t}` })),
+            sections: [{ id: "settings", label: "Project Settings", href: `#/projects/${project}/settings` }],
           }
         : undefined,
   };
@@ -187,5 +186,45 @@ export function current(nav: Nav, route: string[]): Here | undefined {
     const section = page?.sections[0];
     if (section && parts(section.href).slice(0, -1).join("/") === path.join("/")) return { product, page, section };
   }
+  return undefined;
+}
+
+/** The Secret Management tabs that exist both for all projects and for one, at their all-projects address. */
+const BOTH: Record<string, string> = { secrets: "#/secrets", activity: "#/sm/activity", sharing: "#/sharing" };
+
+/**
+ * Where the console goes when the viewer picks another scope in the project switcher: the same page and tab in the
+ * new scope, so its data reloads for that scope. Undefined means stay on this address (a page that is not
+ * addressed by project, such as Sessions or Grants, reads the scope and reloads in place).
+ * - Administration: a project opens its Project Settings (for its admins); All projects goes back to Projects.
+ * - Secret Management: the open tab when the new scope has it, else Secrets.
+ * - One session's page belongs to one project, so it goes back to the list.
+ */
+export function scopeHref(
+  route: string[],
+  to: string,
+  o: { admin: boolean; administration: boolean; tabs: string[] },
+): string | undefined {
+  const [page = "", a, b] = route;
+  if (page === "projects" || o.administration) {
+    if (to === "all") return page === "projects" && a ? "#/projects" : undefined;
+    return o.admin ? `#/projects/${to}/settings` : page === "projects" && a ? "#/projects" : undefined;
+  }
+  const tab =
+    page === "secrets"
+      ? a
+        ? (b ?? "secrets")
+        : "secrets"
+      : page === "sharing"
+        ? "sharing"
+        : page === "sm"
+          ? a
+          : undefined;
+  if (tab !== undefined) {
+    if (to === "all") return BOTH[tab] ?? "#/secrets";
+    return `#/secrets/${to}/${o.tabs.includes(tab) ? tab : "secrets"}`;
+  }
+  if (page === "access" && a === "sessions" && b) return "#/access/sessions";
+  if (page === "access" && a === "activity" && b) return "#/access/activity";
   return undefined;
 }

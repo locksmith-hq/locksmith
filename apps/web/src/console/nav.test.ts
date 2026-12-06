@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { current, navModel, type NavInput } from "./nav";
+import { current, navModel, scopeHref, type NavInput } from "./nav";
 import { products, spaces } from "./data";
 
 const input = (over: Partial<NavInput> = {}): NavInput => ({
@@ -37,19 +37,17 @@ test("a project in scope: its pages and their tabs keep today's addresses", () =
   expect(tabs("secrets", "Lifecycle")).toEqual([p("rotation"), p("syncs"), p("dynamic")]);
   expect(tabs("secrets", "Secret sharing")).toEqual([p("sharing")]);
   expect(tabs("secrets", "Access")).toEqual([p("access"), p("members"), p("machines"), p("approvals")]);
-  expect(navModel(input()).projectSettings?.sections.map((s) => s.href)).toEqual([
-    "#/projects/acme-api/environments",
-    "#/projects/acme-api/settings",
-  ]);
+  // Project Settings is one page with no tabs: its environments are on it.
+  expect(navModel(input()).projectSettings?.sections.map((s) => s.href)).toEqual(["#/projects/acme-api/settings"]);
   expect(where("secrets/acme-api/rotation")).toEqual(["Secret Management", "Lifecycle", "Rotation"]);
-  expect(where("projects/acme-api/settings")).toEqual(["Administration", "Project settings", "Settings"]);
+  expect(where("projects/acme-api/settings")).toEqual(["Administration", "Project Settings", "Project Settings"]);
   expect(where("projects")).toEqual(["Administration", "Projects", "Projects"]);
   expect(where("secrets/acme-api/syncs")).toEqual(["Secret Management", "Lifecycle", "Syncs"]);
   expect(where("secrets/acme-api")).toEqual(["Secret Management", "Secrets", "Secrets"]);
   expect(where("secrets/acme-api/secrets/prod")).toEqual(["Secret Management", "Secrets", "Secrets"]);
 });
 
-test("not a project admin: no Project settings, and Access lists only what they open", () => {
+test("not a project admin: no Project Settings, and Access lists only what they open", () => {
   const dev = { projectAdmin: false };
   const pages = navModel(input(dev))
     .products.find((x) => x.id === "secrets")!
@@ -111,6 +109,42 @@ test("every section belongs to exactly one page", () => {
   };
   const n = navModel(input());
   for (const p of [...n.products, ...n.planned])
-    check(p.id, p.id === "secrets" ? [...p.pages, n.projectSettings!] : p.pages);
+    // A project's environments are a part of its Project Settings page, not a tab of their own.
+    check(
+      p.id,
+      p.id === "secrets" ? [...p.pages, n.projectSettings!, { sections: [{ id: "environments" }] }] : p.pages,
+    );
   check("secrets-lobby", navModel(input({ project: undefined })).products.find((x) => x.id === "secrets")!.pages);
+});
+
+test("picking a scope keeps the open page and tab, in the new scope", () => {
+  const go = (hash: string, to: string, o: Partial<Parameters<typeof scopeHref>[2]> = {}) =>
+    scopeHref(hash.split("/").filter(Boolean), to, {
+      admin: true,
+      administration: false,
+      tabs: ["secrets", "history", "activity", "rotation", "sharing", "access"],
+      ...o,
+    });
+  // Secret Management: the same tab where the new scope has it, else Secrets.
+  expect(go("secrets/acme-api/rotation", "billing")).toBe("#/secrets/billing/rotation");
+  expect(go("secrets/acme-api/secrets/prod", "billing")).toBe("#/secrets/billing/secrets");
+  expect(go("secrets/acme-api/members", "billing")).toBe("#/secrets/billing/secrets");
+  expect(go("secrets/acme-api/activity", "all")).toBe("#/sm/activity");
+  expect(go("secrets/acme-api/sharing", "all")).toBe("#/sharing");
+  expect(go("secrets/acme-api/rotation", "all")).toBe("#/secrets");
+  expect(go("sm/activity", "billing")).toBe("#/secrets/billing/activity");
+  expect(go("sm/overview", "billing")).toBe("#/secrets/billing/secrets");
+  expect(go("sharing", "billing")).toBe("#/secrets/billing/sharing");
+  expect(go("secrets", "billing")).toBe("#/secrets/billing/secrets");
+  // Pages that read the scope stay where they are and reload.
+  for (const h of ["access/sessions", "access/grants", "access/activity", "home"])
+    expect(go(h, "billing")).toBeUndefined();
+  expect(go("access/sessions/s-1", "billing")).toBe("#/access/sessions");
+  // Administration: a project opens its Project Settings, All projects goes back to Projects.
+  expect(go("members", "billing", { administration: true })).toBe("#/projects/billing/settings");
+  expect(go("projects", "billing", { administration: true })).toBe("#/projects/billing/settings");
+  expect(go("projects/acme-api/settings", "billing", { administration: true })).toBe("#/projects/billing/settings");
+  expect(go("projects/acme-api/settings", "all", { administration: true })).toBe("#/projects");
+  expect(go("members", "all", { administration: true })).toBeUndefined();
+  expect(go("members", "billing", { administration: true, admin: false })).toBeUndefined();
 });

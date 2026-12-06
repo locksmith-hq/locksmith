@@ -466,3 +466,39 @@ export const useClients = createStore<Client[]>([
   },
   { id: "k8", app: "Cursor", host: "ravi-mbp", layer: "local", as: "Ravi Menon (desktop app)", last: NOW - 1 * DAY },
 ]);
+
+/* ---------- Announcements (the megaphone in the top bar) ---------- */
+
+/** A note from whoever runs this Locksmith to its users. Times are unix seconds. */
+export interface Announcement {
+  id: string;
+  at: number;
+  title: string;
+  body: string;
+  link?: { url: string; label?: string };
+}
+
+export const useAnnouncements = createStore<Announcement[]>([
+  {
+    id: "an1",
+    at: NOW - 3 * HOUR,
+    title: "Share a saved secret by link",
+    body: "Send one secret to someone outside your workspace. The link opens once and the server never sees the value.",
+    link: { url: "https://locksmith.dev/docs/sharing" },
+  },
+  {
+    id: "an2",
+    at: NOW - 2 * DAY,
+    title: "Planned maintenance on Sunday",
+    body: "The console will be read-only for about 10 minutes from 06:00 UTC.\n\nAgents keep working through the gateway, and unlock and export stay available.",
+  },
+  {
+    id: "an3",
+    at: NOW - 9 * DAY,
+    title: "Groups are on Team",
+    body: "Give a group access once and every member gets it.",
+    link: { url: "https://locksmith.dev/docs/groups", label: "Read about groups" },
+  },
+]);
+/** When the user last opened the list (unix seconds); null if never. What came after it is new. */
+export const useAnnouncementsSeen = createStore<number | null>(NOW - DAY);

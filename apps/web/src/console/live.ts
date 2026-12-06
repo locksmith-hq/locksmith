@@ -8,6 +8,7 @@ import {
   buildWorkloadIdentity,
   type AccessGrant,
   type AgentGrant,
+  type AnnouncementList,
   type AgentSession,
   type AuditEvent,
   type AuditFilter,
@@ -694,6 +695,10 @@ export const remote = {
   async readNotices(id?: string) {
     await api!.markNotificationsRead(id);
   },
+  /** Marks every announcement published until now as seen by the signed-in user. */
+  async seeAnnouncements() {
+    return secs(await api!.markAnnouncementsSeen());
+  },
   /** The org's rules and channels, for Notifications > Rules (owners and admins). */
   async notificationSettings(): Promise<{ rules: NotificationRule[]; channels: NotificationChannels }> {
     const [rules, channels] = await Promise.all([api!.getNotificationRules(), api!.getNotificationChannels()]);
@@ -750,6 +755,30 @@ function toNotice(n: Notification) {
     level: n.level,
     href: `#${n.payload.link}`,
   };
+}
+
+/** The megaphone's rows from the API. */
+function toAnnouncements(list: AnnouncementList) {
+  return list.items.map((a) => ({
+    id: a.id,
+    at: secs(a.publish_at),
+    title: a.title,
+    body: a.body,
+    link: a.link_url ? { url: a.link_url, label: a.link_label ?? undefined } : undefined,
+  }));
+}
+
+/** Reads the announcements again, as the megaphone opens. A failed read keeps what is shown. */
+export async function refreshAnnouncements(): Promise<void> {
+  if (!api) return;
+  try {
+    const list = await api.listAnnouncements();
+    const { useAnnouncements, useAnnouncementsSeen } = await import("./pages/platform-store");
+    useAnnouncements.set(toAnnouncements(list));
+    useAnnouncementsSeen.set(list.seen_at ? secs(list.seen_at) : null);
+  } catch {
+    // The megaphone keeps its rows.
+  }
 }
 
 /** Reads the inbox again and replaces the bell's and the inbox's rows. A failed read keeps what is shown. */
@@ -889,6 +918,10 @@ export async function load(
   // The inbox is not needed to open the console: a failed read shows an empty bell, and the next poll tries again.
   const notices = await Promise.resolve()
     .then(() => api.listNotifications())
+    .catch(() => null);
+  // Announcements are not needed either: a failed read shows an empty megaphone.
+  const announcements = await Promise.resolve()
+    .then(() => api.listAnnouncements())
     .catch(() => null);
   const envs = await Promise.all(projects.map((p) => api.listEnvironments(p.id)));
   const grants = (await Promise.all(agents.map((a) => api.listGrants(a.id)))).flat();
@@ -1127,6 +1160,8 @@ export async function load(
   );
   gateway.useReqs.set(reqs);
   platform.useNotices.set((notices ?? { items: [] }).items.map(toNotice));
+  platform.useAnnouncements.set(announcements ? toAnnouncements(announcements) : []);
+  platform.useAnnouncementsSeen.set(announcements?.seen_at ? secs(announcements.seen_at) : null);
   platform.useChannels.set([]);
   setApi(client);
   pollNotices();

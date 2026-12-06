@@ -98,6 +98,7 @@ import type { AgentProfile } from "@locksmith/control-plane-client";
 import { liveReady, pageFor } from "./pages";
 import { useSecrets } from "./pages/gateway-data";
 import { useNotices } from "./pages/platform-store";
+import { AnnouncementMenu } from "./Announcements";
 import {
   GateBadge,
   Locked,
@@ -1057,6 +1058,7 @@ export function Console() {
                   Resume agents
                 </Button>
               )}
+              <AnnouncementMenu />
               <NoticeMenu />
               <Workspace at={at} limit={wsLimit} />
             </div>

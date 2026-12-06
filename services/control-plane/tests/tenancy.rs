@@ -135,6 +135,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "agent_profiles",
             "agent_sessions",
             "agents",
+            "announcements",
             "audit_checkpoint_jobs",
             "audit_checkpoints",
             "audit_events",

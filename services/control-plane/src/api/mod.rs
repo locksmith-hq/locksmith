@@ -13,6 +13,7 @@ mod agent_control;
 mod agent_profiles;
 mod agent_sessions;
 pub(crate) mod agents;
+mod announcements;
 pub(crate) mod audit;
 mod bindings;
 pub(crate) mod default_environments;
@@ -77,6 +78,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(entitlements::get))
         .routes(routes!(agent_profiles::list))
+        .routes(routes!(announcements::list))
+        .routes(routes!(announcements::seen))
         .routes(routes!(notifications::list))
         .routes(routes!(notifications::read_all))
         .routes(routes!(notifications::read))

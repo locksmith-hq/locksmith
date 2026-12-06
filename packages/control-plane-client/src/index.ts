@@ -62,6 +62,8 @@ export type Project = components["schemas"]["Project"];
 export type NewProject = components["schemas"]["NewProject"];
 /** The signed-in user's own profile, and how they signed in. */
 export type Me = components["schemas"]["Me"];
+export type Announcement = components["schemas"]["Announcement"];
+export type AnnouncementList = components["schemas"]["AnnouncementList"];
 export type Environment = components["schemas"]["Environment"];
 export type NewEnvironment = components["schemas"]["NewEnvironment"];
 export type EnvironmentPatch = components["schemas"]["EnvironmentPatch"];
@@ -392,6 +394,10 @@ export interface Client {
   listNotifications(opts?: { unread?: boolean }): Promise<NotificationPage>;
   /** Mark one of the caller's notifications read, or all of them when no id is given. */
   markNotificationsRead(id?: string): Promise<void>;
+  /** The announcements the signed-in user sees in this workspace (by its plan), and how many are new to them. */
+  listAnnouncements(): Promise<AnnouncementList>;
+  /** Mark every announcement published until now as seen by the signed-in user; answers when. */
+  markAnnouncementsSeen(): Promise<string>;
   /** The org's notification rules (owners and admins). */
   getNotificationRules(): Promise<NotificationRule[]>;
   /** Switch the listed rules; the rest keep their state. */
@@ -673,6 +679,8 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       if (id) await run(c.POST("/v1/notifications/{id}/read", { params: { path: { id } } }));
       else await run(c.POST("/v1/notifications/read-all"));
     },
+    listAnnouncements: () => run(c.GET("/v1/announcements")),
+    markAnnouncementsSeen: async () => (await run(c.POST("/v1/announcements/seen"))).seen_at,
     getNotificationRules: async () => (await run(c.GET("/v1/notification-rules"))).rules,
     setNotificationRules: async (rules) => (await run(c.PUT("/v1/notification-rules", { body: { rules } }))).rules,
     getNotificationChannels: () => run(c.GET("/v1/notification-channels")),

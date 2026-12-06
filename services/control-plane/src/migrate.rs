@@ -261,6 +261,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "hybrid audit checkpoints",
         include_str!("../migrations/0052_hybrid_audit_checkpoints.sql"),
     ),
+    (
+        53,
+        "announcements",
+        include_str!("../migrations/0053_announcements.sql"),
+    ),
 ];
 
 /// The migrator over the embedded migrations.

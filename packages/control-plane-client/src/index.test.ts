@@ -283,6 +283,31 @@ describe("console client", () => {
     ]);
   });
 
+  it("reads the announcements and marks them seen", async () => {
+    const list = {
+      items: [
+        {
+          id: "a1",
+          title: "Groups are here",
+          body: "",
+          link_url: null,
+          link_label: null,
+          publish_at: "2026-12-06T10:00:00Z",
+        },
+      ],
+      seen_at: null,
+      unread_count: 1,
+    };
+    const f = stub(json(list), json({ seen_at: "2026-12-06T11:00:00Z" }));
+    const c = createClient("org");
+    expect(await c.listAnnouncements()).toEqual(list);
+    expect(await c.markAnnouncementsSeen()).toBe("2026-12-06T11:00:00Z");
+    expect(f.mock.calls.map((a) => `${(a[1] as RequestInit).method} ${a[0]}`)).toEqual([
+      "GET /v1/announcements",
+      "POST /v1/announcements/seen",
+    ]);
+  });
+
   it("reads and sets the organization's icon", async () => {
     const png = "data:image/png;base64,iVBORw0KGgo=";
     const f = stub(json({ icon: null }), json({ icon: png }), json({ icon: null }));

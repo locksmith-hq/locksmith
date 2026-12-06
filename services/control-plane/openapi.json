@@ -731,6 +731,94 @@
         ],
         "type": "string"
       },
+      "Announcement": {
+        "description": "One announcement, as a user sees it.",
+        "properties": {
+          "body": {
+            "description": "Plain text; a blank line starts a new paragraph.",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "link_label": {
+            "description": "The link's words, or null for the console's default (\"Learn more\").",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "link_url": {
+            "description": "An https link to read more, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publish_at": {
+            "description": "When it was published.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "body",
+          "link_url",
+          "link_label",
+          "publish_at"
+        ],
+        "type": "object"
+      },
+      "AnnouncementList": {
+        "description": "The announcements the user sees now, newest first.",
+        "properties": {
+          "items": {
+            "description": "At most 30.",
+            "items": {
+              "$ref": "#/components/schemas/Announcement"
+            },
+            "type": "array"
+          },
+          "seen_at": {
+            "description": "When the user last opened the list; null if never.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unread_count": {
+            "description": "How many of `items` were published after `seen_at`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "seen_at",
+          "unread_count"
+        ],
+        "type": "object"
+      },
+      "AnnouncementsSeen": {
+        "description": "When the user last opened the list.",
+        "properties": {
+          "seen_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seen_at"
+        ],
+        "type": "object"
+      },
       "AppendedEvent": {
         "description": "Where an event landed in the org's chain.",
         "properties": {
@@ -9838,6 +9926,148 @@
         ]
       }
     },
+    "/v1/announcements": {
+      "get": {
+        "operationId": "list_announcements",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "The announcements the signed-in user sees, and which are new to them",
+        "tags": [
+          "announcements"
+        ]
+      }
+    },
+    "/v1/announcements/seen": {
+      "post": {
+        "operationId": "mark_announcements_seen",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementsSeen"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "Mark every announcement published until now as seen by the signed-in user",
+        "tags": [
+          "announcements"
+        ]
+      }
+    },
     "/v1/audit/events": {
       "get": {
         "operationId": "list_audit_events",
@@ -17781,6 +18011,10 @@
     },
     {
       "name": "secrets"
+    },
+    {
+      "description": "Notes from whoever runs this Locksmith to its users, by plan; human bearer token only",
+      "name": "announcements"
     },
     {
       "description": "The caller's inbox, and the org's notification rules and channels (owners and admins)",

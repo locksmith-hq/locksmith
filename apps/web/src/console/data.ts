@@ -76,7 +76,7 @@ export interface DefaultEnv {
 }
 
 /**
- * The environments a new project starts with (Doppler's "Default Environments"). A project copies the list when it
+ * The environments a new project starts with (the workspace's default environments). A project copies the list when it
  * is made; changing the list later leaves existing projects as they are.
  */
 export const defaults: { envs: DefaultEnv[] } = {

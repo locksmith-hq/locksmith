@@ -1,4 +1,4 @@
-// The workspace's environments page: the default environments every new project starts with (Doppler's model: a
+// The workspace's environments page: the default environments every new project starts with (a
 // project copies the list when it is made, and later changes leave existing projects alone). Each environment name
 // has a page that shows which projects have one by that name.
 import { Badge } from "@locksmith-hq/ui/badge";

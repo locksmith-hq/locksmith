@@ -1,4 +1,4 @@
-//! The environments a new project starts with (Doppler's "Default Environments"): the list is
+//! The environments a new project starts with (the workspace's default environments): the list is
 //! copied into a project when it is created. Existing projects keep the environments they have.
 
 use std::collections::BTreeSet;

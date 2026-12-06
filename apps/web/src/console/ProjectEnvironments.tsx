@@ -1,5 +1,5 @@
 // The environments of one project. They are the project's own: copied from the workspace's default environments
-// when the project was made, then added, removed and tagged here (Doppler's model). Any environment can be tagged
+// when the project was made, then added, removed and tagged here. Any environment can be tagged
 // production; production ones are marked wherever the console names them.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";

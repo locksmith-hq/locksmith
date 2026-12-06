@@ -1008,7 +1008,7 @@ export function Console() {
               </svg>
             </Button>
             <nav className="crumbbar" aria-label="Breadcrumb">
-              {/* Workspace / project, as in Vercel or Infisical: the project scope comes first, then the product. */}
+              {/* Workspace / project: the project scope comes first, then the product. */}
               {(isAdmin || visible.length > 0) && (
                 <ScopeSwitch scope={scope} projects={visible} all={!only} pick={pickScope} canCreate={isAdmin} />
               )}
@@ -2676,7 +2676,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         A secret lives in an environment, such as development or production. Add one to start.
       </EmptyState>
     );
-  // With none named, the first environment (as Doppler opens a project on its first one).
+  // With none named, the project opens on its first environment.
   const env = envParam && p.envs.includes(envParam) ? envParam : p.envs[0]!;
   const rows = db.secrets.filter(
     (s) => s.project === id && s.env === env && s.name.toLowerCase().includes(q.toLowerCase()),

@@ -3056,7 +3056,7 @@ dependencies = [
 name = "locksmith-audit"
 version = "0.0.1-alpha.4"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "ed25519-dalek",
  "hex",
@@ -3111,7 +3111,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "ls-agent-token"
 version = "0.0.1-alpha.4"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "ed25519-dalek",
  "ls-crypto",
  "ml-dsa",
@@ -3158,7 +3158,7 @@ dependencies = [
 name = "ls-connector"
 version = "0.0.1-alpha.4"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "ls-core",
  "ls-http",
  "ls-platform",
@@ -3176,7 +3176,7 @@ name = "ls-control-plane"
 version = "0.0.1-alpha.4"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "ed25519-dalek",
  "hex",
  "http",
@@ -3239,7 +3239,7 @@ name = "ls-core-service"
 version = "0.0.1-alpha.4"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "ed25519-dalek",
  "getrandom 0.2.17",
  "http",
@@ -3335,7 +3335,7 @@ name = "ls-envelope"
 version = "0.0.1-alpha.4"
 dependencies = [
  "aes-gcm 0.10.3",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -3360,7 +3360,7 @@ name = "ls-gateway"
 version = "0.0.1-alpha.4"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "getrandom 0.2.17",
  "http-body-util",
@@ -3447,7 +3447,7 @@ dependencies = [
 name = "ls-oidc-verify"
 version = "0.0.1-alpha.4"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "http",
  "jsonwebtoken",
  "ls-http",
@@ -3492,7 +3492,7 @@ dependencies = [
 name = "ls-proxy"
 version = "0.0.1-alpha.4"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "brotli",
  "brotli-decompressor",
  "flate2",
@@ -3519,7 +3519,7 @@ name = "ls-redact"
 version = "0.0.1-alpha.4"
 dependencies = [
  "aho-corasick",
- "base64 0.22.1",
+ "base64 0.23.1",
  "criterion",
  "data-encoding",
  "inventory",
@@ -3545,7 +3545,7 @@ name = "ls-server"
 version = "0.0.1-alpha.4"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "getrandom 0.2.17",
  "http",
  "http-body-util",

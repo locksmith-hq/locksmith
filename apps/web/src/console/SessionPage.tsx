@@ -203,7 +203,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
 
   if (!s)
     return (
-      <section className="max-w-[1180px]">
+      <section>
         <Crumbs trail={trail} />
         {read === undefined ? (
           <p className="m-0 text-muted-foreground" role="status">
@@ -249,7 +249,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
   add("Session", <span className="mono">{s.id}</span>);
 
   return (
-    <section className="max-w-[1180px]">
+    <section>
       <Crumbs trail={trail} />
       <Head
         title={`Session of ${agentTitle(s.agent, agent)}`}

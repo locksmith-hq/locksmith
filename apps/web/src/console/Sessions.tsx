@@ -142,7 +142,7 @@ export function Sessions({ db }: { db: SessionsDb }) {
   );
 
   return (
-    <section className="max-w-[1180px]">
+    <section>
       <Head
         title="Sessions"
         sub="Every agent session on one screen: who it is, what it runs in and what it uses. A session is a 15-minute token. Revoking one stops that token; to keep an agent out, block it on its agent page."

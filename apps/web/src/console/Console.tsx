@@ -1062,7 +1062,7 @@ export function Console() {
             </div>
           </header>
           <TabBusy value={loaded.where !== where}>
-            <main className="max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
+            <main className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
               {loaded.whole !== whole ? (
                 <Loader />
               ) : gate && (lacks(planOf[at]!, gate) || !pageFor(`secrets/${route[2]}`)) ? (

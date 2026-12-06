@@ -18,6 +18,7 @@ import { AGENT_TYPE, AgentName, agentTitle } from "./agentName";
 import type { Agent, Session } from "./data";
 import * as seed from "./data";
 import { Head, Icon, SectionHead, ago, plural } from "./kit";
+import { useScope } from "./scope";
 
 /** What a session reported by the gateway is for, in words. */
 export const KIND: Record<string, string> = {
@@ -103,8 +104,9 @@ function matches(r: Row, q: string, f: FilterValue): boolean {
  * The Sessions page: every agent session on one screen, as the landing page shows it. A list of sessions (live first,
  * then the ones that ended in the last day) with filters, and the selected session's details beside it.
  */
-/** `project`: the project in the header's scope; only the sessions that use its secrets are listed. */
-export function Sessions({ db: whole, project }: { db: SessionsDb; project?: string }) {
+/** Only the sessions that use secrets of the project in scope (ScopeContext) are listed. */
+export function Sessions({ db: whole }: { db: SessionsDb }) {
+  const { project } = useScope();
   const db = useMemo(
     () => (project ? { ...whole, sessions: whole.sessions.filter((s) => s.project === project) } : whole),
     [whole, project],

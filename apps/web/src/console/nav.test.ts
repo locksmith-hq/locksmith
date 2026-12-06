@@ -121,7 +121,6 @@ test("picking a scope keeps the open page and tab, in the new scope", () => {
   const go = (hash: string, to: string, o: Partial<Parameters<typeof scopeHref>[2]> = {}) =>
     scopeHref(hash.split("/").filter(Boolean), to, {
       admin: true,
-      administration: false,
       tabs: ["secrets", "history", "activity", "rotation", "sharing", "access"],
       ...o,
     });
@@ -140,11 +139,15 @@ test("picking a scope keeps the open page and tab, in the new scope", () => {
   for (const h of ["access/sessions", "access/grants", "access/activity", "home"])
     expect(go(h, "billing")).toBeUndefined();
   expect(go("access/sessions/s-1", "billing")).toBe("#/access/sessions");
-  // Administration: a project opens its Project Settings, All projects goes back to Projects.
-  expect(go("members", "billing", { administration: true })).toBe("#/projects/billing/settings");
-  expect(go("projects", "billing", { administration: true })).toBe("#/projects/billing/settings");
-  expect(go("projects/acme-api/settings", "billing", { administration: true })).toBe("#/projects/billing/settings");
-  expect(go("projects/acme-api/settings", "all", { administration: true })).toBe("#/projects");
-  expect(go("members", "all", { administration: true })).toBeUndefined();
-  expect(go("members", "billing", { administration: true, admin: false })).toBeUndefined();
+  // Administration pages stay where they are and reload for the new scope; only Project Settings, the one page
+  // addressed by project, opens the same page for the new project. All projects goes back to Projects.
+  for (const h of ["members", "integrations", "projects", "billing", "settings"]) {
+    expect(go(h, "billing")).toBeUndefined();
+    expect(go(h, "all")).toBeUndefined();
+  }
+  expect(go("projects/acme-api/settings", "billing")).toBe("#/projects/billing/settings");
+  expect(go("projects/billing/settings", "acme-api")).toBe("#/projects/acme-api/settings");
+  expect(go("projects/acme-api/settings", "all")).toBe("#/projects");
+  expect(go("projects/acme-api/settings", "billing", { admin: false })).toBe("#/projects");
+  expect(go("projects/new", "billing")).toBeUndefined();
 });

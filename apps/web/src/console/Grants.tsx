@@ -54,6 +54,7 @@ import { members, personGrants, projects, type Agent, type Grant, type PersonGra
 import { DAY, HOUR, Head, Icon, NOW, ago, inTime, plural, warn } from "./kit";
 import { send } from "./live";
 import { personOf } from "./Sessions";
+import { useScope } from "./scope";
 
 /** How long a grant lasts, as offered when giving or changing one. */
 const EXPIRY: [label: string, secs: number | null][] = [
@@ -115,7 +116,8 @@ function agentFromHash(): string | null {
  * `project`: the project in the header's scope. Only its grants are listed, given and filtered, and rows name the
  * environment alone; without one, every project's.
  */
-export function Grants({ db: whole, project }: { db: GrantsDb; project?: string }) {
+export function Grants({ db: whole }: { db: GrantsDb }) {
+  const { project } = useScope();
   const db = useMemo(
     () => (project ? { ...whole, secrets: whole.secrets.filter((s) => s.project === project) } : whole),
     [whole, project],

@@ -194,22 +194,17 @@ const BOTH: Record<string, string> = { secrets: "#/secrets", activity: "#/sm/act
 
 /**
  * Where the console goes when the viewer picks another scope in the project switcher: the same page and tab in the
- * new scope, so its data reloads for that scope. Undefined means stay on this address (a page that is not
- * addressed by project, such as Sessions or Grants, reads the scope and reloads in place).
- * - Administration: a project opens its Project Settings (for its admins); All projects goes back to Projects.
+ * new scope, so its data reloads for that scope. Undefined means stay on this address: a page that is not addressed
+ * by project (Home, Sessions, Grants, the Administration pages) reads the scope from ScopeContext and reloads in place.
+ * - Project Settings is the one page addressed by project: it opens the new project's settings (for its admins);
+ *   All projects, or a project the viewer does not manage, goes back to Administration > Projects.
  * - Secret Management: the open tab when the new scope has it, else Secrets.
  * - One session's page belongs to one project, so it goes back to the list.
  */
-export function scopeHref(
-  route: string[],
-  to: string,
-  o: { admin: boolean; administration: boolean; tabs: string[] },
-): string | undefined {
+export function scopeHref(route: string[], to: string, o: { admin: boolean; tabs: string[] }): string | undefined {
   const [page = "", a, b] = route;
-  if (page === "projects" || o.administration) {
-    if (to === "all") return page === "projects" && a ? "#/projects" : undefined;
-    return o.admin ? `#/projects/${to}/settings` : page === "projects" && a ? "#/projects" : undefined;
-  }
+  if (page === "projects" && a && a !== "new")
+    return to !== "all" && o.admin ? `#/projects/${to}/settings` : "#/projects";
   const tab =
     page === "secrets"
       ? a

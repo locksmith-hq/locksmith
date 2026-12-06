@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { KeyRound } from "lucide-react";
 import type { CSSProperties } from "react";
 import { Agents } from "../Agents";
 import { Collage } from "../Collage";
@@ -42,6 +43,14 @@ export function Hero(props: Pick<WaitlistProps, "joined" | "onJoined">) {
               </span>
               <img src="/rust/ferris.svg" alt="" width={48} height={32} />
             </p>
+            <a className="rust pq-badge" href="#quantum">
+              <span className="pq-mark" aria-hidden="true">
+                <KeyRound />
+              </span>
+              <span>
+                <strong>{HERO.quantum.name}</strong> {HERO.quantum.text}
+              </span>
+            </a>
           </div>
           <Collage unlocked={Boolean(props.joined)} />
         </div>

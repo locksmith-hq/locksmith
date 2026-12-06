@@ -20,6 +20,11 @@ export const HERO = {
     name: "Built with Rust",
     text: "for performance and security",
   },
+  /** QUANTUM below: every protection pairs a post-quantum algorithm with a classical one. */
+  quantum: {
+    name: "Post-quantum",
+    text: "hybrid encryption and signatures",
+  },
 } as const;
 
 /**
@@ -240,6 +245,64 @@ export const READERS = {
     { name: "Containment", text: "A token that leaks is scoped and short-lived." },
     { name: "Detection", text: "Redaction, honey tokens and the audit ledger show what happened." },
   ],
+} as const;
+
+/**
+ * Post-quantum: what is in the repository today (PRs #928, #932, #936). Every protection is hybrid, a classical
+ * algorithm and a post-quantum one together. Each claim names where it holds: TLS is the gateway's own connections
+ * (crates/ls-http, services/gateway/src/pg), and checkpoints are hybrid only where an ML-DSA seed is configured.
+ * The two statements are from 2 December 2026; the words here paraphrase them, never quote or add to them.
+ */
+export const QUANTUM = {
+  title: "Post-quantum encryption, built in",
+  lead: "Secrets and audit logs must stay safe for years. Data copied today can be kept until a computer can break the encryption around it, so Locksmith protects it with post-quantum algorithms now, not after a deadline.",
+  hybrid:
+    "Every protection is hybrid: a NIST post-quantum algorithm and a proven classical one, together. A break in one of them alone does not open a secret or forge a signature.",
+  rows: [
+    {
+      name: "Secret values",
+      text: "Sealed in your browser to the environment's X-Wing key before they leave it. Data keys sealed earlier with X25519 alone are re-sealed to X-Wing.",
+      algs: ["ML-KEM-768", "X25519"],
+    },
+    {
+      name: "Environment keys",
+      text: "Every environment's public key is signed, and your browser checks both signatures before it seals a value.",
+      algs: ["ML-DSA-65", "Ed25519"],
+    },
+    {
+      name: "Agent tokens",
+      text: "The token an agent holds carries a composite signature, as an IETF draft for JOSE defines it.",
+      algs: ["ML-DSA-44", "Ed25519"],
+    },
+    {
+      name: "Audit log",
+      text: "Checkpoints of the tamper-evident log are signed twice. A deployment with no ML-DSA key yet signs with Ed25519 alone.",
+      algs: ["ML-DSA-65", "Ed25519"],
+    },
+    {
+      name: "Gateway connections",
+      text: "Calls to your APIs and databases, and the Postgres relay, offer hybrid key exchange first, wherever the other side supports it.",
+      algs: ["ML-KEM-768", "X25519"],
+    },
+  ],
+  /** Under the rows: what the names stand for, and where the algorithms come from. */
+  foot: "ML-KEM and ML-DSA are NIST standards (FIPS 203 and 204). X-Wing and the composite token signature are IETF drafts.",
+  why: {
+    name: "Why now",
+    date: "2 December 2026",
+    items: [
+      {
+        text: "The U.S. National Cyber Director, NSA and CISA said frontier AI models have solved hard, previously unsolved mathematical problems, with real implications for cryptography. Their assessment is no immediate, widespread threat, and a call to upgrade quickly.",
+        link: "Read the joint statement",
+        href: "https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities",
+      },
+      {
+        text: "Nine leading technology companies backed the U.S. guidance to move to NIST's post-quantum standards and to speed the migration up.",
+        link: "Read the industry statement",
+        href: "https://www.anthropic.com/news/joint-statement-post-quantum-cryptography",
+      },
+    ],
+  },
 } as const;
 
 /**

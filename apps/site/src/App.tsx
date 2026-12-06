@@ -7,6 +7,7 @@ import { Mcp } from "./sections/Mcp";
 import { Nav } from "./sections/Nav";
 import { Open } from "./sections/Open";
 import { Platform } from "./sections/Platform";
+import { Quantum } from "./sections/Quantum";
 import { Questions } from "./sections/Questions";
 import { Readers } from "./sections/Readers";
 import { Secrets } from "./sections/Secrets";
@@ -34,8 +35,9 @@ export function App() {
         <Platform />
         <Secrets />
         <Readers />
-        <Questions />
+        <Quantum />
         <Open />
+        <Questions />
         <Join joined={joined} onJoined={setJoined} />
       </main>
       <Closing />

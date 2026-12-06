@@ -574,6 +574,42 @@
     .labels { margin-top: 56px; }
   }
 
+  /* Post-quantum: the words and why now on five columns, every protection with its pair of algorithms on seven. */
+  .pq-why { display: grid; gap: 16px; padding-top: 20px; border-top: 1px solid var(--border); }
+  .pq-why-name { display: flex; align-items: baseline; gap: 10px; font-size: 14px; line-height: 20px; }
+  .pq-why-name strong { font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--brand-text); }
+  .pq-why-name span { color: var(--ink-soft); font-family: var(--font-mono); font-size: 13px; }
+  .pq-why ul { display: grid; gap: 18px; }
+  .pq-why li { display: grid; gap: 6px; }
+  .pq-why li p { color: var(--ink-soft); text-wrap: pretty; }
+  .pq-why a { display: inline-flex; align-items: center; gap: 4px; justify-self: start; font-weight: 600; color: var(--brand-text); text-decoration: underline; text-decoration-color: color-mix(in oklab, var(--brand-text) 35%, transparent); text-underline-offset: 4px; }
+  .pq-why a:hover { text-decoration-color: currentColor; }
+  .pq-why a svg { width: 16px; height: 16px; transition: transform var(--duration-fast) var(--ease-out); }
+  .pq-why a:hover svg { transform: translate(2px, -2px); }
+  .pq-board { overflow: hidden; }
+  .pq-hybrid { padding: 18px 24px; border-bottom: 1px solid var(--border); font-size: 15px; line-height: 22px; color: var(--foreground); text-wrap: pretty; }
+  .pq-rows li { display: grid; gap: 10px; padding: 18px 24px; }
+  .pq-rows li + li { border-top: 1px solid var(--border); }
+  .pq-rows h3 { font-size: 18px; line-height: 24px; font-weight: 500; }
+  .pq-rows li p { color: var(--ink-soft); font-size: 15px; line-height: 22px; text-wrap: pretty; }
+  .pq-rows .pq-algs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ink-soft); font-size: 14px; }
+  .pq-algs code { padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--background); color: var(--foreground); font-size: 12.5px; line-height: 18px; white-space: nowrap; }
+  .pq-algs code[data-pq] { border-color: color-mix(in oklab, var(--brand) 55%, var(--border)); background: color-mix(in oklab, var(--brand) 12%, var(--background)); color: var(--brand-text); }
+  .ground-surface .pq-board .pq-algs code:not([data-pq]) { background: var(--card); }
+  .pq-badge { justify-self: start; border-radius: var(--radius-md); }
+  .pq-badge:hover strong { color: var(--brand-text); }
+  .pq-mark { display: inline-grid; place-items: center; flex: none; width: 42px; height: 28px; border: 1px solid color-mix(in oklab, var(--brand) 55%, var(--border)); border-radius: var(--radius-md); background: color-mix(in oklab, var(--brand) 12%, transparent); color: var(--brand-text); }
+  .pq-mark svg { width: 16px; height: 16px; }
+  @media (max-width: 639px) { .pq-hybrid, .pq-rows li { padding-inline: 16px; } }
+  @media (min-width: 768px) {
+    .pq-rows li { grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; align-items: start; }
+    .pq-rows .pq-algs { justify-content: flex-end; padding-top: 2px; }
+  }
+  @media (min-width: 1024px) {
+    .pq-side { display: grid; align-content: start; gap: 8px; }
+    .pq-board { margin-top: 8px; }
+  }
+
   /* Open source: the build as one track across the page */
   .open-actions { display: grid; gap: 8px; margin-bottom: 40px; }
   .open-actions .btn { justify-content: space-between; }

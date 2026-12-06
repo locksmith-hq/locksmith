@@ -615,6 +615,7 @@ mod tests {
             ("auth.sign_in", "workspace"),
             ("project_role.set", "workspace"),
             ("org.renamed", "workspace"),
+            ("project.renamed", "workspace"),
             ("something.new", "workspace"),
         ] {
             assert_eq!(category_of(kind), area, "{kind}");

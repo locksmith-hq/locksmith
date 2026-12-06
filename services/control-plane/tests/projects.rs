@@ -373,3 +373,42 @@ async fn a_project_out_of_reach_is_hidden_and_a_role_that_is_too_low_is_refused(
     let patch = call().patch(&seen_path, json!({ "description": "x" }));
     patch.await.expect(StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_rename_is_trimmed_refuses_a_taken_name_and_is_ledgered_without_the_name() {
+    let w = World::start().await;
+    let (a, _) = two_orgs(&w).await;
+    let p = project(&w, a, "Payments").await;
+    project(&w, a, "Billing").await;
+    let path = format!("/v1/projects/{p}");
+    let call = || w.anonymous().dev(a);
+
+    let r = call().patch(&path, json!({ "name": "  Checkout  " })).await;
+    assert_eq!(r.expect(StatusCode::OK).body["name"], "Checkout");
+    // The same name again, or only a new description, is no rename.
+    call()
+        .patch(
+            &path,
+            json!({ "name": "Checkout", "description": "Card payments" }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    // Another project's name is taken; a blank one is refused.
+    let taken = call().patch(&path, json!({ "name": "Billing" })).await;
+    taken.expect(StatusCode::CONFLICT);
+    let blank = call().patch(&path, json!({ "name": "   " })).await;
+    blank.expect(StatusCode::BAD_REQUEST);
+
+    let got = call().get(&path).await.expect(StatusCode::OK).body;
+    assert_eq!(
+        (got["name"].clone(), got["description"].clone()),
+        (json!("Checkout"), json!("Card payments"))
+    );
+    let ledger = w.ledger(a).await;
+    let renames: Vec<_> = ledger.iter().filter(|e| e.0 == "project.renamed").collect();
+    assert_eq!(renames.len(), 1, "{ledger:?}");
+    assert_eq!(renames[0].2, Some(format!("org:{a}")));
+    assert!(renames[0].3.contains(&p.to_string()));
+    let text = format!("{ledger:?}");
+    assert!(!text.contains("Checkout") && !text.contains("Payments"));
+}

@@ -1,7 +1,7 @@
 //! Projects: create, get, list, patch, delete, and the caller's own project roles.
 //!
 //! Each route asks the project access seam first ([`crate::project_access`]): reading needs
-//! `viewer`, changing the project needs `admin`.
+//! `viewer`, changing the project needs `admin`. A rename is an audit event (`project.renamed`).
 
 use axum::Json;
 use axum::extract::State;
@@ -20,6 +20,7 @@ use super::{
     validate_description, validate_name,
 };
 use crate::app::AppState;
+use crate::audit;
 use crate::auth::OrgBinding;
 use crate::db::sql::{self, Row};
 use crate::plans::{self, Counted};
@@ -241,12 +242,20 @@ pub async fn patch(
     ApiJson(input): ApiJson<Patch>,
 ) -> Result<Json<Project>, ApiError> {
     input.validate()?;
+    // A name is kept without the spaces around it, the way the console shows it.
+    let name = input.name.map(|n| n.trim().to_owned());
     let access = state.access(org);
     let row = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 access.require(c, project_id, ProjectRole::Admin).await?;
+                let before: Option<String> =
+                    sql::query_scalar("SELECT name FROM projects WHERE id = $1 FOR UPDATE")
+                        .bind(project_id)
+                        .fetch_optional(&mut *c)
+                        .await?;
+                let renamed = matches!((&before, &name), (Some(old), Some(new)) if old != new);
                 let row = sql::query(concat!(
                     "UPDATE projects SET name = COALESCE($2, name), \
                      description = COALESCE($3, description), updated_at = now() \
@@ -254,11 +263,16 @@ pub async fn patch(
                     project_cols!()
                 ))
                 .bind(project_id)
-                .bind(input.name)
+                .bind(name)
                 .bind(input.description)
-                .fetch_optional(c)
+                .fetch_optional(&mut *c)
                 .await?;
-                one(row, from_row)
+                let project = one(row, from_row)?;
+                if renamed {
+                    let event = audit::project_renamed(org.actor(), org.org_id, project_id);
+                    audit::append(c, org.org_id, &event).await?;
+                }
+                Ok::<_, ApiError>(project)
             })
         })
         .await?;

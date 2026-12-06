@@ -2281,16 +2281,43 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
 
 function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
   const [confirm, setConfirm] = useState("");
+  const [name, setName] = useState(p.id);
+  const [description, setDescription] = useState(p.description);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const next = projectSlug(name);
+  const renamed = !!next && next !== p.id;
+  const taken = renamed && seed.projects.some((x) => x.id === next);
+  const changed = renamed || description.trim() !== p.description;
   const save = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const description = String(new FormData(e.currentTarget).get("description")).trim();
+    if (!next || taken || !changed) return;
+    const was = p.id;
+    const about = description.trim();
+    setBusy(true);
+    setProblem(undefined);
     write(
-      (r) => r.saveDescription(p.id, description),
+      (r) =>
+        r.saveProject(was, {
+          ...(renamed ? { name: next } : {}),
+          ...(about !== p.description ? { description: about } : {}),
+        }),
       () => {
-        p.description = description;
-        db.say(`Saved the description of ${p.id}`);
+        setBusy(false);
+        p.description = about;
+        setDescription(about);
+        if (renamed) {
+          seed.renameProject(was, next);
+          db.setSecrets((ss) => ss.map((x) => (x.project === was ? { ...x, project: next } : x)));
+          setName(next);
+          db.say(`Renamed ${was} to ${next}`);
+          location.replace(`#/projects/${next}/settings`);
+        } else db.say(`Saved ${was}`);
       },
-      warn,
+      (m) => {
+        setBusy(false);
+        setProblem(m);
+      },
     );
   };
   const remove = () =>
@@ -2306,25 +2333,72 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
     );
   return (
     <section>
-      <Head title="Project Settings" sub={`The picture, description and environments of ${p.id}, and deleting it.`} />
-      <ProjectPicture p={p} db={db} />
+      <Head
+        title="Project Settings"
+        sub={`The name, picture, description and environments of ${p.id}, and deleting it.`}
+      />
       <Card variant="panel" className="panel form mb-4">
         <form className="contents" onSubmit={save}>
-          <h2>Description</h2>
-          <div
-            className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4"
-            style={{ gridTemplateColumns: "minmax(0, 1fr) auto" }}
-          >
-            <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-              What this project is
-              <Input name="description" defaultValue={p.description} style={{ width: "100%" }} />
+          <h2>Name and description</h2>
+          <div className="mt-3 flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
+                Name
+                <Input
+                  name="name"
+                  required
+                  autoComplete="off"
+                  maxLength={200}
+                  value={name}
+                  disabled={busy}
+                  aria-invalid={taken || !next || undefined}
+                  aria-describedby="project-name-hint"
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </Label>
+              <span
+                id="project-name-hint"
+                className={cn(
+                  "text-[13px] font-normal",
+                  taken || !next ? "text-(--destructive-text)" : "text-muted-foreground",
+                )}
+              >
+                {!next
+                  ? "Enter a name."
+                  : taken
+                    ? `There is already a project named ${next}.`
+                    : next !== name.trim()
+                      ? `It will be called ${next}.`
+                      : "Lower case letters, numbers and dashes."}
+              </span>
+            </div>
+            <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
+              Description
+              <Textarea
+                name="description"
+                rows={2}
+                maxLength={4096}
+                value={description}
+                disabled={busy}
+                placeholder="What this project is"
+                onChange={(e) => setDescription(e.target.value)}
+              />
             </Label>
-            <Button variant="outline" type="submit">
-              Save
-            </Button>
+            {problem && (
+              <Alert variant="destructive">
+                <AlertDescription>{problem}</AlertDescription>
+              </Alert>
+            )}
+            <div className="flex justify-end">
+              <Button variant="outline" type="submit" disabled={busy || !changed || !next || taken}>
+                {busy ? <Spinner /> : null}
+                Save
+              </Button>
+            </div>
           </div>
         </form>
       </Card>
+      <ProjectPicture p={p} db={db} />
       <ProjectEnvironments p={p} embedded />
       <Card variant="panel" className="panel block">
         <h2>Delete project</h2>

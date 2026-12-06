@@ -3,6 +3,7 @@ import { renderHook } from "@testing-library/react";
 import type { Client } from "@locksmith/control-plane-client";
 import * as seed from "./data";
 import {
+  auditIds,
   chooseOrg,
   hasOlderEvents,
   load,
@@ -503,31 +504,42 @@ test("write calls the API with the API's ids and changes the page only when the 
   await settle();
   expect([seed.events.map((e) => e.seq), hasOlderEvents()]).toEqual([[2, 1], false]);
 
-  // A project's description and its deletion go by the project's id.
+  // A project's description, a new name and its deletion go by the project's id. After a rename the console knows
+  // the project, and its environments, by the new name only.
   calls.length = 0;
   write(
-    (r) => r.saveDescription("shop", "The shop"),
+    (r) => r.saveProject("shop", { description: "The shop" }),
     () => done++,
     (m) => said.push(m),
   );
+  await settle();
   write(
-    (r) => r.deleteProject("shop"),
+    (r) => r.saveProject("shop", { name: "store", description: "The store" }),
+    () => done++,
+    (m) => said.push(m),
+  );
+  await settle();
+  expect([auditIds.project("shop"), auditIds.project("store")]).toEqual([[], ["p1"]]);
+  expect([auditIds.env("prod", ["shop"]).length, auditIds.env("prod", ["store"]).length]).toEqual([0, 1]);
+  write(
+    (r) => r.deleteProject("store"),
     () => done++,
     (m) => said.push(m),
   );
   await settle();
   expect(calls).toEqual([
     ["updateProject", "p1", { description: "The shop" }],
+    ["updateProject", "p1", { name: "store", description: "The store" }],
     ["deleteProject", "p1"],
   ]);
   // The deleted project's ids are forgotten: a later change to it is refused, not sent.
   write(
-    (r) => r.createEnv("shop", "qa"),
+    (r) => r.createEnv("store", "qa"),
     () => done++,
     (m) => said.push(m),
   );
   await settle();
-  expect(said.at(-1)).toMatch(/no id for shop/);
+  expect(said.at(-1)).toMatch(/no id for store/);
 
   // Member actions go by the API's ids; the invite's token comes back to be shown once.
   calls.length = 0;

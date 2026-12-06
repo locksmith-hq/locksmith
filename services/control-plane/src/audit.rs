@@ -82,6 +82,16 @@ pub fn org_deleted(user: Uuid, org_id: Uuid) -> Event {
     org(kind::ORG_DELETED, user, org_id)
 }
 
+/// `project.renamed`: the project's id, never its name.
+pub fn project_renamed(actor: Actor, org_id: Uuid, project_id: Uuid) -> Event {
+    admin(
+        kind::PROJECT_RENAMED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().id(attr::PROJECT_ID, project_id),
+    )
+}
+
 /// A member or invite event: the person acting, the org, and ids and the role in `attrs`. Never
 /// an email address.
 fn membership(kind: Code, user: Uuid, org_id: Uuid, attrs: Attrs) -> Event {

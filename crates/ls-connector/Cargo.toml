@@ -18,7 +18,7 @@ ls-redact = { version = "0.0.1-alpha.4", path = "../ls-redact" }
 ls-http = { path = "../ls-http", features = ["blocking"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "blocking"] }
 secrecy = "0.10"
-base64 = "0.22.1"
+base64 = "0.23.0"
 url = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }

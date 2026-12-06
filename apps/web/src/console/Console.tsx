@@ -897,7 +897,7 @@ export function Console() {
               <SidebarMenuButton asChild>
                 <a href={t.href} title={t.label} aria-current={here?.section === t ? "page" : undefined}>
                   <Icon name={t.icon} />
-                  {t.label}
+                  <span className="min-w-0 flex-1 truncate">{t.label}</span>
                   {count(t.id === "notifications" ? unread || undefined : undefined)}
                 </a>
               </SidebarMenuButton>
@@ -924,7 +924,7 @@ export function Console() {
                     <SidebarMenuButton asChild>
                       <a href={p.href} title={p.name}>
                         <Icon name={p.icon} />
-                        {p.name}
+                        <span className="min-w-0 flex-1 truncate">{p.name}</span>
                         <ChevronRight className="chev ml-auto" aria-hidden="true" />
                       </a>
                     </SidebarMenuButton>
@@ -942,7 +942,7 @@ export function Console() {
                                     : undefined
                                 }
                               >
-                                {pg.label}
+                                <span className="min-w-0 flex-1 truncate">{pg.label}</span>
                                 {count(countOf(p.id, pg.id))}
                               </a>
                             </SidebarMenuSubButton>
@@ -996,7 +996,7 @@ export function Console() {
 
   return (
     <PlanContext value={planOf[at]!}>
-      <div className="app grid h-screen grid-cols-[220px_minmax(0,1fr)]" data-folded={folded || undefined}>
+      <div className="app grid h-screen grid-cols-[236px_minmax(0,1fr)]" data-folded={folded || undefined}>
         <aside className="side flex flex-col gap-5 overflow-auto border-r border-border bg-sidebar px-3 py-3.5">
           <SidebarProvider className="contents">{sideInner}</SidebarProvider>
         </aside>

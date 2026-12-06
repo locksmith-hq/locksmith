@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Plans and limits: what a workspace may create is data, not code</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code> (0042). <code>plans</code> is the catalog and is the same for every workspace, so its policy is not by org; <code>org_plans</code> carries <code>org_id</code> under forced row-level security. No row, or an <code>ends_at</code> in the past, means Free. A limit key missing from <code>limits</code> is unlimited, and the open build sets none. The API checks them in <code>services/control-plane/src/plans.rs</code>, only when something is created: unlock, export, read and write are never gated. <code>announcements</code> (0053) are notes to every user, aimed by plan; only an operator writes them.</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code> (0042). <code>plans</code> is the catalog and is the same for every workspace, so its policy is not by org; <code>org_plans</code> carries <code>org_id</code> under forced row-level security. No row, or an <code>ends_at</code> in the past, means Free. A limit key missing from <code>limits</code> is unlimited, and the open build sets none. The API checks them in <code>services/control-plane/src/plans.rs</code>, only when something is created: unlock, export, read and write are never gated. <code>announcements</code> (0054) are notes to every user, aimed by plan; only an operator writes them.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

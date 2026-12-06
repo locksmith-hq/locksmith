@@ -1,4 +1,4 @@
-//! Announcements (migration 0053): notes from whoever runs this Locksmith to its users, shown
+//! Announcements (migration 0054): notes from whoever runs this Locksmith to its users, shown
 //! behind the console's megaphone.
 //!
 //! This module owns the rows: what a user sees ([`visible`]), and the operator's reads and writes

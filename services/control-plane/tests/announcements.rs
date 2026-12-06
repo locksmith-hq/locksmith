@@ -1,4 +1,4 @@
-//! Announcements (migration 0053) against a real Postgres as the app role: an operator writes
+//! Announcements (migration 0054) against a real Postgres as the app role: an operator writes
 //! them through `ls_control_plane::announcements`, users read them by their workspace's plan
 //! (`GET /v1/announcements`) and mark them seen (`POST /v1/announcements/seen`).
 

@@ -10,6 +10,10 @@
 //!   and admins, the project's admins) may, and a production secret needs `confirm_production`. This API cannot
 //!   open the version's data key, so the gateway seals it to the link ([`crate::share_rewrap`]); until it has, the
 //!   share does not open, and if it cannot, the share is revoked and the request answers `503`.
+//! - Every project has its own Secret sharing page: `GET /v1/shares?project_id=` lists that project's links (saved
+//!   secrets of the project, and values pasted on its page). Workspace owners and admins see and revoke every link,
+//!   a project's admins every link of that project, anyone else their own.
+//! - Revoking drops the data key sealed to the link (`wrapped_dek`), so the link can never open again.
 //! - `POST /v1/shares/open` is the link's page: no sign-in, the lookup only. It counts a view and returns the
 //!   blobs, or `404` for every share that is unknown, expired, used up or revoked.
 //!
@@ -25,10 +29,10 @@ use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::extract::{ApiJson, ApiPath};
+use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{CreateErrors, DeleteErrors, ListErrors};
 use super::{created, utc};
 use crate::app::AppState;
@@ -40,6 +44,7 @@ use crate::db::{
 };
 use crate::policy;
 use crate::problem::{ApiError, Kind};
+use crate::project_access::Access;
 use crate::share_rewrap::{LINK_PUBLIC_KEY_LEN, LINK_WRAP_LEN};
 
 /// How long a link may live: one hour, one day or seven days.
@@ -86,6 +91,13 @@ pub struct Share {
     pub state: String,
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ShareFilter {
+    /// Only this project's links: its saved secrets', and values pasted on its page.
+    pub project_id: Option<Uuid>,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ShareList {
     pub items: Vec<Share>,
@@ -103,6 +115,9 @@ pub struct PastedValue {
     /// The data key sealed with HPKE to the link key (alg_id 3, 100 bytes), base64.
     #[schema(max_length = 200)]
     pub wrapped_dek: String,
+    /// The project whose Secret sharing page made it, so it is listed there. The caller must be able to open it.
+    #[serde(default)]
+    pub project_id: Option<Uuid>,
 }
 
 /// A saved secret: its current version is shared.
@@ -274,9 +289,25 @@ fn from_row(r: &PgRow, now: OffsetDateTime) -> sql::Result<Share> {
     })
 }
 
-/// Workspace owners and admins (and the dev header) see and revoke every share; anyone else their own.
+/// Workspace owners and admins (and the dev header) see and revoke every share.
 fn sees_all(org: &OrgBinding) -> bool {
     org.user.is_none() || matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin) | None)
+}
+
+/// The projects whose every share the caller sees and revokes: those they manage (a project admin). Anyone sees and
+/// revokes their own shares.
+async fn managed_projects(
+    c: &mut sql::PgConnection,
+    access: &Access,
+) -> Result<Vec<Uuid>, ApiError> {
+    let caller = access.caller();
+    let scope = access.scope(c).await?;
+    Ok(scope
+        .projects
+        .keys()
+        .copied()
+        .filter(|p| policy::manages_production(&caller, &scope, *p))
+        .collect())
 }
 
 #[utoipa::path(
@@ -284,7 +315,8 @@ fn sees_all(org: &OrgBinding) -> bool {
     path = "/v1/shares",
     operation_id = "list_shares",
     tag = "shares",
-    summary = "Share links: every one for workspace owners and admins, your own for anyone else",
+    summary = "Share links: every one for workspace owners and admins, a project's for its admins, your own for anyone else",
+    params(ShareFilter),
     responses(
         (status = 200, description = "Newest first", body = ShareList),
         ListErrors,
@@ -294,20 +326,30 @@ fn sees_all(org: &OrgBinding) -> bool {
 pub async fn list(
     State(state): State<AppState>,
     org: OrgBinding,
+    ApiQuery(filter): ApiQuery<ShareFilter>,
 ) -> Result<Json<ShareList>, ApiError> {
     let all = sees_all(&org);
     let me = org.user;
+    let access = state.access(org);
     let items = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                if let Some(p) = filter.project_id {
+                    access.require_open(c, p).await?;
+                }
+                let managed = managed_projects(c, &access).await?;
                 let rows = sql::query(concat!(
                     "SELECT ",
                     share_cols!(),
-                    " WHERE ($1 OR sh.created_by = $2) ORDER BY sh.created_at DESC LIMIT 200"
+                    " WHERE ($1 OR sh.created_by = $2 OR sh.project_id = ANY($3)) \
+                       AND ($4::uuid IS NULL OR sh.project_id = $4) \
+                     ORDER BY sh.created_at DESC LIMIT 200"
                 ))
                 .bind(all)
                 .bind(me)
+                .bind(&managed)
+                .bind(filter.project_id)
                 .fetch_all(&mut *c)
                 .await?;
                 let now = OffsetDateTime::now_utc();
@@ -362,14 +404,19 @@ pub async fn create(
             .filter(|b| is_hpke_wrap(b))
             .ok_or_else(|| ApiError::validation("`wrapped_dek` is not an HPKE-sealed data key"))?;
         let bind_id = v.bind_id;
+        let project = v.project_id;
+        let access = state.access(org);
         let share = state
             .db()
             .with_org(org, move |c| {
                 Box::pin(async move {
+                    if let Some(p) = project {
+                        access.require_open(c, p).await?;
+                    }
                     let id: Uuid = sql::query_scalar(
                         "INSERT INTO secret_shares (org_id, lookup_hash, label, bind_id, version, \
-                             link_public_key, ciphertext, wrapped_dek, max_views, expires_at, created_by) \
-                         VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, now() + $9, $10) \
+                             link_public_key, ciphertext, wrapped_dek, max_views, expires_at, created_by, project_id) \
+                         VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, now() + $9, $10, $11) \
                          ON CONFLICT (lookup_hash) DO NOTHING RETURNING id",
                     )
                     .bind(org_id)
@@ -382,6 +429,7 @@ pub async fn create(
                     .bind(max_views)
                     .bind(expires_in)
                     .bind(me)
+                    .bind(project)
                     .fetch_optional(&mut *c)
                     .await?
                     .ok_or_else(|| ApiError::conflict("that link is already in use; make a new one"))?;
@@ -390,6 +438,7 @@ pub async fn create(
                         org_id,
                         share_id: id,
                         saved: None,
+                        project,
                     };
                     audit::append(c, org_id, &audit::share_created(actor, &facts, share.expires_at))
                         .await?;
@@ -467,6 +516,7 @@ pub async fn create(
                     org_id,
                     share_id: id,
                     saved: Some((target.project_id, target.environment_id, target.secret_id, version)),
+                    project: Some(target.project_id),
                 };
                 Ok::<_, ApiError>((id, facts))
             })
@@ -545,7 +595,7 @@ async fn read_one(c: &mut sql::PgConnection, id: Uuid) -> Result<Share, ApiError
     path = "/v1/shares/{share_id}",
     operation_id = "revoke_share",
     tag = "shares",
-    summary = "Revoke a share link at once (its maker, or a workspace owner or admin)",
+    summary = "Revoke a share link at once and drop its key (its maker, a workspace owner or admin, or the project's admin)",
     params(("share_id" = Uuid, Path, description = "Share id")),
     responses(
         (status = 204, description = "Revoked; the link opens nothing from now on"),
@@ -562,18 +612,22 @@ pub async fn revoke(
     let me = org.user;
     let org_id = org.org_id;
     let actor = org.actor();
+    let access = state.access(org);
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                let managed = managed_projects(c, &access).await?;
+                // The key sealed to the link goes with it: the link can never open again.
                 let row = sql::query(
-                    "UPDATE secret_shares SET revoked_at = coalesce(revoked_at, now()) \
-                     WHERE id = $1 AND ($2 OR created_by = $3) \
+                    "UPDATE secret_shares SET revoked_at = coalesce(revoked_at, now()), wrapped_dek = NULL \
+                     WHERE id = $1 AND ($2 OR created_by = $3 OR project_id = ANY($4)) \
                      RETURNING project_id, environment_id, secret_id, version",
                 )
                 .bind(share_id)
                 .bind(all)
                 .bind(me)
+                .bind(&managed)
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
@@ -588,6 +642,7 @@ pub async fn revoke(
 
 fn facts_of(org_id: Uuid, share_id: Uuid, r: &PgRow) -> sql::Result<ShareFacts> {
     let secret: Option<Uuid> = r.try_get("secret_id")?;
+    let project: Option<Uuid> = r.try_get("project_id")?;
     let saved = match secret {
         Some(s) => Some((
             r.try_get::<Option<Uuid>, _>("project_id")?
@@ -603,6 +658,7 @@ fn facts_of(org_id: Uuid, share_id: Uuid, r: &PgRow) -> sql::Result<ShareFacts> 
         org_id,
         share_id,
         saved,
+        project,
     })
 }
 
@@ -761,6 +817,7 @@ mod tests {
                     bind_id: Uuid::nil(),
                     ciphertext: String::new(),
                     wrapped_dek: String::new(),
+                    project_id: None,
                 })
             },
         ];

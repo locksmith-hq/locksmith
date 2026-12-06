@@ -10,11 +10,16 @@ use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD};
 use common::people::World;
-use ls_control_plane::auth::ServiceToken;
+use ls_control_plane::auth::{OrgRole, ServiceToken};
 use ls_control_plane::db::sql;
+use ls_control_plane::project_access::{
+    AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
+};
 use ls_control_plane::share_rewrap::{RewrapError, RewrapFuture, ShareRewrap};
 use secrecy::SecretString;
 use serde_json::{Value, json};
+use sqlx_postgres::PgConnection;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 // Test-only token value.
@@ -45,6 +50,51 @@ impl ShareRewrap for FakeGateway {
     }
 }
 
+/// Project roles from `project_members` rows given to a person directly; owners and admins are admins everywhere.
+struct RowAccess;
+
+impl ProjectAccessSource for RowAccess {
+    fn scope<'a>(
+        &'a self,
+        c: &'a mut PgConnection,
+        caller: Caller,
+    ) -> AccessFuture<'a, ProjectScope> {
+        Box::pin(async move {
+            if caller.user.is_none()
+                || matches!(
+                    caller.org_role,
+                    None | Some(OrgRole::Owner | OrgRole::Admin)
+                )
+            {
+                return Ok(ProjectScope {
+                    everywhere: Some(ProjectRole::Admin),
+                    projects: BTreeMap::new(),
+                });
+            }
+            let rows: Vec<(Uuid, String)> =
+                sql::query_as("SELECT project_id, role FROM project_members WHERE user_id = $1")
+                    .bind(caller.user)
+                    .fetch_all(c)
+                    .await?;
+            let projects = rows
+                .into_iter()
+                .map(|(p, r)| {
+                    let role = match r.as_str() {
+                        "admin" => ProjectRole::Admin,
+                        "developer" => ProjectRole::Developer,
+                        _ => ProjectRole::Viewer,
+                    };
+                    (p, role)
+                })
+                .collect();
+            Ok(ProjectScope {
+                everywhere: None,
+                projects,
+            })
+        })
+    }
+}
+
 struct Setup {
     w: World,
     gw: Arc<FakeGateway>,
@@ -70,11 +120,22 @@ async fn new_org(w: &World, name: &str) -> Uuid {
 }
 
 async fn setup(name: &str) -> Setup {
+    setup_with(name, false).await
+}
+
+/// `paid`: project roles come from `project_members` rows, as a paid build reads them.
+async fn setup_with(name: &str, paid: bool) -> Setup {
     let gw = Arc::new(FakeGateway::default());
     let source: Arc<dyn ShareRewrap> = gw.clone();
     let w = World::start_with(|s| {
-        s.with_share_rewrap(source)
-            .with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
+        let s = s
+            .with_share_rewrap(source)
+            .with_service_token(ServiceToken::new(SecretString::from(TOKEN)));
+        if paid {
+            s.with_project_access(Arc::new(RowAccess))
+        } else {
+            s
+        }
     })
     .await;
     let org = new_org(&w, name).await;
@@ -445,4 +506,181 @@ async fn without_a_gateway_a_saved_secret_cannot_be_shared_but_a_pasted_value_ca
         .post("/v1/shares", pasted(10, 1))
         .await
         .expect(StatusCode::CREATED);
+}
+
+fn pasted_in(seed: u8, project: Uuid) -> Value {
+    let mut body = pasted(seed, 1);
+    body["pasted"]["project_id"] = json!(project);
+    body
+}
+
+fn ids(v: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[tokio::test]
+async fn a_project_lists_its_own_links_and_its_admin_revokes_them() {
+    let s = setup_with("share-project", true).await;
+    let padmin = s.w.person("share-padmin").await;
+    let dev = s.w.person("share-dev").await;
+    let outsider = s.w.person("share-outsider").await;
+    for p in [&padmin, &dev, &outsider] {
+        s.w.plant(s.org, p.id, "member").await;
+    }
+    let mut c = s.w.pg.admin().await;
+    for (who, role) in [(padmin.id, "admin"), (dev.id, "developer")] {
+        sql::query("INSERT INTO project_members (org_id, project_id, user_id, role) VALUES ($1, $2, $3, $4)")
+            .bind(s.org)
+            .bind(s.project)
+            .bind(who)
+            .bind(role)
+            .execute(&mut c)
+            .await
+            .unwrap();
+    }
+    let as_ = |who: &'static str| s.w.as_(who).org(s.org);
+
+    // A value pasted on the project's page belongs to it; only someone who opens the project may do that.
+    let devs = as_("share-dev")
+        .post("/v1/shares", pasted_in(20, s.project))
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    assert_eq!(devs["project_id"], s.project.to_string());
+    as_("share-outsider")
+        .post("/v1/shares", pasted_in(21, s.project))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    // The owner shares a saved secret of the project and a value from the workspace page.
+    let saved_share =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/shares", saved(22, &s, s.env, s.secret, false))
+            .await
+            .expect(StatusCode::CREATED)
+            .body;
+    let workspace =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/shares", pasted(23, 1))
+            .await
+            .expect(StatusCode::CREATED)
+            .body;
+
+    let in_project = format!("/v1/shares?project_id={}", s.project);
+    let mut both = vec![
+        devs["id"].as_str().unwrap().to_owned(),
+        saved_share["id"].as_str().unwrap().to_owned(),
+    ];
+    both.sort();
+    // The owner: the project's two links, not the workspace one.
+    let r = s.w.anonymous().dev(s.org).get(&in_project).await;
+    assert_eq!(ids(&r.expect(StatusCode::OK).body), both);
+    // The project's admin: every link of the project, here and in the whole list (nothing else).
+    let r = as_("share-padmin").get(&in_project).await;
+    assert_eq!(ids(&r.expect(StatusCode::OK).body), both);
+    let r = as_("share-padmin").get("/v1/shares").await;
+    assert_eq!(ids(&r.expect(StatusCode::OK).body), both);
+    // A developer: their own. Someone outside the project: nothing to see.
+    let r = as_("share-dev").get(&in_project).await;
+    assert_eq!(
+        ids(&r.expect(StatusCode::OK).body),
+        vec![devs["id"].as_str().unwrap().to_owned()]
+    );
+    as_("share-outsider")
+        .get(&in_project)
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    // The developer cannot revoke the owner's link; the project's admin revokes the developer's, and not the
+    // workspace one.
+    let saved_id = saved_share["id"].as_str().unwrap();
+    as_("share-dev")
+        .delete(&format!("/v1/shares/{saved_id}"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    let dev_id = devs["id"].as_str().unwrap();
+    as_("share-padmin")
+        .delete(&format!("/v1/shares/{dev_id}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    as_("share-padmin")
+        .delete(&format!("/v1/shares/{}", workspace["id"].as_str().unwrap()))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    open(&s.w, 20).await.expect(StatusCode::NOT_FOUND);
+    open(&s.w, 23).await.expect(StatusCode::OK);
+    let r = as_("share-dev").get(&in_project).await;
+    assert_eq!(
+        r.expect(StatusCode::OK).body["items"][0]["state"],
+        "revoked"
+    );
+}
+
+#[tokio::test]
+async fn revoking_drops_the_links_key_and_keeps_the_gateway_out() {
+    let s = setup("share-revoke-key").await;
+    let made =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/shares", pasted(30, 5))
+            .await
+            .expect(StatusCode::CREATED)
+            .body;
+    let id = made["id"].as_str().unwrap();
+    s.w.anonymous()
+        .dev(s.org)
+        .delete(&format!("/v1/shares/{id}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(
+        s.w.count("secret_shares", s.org, "wrapped_dek IS NOT NULL")
+            .await,
+        0
+    );
+    open(&s.w, 30).await.expect(StatusCode::NOT_FOUND);
+
+    // A share of a saved secret revoked while it waits for its key: the gateway can no longer read it.
+    let (_, public) = link(31);
+    let mut c = s.w.pg.admin().await;
+    let pending: Uuid = sql::query_scalar(
+        "INSERT INTO secret_shares (org_id, lookup_hash, label, project_id, environment_id, secret_id, bind_id, \
+             version, link_public_key, ciphertext, max_views, expires_at) \
+         VALUES ($1, $2, 'x', $3, $4, $5, $5, 2, $6, $7, 1, now() + interval '1 hour') RETURNING id",
+    )
+    .bind(s.org)
+    .bind(vec![31u8; 32])
+    .bind(s.project)
+    .bind(s.env)
+    .bind(s.secret)
+    .bind(B64.decode(&public).unwrap())
+    .bind(vec![2u8; 60])
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    s.w.anonymous()
+        .dev(s.org)
+        .delete(&format!("/v1/shares/{pending}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    s.w.anonymous()
+        .header("authorization", &format!("Bearer {TOKEN}"))
+        .header("x-locksmith-org", &s.org.to_string())
+        .get(&format!("/internal/v1/shares/{pending}"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    // The database refuses a revoked share that keeps its key.
+    let err = sql::query("UPDATE secret_shares SET wrapped_dek = $2 WHERE id = $1")
+        .bind(pending)
+        .bind(hpke_blob())
+        .execute(&mut c)
+        .await;
+    assert!(err.is_err());
 }

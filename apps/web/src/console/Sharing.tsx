@@ -3,7 +3,7 @@
 // A link holds a key after `#` that no server sees. A pasted value is sealed to it in this browser. A saved secret is
 // shared as it is stored: the gateway seals its data key to the link, so the value never comes to this page either.
 // The person who opens the link gets the value in their own browser (SharedLinkPage).
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -70,15 +70,19 @@ const sampleLink = () =>
 
 const ref = (s: seed.Secret) => `${s.project} / ${s.env} / ${s.name}`;
 
+/** The project a link belongs to: its saved secret's, or the project whose page a value was pasted on. */
+const projectOf = (s: seed.Share) => s.project || s.secret?.project || undefined;
+
 /**
  * Make a share link: for `secret` when it is given (a secret's row), otherwise for a pasted value or a saved secret
- * picked here. The link is shown once, in this panel, and kept nowhere.
+ * picked here. The link is shown once, in this panel, and kept nowhere. Every new link joins the Secret sharing list.
  */
 export function ShareSheet({
   open,
   onClose,
   secrets,
   secret,
+  project,
   onMade,
 }: {
   open: boolean;
@@ -87,6 +91,8 @@ export function ShareSheet({
   secrets: seed.Secret[];
   /** Share this saved secret (from its row). */
   secret?: seed.Secret;
+  /** The project whose page this is: a pasted value is listed there. */
+  project?: string;
   onMade?: (s: seed.Share) => void;
 }) {
   const [what, setWhat] = useState<"secret" | "value">(secret || secrets.length ? "secret" : "value");
@@ -124,7 +130,7 @@ export function ShareSheet({
     const base = { label, ttl: Number(ttl), views: Number(views) };
     const made = s
       ? send((r) => r.shareSecret({ ...base, secretId: s.id, project: s.project, env: s.env, confirmProduction: prod }))
-      : send((r) => r.shareValue({ ...base, value }));
+      : send((r) => r.shareValue({ ...base, value, project }));
     made.then(
       (r) => {
         setBusy(false);
@@ -136,9 +142,15 @@ export function ShareSheet({
           expires: NOW + Number(ttl),
           views: 0,
           maxViews: Number(views),
-          ...(s ? { secret: { project: s.project, env: s.env, name: s.name }, version: s.version } : {}),
+          ...(s
+            ? { project: s.project, secret: { project: s.project, env: s.env, name: s.name }, version: s.version }
+            : project
+              ? { project }
+              : {}),
         };
         setLink(r?.link ?? sampleLink());
+        // Whichever page made it, the link is on the Secret sharing pages from now on.
+        seed.shares.unshift(share);
         onMade?.(share);
       },
       (err: Error) => {
@@ -317,15 +329,35 @@ export function ShareSheet({
   );
 }
 
-/** The Secret sharing page: the links made in this workspace, and a new one for a saved secret or a new value. */
-export function Sharing({ secrets }: { secrets: seed.Secret[] }) {
-  const [rows, setRows] = useState(seed.shares);
+/**
+ * The Secret sharing page: the links made in this workspace, or in one project when `project` is given, and a new one
+ * for a saved secret or a new value. The API lists what the viewer may see: every link for owners and admins, a
+ * project's links for its admins, their own for anyone else.
+ */
+export function Sharing({ secrets, project }: { secrets: seed.Secret[]; project?: string }) {
+  const inScope = (s: seed.Share) => !project || projectOf(s) === project;
+  const [rows, setRows] = useState(() => seed.shares.filter(inScope));
   const [adding, setAdding] = useState(false);
   const [revoking, setRevoking] = useState<seed.Share | null>(null);
+  // Fresh from the API each time the page opens: links made elsewhere (a secret's menu, another tab) show up.
+  useEffect(() => {
+    let on = true;
+    send((r) => r.listShares(project)).then(
+      (l) => {
+        if (on && l) setRows(l);
+      },
+      () => {},
+    );
+    return () => {
+      on = false;
+    };
+  }, [project]);
   const revoke = (s: seed.Share) =>
     send((r) => r.revokeShare(s.id)).then(
       () => {
         setRows((rs) => rs.map((x) => (x.id === s.id ? { ...x, state: "revoked" } : x)));
+        const kept = seed.shares.find((x) => x.id === s.id);
+        if (kept) kept.state = "revoked";
         toast.success(`Revoked ${s.label}`, { description: "The link no longer works." });
       },
       (e: Error) => {
@@ -337,7 +369,11 @@ export function Sharing({ secrets }: { secrets: seed.Secret[] }) {
     <section>
       <Head
         title="Secret sharing"
-        sub="Share a saved secret or a new value with someone outside this workspace through an expiring, view-limited link. Agents cannot use share links."
+        sub={
+          project
+            ? `Links to secrets in ${project}. Each link expires and has a view limit. Revoke a link to stop it working at once. Agents cannot use share links.`
+            : "Share a saved secret or a new value with someone outside this workspace through an expiring, view-limited link. Revoke a link to stop it working at once. Agents cannot use share links."
+        }
       >
         <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
@@ -346,7 +382,9 @@ export function Sharing({ secrets }: { secrets: seed.Secret[] }) {
       </Head>
       {rows.length === 0 ? (
         <EmptyState title="No share links">
-          Share links you create appear here. You can also share a saved secret from its menu on the Secrets page.
+          {project
+            ? `Links to secrets in ${project} appear here. You can also share a saved secret from its menu on the Secrets page.`
+            : "Share links you create appear here. You can also share a saved secret from its menu on the Secrets page."}
         </EmptyState>
       ) : (
         <div className="table-wrap">
@@ -354,6 +392,7 @@ export function Sharing({ secrets }: { secrets: seed.Secret[] }) {
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
+                {!project && <TableHead>Project</TableHead>}
                 <TableHead>Created by</TableHead>
                 <TableHead>Created</TableHead>
                 <TableHead>Expires</TableHead>
@@ -377,13 +416,19 @@ export function Sharing({ secrets }: { secrets: seed.Secret[] }) {
                         {s.secret ? (
                           <>
                             <span className="mono">{s.secret.name}</span>
-                            {s.secret.project && ` v${s.version ?? 1} in ${s.secret.project} / ${s.secret.env}`}
+                            {s.secret.project &&
+                              ` v${s.version ?? 1} in ${project ? s.secret.env : `${s.secret.project} / ${s.secret.env}`}`}
                           </>
                         ) : (
                           "New value"
                         )}
                       </span>
                     </TableCell>
+                    {!project && (
+                      <TableCell className={projectOf(s) ? undefined : "text-muted-foreground"}>
+                        {projectOf(s) ?? "Workspace"}
+                      </TableCell>
+                    )}
                     <TableCell>{s.by}</TableCell>
                     <TableCell>{ago(s.created)}</TableCell>
                     <TableCell className={state === "active" ? undefined : "text-muted-foreground"}>
@@ -414,7 +459,8 @@ export function Sharing({ secrets }: { secrets: seed.Secret[] }) {
         open={adding}
         onClose={() => setAdding(false)}
         secrets={secrets}
-        onMade={(s) => setRows((rs) => [s, ...rs])}
+        project={project}
+        onMade={(s) => setRows((rs) => [s, ...rs.filter((x) => x.id !== s.id)])}
       />
       <ConfirmDialog
         danger

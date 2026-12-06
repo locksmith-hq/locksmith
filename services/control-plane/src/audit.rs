@@ -698,6 +698,8 @@ pub struct ShareFacts {
     pub share_id: Uuid,
     /// `(project, environment, secret, version)` for a saved secret; `None` for a pasted value.
     pub saved: Option<(Uuid, Uuid, Uuid, i32)>,
+    /// The project a pasted value was shared from, if any.
+    pub project: Option<Uuid>,
 }
 
 fn share(kind: Code, actor: Actor, f: &ShareFacts, attrs: Attrs) -> Event {
@@ -711,7 +713,12 @@ fn share(kind: Code, actor: Actor, f: &ShareFacts, attrs: Attrs) -> Event {
                 .int(attr::VERSION, i64::from(version));
             Target::Secret(secret)
         }
-        None => Target::Org(f.org_id),
+        None => {
+            if let Some(project) = f.project {
+                attrs = attrs.id(attr::PROJECT_ID, project);
+            }
+            Target::Org(f.org_id)
+        }
     };
     admin(kind, actor, target, attrs)
 }

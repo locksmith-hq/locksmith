@@ -627,6 +627,7 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["secrets", "Secrets", "key", "Secrets"],
     ["dynamic", "Dynamic secrets", "power", "Secrets"],
     ["history", "History", "clock", "Secrets"],
+    ["sharing", "Secret sharing", "arrow", "Secrets"],
     ["rotation", "Rotation", "rotate", "Lifecycle"],
     ["syncs", "Syncs", "relay", "Lifecycle"],
     ["access", "Agent access", "s_terminal", "Access"],
@@ -683,6 +684,8 @@ export interface Share {
   maxViews: number;
   /** Worked out from the times and views when left out (sample rows). */
   state?: "active" | "expired" | "used" | "revoked";
+  /** The project it belongs to: a saved secret's, or the project whose page a value was pasted on. */
+  project?: string;
   /** A saved secret, when one was shared. */
   secret?: { project: string; env: string; name: string };
   version?: number;
@@ -692,6 +695,7 @@ export const shares: Share[] = [
     id: "shr_4k2",
     label: "Staging DB password for the contractor",
     by: "Tomer Levy",
+    project: "acme-api",
     created: NOW - 3 * h,
     expires: NOW + 21 * h,
     views: 0,
@@ -701,6 +705,7 @@ export const shares: Share[] = [
     id: "shr_9aa",
     label: "Stripe test key for the design agency",
     by: "Dana Okafor",
+    project: "billing",
     secret: { project: "billing", env: "staging", name: "STRIPE_SECRET_KEY" },
     version: 3,
     created: NOW - 2 * d,

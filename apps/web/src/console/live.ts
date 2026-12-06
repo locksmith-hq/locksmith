@@ -305,6 +305,7 @@ export const linkFor = (key: string) => `${location.origin}${location.pathname}#
 
 function toShare(s: Share): seed.Share {
   const secret = s.secret_id ? seed.secrets.find((x) => x.id === s.secret_id) : undefined;
+  const project = s.project_id ? [...ids.project].find(([, v]) => v === s.project_id)?.[0] : undefined;
   return {
     id: s.id,
     label: s.label,
@@ -314,6 +315,7 @@ function toShare(s: Share): seed.Share {
     views: s.views,
     maxViews: s.max_views,
     state: s.state as seed.Share["state"],
+    ...(project ? { project } : {}),
     ...(s.kind === "secret"
       ? {
           secret: secret
@@ -530,22 +532,29 @@ export const remote = {
     const list = await api!.listSecretVersions(id("project", project), id("env", `${project}/${env}`), secretId);
     return list.map((v) => ({ version: v.version, at: secs(v.created_at) })).reverse();
   },
-  /** Share links: every one for owners and admins, the viewer's own for anyone else. Never a link or a value. */
-  async listShares(): Promise<seed.Share[]> {
-    return (await api!.listShares()).map(toShare);
+  /**
+   * Share links: every one for owners and admins, a project's for its admins, the viewer's own for anyone else; with
+   * `project`, only that project's. Never a link or a value.
+   */
+  async listShares(project?: string): Promise<seed.Share[]> {
+    return (await api!.listShares(project ? id("project", project) : undefined)).map(toShare);
   },
   /**
    * A share link for a pasted value: a fresh link key is made here, the value is sealed to it in this browser, and the
    * API gets the sealed value, the key's public half and a lookup hash. Returns the link, which holds the key after
    * `#` and is shown once: nothing keeps it.
    */
-  async shareValue(input: ShareInput & { value: string }): Promise<{ share: seed.Share; link: string }> {
+  async shareValue(
+    input: ShareInput & { value: string; project?: string },
+  ): Promise<{ share: seed.Share; link: string }> {
     const { newShareLink, sealShare } = await loadSealer();
     const link = await newShareLink();
     const bind = crypto.randomUUID();
     const pasted = {
       bind_id: bind,
       ...(await sealShare({ value: input.value, link, orgId: currentOrg, shareId: bind })),
+      // Made on a project's page: listed there.
+      ...(input.project ? { project_id: id("project", input.project) } : {}),
     };
     const share = await api!.createShare({ ...shareBody(input, link), pasted });
     return { share: toShare(share), link: linkFor(link.key) };

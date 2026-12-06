@@ -320,8 +320,11 @@ export interface Client {
   /** Renew a grant (`expires_at`, `null` for until removed) or change whether it writes. */
   changeAccessGrant(grantId: string, body: AccessGrantPatch): Promise<AccessGrant>;
   removeAccessGrant(grantId: string): Promise<void>;
-  /** Share links: every one for workspace owners and admins, the caller's own for anyone else. */
-  listShares(): Promise<Share[]>;
+  /**
+   * Share links: every one for workspace owners and admins, a project's for its admins, the caller's own for anyone
+   * else. With `projectId`, only that project's links.
+   */
+  listShares(projectId?: string): Promise<Share[]>;
   /** Make a share link. The body carries only sealed blobs, the link's public key and a lookup, never the link. */
   createShare(body: NewShare): Promise<Share>;
   revokeShare(shareId: string): Promise<void>;
@@ -564,7 +567,8 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     changeAccessGrant: (grant_id, body) =>
       run(c.PATCH("/v1/access-grants/{grant_id}", { params: { path: { grant_id } }, body })),
     removeAccessGrant: (grant_id) => run(c.DELETE("/v1/access-grants/{grant_id}", { params: { path: { grant_id } } })),
-    listShares: async () => (await run(c.GET("/v1/shares"))).items,
+    listShares: async (project_id) =>
+      (await run(c.GET("/v1/shares", { params: { query: project_id ? { project_id } : {} } }))).items,
     createShare: (body) => run(c.POST("/v1/shares", { body })),
     revokeShare: async (share_id) => {
       await run(c.DELETE("/v1/shares/{share_id}", { params: { path: { share_id } } }));

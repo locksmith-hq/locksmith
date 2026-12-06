@@ -4303,6 +4303,14 @@
             "maxLength": 100000,
             "type": "string"
           },
+          "project_id": {
+            "description": "The project whose Secret sharing page made it, so it is listed there. The caller must be able to open it.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "wrapped_dek": {
             "description": "The data key sealed with HPKE to the link key (alg_id 3, 100 bytes), base64.",
             "maxLength": 200,
@@ -17013,6 +17021,18 @@
     "/v1/shares": {
       "get": {
         "operationId": "list_shares",
+        "parameters": [
+          {
+            "description": "Only this project's links: its saved secrets', and values pasted on its page.",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -17080,7 +17100,7 @@
             "dev_org": []
           }
         ],
-        "summary": "Share links: every one for workspace owners and admins, your own for anyone else",
+        "summary": "Share links: every one for workspace owners and admins, a project's for its admins, your own for anyone else",
         "tags": [
           "shares"
         ]
@@ -17279,7 +17299,7 @@
             "dev_org": []
           }
         ],
-        "summary": "Revoke a share link at once (its maker, or a workspace owner or admin)",
+        "summary": "Revoke a share link at once and drop its key (its maker, a workspace owner or admin, or the project's admin)",
         "tags": [
           "shares"
         ]

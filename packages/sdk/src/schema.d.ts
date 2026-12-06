@@ -1712,7 +1712,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Share links: every one for workspace owners and admins, your own for anyone else */
+        /** Share links: every one for workspace owners and admins, a project's for its admins, your own for anyone else */
         get: operations["list_shares"];
         put?: never;
         /** Make a share link for a pasted value or a saved secret (a saved one: workspace owners and admins, project admins) */
@@ -1750,7 +1750,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke a share link at once (its maker, or a workspace owner or admin) */
+        /** Revoke a share link at once and drop its key (its maker, a workspace owner or admin, or the project's admin) */
         delete: operations["revoke_share"];
         options?: never;
         head?: never;
@@ -3464,6 +3464,11 @@ export interface components {
             bind_id: string;
             /** @description A0-7 `secret-payload` blob, base64. */
             ciphertext: string;
+            /**
+             * Format: uuid
+             * @description The project whose Secret sharing page made it, so it is listed there. The caller must be able to open it.
+             */
+            project_id?: string | null;
             /** @description The data key sealed with HPKE to the link key (alg_id 3, 100 bytes), base64. */
             wrapped_dek: string;
         };
@@ -12434,7 +12439,10 @@ export interface operations {
     };
     list_shares: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only this project's links: its saved secrets', and values pasted on its page. */
+                project_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

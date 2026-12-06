@@ -701,8 +701,15 @@ export function Console() {
       // private window: the choice lasts for this page only
     }
     setSaved(s);
+    // Secret sharing exists for all projects and for each one: switching keeps you on it.
+    const sharing = (proj && tab === "sharing") || (lobby && lobbyTab === "sharing");
     if (page === "secrets" || lobby)
-      location.hash = s === "all" ? "#/secrets" : `#/secrets/${s}/${proj ? tab : "secrets"}`;
+      location.hash =
+        s === "all"
+          ? sharing
+            ? "#/sharing"
+            : "#/secrets"
+          : `#/secrets/${s}/${sharing ? "sharing" : proj ? tab : "secrets"}`;
   };
   // Secret Management with one project in scope opens that project.
   useEffect(() => {
@@ -2639,8 +2646,13 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     );
   if (tab === "members") return <ProjectMembers acl={acl} id={id} />;
   if (tab === "environments") return <ProjectEnvironments p={p} />;
-  if (tab && !["secrets", "access", "activity", "settings"].includes(tab))
+  if (tab && !["secrets", "access", "activity", "settings", "sharing"].includes(tab))
     return <Soon id="secrets" tab={tab} project={id} sub={envParam} say={db.say} />;
+  // Sharing a saved secret is for those who manage the project; anyone in it may share a new value.
+  if (tab === "sharing")
+    return (
+      <Sharing key={id} project={id} secrets={role === "Admin" ? db.secrets.filter((s) => s.project === id) : []} />
+    );
   if (tab === "access") return <ProjectAccess db={db} id={id} />;
   if (tab === "activity")
     return (

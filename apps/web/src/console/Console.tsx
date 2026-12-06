@@ -963,9 +963,12 @@ export function Console() {
           title={`${viewerRow().name}, your account`}
           summary={
             <>
-              <PictureTile name={viewerRow().name} src={viewerRow().avatar} />
-              <span>
-                {viewerRow().name.split(" ")[0]} <Badge className="tier">{planOf[at]}</Badge>
+              <PictureAvatar name={viewerRow().name} src={viewerRow().avatar} className="size-[26px]" />
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate">{viewerRow().name.split(" ")[0]}</span>
+                  <Badge className="tier shrink-0">{planOf[at]}</Badge>
+                </span>
                 <small>{viewerRow().email}</small>
               </span>
               <Chevrons />

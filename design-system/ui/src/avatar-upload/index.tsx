@@ -163,7 +163,11 @@ export function AvatarUpload({
   return (
     <div data-slot="avatar-upload" className="flex items-center gap-4">
       <div
-        className={cn("rounded-full", shape === "square" && "rounded-md", over && "ring-2 ring-ring ring-offset-2")}
+        className={cn(
+          "shrink-0 rounded-full",
+          shape === "square" && "rounded-md",
+          over && "ring-2 ring-ring ring-offset-2",
+        )}
         onDragOver={(e) => {
           e.preventDefault();
           setOver(!off);

@@ -8,7 +8,7 @@ import { Bot, KeyRound, Layers, Search, ShieldCheck, User } from "lucide-react";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { AgentLogo, agentLabel } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { Avatar, AvatarFallback } from "@locksmith-hq/ui/avatar";
+import { PictureAvatar } from "@locksmith-hq/ui/avatar-upload";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@locksmith-hq/ui/command";
@@ -794,15 +794,6 @@ function PeopleGrants({
   );
 }
 
-/** Initials for a user's avatar: "Tomer Levy" is TL, "sam@acme.example" is S. */
-const initials = (name: string) =>
-  name
-    .split(/[\s@.]+/)
-    .filter(Boolean)
-    .slice(0, name.includes("@") ? 1 : 2)
-    .map((w) => w[0]!.toUpperCase())
-    .join("");
-
 /** Who Give access can choose: a workspace user, or an agent. */
 interface Recipient {
   value: string;
@@ -811,6 +802,8 @@ interface Recipient {
   id: string;
   title: string;
   sub: string;
+  /** A user's picture; without one their initials show. */
+  avatar?: string;
   agent?: Agent;
 }
 
@@ -820,9 +813,7 @@ function RecipientRow({ r }: { r: Recipient }) {
   return (
     <>
       {r.kind === "user" ? (
-        <Avatar>
-          <AvatarFallback>{initials(r.title)}</AvatarFallback>
-        </Avatar>
+        <PictureAvatar name={r.title} src={r.avatar} />
       ) : (
         <AgentLogo
           logo={p?.logo ?? p?.product ?? (r.agent?.icon === "s_claude" ? "claude" : null)}
@@ -922,6 +913,7 @@ function GiveAccess({
         id: m.email,
         title: m.name || m.email,
         sub: m.name ? `${m.email} · ${m.role}` : m.role,
+        avatar: m.avatar,
       })),
     ...(services.length ? services : db.agents).map((a): Recipient => ({
       value: `agent:${a.name}`,

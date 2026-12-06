@@ -13,6 +13,7 @@ export const members: Member[] = [
     agents_blocked_until: null,
     display_name: null,
     avatar: null,
+    groups: [],
   },
   {
     user_id: "u2",
@@ -23,6 +24,7 @@ export const members: Member[] = [
     agents_blocked_until: null,
     display_name: null,
     avatar: null,
+    groups: [],
   },
   {
     user_id: "u3",
@@ -33,6 +35,7 @@ export const members: Member[] = [
     agents_blocked_until: null,
     display_name: null,
     avatar: null,
+    groups: [],
   },
 ];
 

@@ -1,5 +1,12 @@
 # @locksmith-hq/ui
 
+## 0.3.0
+
+### Minor Changes
+
+- - feat(ui): MCP logo and globe icons on kind tags
+  - feat: read-only email, login provider, user and project pictures, new project dialog
+
 ## 0.2.0
 
 ### Minor Changes

@@ -493,8 +493,22 @@ export const remote = {
     ids.machine.delete(name);
     identities = identities.filter((w) => w.name !== name);
   },
-  async saveDescription(project: string, description: string) {
-    await api!.updateProject(id("project", project), { description });
+  /** Renames a project; the console then knows its ids, and its environments', by the new name. */
+  async renameProject(project: string, name: string, description?: string) {
+    const pid = id("project", project);
+    await api!.updateProject(pid, description === undefined ? { name } : { name, description });
+    ids.project.delete(project);
+    ids.project.set(name, pid);
+    const moved = [...ids.env].filter(([k]) => k.startsWith(`${project}/`));
+    for (const [k, v] of moved) {
+      ids.env.delete(k);
+      ids.env.set(`${name}/${k.slice(project.length + 1)}`, v);
+    }
+  },
+  /** Saves a project's description; also a new name (the ids then follow it, see `renameProject`). */
+  async saveProject(project: string, change: { name?: string; description?: string }) {
+    if (change.name === undefined) return void (await api!.updateProject(id("project", project), change));
+    await remote.renameProject(project, change.name, change.description);
   },
   /** The control plane deletes the project's environments, secrets and grants with it. */
   async deleteProject(project: string) {

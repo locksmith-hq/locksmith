@@ -194,6 +194,9 @@ pub mod kind {
     /// `group_id`, and `role` (`admin`, `developer`, `viewer`).
     pub const PROJECT_ROLE_SET: Code = Code::new("project_role.set");
     pub const PROJECT_ROLE_REMOVED: Code = Code::new("project_role.removed");
+    /// A project admin renamed a project. Targets the org and records `project_id`; never the
+    /// old or the new name.
+    pub const PROJECT_RENAMED: Code = Code::new("project.renamed");
     /// A member created, changed or deleted one of the org's gateway bindings (GW-1): which secret may go to
     /// which upstream. Targets the org and records `binding_id`, `binding_kind` and `secret_id`; never the
     /// binding's origin, header template or rules.
@@ -285,6 +288,7 @@ pub mod kind {
         GROUP_MEMBER_REMOVED,
         PROJECT_ROLE_SET,
         PROJECT_ROLE_REMOVED,
+        PROJECT_RENAMED,
         BINDING_CREATED,
         BINDING_UPDATED,
         BINDING_DELETED,

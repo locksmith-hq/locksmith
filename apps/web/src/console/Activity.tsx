@@ -52,6 +52,7 @@ const KIND_LABEL: Record<string, string> = {
   "org.created": "Workspace created",
   "org.renamed": "Workspace renamed",
   "org.deleted": "Workspace deleted",
+  "project.renamed": "Project renamed",
   "binding.created": "Binding added",
   "binding.updated": "Binding changed",
   "binding.deleted": "Binding removed",
@@ -97,7 +98,7 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
     "workspace",
   ],
   ["Groups and roles", ["group.*", "project_role.*"], "workspace"],
-  ["Workspace", ["org.*", "notification.*"], "workspace"],
+  ["Workspace", ["org.*", "project.*", "notification.*"], "workspace"],
 ];
 
 const OUTCOMES: [label: string, result: "ok" | "failed" | "pending"][] = [

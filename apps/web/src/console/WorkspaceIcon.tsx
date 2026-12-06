@@ -9,7 +9,7 @@ export const WorkspaceIcon = ({ w }: { w: Pick<Workspace, "name" | "icon"> }) =>
 );
 
 /**
- * A project's or user's tile in the switchers and the sidebar: their uploaded picture, else their initials.
+ * A project's tile in the switchers (a user is always the kit's round PictureAvatar): their uploaded picture, else their initials.
  * `scope` is the outlined look of the project switcher.
  */
 export const PictureTile = ({ src, name, scope }: { src?: string; name: string; scope?: boolean }) => (

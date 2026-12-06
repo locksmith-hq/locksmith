@@ -19,7 +19,7 @@ sign = []
 [dependencies]
 ls-crypto = { path = "../ls-crypto" }
 # Same version ls-crypto uses; only for the random DEK id.
-getrandom = "0.2"
+getrandom = "0.4"
 # OpenBao transit client (design decision 3). TLS comes from `ls-http` (rustls with the aws-lc-rs
 # provider and hybrid post-quantum key exchange, X25519MLKEM768).
 ls-http = { path = "../ls-http", optional = true }

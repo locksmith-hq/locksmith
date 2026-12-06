@@ -44,6 +44,12 @@ import {
   AUTH,
   type Binding,
   type BindingKind,
+  type Domain,
+  domainFields,
+  domainOf,
+  domainsOf,
+  domainUsage,
+  signInOf,
   type FieldName,
   type Fields,
   type Guess,
@@ -58,10 +64,7 @@ import {
   secretsOf,
   sourceLabel,
   specOf,
-  targetOf,
   uniqueName,
-  usageFrom,
-  usageOf,
   useBindings,
   withAuth,
 } from "./bindings-data";
@@ -95,7 +98,7 @@ function SecretRow({ s }: { s: Secret }) {
 }
 
 /** A binding's kind as one row, for editing, where the kind cannot change. */
-function KindRow({ kind }: { kind: BindingKind }) {
+function KindRow({ kind, where }: { kind: BindingKind; where?: string }) {
   const I = KIND_ICON[kind];
   return (
     <Item variant="outline" className="flex-nowrap gap-3 px-3 py-2.5">
@@ -103,9 +106,11 @@ function KindRow({ kind }: { kind: BindingKind }) {
         <I className="size-4" />
       </span>
       <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="text-sm font-medium">{kindLabel(kind)}</span>
+        <span className="truncate text-sm font-medium">{where ?? kindLabel(kind)}</span>
         <span className="truncate text-xs text-muted-foreground">
-          {KIND_ABOUT[kind]} Set when the binding was made.
+          {where
+            ? `${kindLabel(kind)}. The address is the domain's.`
+            : `${KIND_ABOUT[kind]} Set when the binding was made.`}
         </span>
       </span>
     </Item>
@@ -368,12 +373,18 @@ function BindingPanel({
   start,
   editing,
   taken,
+  at,
+  bound = [],
   onSave,
   onClose,
 }: {
   start: Fields;
   editing: boolean;
   taken: string[];
+  /** Adding a secret to this domain: its kind and address are fixed. */
+  at?: { label: string; fields: Partial<Fields> };
+  /** Secrets already bound in this kind: the gateway takes one binding per secret in each kind. */
+  bound?: string[];
   onSave: (f: Fields) => void;
   onClose: () => void;
 }) {
@@ -393,7 +404,8 @@ function BindingPanel({
   const secret = secs.find((s) => s.id === f.secretId);
   const errs = tried ? problems(f) : {};
   const err = (k: FieldName) => errs[k];
-  const title = editing ? `Edit ${start.name}` : "Add a binding";
+  const title = editing ? `Edit ${start.name}` : at ? `Add a secret to ${at.label}` : "Add a binding";
+  const offered = secs.filter((s) => !bound.includes(s.id));
 
   const nameOf = (id: string) => secs.find((x) => x.id === id)?.name ?? "a secret";
   const pick = (s: Secret) => {
@@ -416,8 +428,9 @@ function BindingPanel({
       };
     setGuess(g);
     setF((x) => {
-      const next = { ...x, secretId: s.id, ...(g && !editing ? g.patch : {}) };
-      if (!named) next.name = uniqueName(g?.name ?? next.name, taken);
+      // On a domain, its kind and address win over a guess.
+      const next = { ...x, secretId: s.id, ...(g && !editing ? g.patch : {}), ...at?.fields };
+      if (!named) next.name = uniqueName(at ? `${g?.name ?? next.name}-${s.env}` : (g?.name ?? next.name), taken);
       return next;
     });
   };
@@ -473,7 +486,7 @@ function BindingPanel({
                   <CommandList className="max-h-72">
                     <CommandEmpty>No secret matches.</CommandEmpty>
                     <CommandGroup>
-                      {secs.map((s) => (
+                      {offered.map((s) => (
                         <CommandItem
                           key={s.id}
                           value={s.id}
@@ -505,10 +518,10 @@ function BindingPanel({
 
             {(secret || editing) && (
               <>
-                {editing ? (
+                {editing || at ? (
                   <Field>
                     <FieldLabel>Connects to</FieldLabel>
-                    <KindRow kind={f.kind} />
+                    <KindRow kind={f.kind} where={at?.label} />
                   </Field>
                 ) : (
                   <FieldSet>
@@ -527,7 +540,7 @@ function BindingPanel({
                   </FieldSet>
                 )}
 
-                {f.kind === "http" && (
+                {f.kind === "http" && !at && (
                   <Field data-invalid={!!err("origin") || undefined}>
                     <FieldLabel htmlFor="binding-origin">Address</FieldLabel>
                     <InputGroup>
@@ -552,7 +565,7 @@ function BindingPanel({
                     )}
                   </Field>
                 )}
-                {f.kind === "mcp" && (
+                {f.kind === "mcp" && !at && (
                   <TextField
                     id="binding-url"
                     label="Server URL"
@@ -564,14 +577,16 @@ function BindingPanel({
                 )}
                 {f.kind === "git" && (
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <TextField
-                      id="binding-host"
-                      label="Host"
-                      placeholder="github.com"
-                      value={f.host}
-                      error={err("host")}
-                      onChange={(host) => set({ host })}
-                    />
+                    {!at && (
+                      <TextField
+                        id="binding-host"
+                        label="Host"
+                        placeholder="github.com"
+                        value={f.host}
+                        error={err("host")}
+                        onChange={(host) => set({ host })}
+                      />
+                    )}
                     <TextField
                       id="binding-repos"
                       label="Repositories"
@@ -799,7 +814,7 @@ function BindingPanel({
             )}
           </SheetBody>
           <SheetFooter className="flex-row border-t">
-            <Button type="submit">{editing ? "Save changes" : "Add binding"}</Button>
+            <Button type="submit">{editing ? "Save changes" : at ? "Add secret" : "Add binding"}</Button>
             <Button variant="outline" type="button" onClick={onClose}>
               Cancel
             </Button>
@@ -810,22 +825,163 @@ function BindingPanel({
   );
 }
 
+/** A secret as a chip: its name, and where it lives on hover and for screen readers. */
+function SecretChip({ s, fallback }: { s: Secret | undefined; fallback: string }) {
+  return (
+    <Badge variant="outline" className="mono whitespace-nowrap" title={s ? label(s) : fallback}>
+      <KeyRound />
+      {s ? s.name : fallback}
+      {s && (
+        <span className="font-sans font-normal opacity-75">
+          {s.project}/{s.env}
+        </span>
+      )}
+    </Badge>
+  );
+}
+
+/** The domain's kinds as icons with names. */
+function Kinds({ kinds }: { kinds: BindingKind[] }) {
+  return (
+    <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+      {kinds.map((k) => (
+        <span key={k} className="inline-flex items-center gap-1">
+          <KindIcon kind={k} className="size-3" />
+          {kindLabel(k)}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** One domain: every secret it sends, with each one's sign-in, who set it and its actions. */
+function DomainPanel({
+  d,
+  secretOf,
+  usage,
+  onAdd,
+  onEdit,
+  onRemove,
+  onClose,
+}: {
+  d: Domain;
+  secretOf: (id: string) => Secret | undefined;
+  usage: ReturnType<typeof domainUsage>;
+  onAdd: () => void;
+  onEdit: (b: Binding) => void;
+  onRemove: (b: Binding) => void;
+  onClose: () => void;
+}) {
+  const n = d.bindings.length;
+  return (
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
+      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
+        <SheetHeader>
+          <SheetTitle className="mono flex items-center gap-2">
+            <KindIcon kind={d.kinds[0] ?? "http"} className="size-4 shrink-0" />
+            <span className="truncate">{d.label}</span>
+          </SheetTitle>
+          <SheetDescription>
+            {n} {n === 1 ? "secret" : "secrets"}
+            {usage ? ` · ${usage.week.toLocaleString("en-US")} calls in 7 days` : ""}
+            {usage?.last ? ` · last ${ago(usage.last)}` : ""}
+          </SheetDescription>
+        </SheetHeader>
+        <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-3">
+          <h3 className="text-sm font-medium">Secrets</h3>
+          <ul className="grid gap-2" aria-label={`Secrets sent to ${d.label}`}>
+            {d.bindings.map((b) => {
+              const ids = secretsOf(b);
+              const key = secretOf(ids[0] ?? "");
+              const parts = ids.slice(1).map((id) => secretOf(id)?.name ?? "A removed secret");
+              return (
+                <li key={b.id}>
+                  <Item variant="outline" className="flex-nowrap items-start gap-3 px-3 py-2.5">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                      <KeyRound className="size-4" />
+                    </span>
+                    <span className="grid min-w-0 flex-1 gap-1">
+                      <span className="mono truncate text-sm font-medium">
+                        {key?.name ?? "A removed secret"}
+                        {parts.length > 0 && <span className="text-muted-foreground"> + {parts.join(" + ")}</span>}
+                      </span>
+                      <span className="truncate text-xs text-muted-foreground">
+                        {key ? `${key.project} · ${key.env}` : "—"} · {signInOf(b)}
+                      </span>
+                      <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        <Badge variant={b.source === "first_use" ? "outline" : "secondary"}>
+                          {sourceLabel(b.source)}
+                        </Badge>
+                        <span className="mono truncate text-xs">{b.name}</span>
+                      </span>
+                    </span>
+                    <ItemActions>
+                      <RowActions
+                        name={b.name}
+                        actions={[
+                          { label: "Edit", run: () => onEdit(b) },
+                          { label: "Remove from this domain", danger: true, run: () => onRemove(b) },
+                        ]}
+                      />
+                    </ItemActions>
+                  </Item>
+                </li>
+              );
+            })}
+          </ul>
+          {usage && usage.agents.length > 0 && (
+            <>
+              <h3 className="mt-3 text-sm font-medium">Used by in the last 7 days</h3>
+              <p className="flex flex-wrap gap-1.5">
+                {usage.agents.map((a) => (
+                  <Badge key={a} variant="secondary" className="mono">
+                    {a}
+                  </Badge>
+                ))}
+              </p>
+            </>
+          )}
+        </SheetBody>
+        <SheetFooter className="flex-row border-t">
+          <Button type="button" onClick={onAdd}>
+            <Icon name="plus" />
+            Add a secret
+          </Button>
+          <Button variant="outline" type="button" onClick={onClose}>
+            Close
+          </Button>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+type Open =
+  | { panel: "new" }
+  | { panel: "domain"; key: string }
+  | { panel: "add"; key: string }
+  | { panel: "edit"; id: string; key: string };
+
 function Bindings({ say }: PageProps) {
   const [list, setList] = useBindings();
   const [secs] = useSecrets();
   const [reqs] = useReqs();
-  const [open, setOpen] = useState<"new" | string | null>(null);
+  const [open, setOpen] = useState<Open | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const secretOf = (id: string) => secs.find((x) => x.id === id);
   const secretName = (id: unknown) => {
     const s = secs.find((x) => x.id === id);
     return s ? label(s) : "A removed secret";
   };
-  const usage = (b: Binding) => usageFrom(b, secs.find((x) => x.id === b.spec["secret_id"])?.name ?? "", reqs, NOW);
-  const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name));
-  const editing = open && open !== "new" ? list.find((b) => b.id === open) : undefined;
+  const domains = domainsOf(list);
+  const usage = (d: Domain) => domainUsage(d, (id) => secretOf(id)?.name ?? "", reqs, NOW);
+  const domain = open && open.panel !== "new" ? domains.find((d) => d.key === open.key) : undefined;
+  const editing = open?.panel === "edit" ? list.find((b) => b.id === open.id) : undefined;
   const removing = confirming ? list.find((b) => b.id === confirming) : undefined;
+  // Back to the domain after adding or editing one of its secrets; a domain left empty closes.
+  const back = (key: string | undefined) => setOpen(key ? { panel: "domain", key } : null);
 
-  const add = (f: Fields) => {
+  const add = (f: Fields, key?: string) => {
     const spec = specOf(f);
     write(
       (r) => r.createBinding({ kind: f.kind, name: f.name, spec } as Parameters<typeof r.createBinding>[0]),
@@ -834,8 +990,8 @@ function Bindings({ say }: PageProps) {
           ? { id: made.id, kind: made.kind, name: made.name, spec: made.spec, source: "manual" }
           : { id: `local-${Date.now()}`, kind: f.kind, name: f.name, spec, source: "manual" };
         setList((l) => [...l, b]);
-        setOpen(null);
-        say(`The gateway can now use ${secretName(spec["secret_id"])} for ${f.name}`);
+        back(key ?? domainOf(b).key);
+        say(`The gateway can now send ${secretName(spec["secret_id"])} to ${domainOf(b).label}`);
       },
       warn,
     );
@@ -845,12 +1001,9 @@ function Bindings({ say }: PageProps) {
     write(
       (r) => r.replaceBinding(old.id, { name: f.name, spec }),
       (made) => {
-        setList((l) =>
-          l.map((b) =>
-            b.id === old.id ? { ...b, name: made?.name ?? f.name, spec: made?.spec ?? spec, source: "manual" } : b,
-          ),
-        );
-        setOpen(null);
+        const next: Binding = { ...old, name: made?.name ?? f.name, spec: made?.spec ?? spec, source: "manual" };
+        setList((l) => l.map((b) => (b.id === old.id ? next : b)));
+        back(domainOf(next).key);
         say(`Saved ${f.name}`);
       },
       warn,
@@ -860,9 +1013,11 @@ function Bindings({ say }: PageProps) {
     write(
       (r) => r.deleteBinding(b.id),
       () => {
+        const { key, label: where } = domainOf(b);
+        const left = list.some((x) => x.id !== b.id && domainOf(x).key === key);
         setList((l) => l.filter((x) => x.id !== b.id));
-        if (open === b.id) setOpen(null);
-        say(`Removed ${b.name}: the gateway stops using its secret within 10 seconds`);
+        if (!left) setOpen(null);
+        say(`${secretName(b.spec["secret_id"])} no longer goes to ${where}, within 10 seconds`);
       },
       warn,
     );
@@ -871,7 +1026,7 @@ function Bindings({ say }: PageProps) {
     <section>
       <Head
         title="Bindings"
-        sub="Where the gateway may send each secret. A known service's key gets its binding when it is saved; any other secret is bound to the first https address an agent uses it with. Agents still need a grant."
+        sub="Each domain and the secrets the gateway may send to it. A known service's key is bound when it is saved; any other secret is bound to the first https address an agent uses it with. Agents still need a grant."
       >
         <Button variant="outline" asChild>
           <a href="#/access/activity/blocked">
@@ -879,7 +1034,7 @@ function Bindings({ say }: PageProps) {
             Blocked attempts
           </a>
         </Button>
-        <Button type="button" onClick={() => setOpen("new")} disabled={open === "new"}>
+        <Button type="button" onClick={() => setOpen({ panel: "new" })} disabled={open?.panel === "new"}>
           <Icon name="plus" />
           Add a binding
         </Button>
@@ -889,19 +1044,42 @@ function Bindings({ say }: PageProps) {
         open={!!removing}
         onClose={() => setConfirming(null)}
         onConfirm={() => removing && remove(removing)}
-        title={`Remove ${removing?.name ?? "this binding"}?`}
-        confirmLabel="Remove binding"
+        title={`Remove ${removing ? secretName(removing.spec["secret_id"]) : "this secret"}?`}
+        confirmLabel="Remove"
       >
-        The gateway stops sending {removing ? secretName(removing.spec["secret_id"]) : "its secret"} to{" "}
-        {removing ? targetOf(removing) : "this address"} within 10 seconds.
+        The gateway stops sending it to {removing ? domainOf(removing).label : "this domain"} within 10 seconds. The
+        domain's other secrets stay.
       </ConfirmDialog>
-      {open === "new" && (
+      {open?.panel === "new" && (
         <BindingPanel
           start={blankFields()}
           editing={false}
           taken={list.map((b) => b.name)}
-          onSave={add}
+          onSave={(f) => add(f)}
           onClose={() => setOpen(null)}
+        />
+      )}
+      {open?.panel === "domain" && domain && (
+        <DomainPanel
+          d={domain}
+          secretOf={secretOf}
+          usage={usage(domain)}
+          onAdd={() => setOpen({ panel: "add", key: domain.key })}
+          onEdit={(b) => setOpen({ panel: "edit", id: b.id, key: domain.key })}
+          onRemove={(b) => setConfirming(b.id)}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {open?.panel === "add" && domain && (
+        <BindingPanel
+          start={{ ...blankFields(), ...domainFields(domain) }}
+          editing={false}
+          at={{ label: domain.label, fields: domainFields(domain) }}
+          // The gateway takes one binding per secret in each kind, so a secret bound elsewhere is not offered.
+          bound={list.filter((b) => b.kind === domainFields(domain).kind).map((b) => String(b.spec["secret_id"]))}
+          taken={list.map((b) => b.name)}
+          onSave={(f) => add(f, domain.key)}
+          onClose={() => back(domain.key)}
         />
       )}
       {editing && (
@@ -911,10 +1089,10 @@ function Bindings({ say }: PageProps) {
           editing
           taken={list.filter((b) => b.id !== editing.id).map((b) => b.name)}
           onSave={(f) => save(editing, f)}
-          onClose={() => setOpen(null)}
+          onClose={() => back(domain?.key)}
         />
       )}
-      {sorted.length === 0 ? (
+      {domains.length === 0 ? (
         <Empty icon="http">
           <b>No bindings yet.</b> They appear as secrets are saved and used. Add one by hand for a Git host, AWS role or
           MCP server, or to choose the address yourself.
@@ -924,49 +1102,83 @@ function Bindings({ say }: PageProps) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Kind</TableHead>
-                <TableHead>Goes to</TableHead>
-                <TableHead>Secret</TableHead>
-                <TableHead>How</TableHead>
-                <TableHead>Set by</TableHead>
-                <TableHead>Last used</TableHead>
-                <TableHead className="num">Calls (7d)</TableHead>
+                <TableHead>Domain</TableHead>
+                <TableHead>Secrets</TableHead>
+                <TableHead>Sign-in</TableHead>
+                <TableHead>
+                  <span className="whitespace-nowrap">Used by</span>
+                </TableHead>
+                <TableHead>
+                  <span className="whitespace-nowrap">Last used</span>
+                </TableHead>
+                <TableHead className="num">
+                  <span className="whitespace-nowrap">Calls (7d)</span>
+                </TableHead>
                 <TableHead>
                   <span className="sr-only">Actions</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {sorted.map((b) => {
-                const u = usage(b);
+              {domains.map((d) => {
+                const u = usage(d);
+                const keys = [...new Set(d.bindings.flatMap(secretsOf))];
+                const shown = keys.slice(0, 3);
+                const more = keys.length - shown.length;
+                const signIns = [...new Set(d.bindings.map(signInOf))];
+                const agents = u?.agents ?? [];
+                const openIt = () => setOpen({ panel: "domain", key: d.key });
                 return (
-                  <TableRow key={b.id}>
-                    <TableCell className="mono strong">{b.name}</TableCell>
+                  <TableRow key={d.key} className="cursor-pointer" onClick={openIt}>
                     <TableCell>
-                      <Badge variant="secondary">
-                        <KindIcon kind={b.kind} />
-                        {kindLabel(b.kind)}
-                      </Badge>
+                      <button
+                        type="button"
+                        className="grid min-w-0 gap-0.5 text-left"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openIt();
+                        }}
+                      >
+                        <span className="mono strong whitespace-nowrap">{d.label}</span>
+                        <Kinds kinds={d.kinds} />
+                      </button>
                     </TableCell>
-                    <TableCell className="mono">{targetOf(b)}</TableCell>
-                    <TableCell className="mono">{secretsOf(b).map(secretName).join(" + ")}</TableCell>
-                    <TableCell className="text-muted-foreground small">{usageOf(b)}</TableCell>
                     <TableCell>
-                      <Badge variant={b.source === "first_use" ? "outline" : "secondary"}>
-                        {sourceLabel(b.source)}
-                      </Badge>
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        {shown.map((id, i) => (
+                          <SecretChip key={`${id}-${i}`} s={secretOf(id)} fallback="A removed secret" />
+                        ))}
+                        {more > 0 && (
+                          <Badge variant="secondary" aria-label={`${more} more`}>
+                            +{more}
+                          </Badge>
+                        )}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground small">
+                      {signIns.length === 1 ? signIns[0] : `${signIns.length} ways`}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground small">
+                      <span className="whitespace-nowrap" title={agents.join(", ") || undefined}>
+                        {agents.length === 0
+                          ? "—"
+                          : agents.length === 1
+                            ? agents[0]
+                            : `${agents[0]} +${agents.length - 1}`}
+                      </span>
                     </TableCell>
                     <TableCell className="text-muted-foreground">
-                      {!u ? "—" : u.last === null ? "Not used yet" : ago(u.last)}
+                      <span className="whitespace-nowrap">
+                        {!u ? "—" : u.last === null ? "Not used yet" : ago(u.last)}
+                      </span>
                     </TableCell>
                     <TableCell className="num mono">{u ? u.week.toLocaleString("en-US") : "—"}</TableCell>
-                    <TableCell className="num w-10">
+                    <TableCell className="num w-10" onClick={(e) => e.stopPropagation()}>
                       <RowActions
-                        name={b.name}
+                        name={d.label}
                         actions={[
-                          { label: "Edit", run: () => setOpen(b.id) },
-                          { label: "Remove", danger: true, run: () => setConfirming(b.id) },
+                          { label: "Open", run: openIt },
+                          { label: "Add a secret", run: () => setOpen({ panel: "add", key: d.key }) },
                         ]}
                       />
                     </TableCell>

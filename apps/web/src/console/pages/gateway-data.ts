@@ -41,6 +41,8 @@ export const useReqs = createStore<Req[]>([
   rq("api.github.com", "ci-deploy", "GITHUB_DEPLOY_TOKEN", 1 * DAY),
   rq("us.i.posthog.com", "ci-deploy", "POSTHOG_API_KEY", 1 * DAY),
   rq("us.i.posthog.com", "ci-deploy", "POSTHOG_API_KEY", 3 * DAY),
+  rq("acme.atlassian.net", "review-bot", "JIRA_API_TOKEN", 2 * DAY),
+  rq("acme.atlassian.net", "review-bot", "JIRA_API_TOKEN", 3 * DAY),
   rq("api.taxes.example", "codex-billing", "TAX_API_KEY", 4 * DAY),
   rq("api.taxes.example", "codex-billing", "TAX_API_KEY", 5 * DAY),
   rq("db.billing.example", "claude-laptop", "DATABASE_URL", 50 * MIN),

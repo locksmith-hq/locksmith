@@ -473,25 +473,6 @@ export function hostOf(b: Pick<Binding, "kind" | "spec">): string | null {
 /** A gateway request as the request log has it (see ./gateway-live). */
 type Call = { host: string; name: string; at: number; result: "Allowed" | "Blocked" };
 
-/**
- * A binding's use from the request log: when its secret last went to its host, and how many times in the 7 days
- * before `now`. `secret` is the secret's bare name, as the log has it. `null` for a binding with no host (AWS).
- */
-export function usageFrom(
-  b: Pick<Binding, "kind" | "spec">,
-  secret: string,
-  reqs: readonly Call[],
-  now: number,
-): { last: number | null; week: number } | null {
-  const host = hostOf(b);
-  if (!host) return null;
-  const sent = reqs.filter((r) => r.result === "Allowed" && r.host === host && r.name === secret);
-  return {
-    last: sent.reduce<number | null>((m, r) => (m === null || r.at > m ? r.at : m), null),
-    week: sent.filter((r) => r.at > now - 7 * 86400).length,
-  };
-}
-
 /** How a binding uses the secret, in a few words. */
 export function usageOf(b: Binding): string {
   const s = b.spec;
@@ -506,18 +487,160 @@ export function usageOf(b: Binding): string {
   return `${str(s["region"])}${s["vend"] === true ? ", credentials handed to the agent" : ", calls signed by the gateway"}`;
 }
 
+/**
+ * A domain on the Bindings page: one host (or one AWS account) and every binding that sends a secret there. The API
+ * keeps one binding per secret, because the gateway finds a binding by the secret an agent names; the page groups them
+ * so a host with several secrets (a username and a token, a key per environment) is one row.
+ */
+export interface Domain {
+  /** `api.stripe.com`, or `aws:<account>` for AWS roles. */
+  key: string;
+  /** The host as shown, or `AWS account <id>`. */
+  label: string;
+  /** The kinds of binding on it, in the page's order. */
+  kinds: BindingKind[];
+  /** By name. */
+  bindings: Binding[];
+}
+
+const KIND_ORDER: BindingKind[] = ["http", "mcp", "git", "aws"];
+
+/** The domain a binding belongs to: its host, or the account of an AWS role. */
+export function domainOf(b: Pick<Binding, "kind" | "spec">): { key: string; label: string } {
+  const host = hostOf(b);
+  if (host) return { key: host, label: host };
+  if (b.kind === "aws") {
+    const account = str(b.spec["role_arn"]).split(":")[4] ?? "";
+    return account ? { key: `aws:${account}`, label: `AWS account ${account}` } : { key: "aws:", label: "AWS" };
+  }
+  const target = targetOf(b as Binding) || "No address";
+  return { key: `?:${target}`, label: target };
+}
+
+/** Bindings grouped by domain, domains by label. */
+export function domainsOf(list: readonly Binding[]): Domain[] {
+  const by = new Map<string, Domain>();
+  for (const b of list) {
+    const { key, label } = domainOf(b);
+    const d = by.get(key) ?? { key, label, kinds: [], bindings: [] };
+    if (!d.kinds.includes(b.kind)) d.kinds.push(b.kind);
+    d.bindings.push(b);
+    by.set(key, d);
+  }
+  return [...by.values()]
+    .map((d) => ({
+      ...d,
+      kinds: KIND_ORDER.filter((k) => d.kinds.includes(k)),
+      bindings: [...d.bindings].sort((a, b) => a.name.localeCompare(b.name)),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** The form fields that put a new binding on this domain: the kind and address of its first binding. */
+export function domainFields(d: Domain): Partial<Fields> {
+  const first = d.bindings[0];
+  if (!first) return {};
+  const f = fieldsOf(first);
+  const at: Partial<Fields> = { kind: f.kind };
+  if (f.kind === "http") at.origin = f.origin;
+  if (f.kind === "mcp") at.url = f.url;
+  if (f.kind === "git") at.host = f.host;
+  if (f.kind === "aws") at.roleArn = f.roleArn;
+  return at;
+}
+
+/** How a binding signs in, in a word or two: the auth type for http and MCP, what it allows for Git and AWS. */
+export function signInOf(b: Binding): string {
+  if (b.kind === "git" || b.kind === "aws") return usageOf(b);
+  const auth = str(b.spec["auth"]);
+  const id: AuthType =
+    auth === "basic"
+      ? "basic"
+      : auth === "query"
+        ? "query"
+        : auth === "oauth_client"
+          ? "oauth"
+          : authOf(str(b.spec["header"]), str(b.spec["template"]));
+  return AUTH.find((a) => a.id === id)?.label ?? id;
+}
+
+/**
+ * A domain's use from the request log: allowed calls to its host with any of its secrets (by bare name, as the log has
+ * them). Each call counts once, however many bindings name that secret. `null` for a domain with no host (AWS).
+ */
+export function domainUsage(
+  d: Pick<Domain, "key" | "bindings">,
+  nameOf: (secretId: string) => string,
+  reqs: readonly (Call & { agent?: string })[],
+  now: number,
+): { last: number | null; week: number; agents: string[] } | null {
+  const first = d.bindings[0];
+  const host = first ? hostOf(first) : null;
+  if (!host) return null;
+  const names = new Set(d.bindings.flatMap((b) => secretsOf(b).map(nameOf)).filter(Boolean));
+  const sent = reqs.filter((r) => r.result === "Allowed" && r.host === host && names.has(r.name));
+  const week = sent.filter((r) => r.at > now - 7 * 86400);
+  return {
+    last: sent.reduce<number | null>((m, r) => (m === null || r.at > m ? r.at : m), null),
+    week: week.length,
+    agents: [...new Set(week.map((r) => r.agent).filter((a): a is string => !!a))].sort(),
+  };
+}
+
 const sampleId = (name: string) => secrets.find((x) => x.name === name)?.id ?? "";
 
-/** Sample bindings for the console without a control plane. */
+/** Sample bindings for the console without a control plane: two hosts with several secrets each. */
+const sampleIdIn = (project: string, env: string, name: string) =>
+  secrets.find((x) => x.project === project && x.env === env && x.name === name)?.id ?? "";
+const stripe = (id: string, name: string, project: string, env: string): Binding => ({
+  id,
+  kind: "http",
+  name,
+  source: "catalog",
+  spec: {
+    secret_id: sampleIdIn(project, env, "STRIPE_SECRET_KEY"),
+    origin: "https://api.stripe.com",
+    header: "Authorization",
+    template: "Bearer {secret}",
+  },
+});
+
 export const useBindings = createStore<Binding[]>([
+  stripe("b1", "stripe", "acme-api", "production"),
+  stripe("b3", "stripe-staging", "acme-api", "staging"),
+  stripe("b4", "stripe-billing", "billing", "production"),
   {
-    id: "b1",
+    id: "b5",
     kind: "http",
-    name: "stripe",
+    name: "openai",
     source: "catalog",
     spec: {
-      secret_id: sampleId("STRIPE_SECRET_KEY"),
-      origin: "https://api.stripe.com",
+      secret_id: sampleIdIn("acme-api", "production", "OPENAI_API_KEY"),
+      origin: "https://api.openai.com",
+      header: "Authorization",
+      template: "Bearer {secret}",
+    },
+  },
+  {
+    id: "b6",
+    kind: "http",
+    name: "jira",
+    source: "manual",
+    spec: {
+      secret_id: sampleId("JIRA_API_TOKEN"),
+      origin: "https://acme.atlassian.net",
+      auth: "basic",
+      username: { secret_id: sampleId("JIRA_USER") },
+    },
+  },
+  {
+    id: "b7",
+    kind: "http",
+    name: "posthog",
+    source: "first_use",
+    spec: {
+      secret_id: sampleId("POSTHOG_API_KEY"),
+      origin: "https://us.i.posthog.com",
       header: "Authorization",
       template: "Bearer {secret}",
     },

@@ -3,19 +3,23 @@ import {
   type Binding,
   authOf,
   blankFields,
+  domainFields,
+  domainOf,
+  domainsOf,
+  domainUsage,
   fieldsOf,
   guessFor,
   hostOf,
   nameFromHost,
   pairFor,
   secretsOf,
+  signInOf,
   problem,
   problems,
   sourceLabel,
   specOf,
   targetOf,
   uniqueName,
-  usageFrom,
   usageOf,
   withAuth,
 } from "./bindings-data";
@@ -254,23 +258,94 @@ test("a binding's host comes from its origin, URL or host; an AWS role has none"
   expect(hostOf(b("http", { origin: "not a url" }))).toBeNull();
 });
 
-test("a binding's use is its secret's allowed calls to its host: the last one and the last 7 days'", () => {
-  const now = 1_000_000;
-  const r = (host: string, name: string, at: number, result: "Allowed" | "Blocked" = "Allowed") => ({
-    host,
+describe("domains", () => {
+  const A = "0190a3b4-aaaa-7222-8333-444455556666";
+  const B = "0190a3b4-bbbb-7222-8333-444455556666";
+  const U = "0190a3b4-cccc-7222-8333-444455556666";
+  const bearer = (id: string, name: string, secret: string, origin = "https://api.stripe.com"): Binding => ({
+    id,
+    kind: "http",
     name,
-    at,
-    result,
+    spec: { secret_id: secret, origin, header: "Authorization", template: "Bearer {secret}" },
   });
-  const stripe = { kind: "http" as const, spec: { origin: "https://api.stripe.com" } };
-  const reqs = [
-    r("api.stripe.com", "STRIPE_KEY", now - 60),
-    r("api.stripe.com", "STRIPE_KEY", now - 8 * 86400),
-    r("api.stripe.com", "OTHER_KEY", now - 30), // another secret
-    r("api.stripe.com", "STRIPE_KEY", now - 10, "Blocked"), // refused: not a use
-    r("evil.example", "STRIPE_KEY", now - 5), // another host
-  ];
-  expect(usageFrom(stripe, "STRIPE_KEY", reqs, now)).toEqual({ last: now - 60, week: 1 });
-  expect(usageFrom(stripe, "UNUSED", reqs, now)).toEqual({ last: null, week: 0 });
-  expect(usageFrom({ kind: "aws", spec: {} }, "AWS", reqs, now)).toBeNull();
+  const jira: Binding = {
+    id: "j",
+    kind: "http",
+    name: "jira",
+    spec: { secret_id: B, origin: "https://acme.atlassian.net", auth: "basic", username: { secret_id: U } },
+  };
+  const git: Binding = {
+    id: "g",
+    kind: "git",
+    name: "gh",
+    spec: { secret_id: A, host: "GitHub.com", repo_prefix: "acme", services: ["fetch"] },
+  };
+  const aws: Binding = {
+    id: "a",
+    kind: "aws",
+    name: "deploy",
+    spec: { secret_id: B, role_arn: "arn:aws:iam::123456789012:role/deploy", region: "us-east-1" },
+  };
+
+  it("groups bindings by host, one row per domain with every secret it gets", () => {
+    const list = [
+      bearer("2", "stripe-staging", B),
+      jira,
+      bearer("1", "stripe", A, "https://api.stripe.com:443"),
+      git,
+      aws,
+    ];
+    const ds = domainsOf(list);
+    expect(ds.map((d) => d.label)).toEqual([
+      "acme.atlassian.net",
+      "api.stripe.com",
+      "AWS account 123456789012",
+      "github.com",
+    ]);
+    const stripe = ds.find((d) => d.key === "api.stripe.com");
+    expect(stripe?.bindings.map((b) => b.name)).toEqual(["stripe", "stripe-staging"]);
+    expect(stripe?.kinds).toEqual(["http"]);
+    expect(domainOf(aws)).toEqual({ key: "aws:123456789012", label: "AWS account 123456789012" });
+  });
+
+  it("adds a secret to a domain at the same address and kind", () => {
+    const [d] = domainsOf([bearer("1", "stripe", A)]);
+    expect(domainFields(d!)).toEqual({ kind: "http", origin: "https://api.stripe.com" });
+    const [g] = domainsOf([git]);
+    expect(domainFields(g!)).toEqual({ kind: "git", host: "GitHub.com" });
+  });
+
+  it("names how each binding signs in", () => {
+    expect(signInOf(bearer("1", "s", A))).toBe("Bearer token");
+    expect(signInOf(jira)).toBe("Basic auth");
+    expect(signInOf(git)).toBe("Clone and fetch");
+  });
+
+  it("counts a domain's calls once each, with the agents that made them in the last 7 days", () => {
+    const now = 1_000_000;
+    const names: Record<string, string> = { [A]: "STRIPE_KEY", [B]: "STRIPE_KEY", [U]: "JIRA_USER" };
+    const r = (
+      agent: string,
+      name: string,
+      at: number,
+      host = "api.stripe.com",
+      result: "Allowed" | "Blocked" = "Allowed",
+    ) => ({ host, agent, name, at, result });
+    const [d] = domainsOf([bearer("1", "stripe", A), bearer("2", "stripe-staging", B)]);
+    const reqs = [
+      r("ci", "STRIPE_KEY", now - 60),
+      r("bot", "STRIPE_KEY", now - 120),
+      r("old", "STRIPE_KEY", now - 8 * 86400),
+      r("ci", "OTHER", now - 10),
+      r("evil", "STRIPE_KEY", now - 5, "api.stripe.com", "Blocked"),
+      r("ci", "STRIPE_KEY", now - 5, "pastebin.example"),
+    ];
+    expect(domainUsage(d!, (id) => names[id] ?? "", reqs, now)).toEqual({
+      last: now - 60,
+      week: 2,
+      agents: ["bot", "ci"],
+    });
+    const [a] = domainsOf([aws]);
+    expect(domainUsage(a!, () => "", reqs, now)).toBeNull();
+  });
 });

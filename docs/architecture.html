@@ -9,13 +9,20 @@
     - It is drawn with the diagram-design skill (type: Architecture, size: doc-wide 1280x720, default skin).
       Ask an agent: "/diagram-design:diagram-design update docs/architecture.html: <what changed>".
     - Each box names the code it stands for in its second line. When one of these moves, update the box:
-        Console            apps/web (seals values with packages/seal, crates/ls-seal-wasm)
+        Console            apps/web (seals values with packages/seal, crates/ls-seal-wasm, which links crates/ls-envelope)
         AI coding agent    integrations/*
         Local broker       crates/smith-cli, crates/locksmithd, crates/ls-vault, crates/ls-proxy, crates/locksmith-mcp
-        Control plane API  services/control-plane (Rust, the only API since AR-7; the NestJS apps/api is deleted)
+                           (links crates/ls-core, crates/ls-crypto, crates/ls-ipc, crates/ls-broker, crates/ls-platform,
+                           crates/ls-redact, crates/ls-connector, crates/ls-hooks, crates/ls-diag, crates/ls-update, crates/ls-http)
+        Control plane API  services/control-plane (Rust, the only API since AR-7; the NestJS API is deleted)
+                           (links crates/ls-service, crates/ls-entitlements, crates/ls-agent-token, crates/ls-oidc-verify,
+                           crates/ls-audit, crates/ls-mcp-server, crates/ls-envelope, crates/ls-crypto)
         Core               services/core (its own process locally; linked into the API as one locksmith-server, services/server, when deployed)
-        Gateway            services/gateway
+        Gateway            services/gateway (links crates/ls-proxy, crates/ls-redact, crates/ls-agent-token, crates/ls-mcp-server)
         Postgres, KMS      infra/compose/compose.yaml (postgres, openbao)
+    - scripts/diagram-check.sh (CI, hygiene job) fails when a table, crate, service, app, package or integration is in no
+      diagram, or a diagram names code that is gone. A unit that is deliberately not drawn is listed, with its reason,
+      in docs/architecture-undrawn.txt.
     - Detail diagrams sit beside this file as docs/architecture-*.html and are linked from the tabs under the heading.
     - Budget: 9 boxes, 12 arrows, 2 orange elements. Past that, add a detail diagram instead of a box.
     - Geometry is on a 4px grid; arrows are drawn before boxes; every arrow label sits on a paper-coloured mask.

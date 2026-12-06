@@ -1,6 +1,6 @@
 set positional-arguments
 
-ci: fmt lint test-rust test-web tree-check public-check migration-guard
+ci: fmt lint test-rust test-web tree-check diagram-check public-check migration-guard
 
 # Fast local check: fmt + lint only for files committed on this branch since `base`.
 # The full `just ci` runs in GitHub Actions on every PR.
@@ -69,6 +69,10 @@ api-types:
 
 tree-check:
     scripts/tree-check.sh
+
+# The design diagrams (docs/architecture*.html) match the migrations and the code folders.
+diagram-check:
+    scripts/diagram-check.sh
 
 
 # Public-readiness hygiene: licences, root docs, links, denylist, secret canary.

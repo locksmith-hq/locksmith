@@ -3,7 +3,7 @@
 Locksmith is an open-source secrets platform and credential gateway for AI coding agents. Agents perform authenticated operations without ever holding the credential.
 
 ## Build and test
-- `just ci` runs fmt, lint, test-rust, test-web, tree-check, public-check and migration-guard. Never run it locally: the PR's required checks run it.
+- `just ci` runs fmt, lint, test-rust, test-web, tree-check, diagram-check, public-check and migration-guard. Never run it locally: the PR's required checks run it.
 - Before every push run `just quick` (fmt and lint of your branch's committed changes) plus the tests you touched (`cargo test -p <crate>`).
 - Other recipes: `just up` / `just down` (local stack), `just dev <app>`, and `cargo test -p <crate>` for a single crate.
 - npm workspaces only. Never use pnpm or yarn. After changing a `package.json`, run `npm i` in that package's directory. `turbo.json` runs the JavaScript tasks (`npm run lint|build|test` call `turbo run`); TypeScript is checked with oxlint, oxfmt and knip.
@@ -31,11 +31,19 @@ Services, the core and the API are written in Rust (owner decision AR-7, 2026-12
 
 ## CI policy (GitHub Actions)
 The repo is public, so Actions minutes are free. A PR runs only the jobs its files can affect (`.github/affected.yml`: a web-only change skips the Rust jobs, a docs-only change skips nearly all); main runs them all:
-- `ci`: hygiene (tree-check, task guard, public-check, gitleaks), Rust (fmt, clippy, cargo-deny, tests), web (lint, build, tests) and desktop (fmt, clippy, tests, api-types);
+- `ci`: hygiene (tree-check, diagram-check, task guard, public-check, gitleaks), Rust (fmt, clippy, cargo-deny, tests), web (lint, build, tests) and desktop (fmt, clippy, tests, api-types);
 - `ci-platforms`: macOS tests and a Windows check;
 - `adversarial`: the scripted adversarial cases (live cases run nightly and on main).
 
 CI jobs call the same `just` recipes as `just ci`, so run `just quick` locally and let CI run the full suite.
+
+## Pull requests and merging
+- Open a PR ready for review (not a draft), then turn on auto-merge (squash). It merges by itself once the required checks pass (ruleset `main-threads`: hygiene, rust, web, desktop, macos, windows-check, adversarial).
+- A PR that touches a path in `.github/CODEOWNERS` (design system, infra, licensing, entitlements) needs the owner: auto-merge waits, and the owner merges it.
+- Do not turn on auto-merge when the PR asks the owner a question or should not land yet; say so in the PR body.
+
+## Diagrams
+`docs/architecture*.html` are the design diagrams. `scripts/diagram-check.sh` (hygiene) fails when a migration's table is on no schema page, a crate, service, app, package or integration is in no diagram (or in `docs/architecture-undrawn.txt` with a reason), or a diagram names code that is gone. Update the diagram in the same PR as the code. A new schema page gets a tab on every schema page.
 
 ## Open and paid
 This repository is the free product, and it must build and run with nothing else. Paid features (pages, API modules, Rust code) live in the private `locksmith-cloud` repository and are never written here, not even behind a flag.

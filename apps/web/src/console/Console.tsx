@@ -68,6 +68,7 @@ import { Textarea } from "@locksmith-hq/ui/textarea";
 import { AppearanceToggle, type Appearance, useAppearance } from "@locksmith-hq/ui/appearance";
 import { Upgrade } from "./Upgrade";
 import { SessionPage } from "./SessionPage";
+import { UserPage, userHref } from "./UserPage";
 import { KIND as SESSION_KIND, Sessions, personOf } from "./Sessions";
 import { AGENT_TYPE, AgentName, agentTitle } from "./agentName";
 import { AgentLogo, agentLabel } from "@locksmith-hq/ui/agent-logo";
@@ -1137,6 +1138,14 @@ export function Console() {
                 <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
               ) : page === "activity" && isAdmin ? (
                 <WorkspaceActivity />
+              ) : page === "members" && route[1] === "user" ? (
+                <UserPage
+                  key={route[2] ?? ""}
+                  email={decodeURIComponent(route[2] ?? "")}
+                  pm={acl.pm}
+                  agents={db.agents}
+                  sessions={db.sessions}
+                />
               ) : page === "members" ? (
                 <Members acl={acl} tab={route[1]} />
               ) : page === "account" ? (
@@ -1486,9 +1495,17 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
   const [link, setLink] = useState<{ email: string; url: string } | null>(null);
   const noGroups = useLocked("groups");
   const Groups = paid.pages["members/groups"];
-  // A user's group is shown only where the plan has groups and there is a groups page to set them: on Free, or on a
-  // real workspace whose build lacks the page, there is nothing to put in the column.
-  const showGroups = !noGroups && (!!Groups || !seed.live.on);
+  // Every plan lists each user's groups (the API reads them on Free too, often none). Putting a user in a group is
+  // the Team plan's, and needs a groups page to manage them: only then does the invite form offer one.
+  const canSetGroup = !noGroups && (!!Groups || !seed.live.on);
+  const groupsOf = (u: (typeof users)[number]) => u.groups ?? (u.team ? [u.team] : []);
+  // A click anywhere on a row opens the user's page, except on its controls (the role menu, the row's actions) and
+  // on anything a control opened in a portal, which is outside the row.
+  const openRow = (e: React.MouseEvent<HTMLTableRowElement>, email: string) => {
+    const t = e.target as HTMLElement;
+    if (!e.currentTarget.contains(t) || t.closest("a, button, input, select, [role=combobox], [role=menu]")) return;
+    location.hash = userHref(email);
+  };
   const plan = useContext(PlanContext);
   const cap = limitsOf(plan).users; // null on a per-seat plan: seats are bought on the billing page
   const full = cap !== null && users.length >= cap;
@@ -1609,7 +1626,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                       ))}
                     </Dropdown>
                   </Label>
-                  {showGroups ? (
+                  {canSetGroup ? (
                     <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
                       Group
                       <Dropdown name="group">
@@ -1647,7 +1664,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                 <TableRow>
                   <TableHead>User</TableHead>
                   <TableHead>Role</TableHead>
-                  {showGroups && <TableHead>Group</TableHead>}
+                  <TableHead>Groups</TableHead>
                   <TableHead>Projects</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead />
@@ -1655,12 +1672,18 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
               </TableHeader>
               <TableBody>
                 {users.map((u) => (
-                  <TableRow key={u.email}>
+                  <TableRow
+                    key={u.email}
+                    className="cursor-pointer hover:bg-muted/50"
+                    onClick={(e) => openRow(e, u.email)}
+                  >
                     <TableCell>
                       <span className="flex items-center gap-3">
                         <PictureAvatar name={u.name} src={u.avatar} />
                         <span className="min-w-0">
-                          <span className="strong">{u.name}</span>
+                          <a className="strong text-foreground no-underline hover:underline" href={userHref(u.email)}>
+                            {u.name}
+                          </a>
                           <br />
                           <span className="mono text-muted-foreground">{u.email}</span>
                         </span>
@@ -1690,7 +1713,13 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                         </Dropdown>
                       )}
                     </TableCell>
-                    {showGroups && <TableCell>{u.team}</TableCell>}
+                    <TableCell>
+                      {groupsOf(u).length ? (
+                        groupsOf(u).join(", ")
+                      ) : (
+                        <span className="text-muted-foreground">None</span>
+                      )}
+                    </TableCell>
                     <TableCell className={elevated(u.role) ? "text-muted-foreground" : undefined}>
                       {u.invited ? <span className="text-muted-foreground">After they accept</span> : projectsOf(u)}
                     </TableCell>

@@ -594,6 +594,21 @@ export const remote = {
     const [status, events] = await Promise.all([api!.auditStatus(), allAuditEvents()]);
     return buildAuditExport(currentOrg, events, status, new Date());
   },
+  /**
+   * One user's page: their groups and the projects they can open, with their role on each, as the API enforces it
+   * for them. Owners and admins read anyone's; a member reads only their own (anyone else's is an error).
+   */
+  async member(userId: string): Promise<{ groups: string[]; projects: seed.UserProject[] }> {
+    const m = await api!.getMember(userId);
+    return {
+      groups: m.groups.map((g) => g.name),
+      projects: m.projects.map((p) => ({
+        name: p.name,
+        role: p.role ? cap(p.role) : null,
+        granted: p.granted,
+      })),
+    };
+  },
   /** One session at any age (the session page). A session the reader may not see is an error. */
   async session(id: string): Promise<seed.Session> {
     return toSession(await api!.getAgentSession(id));
@@ -1022,8 +1037,10 @@ export async function load(
       name: m.display_name || (mine(m) && viewer?.name) || m.email || "Unknown",
       avatar: m.avatar ?? undefined,
       email: m.email ?? "",
+      id: m.user_id,
       role: cap(m.role),
-      team: "",
+      team: (m.groups ?? []).map((g) => g.name).join(", "),
+      groups: (m.groups ?? []).map((g) => g.name),
       seen: NOW,
       joined: secs(m.created_at),
       agentsBlock: m.agents_blocked ? { until: m.agents_blocked_until ?? null } : null,

@@ -550,7 +550,12 @@ export interface Member {
   name: string;
   email: string;
   role: string;
+  /** The user's groups, comma-separated (on sample data, their one group). */
   team: string;
+  /** The user's groups by name, as the API lists them on every plan; unset on sample rows, which use `team`. */
+  groups?: string[];
+  /** The user id from the control plane; unset on sample rows and pending invites. */
+  id?: string;
   /** When the person was last active. */
   seen: number;
   /** When the person joined; set for members read from the control plane, which reports no last-active time. */
@@ -721,6 +726,12 @@ export const shares: Share[] = [
 
 // Who can open which project. Org owners and admins reach every project; a member only the ones listed here.
 export type ProjectRole = "Admin" | "Developer" | "Viewer";
+/** A project one user can open: their role on it (null when only keys or environments were given to them). */
+export interface UserProject {
+  name: string;
+  role: string | null;
+  granted: boolean;
+}
 export const projectMembers: Record<string, Record<string, ProjectRole>> = {
   "acme-api": { "ravi@acme.example": "Admin", "sam@acme.example": "Developer" },
   "acme-web": { "sam@acme.example": "Developer", "lea@acme.example": "Viewer" },

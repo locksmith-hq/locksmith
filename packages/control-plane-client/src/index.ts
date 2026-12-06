@@ -52,6 +52,7 @@ export type OrgMembership = Items<"/v1/orgs">;
 export type OrgRole = OrgMembership["role"];
 /** One member of the bound org. */
 export type Member = Items<"/v1/orgs/current/members">;
+export type MemberDetail = components["schemas"]["MemberDetail"];
 /** An invite as listed: never its token. */
 export type Invite = Items<"/v1/orgs/current/invites">;
 type Json<R> = R extends { content: { "application/json": infer T } } ? T : never;
@@ -270,6 +271,8 @@ export interface Client {
   ): Promise<T>;
   /** Members of the bound org. */
   listMembers(): Promise<Member[]>;
+  /** One member, their groups and the projects they can open. A member reads only their own (403 otherwise). */
+  getMember(userId: string): Promise<MemberDetail>;
   /** Owners and admins only; the last owner cannot be demoted (409). */
   setMemberRole(userId: string, role: OrgRole): Promise<Member>;
   /** Removes a member of the bound org; with the caller's own id it is "leave". The last owner stays (409). */
@@ -507,6 +510,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       return run<T>(call(path, body === undefined ? {} : { body }));
     },
     listMembers: () => all((cursor) => run(c.GET("/v1/orgs/current/members", { params: { query: q(cursor) } }))),
+    getMember: (user_id) => run(c.GET("/v1/orgs/current/members/{user_id}", { params: { path: { user_id } } })),
     setMemberRole: (user_id, role) =>
       run(c.PATCH("/v1/orgs/current/members/{user_id}", { params: { path: { user_id } }, body: { role } })),
     removeMember: (user_id) => run(c.DELETE("/v1/orgs/current/members/{user_id}", { params: { path: { user_id } } })),

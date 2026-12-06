@@ -1341,7 +1341,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One member, their groups and projects */
+        get: operations["get_member"];
         put?: never;
         post?: never;
         /** Remove a member, or leave */
@@ -2658,9 +2659,34 @@ export interface components {
             /** @description The name the user chose on their settings page; null until they set one. */
             display_name: string | null;
             email: string | null;
+            /**
+             * @description The groups the member is in, by name. Read on every plan: a workspace without the
+             *     `groups` feature lists the groups it kept (often none) but cannot change them.
+             */
+            groups: components["schemas"]["MemberGroup"][];
             role: components["schemas"]["OrgRole"];
             /** Format: uuid */
             user_id: string;
+        };
+        /** @description One member, with the projects they can open. */
+        MemberDetail: components["schemas"]["Member"] & {
+            /** @description The projects they can open, by name, as the API enforces it for them. */
+            projects: components["schemas"]["MemberProject"][];
+        };
+        /** @description A group a member is in. */
+        MemberGroup: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description One project a member can open, and how. */
+        MemberProject: {
+            /** @description Whether keys or environments of the project were given to them or to one of their groups. */
+            granted: boolean;
+            name: string;
+            /** Format: uuid */
+            project_id: string;
+            role: components["schemas"]["ProjectRole"] | null;
         };
         NewAccessGrant: {
             /** @description Also write new versions (default: see it and let their agents use it). */
@@ -3367,6 +3393,11 @@ export interface components {
                 /** @description The name the user chose on their settings page; null until they set one. */
                 display_name: string | null;
                 email: string | null;
+                /**
+                 * @description The groups the member is in, by name. Read on every plan: a workspace without the
+                 *     `groups` feature lists the groups it kept (often none) but cannot change them.
+                 */
+                groups: components["schemas"]["MemberGroup"][];
                 role: components["schemas"]["OrgRole"];
                 /** Format: uuid */
                 user_id: string;
@@ -9829,6 +9860,65 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The member's user id */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberDetail"];
                 };
             };
             /** @description Missing or invalid org binding */

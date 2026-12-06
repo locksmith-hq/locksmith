@@ -164,11 +164,13 @@ async fn members_are_listed_with_email_and_role_in_pages_and_only_for_the_bound_
             "created_at",
             "display_name",
             "email",
+            "groups",
             "role",
             "user_id"
         ]
     );
     assert_eq!(carol["agents_blocked"], false);
+    assert_eq!(carol["groups"], json!([]));
 
     let first = c.w.as_("bob").get(&format!("{MEMBERS}?limit=2")).await;
     let first = first.expect(StatusCode::OK).body;
@@ -203,6 +205,91 @@ async fn members_are_listed_with_email_and_role_in_pages_and_only_for_the_bound_
             .len(),
         3
     );
+}
+
+/// Carol is in the group "Platform" of bob's org, and the org has the projects "web" and "api".
+async fn with_group_and_projects(c: &Cast) -> Uuid {
+    c.w.exec(
+        "INSERT INTO groups (org_id, name) VALUES ($1, 'Platform')",
+        &[c.bob.org],
+    )
+    .await;
+    c.w.exec(
+        "INSERT INTO group_members (org_id, group_id, user_id) \
+         SELECT $1, id, $2 FROM groups WHERE org_id = $1 AND name = 'Platform'",
+        &[c.bob.org, c.carol.id],
+    )
+    .await;
+    c.w.exec(
+        "INSERT INTO projects (org_id, name) VALUES ($1, 'web'), ($1, 'api')",
+        &[c.bob.org],
+    )
+    .await;
+    let row =
+        c.w.row(
+            "SELECT id::text FROM groups WHERE org_id = $1::uuid",
+            &c.bob.org.to_string(),
+        )
+        .await;
+    row.get::<String, _>(0).parse().unwrap()
+}
+
+#[tokio::test]
+async fn groups_are_listed_on_every_plan_and_the_user_page_shows_groups_and_projects() {
+    let c = bobs_org().await;
+    let group = with_group_and_projects(&c).await;
+    let platform = json!([{ "id": group, "name": "Platform" }]);
+
+    // The list names each member's groups, with no plan that has the `groups` feature.
+    let list = c.w.as_("bob").get(MEMBERS).await.expect(StatusCode::OK);
+    let items = list.body["items"].as_array().unwrap();
+    let of = |id: Uuid| items.iter().find(|m| m["user_id"] == json!(id)).unwrap();
+    assert_eq!(of(c.carol.id)["groups"], platform);
+    assert_eq!(of(c.alice.id)["groups"], json!([]));
+
+    // An owner reads carol's page: her groups, and the projects she opens (the open build makes
+    // every member an admin of every project), by name.
+    let page = c.w.as_("bob").get(&member(c.carol.id)).await;
+    let page = page.expect(StatusCode::OK).body;
+    assert_eq!(page["email"], "carol@acme.test");
+    assert_eq!(page["role"], "member");
+    assert_eq!(page["groups"], platform);
+    let projects: Vec<_> = page["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["name"].clone(), p["role"].clone(), p["granted"].clone()))
+        .collect();
+    assert_eq!(
+        projects,
+        [
+            (json!("api"), json!("admin"), json!(false)),
+            (json!("web"), json!("admin"), json!(false))
+        ]
+    );
+
+    // A member reads their own page, not another member's; nobody reads a stranger's.
+    c.w.as_("carol")
+        .org(c.bob.org)
+        .get(&member(c.carol.id))
+        .await
+        .expect(StatusCode::OK);
+    let refused =
+        c.w.as_("carol")
+            .org(c.bob.org)
+            .get(&member(c.alice.id))
+            .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    c.w.as_("bob")
+        .get(&member(c.dave.id))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    // The dev header reads it as it reads the list.
+    c.w.anonymous()
+        .dev(c.bob.org)
+        .get(&member(c.carol.id))
+        .await
+        .expect(StatusCode::OK);
 }
 
 #[tokio::test]

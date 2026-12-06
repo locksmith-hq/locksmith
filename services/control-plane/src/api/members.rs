@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::agents::no_store;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
-use super::responses::{DeleteErrors, ListErrors, WriteErrors};
+use super::responses::{DeleteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{PageParams, Paged, all, one, utc};
 use crate::app::AppState;
 use crate::audit;
@@ -31,6 +31,7 @@ use crate::db::sql::{self, PgConnection, Row};
 use crate::invite_token::{InviteToken, PresentedInvite};
 use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind};
+use crate::project_access::{Access, Caller, ProjectRole};
 
 /// The longest address an invite takes (RFC 5321 path limit).
 const MAX_EMAIL_CHARS: usize = 254;
@@ -59,6 +60,38 @@ pub struct Member {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub agents_blocked_until: Option<OffsetDateTime>,
+    /// The groups the member is in, by name. Read on every plan: a workspace without the
+    /// `groups` feature lists the groups it kept (often none) but cannot change them.
+    pub groups: Vec<MemberGroup>,
+}
+
+/// A group a member is in.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MemberGroup {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// One project a member can open, and how.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MemberProject {
+    pub project_id: Uuid,
+    pub name: String,
+    /// Their role on the project (directly, through a group, or as a workspace owner or admin);
+    /// null when they open it only through keys or environments given to them.
+    #[schema(required = true)]
+    pub role: Option<ProjectRole>,
+    /// Whether keys or environments of the project were given to them or to one of their groups.
+    pub granted: bool,
+}
+
+/// One member, with the projects they can open.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MemberDetail {
+    #[serde(flatten)]
+    pub member: Member,
+    /// The projects they can open, by name, as the API enforces it for them.
+    pub projects: Vec<MemberProject>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -169,7 +202,30 @@ fn member_from_row(r: &sql::PgRow) -> sql::Result<Member> {
         created_at: utc(r, "created_at")?,
         agents_blocked: r.try_get("agents_blocked")?,
         agents_blocked_until: utc_opt(r, "agents_blocked_until")?,
+        groups: Vec::new(),
     })
+}
+
+/// Fills in the groups of `members`, each list ordered by name.
+async fn with_groups(c: &mut PgConnection, members: &mut [Member]) -> Result<(), ApiError> {
+    if members.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = members.iter().map(|m| m.user_id).collect();
+    let rows: Vec<(Uuid, Uuid, String)> = sql::query_as(
+        "SELECT gm.user_id, g.id, g.name FROM group_members gm \
+         JOIN groups g ON g.org_id = gm.org_id AND g.id = gm.group_id \
+         WHERE gm.user_id = ANY($1) ORDER BY g.name, g.id",
+    )
+    .bind(&ids)
+    .fetch_all(c)
+    .await?;
+    for (user, id, name) in rows {
+        if let Some(m) = members.iter_mut().find(|m| m.user_id == user) {
+            m.groups.push(MemberGroup { id, name });
+        }
+    }
+    Ok(())
 }
 
 /// A role as ledger text.
@@ -309,15 +365,87 @@ pub async fn list(
                 .bind(org_id)
                 .bind(page.after)
                 .bind(page.fetch())
-                .fetch_all(c)
+                .fetch_all(&mut *c)
                 .await?;
-                Ok::<_, ApiError>(rows)
+                let mut members = all(&rows, member_from_row)?;
+                with_groups(c, &mut members).await?;
+                Ok::<_, ApiError>(members)
             })
         })
         .await?;
-    Ok(Json(Paged::new(all(&rows, member_from_row)?, page, |m| {
-        m.user_id
-    })))
+    Ok(Json(Paged::new(rows, page, |m| m.user_id)))
+}
+
+/// `GET /v1/orgs/current/members/{user_id}`: one member, their groups and the projects they can
+/// open. A member reads their own; another member's is for owners and admins.
+#[utoipa::path(
+    get,
+    path = "/v1/orgs/current/members/{user_id}",
+    operation_id = "get_member",
+    tag = "members",
+    summary = "One member, their groups and projects",
+    params(("user_id" = Uuid, Path, description = "The member's user id")),
+    responses(
+        (status = 200, description = "OK", body = MemberDetail),
+        ReadErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn read(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(target): ApiPath<Uuid>,
+) -> Result<Json<MemberDetail>, ApiError> {
+    if org.user.is_some_and(|me| me != target)
+        && !matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin))
+    {
+        return Err(ApiError::forbidden());
+    }
+    let org_id = org.org_id;
+    let source = state.project_access();
+    let detail = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let row = sql::query(concat!(
+                    member_cols!(),
+                    "\
+                     FROM memberships m JOIN users u ON u.id = m.user_id \
+                     WHERE m.org_id = $1 AND m.user_id = $2"
+                ))
+                .bind(org_id)
+                .bind(target)
+                .fetch_optional(&mut *c)
+                .await?;
+                let mut member = one(row, member_from_row)?;
+                with_groups(c, std::slice::from_mut(&mut member)).await?;
+                // Their reach as the API enforces it when they act: the installed project access
+                // source, asked as them, plus what was given to them.
+                let them = Caller {
+                    org_id,
+                    user: Some(target),
+                    org_role: Some(member.role),
+                };
+                let reach = Access::for_caller(source, them).reach(c).await?;
+                let all_projects: Vec<(Uuid, String)> =
+                    sql::query_as("SELECT id, name FROM projects ORDER BY name, id")
+                        .fetch_all(c)
+                        .await?;
+                let projects = all_projects
+                    .into_iter()
+                    .filter(|(id, _)| reach.opens(*id))
+                    .map(|(project_id, name)| MemberProject {
+                        project_id,
+                        name,
+                        role: reach.scope.role_on(project_id),
+                        granted: reach.grants.iter().any(|g| g.project_id == project_id),
+                    })
+                    .collect();
+                Ok::<_, ApiError>(MemberDetail { member, projects })
+            })
+        })
+        .await?;
+    Ok(Json(detail))
 }
 
 /// `PATCH /v1/orgs/current/members/{user_id}`: change a member's role.
@@ -379,9 +507,11 @@ pub async fn set_role(
                 ))
                 .bind(org_id)
                 .bind(target)
-                .fetch_optional(c)
+                .fetch_optional(&mut *c)
                 .await?;
-                one(row, member_from_row)
+                let mut member = one(row, member_from_row)?;
+                with_groups(c, std::slice::from_mut(&mut member)).await?;
+                Ok(member)
             })
         })
         .await?;

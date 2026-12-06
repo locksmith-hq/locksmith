@@ -1,7 +1,7 @@
 // The console's page helpers. Its shared parts (page head, empty state, switch, breadcrumb, icons, marks) are
 // thin adapters over the design system, so the console's pages keep their own short call shapes while
 // everything on screen is a kit component. Sample data comes from ./data.
-import { Children, createContext, useContext, useSyncExternalStore } from "react";
+import { Children, Fragment, createContext, useContext, useSyncExternalStore } from "react";
 import { Loader } from "@locksmith-hq/ui/loader";
 import type { ComponentType, ReactNode } from "react";
 import { cn } from "cn";
@@ -207,11 +207,14 @@ export function createStore<T>(initial: T) {
 export const Crumbs = ({ trail }: { trail: [label: string, href?: string][] }) => (
   <Breadcrumb className="mb-3.5">
     <BreadcrumbList>
+      {/* The separator is an item of the list of its own, beside the items (an <li> never holds another). */}
       {trail.map(([label, href], i) => (
-        <BreadcrumbItem key={label}>
+        <Fragment key={label}>
           {i > 0 && <BreadcrumbSeparator />}
-          {href ? <BreadcrumbLink href={href}>{label}</BreadcrumbLink> : <BreadcrumbPage>{label}</BreadcrumbPage>}
-        </BreadcrumbItem>
+          <BreadcrumbItem>
+            {href ? <BreadcrumbLink href={href}>{label}</BreadcrumbLink> : <BreadcrumbPage>{label}</BreadcrumbPage>}
+          </BreadcrumbItem>
+        </Fragment>
       ))}
     </BreadcrumbList>
   </Breadcrumb>

@@ -155,7 +155,7 @@ impl Api {
         assert_eq!(resp.status(), StatusCode::CREATED);
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let v: Value = serde_json::from_slice(&bytes).unwrap();
-        v["id"].as_str().unwrap().parse().unwrap()
+        self.pg.internal_id(v["id"].as_str().unwrap()).await
     }
 
     /// Org, project, environment and secret; returns the secret's URL.

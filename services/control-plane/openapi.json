@@ -19,7 +19,7 @@
       "AcceptedInvite": {
         "properties": {
           "org_id": {
-            "format": "uuid",
+            "description": "The joined org's public id.",
             "type": "string"
           },
           "role": {
@@ -52,7 +52,7 @@
             "type": "string"
           },
           "created_by": {
-            "format": "uuid",
+            "description": "Public id of the user who gave it.",
             "type": [
               "string",
               "null"
@@ -102,8 +102,7 @@
             ]
           },
           "user_id": {
-            "description": "The member it was given to (unset for a group).",
-            "format": "uuid",
+            "description": "The member it was given to, by user public id (unset for a group, or once the user left the workspace).",
             "type": [
               "string",
               "null"
@@ -567,7 +566,7 @@
             "type": "string"
           },
           "created_by": {
-            "format": "uuid",
+            "description": "Public id of the user who gave it.",
             "type": [
               "string",
               "null"
@@ -658,7 +657,7 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
+            "description": "The session's public id (`se_` and 14 characters).",
             "type": "string"
           },
           "ip": {
@@ -953,7 +952,7 @@
         "description": "One audit event.",
         "properties": {
           "actor": {
-            "description": "`agent:<id>`, `user:<id>` or `service:<code>`.",
+            "description": "`agent:<id>`, `user:<id>` or `service:<code>`. A user is named by public id, as is every id of a kind the API\nnames by public id (an id of a row that is gone, or no longer visible, reads `unknown`).",
             "type": "string"
           },
           "at": {
@@ -973,7 +972,7 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
+            "description": "The event's public id (`evt_` and 14 characters).",
             "type": "string"
           },
           "kind": {
@@ -1103,7 +1102,7 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
+            "description": "The run's public id (`avr_` and 14 characters).",
             "type": "string"
           },
           "mode": {
@@ -1932,12 +1931,15 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
+            "description": "The invite's public id (`inv_` and 14 characters).",
             "type": "string"
           },
           "invited_by": {
-            "format": "uuid",
-            "type": "string"
+            "description": "Public id of the user who sent it; null once they are no longer a member of the org.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "revoked_at": {
             "format": "date-time",
@@ -2366,7 +2368,7 @@
             "description": "How the user signed in for this request's token."
           },
           "user_id": {
-            "format": "uuid",
+            "description": "The user's public id (`usr_` and 14 characters).",
             "type": "string"
           }
         },
@@ -2432,7 +2434,7 @@
             "$ref": "#/components/schemas/OrgRole"
           },
           "user_id": {
-            "format": "uuid",
+            "description": "The user's public id (`usr_` and 14 characters).",
             "type": "string"
           }
         },
@@ -2563,8 +2565,7 @@
             ]
           },
           "user_id": {
-            "description": "The member to give it to (a member of the workspace).",
-            "format": "uuid",
+            "description": "The member to give it to (a member of the workspace), by user public id.",
             "type": "string"
           }
         },
@@ -2901,9 +2902,8 @@
             "type": "array"
           },
           "users": {
-            "description": "Members of the workspace to give to.",
+            "description": "Members of the workspace to give to, by user public id.",
             "items": {
-              "format": "uuid",
               "type": "string"
             },
             "type": "array"
@@ -3123,8 +3123,7 @@
             "type": "string"
           },
           "user_id": {
-            "description": "The member to give production access to (a member of the workspace).",
-            "format": "uuid",
+            "description": "The member to give production access to (a member of the workspace), by user public id.",
             "type": "string"
           }
         },
@@ -3879,7 +3878,7 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
+            "description": "The org's public id (`org_` and 14 characters).",
             "type": "string"
           },
           "name": {
@@ -3978,7 +3977,7 @@
         "description": "One org of `GET /v1/orgs`.",
         "properties": {
           "id": {
-            "format": "uuid",
+            "description": "The org's public id: the value of `X-Locksmith-Org` that selects it.",
             "type": "string"
           },
           "name": {
@@ -4220,12 +4219,15 @@
                   "type": "string"
                 },
                 "id": {
-                  "format": "uuid",
+                  "description": "The invite's public id (`inv_` and 14 characters).",
                   "type": "string"
                 },
                 "invited_by": {
-                  "format": "uuid",
-                  "type": "string"
+                  "description": "Public id of the user who sent it; null once they are no longer a member of the org.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "revoked_at": {
                   "format": "date-time",
@@ -4386,7 +4388,7 @@
                   "$ref": "#/components/schemas/OrgRole"
                 },
                 "user_id": {
-                  "format": "uuid",
+                  "description": "The user's public id (`usr_` and 14 characters).",
                   "type": "string"
                 }
               },
@@ -4425,7 +4427,7 @@
               "description": "One org of `GET /v1/orgs`.",
               "properties": {
                 "id": {
-                  "format": "uuid",
+                  "description": "The org's public id: the value of `X-Locksmith-Org` that selects it.",
                   "type": "string"
                 },
                 "name": {
@@ -4992,7 +4994,7 @@
             "type": "string"
           },
           "created_by": {
-            "format": "uuid",
+            "description": "Public id of the user who gave it.",
             "type": [
               "string",
               "null"
@@ -5026,8 +5028,7 @@
             "type": "string"
           },
           "user_id": {
-            "description": "The member it was given to (unset for a group).",
-            "format": "uuid",
+            "description": "The member it was given to, by user public id (unset for a group, or once the user left the workspace).",
             "type": [
               "string",
               "null"
@@ -5203,8 +5204,11 @@
             ]
           },
           "user_id": {
-            "format": "uuid",
-            "type": "string"
+            "description": "The user's public id; null once they are no longer a member of the workspace.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -6049,7 +6053,7 @@
             "type": "string"
           },
           "created_by": {
-            "format": "uuid",
+            "description": "Public id of the user who made it; null once they are no longer a member of the workspace.",
             "type": [
               "string",
               "null"
@@ -8462,12 +8466,11 @@
             }
           },
           {
-            "description": "Only grants to this member (not through a group).",
+            "description": "Only grants to this member (not through a group), by user public id.",
             "in": "query",
             "name": "user_id",
             "required": false,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -9210,12 +9213,11 @@
         "operationId": "get_agent_session",
         "parameters": [
           {
-            "description": "The session",
+            "description": "The session's public id",
             "in": "path",
             "name": "session_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -9288,12 +9290,11 @@
         "operationId": "revoke_agent_session",
         "parameters": [
           {
-            "description": "Session id",
+            "description": "The session's public id",
             "in": "path",
             "name": "session_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -14097,12 +14098,11 @@
         "operationId": "revoke_invite",
         "parameters": [
           {
-            "description": "Invite id",
+            "description": "Invite public id",
             "in": "path",
             "name": "invite_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -14276,12 +14276,11 @@
         "operationId": "remove_member",
         "parameters": [
           {
-            "description": "The member's user id",
+            "description": "The member's user public id",
             "in": "path",
             "name": "user_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -14355,12 +14354,11 @@
         "operationId": "get_member",
         "parameters": [
           {
-            "description": "The member's user id",
+            "description": "The member's user public id",
             "in": "path",
             "name": "user_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -14431,12 +14429,11 @@
         "operationId": "set_member_role",
         "parameters": [
           {
-            "description": "The member's user id",
+            "description": "The member's user public id",
             "in": "path",
             "name": "user_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -14539,12 +14536,11 @@
         "operationId": "unblock_member_agents",
         "parameters": [
           {
-            "description": "The member's user id",
+            "description": "The member's user public id",
             "in": "path",
             "name": "user_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -14615,12 +14611,11 @@
         "operationId": "block_member_agents",
         "parameters": [
           {
-            "description": "The member's user id",
+            "description": "The member's user public id",
             "in": "path",
             "name": "user_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -14790,7 +14785,7 @@
         "operationId": "delete_org",
         "parameters": [
           {
-            "description": "Org id. It must be the org the request is bound to.",
+            "description": "Org public id. It must be the org the request is bound to.",
             "in": "path",
             "name": "org_id",
             "required": true,
@@ -14868,12 +14863,11 @@
         "operationId": "get_org",
         "parameters": [
           {
-            "description": "Org id",
+            "description": "Org public id",
             "in": "path",
             "name": "org_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -14944,7 +14938,7 @@
         "operationId": "rename_org",
         "parameters": [
           {
-            "description": "Org id. It must be the org the request is bound to.",
+            "description": "Org public id. It must be the org the request is bound to.",
             "in": "path",
             "name": "org_id",
             "required": true,

@@ -759,6 +759,7 @@ impl Fixture {
     }
 
     async fn org(&self, name: &str) -> Uuid {
+        // (POST /v1/orgs answers with the org's public id.)
         let r = send(
             &self.app,
             Request::builder()
@@ -770,7 +771,7 @@ impl Fixture {
         )
         .await;
         assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
-        id(&r)
+        self.pg.internal_id(r.body["id"].as_str().unwrap()).await
     }
 
     /// `org`'s events as the app role bound to `org` (RLS applies).
@@ -2093,11 +2094,12 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
     assert_eq!(tagged(bare).await, None);
     assert_intact(&f.records(a).await);
 
-    // The session page: its header, and exactly its events, newest first.
+    // The session page: its header, and exactly its events, newest first. The API names both by public id.
+    let http_p = public_id(&f.pg, "agent_sessions", http).await;
     let r = dev(
         &f.app,
         "GET",
-        &format!("/v1/agent-sessions/{http}"),
+        &format!("/v1/agent-sessions/{http_p}"),
         a,
         None,
     )
@@ -2107,18 +2109,18 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
     let r = dev(
         &f.app,
         "GET",
-        &format!("/v1/audit/events?session={http}"),
+        &format!("/v1/audit/events?session={http_p}"),
         a,
         None,
     )
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    let listed: Vec<Uuid> = r.body["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["id"].as_str().unwrap().parse().unwrap())
-        .collect();
+    let mut listed: Vec<Uuid> = Vec::new();
+    for e in r.body["items"].as_array().unwrap() {
+        assert!(e["id"].as_str().unwrap().starts_with("evt_"));
+        assert_eq!(e["attrs"]["session_id"]["id"], json!(http_p));
+        listed.push(f.pg.internal_id(e["id"].as_str().unwrap()).await);
+    }
     assert_eq!(listed, vec![outcome, first]);
     for j in [jti, other_jti] {
         assert!(
@@ -2135,4 +2137,17 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
     )
     .await;
     assert_problem(&r, StatusCode::BAD_REQUEST, "validation");
+}
+
+/// The public id of row `id` of `table`, read as the superuser.
+async fn public_id(pg: &common::Pg, table: &str, id: Uuid) -> String {
+    let mut c = pg.admin().await;
+    // Test-only: `table` is a literal in the tests.
+    query_scalar(sqlx_core::sql_str::AssertSqlSafe(format!(
+        "SELECT public_id FROM {table} WHERE id = $1"
+    )))
+    .bind(id)
+    .fetch_one(&mut c)
+    .await
+    .unwrap()
 }

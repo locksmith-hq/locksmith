@@ -41,6 +41,38 @@ impl Pg {
         pg
     }
 
+    /// The internal uuid of the row with public id `public` (any kind), read as the superuser. Tests use it where
+    /// they need the uuid the API no longer shows: the dev org header, a superuser query.
+    pub async fn internal_id(&self, public: &str) -> uuid::Uuid {
+        use sqlx_core::sql_str::AssertSqlSafe;
+        let kind = ls_control_plane::public_id::Kind::of_public(public)
+            .unwrap_or_else(|| panic!("not a public id: {public}"));
+        let mut c = self.admin().await;
+        // Test-only: the table name is one of the fixed names of `Kind::table`.
+        sqlx_core::query_scalar::query_scalar(AssertSqlSafe(format!(
+            "SELECT id FROM {} WHERE public_id = $1",
+            kind.table()
+        )))
+        .bind(public)
+        .fetch_one(&mut c)
+        .await
+        .unwrap_or_else(|e| panic!("{public}: {e}"))
+    }
+
+    /// The public id of the row `id` of `table`, read as the superuser.
+    pub async fn public_id(&self, table: &str, id: uuid::Uuid) -> String {
+        use sqlx_core::sql_str::AssertSqlSafe;
+        let mut c = self.admin().await;
+        // Test-only: `table` is a literal in the tests.
+        sqlx_core::query_scalar::query_scalar(AssertSqlSafe(format!(
+            "SELECT public_id FROM {table} WHERE id = $1"
+        )))
+        .bind(id)
+        .fetch_one(&mut c)
+        .await
+        .unwrap_or_else(|e| panic!("{table} {id}: {e}"))
+    }
+
     /// Lazy pool as the `locksmith_app` role.
     pub fn app_db(&self, pool: PoolSettings) -> Database {
         Database::connect_lazy(self.app(), pool)

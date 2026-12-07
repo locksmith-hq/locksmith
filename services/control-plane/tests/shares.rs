@@ -112,11 +112,8 @@ async fn new_org(w: &World, name: &str) -> Uuid {
         .anonymous()
         .post("/v1/orgs", json!({ "name": name }))
         .await;
-    r.expect(StatusCode::CREATED).body["id"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap()
+    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
+        .await
 }
 
 async fn setup(name: &str) -> Setup {
@@ -397,7 +394,10 @@ async fn only_those_who_manage_the_project_share_a_saved_secret_and_members_see_
     let mine = s.w.as_("share-member").org(s.org).get("/v1/shares").await;
     let mine = mine.expect(StatusCode::OK).body;
     assert_eq!(mine["items"].as_array().unwrap().len(), 1);
-    assert_eq!(mine["items"][0]["created_by"], member.id.to_string());
+    assert_eq!(
+        mine["items"][0]["created_by"],
+        s.w.user_public(member.id).await
+    );
     let all = s.w.as_("share-owner").org(s.org).get("/v1/shares").await;
     assert_eq!(
         all.expect(StatusCode::OK).body["items"]
@@ -419,17 +419,14 @@ async fn only_those_who_manage_the_project_share_a_saved_secret_and_members_see_
 
 async fn all_ids(s: &Setup, who: &str) -> Vec<(Uuid, Uuid)> {
     let r = s.w.as_(who).org(s.org).get("/v1/shares").await;
-    r.expect(StatusCode::OK).body["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| {
-            (
-                i["id"].as_str().unwrap().parse().unwrap(),
-                i["created_by"].as_str().unwrap().parse().unwrap(),
-            )
-        })
-        .collect()
+    let mut out = Vec::new();
+    for i in r.expect(StatusCode::OK).body["items"].as_array().unwrap() {
+        out.push((
+            i["id"].as_str().unwrap().parse().unwrap(),
+            s.w.internal_id(i["created_by"].as_str().unwrap()).await,
+        ));
+    }
+    out
 }
 
 #[tokio::test]

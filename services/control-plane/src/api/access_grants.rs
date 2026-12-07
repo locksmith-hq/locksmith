@@ -31,6 +31,7 @@ use crate::db::sql::{self, PgConnection, Row};
 use crate::policy;
 use crate::problem::ApiError;
 use crate::project_access::{Access, Reach};
+use crate::public_id::Kind as PublicKind;
 
 /// One key, every secret of one environment, or every secret of a project, given to one member or one group.
 #[derive(Debug, Serialize, ToSchema)]
@@ -41,8 +42,11 @@ pub struct AccessGrant {
     pub environment_id: Option<Uuid>,
     /// The one key; unset for the whole environment or project (new secrets included).
     pub secret_id: Option<Uuid>,
-    /// The member it was given to (unset for a group).
-    pub user_id: Option<Uuid>,
+    /// The member it was given to, by user public id (unset for a group, or once the user left the workspace).
+    pub user_id: Option<String>,
+    /// The member's internal id, for the server's own checks; never sent.
+    #[serde(skip)]
+    pub(crate) user_key: Option<Uuid>,
     /// The group it was given to (Team; unset for a member).
     pub group_id: Option<Uuid>,
     /// Also writes new versions; otherwise they see it and their agents use it.
@@ -54,7 +58,10 @@ pub struct AccessGrant {
     /// Not expired.
     pub active: bool,
     pub reason: String,
-    pub created_by: Option<Uuid>,
+    /// Public id of the user who gave it.
+    pub created_by: Option<String>,
+    #[serde(skip)]
+    pub(crate) created_by_key: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
@@ -72,8 +79,8 @@ pub struct AccessGrantList {
 pub struct AccessGrantFilter {
     /// Only grants in this project.
     pub project_id: Option<Uuid>,
-    /// Only grants to this member (not through a group).
-    pub user_id: Option<Uuid>,
+    /// Only grants to this member (not through a group), by user public id.
+    pub user_id: Option<String>,
     /// Only grants on this secret, or on its whole environment.
     pub secret_id: Option<Uuid>,
 }
@@ -81,8 +88,8 @@ pub struct AccessGrantFilter {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewAccessGrant {
-    /// The member to give it to (a member of the workspace).
-    pub user_id: Uuid,
+    /// The member to give it to (a member of the workspace), by user public id.
+    pub user_id: String,
     pub project_id: Uuid,
     /// The environment; omit for every environment of the project, new ones included.
     #[serde(default)]
@@ -127,7 +134,9 @@ pub struct Restriction {
 
 const COLS: &str = "id, project_id, environment_id, secret_id, user_id, group_id, can_write, \
                     expires_at, (expires_at IS NULL OR expires_at > now()) AS active, reason, \
-                    created_by, created_at";
+                    created_by, created_at, \
+                    (SELECT u.public_id FROM users u WHERE u.id = user_id) AS user_public_id, \
+                    (SELECT u.public_id FROM users u WHERE u.id = created_by) AS created_by_public_id";
 
 fn from_row(r: &sql::PgRow, can_manage: bool) -> sql::Result<AccessGrant> {
     let expires: Option<OffsetDateTime> = r.try_get("expires_at")?;
@@ -136,13 +145,15 @@ fn from_row(r: &sql::PgRow, can_manage: bool) -> sql::Result<AccessGrant> {
         project_id: r.try_get("project_id")?,
         environment_id: r.try_get("environment_id")?,
         secret_id: r.try_get("secret_id")?,
-        user_id: r.try_get("user_id")?,
+        user_id: r.try_get("user_public_id")?,
+        user_key: r.try_get("user_id")?,
         group_id: r.try_get("group_id")?,
         can_write: r.try_get("can_write")?,
         expires_at: expires.map(|t| t.to_offset(time::UtcOffset::UTC)),
         active: r.try_get("active")?,
         reason: r.try_get("reason")?,
-        created_by: r.try_get("created_by")?,
+        created_by: r.try_get("created_by_public_id")?,
+        created_by_key: r.try_get("created_by")?,
         created_at: utc(r, "created_at")?,
         can_manage,
     })
@@ -154,7 +165,7 @@ fn facts(g: &AccessGrant) -> AccessGrantFacts {
         project_id: g.project_id,
         environment_id: g.environment_id,
         secret_id: g.secret_id,
-        user: g.user_id,
+        user: g.user_key,
         group: g.group_id,
         can_write: g.can_write,
         expires_at: g.expires_at,
@@ -222,6 +233,9 @@ pub async fn list(
                 let scope = access.scope(c).await?;
                 let caller = access.caller();
                 let groups = my_groups(c, caller.user).await?;
+                let user_filter = PublicKind::User
+                    .resolve_opt(c, filter.user_id.as_deref())
+                    .await?;
                 let rows = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
                     "SELECT {COLS} FROM access_grants g \
                      WHERE ($1::uuid IS NULL OR project_id = $1) \
@@ -233,7 +247,7 @@ pub async fn list(
                      ORDER BY created_at"
                 )))
                 .bind(filter.project_id)
-                .bind(filter.user_id)
+                .bind(user_filter)
                 .bind(filter.secret_id)
                 .fetch_all(&mut *c)
                 .await?;
@@ -295,10 +309,17 @@ pub async fn give(
                 if !target_exists(c, &target).await? {
                     return Err(ApiError::not_found());
                 }
+                let user_id = PublicKind::User
+                    .resolve_input(
+                        c,
+                        &input.user_id,
+                        "`user_id` must be a member of the workspace",
+                    )
+                    .await?;
                 give_member(
                     c,
                     &org,
-                    input.user_id,
+                    user_id,
                     &target,
                     input.can_write,
                     input.expires_at,
@@ -501,7 +522,7 @@ pub async fn remove(
                 let caller = access.caller();
                 let manages = policy::manages_production(&caller, &scope, grant.project_id);
                 let own = caller.user.is_some()
-                    && (grant.user_id == caller.user || grant.created_by == caller.user);
+                    && (grant.user_key == caller.user || grant.created_by_key == caller.user);
                 if !manages && !own {
                     // A grant the caller may not see does not exist for them.
                     let groups = my_groups(c, caller.user).await?;

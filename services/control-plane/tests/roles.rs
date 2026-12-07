@@ -48,12 +48,17 @@ impl Team {
         let w = World::start_with(configure).await;
         w.person("olga").await;
         let bob = w.person("bob").await.id;
-        let org = id(&w
-            .as_("olga")
-            .post("/v1/orgs", json!({ "name": "roles" }))
-            .await
-            .expect(StatusCode::CREATED)
-            .body);
+        let org = w
+            .internal_id(
+                w.as_("olga")
+                    .post("/v1/orgs", json!({ "name": "roles" }))
+                    .await
+                    .expect(StatusCode::CREATED)
+                    .body["id"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .await;
         w.plant(org, bob, "member").await;
         let project = id(&w
             .as_("olga")
@@ -206,13 +211,17 @@ impl Team {
             .get("/v1/agent-sessions")
             .await
             .expect(StatusCode::OK);
-        let mut ids: Vec<Uuid> = r.body["items"].as_array().unwrap().iter().map(id).collect();
+        let mut ids = Vec::new();
+        for s in r.body["items"].as_array().unwrap() {
+            ids.push(self.w.internal_id(s["id"].as_str().unwrap()).await);
+        }
         ids.sort();
         ids
     }
 
     /// `who` opens one session.
     async fn session(&self, who: &str, session: Uuid) -> common::people::Reply {
+        let session = self.w.public_id("agent_sessions", session).await;
         self.w
             .as_(who)
             .org(self.org)
@@ -477,7 +486,9 @@ async fn members_see_only_their_own_agents_sessions() {
         .await
         .expect(StatusCode::NOT_FOUND);
     t.session("olga", bob_session).await.expect(StatusCode::OK);
-    t.session("olga", Uuid::new_v4())
+    t.w.as_("olga")
+        .org(t.org)
+        .get("/v1/agent-sessions/se_00000000000000")
         .await
         .expect(StatusCode::NOT_FOUND);
 }
@@ -491,7 +502,10 @@ async fn blocking_a_persons_agents_covers_the_ones_they_connect_again() {
     t.register("bob", "bob-service").await;
     let ada = t.w.person("ada").await.id;
     t.w.plant(t.org, ada, "admin").await;
-    let bobs = format!("/v1/orgs/current/members/{}/agent-block", t.bob);
+    let bobs = format!(
+        "/v1/orgs/current/members/{}/agent-block",
+        t.w.user_public(t.bob).await
+    );
     let block = |who: &'static str, path: String| {
         let t = &t;
         async move {
@@ -508,11 +522,11 @@ async fn blocking_a_persons_agents_covers_the_ones_they_connect_again() {
         .expect(StatusCode::FORBIDDEN);
     let olgas = format!(
         "/v1/orgs/current/members/{}/agent-block",
-        t.w.person("olga").await.id
+        t.w.user_public(t.w.person("olga").await.id).await
     );
     block("ada", olgas).await.expect(StatusCode::FORBIDDEN);
     // Nobody outside the workspace.
-    let stranger = t.w.person("sam").await.id;
+    let stranger = t.w.user_public(t.w.person("sam").await.id).await;
     block(
         "olga",
         format!("/v1/orgs/current/members/{stranger}/agent-block"),
@@ -532,18 +546,19 @@ async fn blocking_a_persons_agents_covers_the_ones_they_connect_again() {
             .await
             .expect(StatusCode::OK)
             .body;
-    let row = |user: Uuid| {
+    let (bob_p, ada_p) = (t.w.user_public(t.bob).await, t.w.user_public(ada).await);
+    let row = |user: &str| {
         members["items"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|m| m["user_id"] == user.to_string())
+            .find(|m| m["user_id"] == user)
             .unwrap()
             .clone()
     };
-    assert_eq!(row(t.bob)["agents_blocked"], true);
-    assert!(row(t.bob)["agents_blocked_until"].is_null());
-    assert_eq!(row(ada)["agents_blocked"], false);
+    assert_eq!(row(&bob_p)["agents_blocked"], true);
+    assert!(row(&bob_p)["agents_blocked_until"].is_null());
+    assert_eq!(row(&ada_p)["agents_blocked"], false);
 
     // Connecting the client again makes no new agent.
     let r = t.connect_reply("bob").await.expect(StatusCode::FORBIDDEN);

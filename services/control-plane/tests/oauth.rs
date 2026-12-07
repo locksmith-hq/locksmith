@@ -51,11 +51,9 @@ async fn org(w: &World, name: &str) -> Org {
         .anonymous()
         .post("/v1/orgs", json!({ "name": name }))
         .await;
-    let id: Uuid = r.expect(StatusCode::CREATED).body["id"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
+    let id: Uuid = w
+        .internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
+        .await;
     let mut c = w.pg.admin().await;
     let mut projects = Vec::new();
     for name in ["a", "b"] {

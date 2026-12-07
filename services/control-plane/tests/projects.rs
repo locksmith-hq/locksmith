@@ -27,7 +27,7 @@ async fn two_orgs(w: &World) -> (Uuid, Uuid) {
             .post("/v1/orgs", json!({ "name": name }))
             .await;
         let id = r.expect(StatusCode::CREATED).body["id"].clone();
-        ids.push(id.as_str().unwrap().parse().unwrap());
+        ids.push(w.internal_id(id.as_str().unwrap()).await);
     }
     (ids[0], ids[1])
 }

@@ -48,7 +48,9 @@ pub enum AgentCredential {
 /// The person whose agent it is.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ProfilePerson {
-    pub user_id: Uuid,
+    /// The user's public id; null once they are no longer a member of the workspace.
+    #[schema(required = true)]
+    pub user_id: Option<String>,
     #[schema(required = true)]
     pub email: Option<String>,
 }
@@ -200,7 +202,7 @@ fn private(r: &PgRow, column: &str, network: bool) -> sql::Result<Option<String>
 fn profile(
     r: &PgRow,
     network: bool,
-    emails: &BTreeMap<Uuid, Option<String>>,
+    emails: &BTreeMap<Uuid, (Option<String>, Option<String>)>,
 ) -> sql::Result<AgentProfile> {
     let name: String = r.try_get("name")?;
     let person: Option<Uuid> = r.try_get("person")?;
@@ -230,9 +232,12 @@ fn profile(
             AgentType::Service
         },
         credential,
-        person: person.map(|user_id| ProfilePerson {
-            user_id,
-            email: emails.get(&user_id).cloned().flatten(),
+        person: person.map(|user_id| {
+            let (public, email) = emails.get(&user_id).cloned().unwrap_or_default();
+            ProfilePerson {
+                user_id: public,
+                email,
+            }
         }),
         product: found.as_ref().map(|f| f.product.clone()),
         logo: found.and_then(|f| f.logo).map(str::to_owned),
@@ -344,14 +349,17 @@ pub async fn list(
                 let mut emails = BTreeMap::new();
                 if !people.is_empty() {
                     let found = sql::query(
-                        "SELECT u.id, u.email FROM memberships m JOIN users u ON u.id = m.user_id \
+                        "SELECT u.id, u.public_id, u.email FROM memberships m JOIN users u ON u.id = m.user_id \
                          WHERE u.id = ANY($1)",
                     )
                     .bind(&people)
                     .fetch_all(&mut *c)
                     .await?;
                     for u in &found {
-                        emails.insert(u.try_get("id")?, u.try_get("email")?);
+                        emails.insert(
+                            u.try_get("id")?,
+                            (Some(u.try_get("public_id")?), u.try_get("email")?),
+                        );
                     }
                 }
                 rows.iter()

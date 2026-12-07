@@ -53,7 +53,7 @@ impl Team {
             .post("/v1/orgs", json!({ "name": "policies" }))
             .await
             .expect(StatusCode::CREATED);
-        let org = id(&r.body);
+        let org = w.internal_id(r.body["id"].as_str().unwrap()).await;
         w.plant(org, bob, "member").await;
         let project = id(&w
             .as_("olga")
@@ -121,6 +121,7 @@ impl Team {
     }
 
     async fn give(&self, who: &str, user: Uuid) -> common::people::Reply {
+        let user = self.w.user_public(user).await;
         self.w
             .as_(who)
             .org(self.org)
@@ -225,7 +226,7 @@ async fn members_do_not_write_production_until_given_access_and_only_managers_gi
 
     // The owner gives it; bob then writes production.
     let given = t.give("olga", t.bob).await.expect(StatusCode::CREATED);
-    assert_eq!(given.body["user_id"], t.bob.to_string());
+    assert_eq!(given.body["user_id"], t.w.user_public(t.bob).await);
     t.secret("bob", t.prod_env, "BOB_PROD")
         .await
         .expect(StatusCode::CREATED);

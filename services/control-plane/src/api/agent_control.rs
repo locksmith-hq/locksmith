@@ -28,6 +28,7 @@ use crate::audit;
 use crate::auth::OrgBinding;
 use crate::db::sql::{self, Row};
 use crate::problem::ApiError;
+use crate::public_id::Kind as PublicKind;
 
 /// An agent token lives 15 minutes (`ls_agent_token::DEFAULT_TTL`). A session is live while it
 /// is not revoked and its token may still be valid: the gateway first saw the token less than a
@@ -55,7 +56,8 @@ pub enum SessionState {
 /// One agent session as the gateway reported it: live, or ended in the last day.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AgentSession {
-    pub id: Uuid,
+    /// The session's public id (`se_` and 14 characters).
+    pub id: String,
     pub agent_id: Uuid,
     pub agent_name: String,
     /// `http`, `git`, `aws`, `pg` or `mcp`.
@@ -127,7 +129,7 @@ pub async fn sessions(
     operation_id = "get_agent_session",
     tag = "agents",
     summary = "Get one agent session",
-    params(("session_id" = Uuid, Path, description = "The session")),
+    params(("session_id" = String, Path, description = "The session's public id")),
     responses(
         (status = 200, description = "OK", body = AgentSession),
         ReadErrors,
@@ -137,8 +139,11 @@ pub async fn sessions(
 pub async fn session(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiPath(session_id): ApiPath<Uuid>,
+    ApiPath(session_id): ApiPath<String>,
 ) -> Result<Json<AgentSession>, ApiError> {
+    if !PublicKind::Session.is(&session_id) {
+        return Err(ApiError::not_found());
+    }
     read_sessions(&state, org, Some(session_id))
         .await?
         .into_iter()
@@ -151,7 +156,7 @@ pub async fn session(
 async fn read_sessions(
     state: &AppState,
     org: OrgBinding,
-    one: Option<Uuid>,
+    one: Option<String>,
 ) -> Result<Vec<AgentSession>, ApiError> {
     let network = org.sees_network();
     state
@@ -166,13 +171,13 @@ async fn read_sessions(
                     _ => None,
                 };
                 let rows = sql::query(
-                    "SELECT s.id, s.agent_id, a.name AS agent_name, s.kind, s.slug, s.started_at, \
+                    "SELECT s.public_id, s.agent_id, a.name AS agent_name, s.kind, s.slug, s.started_at, \
                      s.last_seen_at, s.revoked_at, s.calls, s.ip, s.user_agent, \
                      s.started_at > now() - make_interval(secs => $1) AS live \
                      FROM agent_sessions s \
                      JOIN agents a ON a.org_id = s.org_id AND a.id = s.agent_id \
-                     WHERE ($5::uuid IS NULL AND s.last_seen_at > now() - make_interval(secs => $2) \
-                            OR s.id = $5) \
+                     WHERE ($5::text IS NULL AND s.last_seen_at > now() - make_interval(secs => $2) \
+                            OR s.public_id = $5) \
                        AND ($4::text[] IS NULL OR 'agent:' || s.agent_id = ANY($4)) \
                      ORDER BY s.last_seen_at DESC, s.id LIMIT $3",
                 )
@@ -201,7 +206,7 @@ async fn read_sessions(
                             (None, None)
                         };
                         Ok(AgentSession {
-                            id: r.try_get("id")?,
+                            id: r.try_get("public_id")?,
                             agent_id: r.try_get("agent_id")?,
                             agent_name: r.try_get("agent_name")?,
                             kind: r.try_get("kind")?,
@@ -232,7 +237,7 @@ async fn read_sessions(
     operation_id = "revoke_agent_session",
     tag = "agents",
     summary = "Revoke an agent session",
-    params(("session_id" = Uuid, Path, description = "Session id")),
+    params(("session_id" = String, Path, description = "The session's public id")),
     responses(
         (status = 204, description = "Revoked"),
         ReadErrors,
@@ -242,12 +247,13 @@ async fn read_sessions(
 pub async fn revoke(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiPath(session_id): ApiPath<Uuid>,
+    ApiPath(session_id): ApiPath<String>,
 ) -> Result<StatusCode, ApiError> {
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                let session_id = PublicKind::Session.resolve(c, &session_id).await?;
                 let row = sql::query(
                     "SELECT agent_id, token_jti FROM agent_sessions \
                      WHERE id = $1 AND revoked_at IS NULL",
@@ -657,7 +663,7 @@ async fn require_manages_member(
     operation_id = "block_member_agents",
     tag = "members",
     summary = "Block a person's agents, now and when they reconnect",
-    params(("user_id" = Uuid, Path, description = "The member's user id")),
+    params(("user_id" = String, Path, description = "The member's user public id")),
     request_body = NewAgentBlock,
     responses(
         (status = 200, description = "OK", body = AgentBlock),
@@ -668,7 +674,7 @@ async fn require_manages_member(
 pub async fn block_member(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiPath(member): ApiPath<Uuid>,
+    ApiPath(member): ApiPath<String>,
     ApiJson(input): ApiJson<NewAgentBlock>,
 ) -> Result<Json<AgentBlock>, ApiError> {
     let end = input.end(OffsetDateTime::now_utc())?;
@@ -681,6 +687,7 @@ pub async fn block_member(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                let member = PublicKind::User.resolve(c, &member).await?;
                 require_manages_member(c, &org, member).await?;
                 let row = sql::query(
                     "UPDATE memberships SET agents_blocked_until = CASE \
@@ -731,7 +738,7 @@ pub async fn block_member(
     operation_id = "unblock_member_agents",
     tag = "members",
     summary = "Unblock a person's agents",
-    params(("user_id" = Uuid, Path, description = "The member's user id")),
+    params(("user_id" = String, Path, description = "The member's user public id")),
     responses(
         (status = 200, description = "OK", body = AgentBlock),
         ReadErrors,
@@ -741,12 +748,13 @@ pub async fn block_member(
 pub async fn unblock_member(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiPath(member): ApiPath<Uuid>,
+    ApiPath(member): ApiPath<String>,
 ) -> Result<Json<AgentBlock>, ApiError> {
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                let member = PublicKind::User.resolve(c, &member).await?;
                 require_manages_member(c, &org, member).await?;
                 let changed = sql::query(
                     "UPDATE memberships SET agents_blocked_until = NULL, agents_blocked_by = NULL \

@@ -75,7 +75,7 @@ import { Textarea } from "@locksmith-hq/ui/textarea";
 import { AppearanceToggle, type Appearance, useAppearance } from "@locksmith-hq/ui/appearance";
 import { Upgrade } from "./Upgrade";
 import { SessionPage } from "./SessionPage";
-import { UserPage, userHref } from "./UserPage";
+import { UserPage, userHref, userRouteEmail } from "./UserPage";
 import { KIND as SESSION_KIND, Sessions, inProjectScope, personOf } from "./Sessions";
 import { AGENT_TYPE, AgentName, agentTitle } from "./agentName";
 import { AgentLogo, agentLabel } from "@locksmith-hq/ui/agent-logo";
@@ -1221,7 +1221,7 @@ export function Console() {
               ) : page === "members" && route[1] === "user" ? (
                 <UserPage
                   key={route[2] ?? ""}
-                  email={decodeURIComponent(route[2] ?? "")}
+                  email={userRouteEmail(route[2] ?? "")}
                   pm={acl.pm}
                   agents={db.agents}
                   sessions={db.sessions}

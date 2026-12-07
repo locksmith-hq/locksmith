@@ -69,7 +69,8 @@ impl From<&LoginProvider> for LoginMethod {
 /// The signed-in user's profile.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Me {
-    pub user_id: Uuid,
+    /// The user's public id (`usr_` and 14 characters).
+    pub user_id: String,
     /// From the sign-in provider; read-only. Null when the issuer gave none.
     #[schema(required = true)]
     pub email: Option<String>,
@@ -163,6 +164,7 @@ async fn profile_row(
     user_id: Uuid,
 ) -> Result<
     (
+        String,
         Option<String>,
         bool,
         Option<String>,
@@ -172,13 +174,14 @@ async fn profile_row(
     ApiError,
 > {
     let r = sql::query(
-        "SELECT email, email_verified, display_name, avatar, created_at FROM users WHERE id = $1",
+        "SELECT public_id, email, email_verified, display_name, avatar, created_at FROM users WHERE id = $1",
     )
     .bind(user_id)
     .fetch_optional(c)
     .await?
     .ok_or_else(ApiError::unauthenticated)?;
     Ok((
+        r.try_get("public_id")?,
         r.try_get("email")?,
         r.try_get("email_verified")?,
         r.try_get("display_name")?,
@@ -202,7 +205,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         subject,
         login_provider,
     } = s;
-    let (email, email_verified, display_name, avatar, created_at) = state
+    let (public_id, email, email_verified, display_name, avatar, created_at) = state
         .db()
         .with_login(&issuer, &subject, None, move |c| {
             Box::pin(async move {
@@ -230,7 +233,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         })
         .await?;
     Ok(Json(Me {
-        user_id,
+        user_id: public_id,
         email,
         email_verified,
         display_name,

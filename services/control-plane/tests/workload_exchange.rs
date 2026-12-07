@@ -196,7 +196,11 @@ impl Fixture {
     async fn start_with(limits: AbuseLimits) -> Self {
         let pg = common::Pg::migrated().await;
         let app = app::build(state(pg.app_db(PoolSettings::default()), DEV, limits));
-        let org = id(call(&app, "POST", "/v1/orgs", None, Some(json!({"name": "a"}))).await);
+        let org = org_id(
+            &pg,
+            call(&app, "POST", "/v1/orgs", None, Some(json!({"name": "a"}))).await,
+        )
+        .await;
         let p = id(call(
             &app,
             "POST",
@@ -311,6 +315,12 @@ impl Fixture {
         c.close().await.unwrap();
         out
     }
+}
+
+/// The internal id of the org a `POST /v1/orgs` reply created.
+async fn org_id(pg: &common::Pg, r: Reply) -> Uuid {
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    pg.internal_id(r.body["id"].as_str().unwrap()).await
 }
 
 fn id(r: Reply) -> Uuid {
@@ -482,7 +492,11 @@ async fn workload_exchange_every_failure_is_the_same_401() {
     // A policy whose issuer is unreachable (nothing listens on port 9).
     let down = insert_policy(&f.pg, f.org, f.agent, "http://127.0.0.1:9", "down").await;
     // The policy handle of another org.
-    let other_org = id(call(&f.app, "POST", "/v1/orgs", None, Some(json!({"name": "b"}))).await);
+    let other_org = org_id(
+        &f.pg,
+        call(&f.app, "POST", "/v1/orgs", None, Some(json!({"name": "b"}))).await,
+    )
+    .await;
 
     let mut wrong_aud = claims(&url, "refs/heads/main");
     wrong_aud["aud"] = json!("https://other.example");
@@ -655,7 +669,11 @@ async fn workload_exchange_unconfigured_is_503_and_private_issuers_are_refused_a
         IssuerAccess::default(),
         AbuseLimits::default(),
     ));
-    let org = id(call(&app, "POST", "/v1/orgs", None, Some(json!({"name": "a"}))).await);
+    let org = org_id(
+        &pg,
+        call(&app, "POST", "/v1/orgs", None, Some(json!({"name": "a"}))).await,
+    )
+    .await;
     let agent = {
         let r = call(
             &app,
@@ -1072,7 +1090,11 @@ async fn futures_join<const N: usize>(
 #[tokio::test]
 async fn workload_abuse_policy_handle_of_another_org_is_refused() {
     let f = Fixture::start().await;
-    let other_org = id(call(&f.app, "POST", "/v1/orgs", None, Some(json!({"name": "b"}))).await);
+    let other_org = org_id(
+        &f.pg,
+        call(&f.app, "POST", "/v1/orgs", None, Some(json!({"name": "b"}))).await,
+    )
+    .await;
     let other_agent = {
         let r = call(
             &f.app,

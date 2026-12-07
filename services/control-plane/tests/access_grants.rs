@@ -98,6 +98,8 @@ struct Team {
     w: World,
     org: Uuid,
     bob: Uuid,
+    /// Bob's user public id.
+    bob_p: String,
     project: Uuid,
     dev_env: Uuid,
     prod_env: Uuid,
@@ -124,8 +126,9 @@ impl Team {
             .post("/v1/orgs", json!({ "name": "grants" }))
             .await
             .expect(StatusCode::CREATED);
-        let org = id(&r.body);
+        let org = w.internal_id(r.body["id"].as_str().unwrap()).await;
         w.plant(org, bob, "member").await;
+        let bob_p = w.user_public(bob).await;
         let project = id(&w
             .as_("olga")
             .org(org)
@@ -153,6 +156,7 @@ impl Team {
             w,
             org,
             bob,
+            bob_p,
             project,
             dev_env,
             prod_env,
@@ -393,7 +397,7 @@ async fn a_restricted_secret_is_reached_only_by_managers_and_grant_holders() {
 
     // A member cannot give a key to a person.
     let grant = json!({
-        "user_id": t.bob, "project_id": t.project, "environment_id": t.dev_env,
+        "user_id": t.bob_p, "project_id": t.project, "environment_id": t.dev_env,
         "secret_id": t.api_key,
     });
     t.give("bob", grant.clone())
@@ -491,7 +495,7 @@ async fn a_restricted_environment_needs_a_grant_and_a_production_key_can_be_give
     t.give(
         "olga",
         json!({
-            "user_id": t.bob, "project_id": t.project, "environment_id": t.prod_env,
+            "user_id": t.bob_p, "project_id": t.project, "environment_id": t.prod_env,
             "secret_id": t.prod_key, "reason": "on call",
         }),
     )
@@ -503,7 +507,7 @@ async fn a_restricted_environment_needs_a_grant_and_a_production_key_can_be_give
     t.give(
         "olga",
         json!({
-            "user_id": t.bob, "project_id": t.project, "environment_id": t.dev_env,
+            "user_id": t.bob_p, "project_id": t.project, "environment_id": t.dev_env,
             "can_write": true,
         }),
     )
@@ -563,7 +567,7 @@ async fn a_member_outside_the_project_sees_and_uses_only_what_was_given() {
     t.give(
         "olga",
         json!({
-            "user_id": t.bob, "project_id": t.project, "environment_id": t.dev_env,
+            "user_id": t.bob_p, "project_id": t.project, "environment_id": t.dev_env,
             "secret_id": t.api_key,
         }),
     )
@@ -617,6 +621,7 @@ async fn one_call_gives_many_users_and_agents_keys_environments_and_projects() {
     let t = Team::new(true).await;
     let carol = t.w.person("carol").await.id;
     t.w.plant(t.org, carol, "member").await;
+    let carol_p = t.w.user_public(carol).await;
     let ci = t.service_agent("ci").await;
     let deploy = t.service_agent("deploy").await;
 
@@ -624,7 +629,7 @@ async fn one_call_gives_many_users_and_agents_keys_environments_and_projects() {
         .give_many(
             "olga",
             json!({
-                "users": [t.bob, carol],
+                "users": [t.bob_p, carol_p],
                 "agents": [ci, deploy],
                 "targets": [
                     { "project_id": t.project, "environment_id": t.dev_env },
@@ -663,7 +668,7 @@ async fn one_call_gives_many_users_and_agents_keys_environments_and_projects() {
         .give_many(
             "olga",
             json!({
-                "users": [t.bob], "agents": [ci],
+                "users": [t.bob_p], "agents": [ci],
                 "targets": [{ "project_id": t.project, "environment_id": t.prod_env, "secret_id": t.prod_key }],
             }),
         )
@@ -676,9 +681,10 @@ async fn one_call_gives_many_users_and_agents_keys_environments_and_projects() {
     let qa = t.service_agent("qa").await;
     let dave = t.w.person("dave").await.id;
     t.w.plant(t.org, dave, "member").await;
+    let dave_p = t.w.user_public(dave).await;
     t.give_many(
         "olga",
-        json!({ "users": [dave], "agents": [qa], "targets": [{ "project_id": t.project }] }),
+        json!({ "users": [dave_p], "agents": [qa], "targets": [{ "project_id": t.project }] }),
     )
     .await
     .expect(StatusCode::CREATED);
@@ -716,7 +722,7 @@ async fn one_call_gives_many_users_and_agents_keys_environments_and_projects() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|g| g["user_id"] == json!(dave) && g["environment_id"].is_null())
+            .any(|g| g["user_id"] == json!(dave_p) && g["environment_id"].is_null())
     );
 
     // Each grant is its own ledger event.
@@ -779,7 +785,7 @@ async fn a_batch_follows_the_grant_rules_and_is_all_or_nothing() {
     // Only those who manage the project give to users (PK-6).
     t.give_many(
         "bob",
-        json!({ "users": [t.bob], "targets": [{ "project_id": t.project, "environment_id": t.dev_env }] }),
+        json!({ "users": [t.bob_p], "targets": [{ "project_id": t.project, "environment_id": t.dev_env }] }),
     )
     .await
     .expect(StatusCode::FORBIDDEN);

@@ -82,7 +82,7 @@ impl Api {
             .call("POST", "/v1/orgs", None, Some(json!({ "name": name })))
             .await;
         assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
-        r.body["id"].as_str().unwrap().parse().unwrap()
+        self.pg.internal_id(r.body["id"].as_str().unwrap()).await
     }
 
     async fn post(&self, uri: &str, org: Uuid, body: Value) -> Reply {
@@ -136,13 +136,30 @@ fn assert_rfc3339_utc(v: &Value) {
 async fn project_tree_create_read_patch_delete() {
     let api = Api::start().await;
     let org = api.org("acme").await;
-    let org_get = api.get(&format!("/v1/orgs/{org}"), org).await;
+    let org_p = api.pg.public_id("orgs", org).await;
+    let org_get = api.get(&format!("/v1/orgs/{org_p}"), org).await;
     assert_eq!(org_get.status, StatusCode::OK);
     assert_eq!(org_get.body["name"], "acme");
     // A caller that does not know its org id learns it from `current`.
     let current = api.get("/v1/orgs/current", org).await;
     assert_eq!(current.status, StatusCode::OK);
     assert_eq!(current.body, org_get.body);
+    // The dev header also names the org by its public id; an unknown one is a 401.
+    for (header, status) in [
+        (org_p.clone(), StatusCode::OK),
+        ("org_00000000000000".to_owned(), StatusCode::UNAUTHORIZED),
+    ] {
+        let req = Request::builder()
+            .uri("/v1/orgs/current")
+            .header("X-Locksmith-Dev-Org", header)
+            .body(Body::empty())
+            .unwrap();
+        let r = api.send(req).await;
+        assert_eq!(r.status, status, "{:?}", r.body);
+        if status == StatusCode::OK {
+            assert_eq!(r.body, org_get.body);
+        }
+    }
 
     let p = api
         .post(
@@ -314,13 +331,17 @@ async fn other_orgs_resources_do_not_exist() {
         assert_problem(&r, StatusCode::NOT_FOUND, "not-found");
     }
     assert_problem(
-        &api.get(&format!("/v1/orgs/{b}"), a).await,
+        &api.get(
+            &format!("/v1/orgs/{}", api.pg.public_id("orgs", b).await),
+            a,
+        )
+        .await,
         StatusCode::NOT_FOUND,
         "not-found",
     );
     assert_eq!(
         api.get("/v1/orgs/current", a).await.body["id"],
-        a.to_string()
+        api.pg.public_id("orgs", a).await
     );
 
     // Lists show only the caller's own rows, and B's data is untouched.

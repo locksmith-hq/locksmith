@@ -21,15 +21,18 @@ use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::db::sql;
 use crate::problem::ApiError;
+use crate::public_id::Kind;
 use crate::users;
 
 pub const DEV_ORG_HEADER: &str = "x-locksmith-dev-org";
 /// The org an internal (service-token) request acts for.
 pub const SERVICE_ORG_HEADER: &str = "x-locksmith-org";
 
-/// The org a signed-in person chooses to act in. Honoured only with a bearer token and only after
-/// a membership check; the same header name as [`SERVICE_ORG_HEADER`].
+/// The org a signed-in person chooses to act in, by its public id (`org_...`). Honoured only with a bearer token and
+/// only after a membership check; the same header name as [`SERVICE_ORG_HEADER`], which internal services send with
+/// the org's internal uuid. The dev-only [`DEV_ORG_HEADER`] takes the public id or the internal uuid.
 pub const ORG_HEADER: &str = SERVICE_ORG_HEADER;
 
 /// A person's role in an org (T6 design decision 6): data for member management, not a policy.
@@ -117,9 +120,9 @@ impl From<OrgBinding> for crate::db::Scope {
     }
 }
 
-/// The org named by [`ORG_HEADER`]: `None` when the header is absent, `404` when it is sent more
-/// than once or is not a hyphenated UUID (the same answer as an org that does not exist).
-fn selected_org(parts: &Parts) -> Result<Option<Uuid>, ApiError> {
+/// The org named by [`ORG_HEADER`], by public id: `None` when the header is absent, `404` when it is sent more
+/// than once or is not an org public id (the same answer as an org that does not exist).
+fn selected_org(parts: &Parts) -> Result<Option<String>, ApiError> {
     let mut values = parts.headers.get_all(ORG_HEADER).iter();
     let Some(value) = values.next() else {
         return Ok(None);
@@ -128,9 +131,8 @@ fn selected_org(parts: &Parts) -> Result<Option<Uuid>, ApiError> {
         .to_str()
         .ok()
         .map(str::trim)
-        .filter(|s| s.len() == 36 && values.next().is_none())
-        .and_then(|s| Uuid::try_parse(s).ok())
-        .map(Some)
+        .filter(|s| Kind::Org.is(s) && values.next().is_none())
+        .map(|s| Some(s.to_owned()))
         .ok_or_else(ApiError::not_found)
 }
 
@@ -157,7 +159,14 @@ impl FromRequestParts<AppState> for OrgBinding {
             let (_, user) = human_login(state, value.as_bytes()).await?;
             // The header is only a request: the membership row decides, read on every request so
             // a removed member is refused next time. A miss is `404` and never another org.
-            let org_id = selected_org(parts)?.unwrap_or(user.org_id);
+            let org_id = match selected_org(parts)? {
+                Some(public) => {
+                    users::org_by_public_id(state.db(), user.user_id, user.org_id, public)
+                        .await?
+                        .ok_or_else(ApiError::not_found)?
+                }
+                None => user.org_id,
+            };
             let role = users::role_in(state.db(), user.user_id, org_id)
                 .await?
                 .as_deref()
@@ -183,11 +192,30 @@ impl FromRequestParts<AppState> for OrgBinding {
             .headers
             .get(DEV_ORG_HEADER)
             .ok_or_else(ApiError::unauthenticated)?;
-        let org_id = value
+        let value = value
             .to_str()
-            .ok()
-            .and_then(|s| Uuid::parse_str(s.trim()).ok())
-            .ok_or_else(ApiError::unauthenticated)?;
+            .map_err(|_| ApiError::unauthenticated())?
+            .trim()
+            .to_owned();
+        let org_id = match Uuid::parse_str(&value) {
+            Ok(id) => id,
+            Err(_) if Kind::Org.is(&value) => {
+                let found: Option<Uuid> = state
+                    .db()
+                    .without_org(move |c| {
+                        Box::pin(async move {
+                            sql::query_scalar("SELECT org_of_public_id($1)")
+                                .bind(value)
+                                .fetch_one(c)
+                                .await
+                        })
+                    })
+                    .await
+                    .map_err(ApiError::from)?;
+                found.ok_or_else(ApiError::unauthenticated)?
+            }
+            Err(_) => return Err(ApiError::unauthenticated()),
+        };
         tracing::Span::current().record("org.id", tracing::field::display(org_id));
         Ok(Self {
             org_id,

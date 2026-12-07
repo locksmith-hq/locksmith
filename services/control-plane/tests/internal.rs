@@ -154,8 +154,8 @@ impl Fixture {
     async fn start() -> Self {
         let pg = common::Pg::migrated().await;
         let app = app::build(state(pg.app_db(PoolSettings::default()), Some(TOKEN)));
-        let org_a = Self::org(&app, "a").await;
-        let org_b = Self::org(&app, "b").await;
+        let org_a = Self::org(&app, &pg, "a").await;
+        let org_b = Self::org(&app, &pg, "b").await;
         let p = Self::post(&app, "/v1/projects", org_a, json!({"name": "p"})).await;
         let e = Self::post(
             &app,
@@ -201,7 +201,7 @@ impl Fixture {
         }
     }
 
-    async fn org(app: &Router, name: &str) -> Uuid {
+    async fn org(app: &Router, pg: &common::Pg, name: &str) -> Uuid {
         let req = Request::builder()
             .method("POST")
             .uri("/v1/orgs")
@@ -212,7 +212,7 @@ impl Fixture {
         assert_eq!(resp.status(), StatusCode::CREATED);
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let v: Value = serde_json::from_slice(&bytes).unwrap();
-        v["id"].as_str().unwrap().parse().unwrap()
+        pg.internal_id(v["id"].as_str().unwrap()).await
     }
 
     /// `POST` as `org` via dev auth; returns the new resource's id.

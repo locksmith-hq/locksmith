@@ -20,7 +20,7 @@ async fn org(w: &World, name: &str) -> Uuid {
         .post("/v1/orgs", json!({ "name": name }))
         .await;
     let id = r.expect(StatusCode::CREATED).body["id"].clone();
-    id.as_str().unwrap().parse().unwrap()
+    w.internal_id(id.as_str().unwrap()).await
 }
 
 async fn project(w: &World, org: Uuid, name: &str) -> common::people::Reply {
@@ -262,7 +262,7 @@ async fn agents_workload_identities_and_users_are_limited() {
     assert_eq!(full.body["detail"], "The Free plan includes 2 users");
     assert_eq!(entitlements(&w, olga.org).await["usage"]["users"], 2);
     // A revoked invite gives its place back.
-    let invite_id = id(&sent.body["invite"]);
+    let invite_id = sent.body["invite"]["id"].as_str().unwrap().to_owned();
     let revoked = w
         .as_("olga")
         .delete(&format!("/v1/orgs/current/invites/{invite_id}"))

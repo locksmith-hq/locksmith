@@ -72,6 +72,7 @@
   <div class="frame">
     <h1>The secrets schema: every row carries its org, and no row holds a value</h1>
     <p class="note">Five of the 44 tables in <code>services/control-plane/migrations</code>: the path from an organization to a stored secret version. Each foreign key drawn is composite with <code>org_id</code>, so a row can never point at another org's parent, and every table is under forced row-level security on <code>org_id</code>. <code>secret_versions</code> holds ciphertext and a wrapped data key only. A deleted row is copied to <code>deleted_rows</code> by a trigger before it leaves its table.</p>
+    <p class="note">Every table the API or a console shows has a <code>public_id</code> as well (migration 0056): a short type prefix, an underscore and 14 random characters of <code>[A-Za-z0-9]</code>, such as <code>org_…</code>, <code>usr_…</code> or <code>se_…</code>, made by the database on insert and unique per table. The API names rows only by it; the uuid <code>id</code> stays the primary key and every foreign key, and leaves the server only inside cryptographic bindings (seal keys, sealed values, share links, agent tokens, the audit chain's export). The prefixes are in <code>services/control-plane/src/public_id.rs</code>.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

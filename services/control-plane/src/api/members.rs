@@ -22,7 +22,7 @@ use uuid::Uuid;
 use super::agents::no_store;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{DeleteErrors, ListErrors, ReadErrors, WriteErrors};
-use super::{PageParams, Paged, all, one, utc};
+use super::{PageParams, Paged, all, one, resolve, utc};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, OrgRole};
@@ -32,6 +32,7 @@ use crate::invite_token::{InviteToken, PresentedInvite};
 use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind};
 use crate::project_access::{Access, Caller, ProjectRole};
+use crate::public_id::Kind as PublicKind;
 
 /// The longest address an invite takes (RFC 5321 path limit).
 const MAX_EMAIL_CHARS: usize = 254;
@@ -39,7 +40,11 @@ const MAX_EMAIL_CHARS: usize = 254;
 /// One member of the bound org. `email` is null for an identity whose issuer gave none.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Member {
-    pub user_id: Uuid,
+    /// The user's public id (`usr_` and 14 characters).
+    pub user_id: String,
+    /// The user's internal id: for paging and the server's own checks, never sent.
+    #[serde(skip)]
+    pub(crate) key: Uuid,
     #[schema(required = true)]
     pub email: Option<String>,
     /// The name the user chose on their settings page; null until they set one.
@@ -111,10 +116,16 @@ pub struct NewInvite {
 /// An invite as it is listed: never its token, nor the token's hash.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Invite {
-    pub id: Uuid,
+    /// The invite's public id (`inv_` and 14 characters).
+    pub id: String,
+    /// The invite's internal id: for paging and the ledger, never sent.
+    #[serde(skip)]
+    pub(crate) key: Uuid,
     pub email: String,
     pub role: OrgRole,
-    pub invited_by: Uuid,
+    /// Public id of the user who sent it; null once they are no longer a member of the org.
+    #[schema(required = true)]
+    pub invited_by: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
@@ -150,14 +161,15 @@ pub struct AcceptInvite {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AcceptedInvite {
-    pub org_id: Uuid,
+    /// The joined org's public id.
+    pub org_id: String,
     pub role: OrgRole,
 }
 
 /// A member's columns, read from `memberships m` joined to `users u`.
 macro_rules! member_cols {
     () => {
-        "SELECT m.user_id, u.email, u.display_name, u.avatar, m.role, m.created_at, \
+        "SELECT m.user_id, u.public_id AS user_public_id, u.email, u.display_name, u.avatar, m.role, m.created_at, \
          coalesce(m.agents_blocked_until > now(), false) AS agents_blocked, \
          CASE WHEN m.agents_blocked_until > now() AND isfinite(m.agents_blocked_until) \
            THEN m.agents_blocked_until END AS agents_blocked_until "
@@ -166,7 +178,9 @@ macro_rules! member_cols {
 
 macro_rules! invite_cols {
     () => {
-        "id, email, role, invited_by, created_at, expires_at, accepted_at, revoked_at"
+        "id, public_id, email, role, invited_by, \
+         (SELECT u.public_id FROM users u WHERE u.id = invited_by) AS invited_by_public_id, \
+         created_at, expires_at, accepted_at, revoked_at"
     };
 }
 
@@ -181,10 +195,11 @@ fn utc_opt(r: &sql::PgRow, column: &str) -> sql::Result<Option<OffsetDateTime>> 
 
 fn invite_from_row(r: &sql::PgRow) -> sql::Result<Invite> {
     Ok(Invite {
-        id: r.try_get("id")?,
+        id: r.try_get("public_id")?,
+        key: r.try_get("id")?,
         email: r.try_get("email")?,
         role: role_col(r, "role")?,
-        invited_by: r.try_get("invited_by")?,
+        invited_by: r.try_get("invited_by_public_id")?,
         created_at: utc(r, "created_at")?,
         expires_at: utc(r, "expires_at")?,
         accepted_at: utc_opt(r, "accepted_at")?,
@@ -194,7 +209,8 @@ fn invite_from_row(r: &sql::PgRow) -> sql::Result<Invite> {
 
 fn member_from_row(r: &sql::PgRow) -> sql::Result<Member> {
     Ok(Member {
-        user_id: r.try_get("user_id")?,
+        user_id: r.try_get("user_public_id")?,
+        key: r.try_get("user_id")?,
         email: r.try_get("email")?,
         display_name: r.try_get("display_name")?,
         avatar: r.try_get("avatar")?,
@@ -211,7 +227,7 @@ async fn with_groups(c: &mut PgConnection, members: &mut [Member]) -> Result<(),
     if members.is_empty() {
         return Ok(());
     }
-    let ids: Vec<Uuid> = members.iter().map(|m| m.user_id).collect();
+    let ids: Vec<Uuid> = members.iter().map(|m| m.key).collect();
     let rows: Vec<(Uuid, Uuid, String)> = sql::query_as(
         "SELECT gm.user_id, g.id, g.name FROM group_members gm \
          JOIN groups g ON g.org_id = gm.org_id AND g.id = gm.group_id \
@@ -221,7 +237,7 @@ async fn with_groups(c: &mut PgConnection, members: &mut [Member]) -> Result<(),
     .fetch_all(c)
     .await?;
     for (user, id, name) in rows {
-        if let Some(m) = members.iter_mut().find(|m| m.user_id == user) {
+        if let Some(m) = members.iter_mut().find(|m| m.key == user) {
             m.groups.push(MemberGroup { id, name });
         }
     }
@@ -373,7 +389,7 @@ pub async fn list(
             })
         })
         .await?;
-    Ok(Json(Paged::new(rows, page, |m| m.user_id)))
+    Ok(Json(Paged::new(rows, page, |m| m.key)))
 }
 
 /// `GET /v1/orgs/current/members/{user_id}`: one member, their groups and the projects they can
@@ -384,7 +400,7 @@ pub async fn list(
     operation_id = "get_member",
     tag = "members",
     summary = "One member, their groups and projects",
-    params(("user_id" = Uuid, Path, description = "The member's user id")),
+    params(("user_id" = String, Path, description = "The member's user public id")),
     responses(
         (status = 200, description = "OK", body = MemberDetail),
         ReadErrors,
@@ -394,8 +410,9 @@ pub async fn list(
 pub async fn read(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiPath(target): ApiPath<Uuid>,
+    ApiPath(target): ApiPath<String>,
 ) -> Result<Json<MemberDetail>, ApiError> {
+    let target = resolve(&state, org, PublicKind::User, &target).await?;
     if org.user.is_some_and(|me| me != target)
         && !matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin))
     {
@@ -455,7 +472,7 @@ pub async fn read(
     operation_id = "set_member_role",
     tag = "members",
     summary = "Change a member's role",
-    params(("user_id" = Uuid, Path, description = "The member's user id")),
+    params(("user_id" = String, Path, description = "The member's user public id")),
     request_body = PatchMember,
     responses(
         (status = 200, description = "OK", body = Member),
@@ -466,10 +483,11 @@ pub async fn read(
 pub async fn set_role(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiPath(target): ApiPath<Uuid>,
+    ApiPath(target): ApiPath<String>,
     ApiJson(input): ApiJson<PatchMember>,
 ) -> Result<Json<Member>, ApiError> {
     let me = org.user.ok_or_else(ApiError::unauthenticated)?;
+    let target = resolve(&state, org, PublicKind::User, &target).await?;
     let org_id = org.org_id;
     let next = input.role;
     let member = state
@@ -526,7 +544,7 @@ pub async fn set_role(
     operation_id = "remove_member",
     tag = "members",
     summary = "Remove a member, or leave",
-    params(("user_id" = Uuid, Path, description = "The member's user id")),
+    params(("user_id" = String, Path, description = "The member's user public id")),
     responses(
         (status = 204, description = "Removed"),
         DeleteErrors,
@@ -536,9 +554,10 @@ pub async fn set_role(
 pub async fn remove(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiPath(target): ApiPath<Uuid>,
+    ApiPath(target): ApiPath<String>,
 ) -> Result<StatusCode, ApiError> {
     let me = org.user.ok_or_else(ApiError::unauthenticated)?;
+    let target = resolve(&state, org, PublicKind::User, &target).await?;
     let org_id = org.org_id;
     state
         .db()
@@ -641,7 +660,7 @@ pub async fn invite(
                 .fetch_one(&mut *c)
                 .await?;
                 let invite = invite_from_row(&row)?;
-                let event = audit::member_invited(me, org_id, invite.id, role_text(role)?);
+                let event = audit::member_invited(me, org_id, invite.key, role_text(role)?);
                 audit::append(c, org_id, &event).await?;
                 Ok::<_, ApiError>(invite)
             })
@@ -694,7 +713,7 @@ pub async fn invites(
         })
         .await?;
     Ok(Json(Paged::new(all(&rows, invite_from_row)?, page, |i| {
-        i.id
+        i.key
     })))
 }
 
@@ -706,7 +725,7 @@ pub async fn invites(
     operation_id = "revoke_invite",
     tag = "members",
     summary = "Revoke an open invite",
-    params(("invite_id" = Uuid, Path, description = "Invite id")),
+    params(("invite_id" = String, Path, description = "Invite public id")),
     responses(
         (status = 204, description = "Revoked"),
         DeleteErrors,
@@ -716,9 +735,10 @@ pub async fn invites(
 pub async fn revoke(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiPath(invite_id): ApiPath<Uuid>,
+    ApiPath(invite_id): ApiPath<String>,
 ) -> Result<StatusCode, ApiError> {
     let me = org.manager(true)?;
+    let invite_id = resolve(&state, org, PublicKind::Invite, &invite_id).await?;
     let org_id = org.org_id;
     state
         .db()
@@ -836,10 +856,11 @@ pub async fn accept(
                 bind_org(c, invite_org).await?;
                 let event = audit::invite_accepted(me, invite_org, invite_id, role_text(role)?);
                 audit::append(c, invite_org, &event).await?;
-                Ok(AcceptedInvite {
-                    org_id: invite_org,
-                    role,
-                })
+                let org_id = PublicKind::Org
+                    .of(c, invite_org)
+                    .await?
+                    .ok_or_else(ApiError::not_found)?;
+                Ok(AcceptedInvite { org_id, role })
             })
         })
         .await?;

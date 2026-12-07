@@ -56,6 +56,26 @@ use crate::app::AppState;
 use crate::db::sql::{self, PgArguments, PgConnection, PgRow, Postgres, Row};
 use crate::problem::ApiError;
 
+/// The uuid of the row of `kind` named by public id `public` in the bound org: its own short transaction, for a
+/// handler that needs the uuid before its main one (a role check that names the row). `404` when there is none.
+pub(crate) async fn resolve(
+    state: &AppState,
+    org: crate::auth::OrgBinding,
+    kind: crate::public_id::Kind,
+    public: &str,
+) -> Result<Uuid, ApiError> {
+    if !kind.is(public) {
+        return Err(ApiError::not_found());
+    }
+    let public = public.to_owned();
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move { kind.resolve(c, &public).await })
+        })
+        .await
+}
+
 pub const MAX_NAME_CHARS: usize = 200;
 pub const MAX_DESCRIPTION_CHARS: usize = 4096;
 pub const DEFAULT_PAGE_LIMIT: u32 = 50;
@@ -395,5 +415,15 @@ impl<T> Paged<T> {
             None
         };
         Self { items: rows, next }
+    }
+
+    /// Like [`Paged::new`] for items that name rows by public id: each row comes with its uuid, which only the
+    /// cursor uses.
+    pub(crate) fn keyed(rows: Vec<(Uuid, T)>, page: Page) -> Self {
+        let paged = Paged::new(rows, page, |(id, _)| *id);
+        Self {
+            items: paged.items.into_iter().map(|(_, t)| t).collect(),
+            next: paged.next,
+        }
     }
 }

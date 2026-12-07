@@ -36,6 +36,7 @@ use crate::db::sql::{self, PgConnection, Row};
 use crate::policy::{self, PolicyKey};
 use crate::problem::ApiError;
 use crate::project_access::{Caller, ProjectRole, Reach};
+use crate::public_id::Kind as PublicKind;
 
 /// The most users and agents one call gives to, and the most targets.
 const MAX_SUBJECTS: usize = 100;
@@ -58,9 +59,9 @@ pub struct GrantTarget {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewGrants {
-    /// Members of the workspace to give to.
+    /// Members of the workspace to give to, by user public id.
     #[serde(default)]
-    pub users: Vec<Uuid>,
+    pub users: Vec<String>,
     /// Agents to give to.
     #[serde(default)]
     pub agents: Vec<Uuid>,
@@ -95,7 +96,8 @@ pub struct AgentScopeGrant {
     /// Not expired.
     pub active: bool,
     pub reason: String,
-    pub created_by: Option<Uuid>,
+    /// Public id of the user who gave it.
+    pub created_by: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
@@ -127,7 +129,8 @@ pub struct ScopeGrantFilter {
 }
 
 const SCOPE_COLS: &str = "id, agent_id, project_id, environment_id, includes_restricted, expires_at, \
-                          (expires_at IS NULL OR expires_at > now()) AS active, reason, created_by, created_at";
+                          (expires_at IS NULL OR expires_at > now()) AS active, reason, created_by, created_at, \
+                          (SELECT u.public_id FROM users u WHERE u.id = created_by) AS created_by_public_id";
 
 fn scope_from_row(r: &sql::PgRow) -> sql::Result<AgentScopeGrant> {
     let expires: Option<OffsetDateTime> = r.try_get("expires_at")?;
@@ -140,7 +143,7 @@ fn scope_from_row(r: &sql::PgRow) -> sql::Result<AgentScopeGrant> {
         expires_at: expires.map(|t| t.to_offset(time::UtcOffset::UTC)),
         active: r.try_get("active")?,
         reason: r.try_get("reason")?,
-        created_by: r.try_get("created_by")?,
+        created_by: r.try_get("created_by_public_id")?,
         created_at: utc(r, "created_at")?,
     })
 }
@@ -253,7 +256,13 @@ pub async fn give(
     ApiJson(input): ApiJson<NewGrants>,
 ) -> Result<Response, ApiError> {
     check_input(&input)?;
-    let users = dedupe(&input.users);
+    let mut seen_users = BTreeSet::new();
+    let user_ids: Vec<String> = input
+        .users
+        .iter()
+        .filter(|u| seen_users.insert(u.as_str()))
+        .cloned()
+        .collect();
     let agent_ids = dedupe(&input.agents);
     let mut seen = BTreeSet::new();
     let targets: Vec<Target> = input
@@ -271,6 +280,9 @@ pub async fn give(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                let users = PublicKind::User
+                    .resolve_all(c, &user_ids, "`users` must be members of the workspace")
+                    .await?;
                 let reach = access.reach(c).await?;
                 let caller = access.caller();
                 // Every target must exist and be in a project the caller opens.

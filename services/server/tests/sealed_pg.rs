@@ -64,8 +64,12 @@ async fn an_environment_seal_key_is_made_by_the_core_in_process_and_stored() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{org}");
-    let org: Uuid = org["id"].as_str().unwrap().parse().unwrap();
     let mut c = pg.admin().await;
+    let org: Uuid = sql::query_scalar("SELECT id FROM orgs WHERE public_id = $1")
+        .bind(org["id"].as_str().unwrap())
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
     let project: Uuid =
         sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'p') RETURNING id")
             .bind(org)

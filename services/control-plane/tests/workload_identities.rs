@@ -43,10 +43,10 @@ async fn call(
     )
 }
 
-async fn org(app: &Router, name: &str) -> Uuid {
+async fn org(app: &Router, pg: &common::Pg, name: &str) -> Uuid {
     let (s, b) = call(app, "POST", "/v1/orgs", None, Some(json!({ "name": name }))).await;
     assert_eq!(s, StatusCode::CREATED, "{b}");
-    b["id"].as_str().unwrap().parse().unwrap()
+    pg.internal_id(b["id"].as_str().unwrap()).await
 }
 
 async fn agent(app: &Router, org: Uuid) -> Uuid {
@@ -81,8 +81,8 @@ async fn start() -> (common::Pg, Router) {
 
 #[tokio::test]
 async fn workload_policy_crud_and_audit() {
-    let (_pg, app) = start().await;
-    let org = org(&app, "org-a").await;
+    let (pg, app) = start().await;
+    let org = org(&app, &pg, "org-a").await;
     let agent = agent(&app, org).await;
 
     let (s, b) = call(
@@ -169,9 +169,9 @@ async fn workload_policy_crud_and_audit() {
 
 #[tokio::test]
 async fn workload_policy_refuses_loose_or_cross_org() {
-    let (_pg, app) = start().await;
-    let a = org(&app, "org-a").await;
-    let b_org = org(&app, "org-b").await;
+    let (pg, app) = start().await;
+    let a = org(&app, &pg, "org-a").await;
+    let b_org = org(&app, &pg, "org-b").await;
     let agent_a = agent(&app, a).await;
 
     // No subject pin, bare wildcard: refused.

@@ -43,7 +43,17 @@ impl Cast {
             .post("/v1/orgs", json!({ "name": name }))
             .await
             .expect(StatusCode::CREATED);
-        r.body["id"].as_str().unwrap().parse().unwrap()
+        self.w.internal_id(r.body["id"].as_str().unwrap()).await
+    }
+
+    /// The org's public id.
+    async fn pid(&self, org: Uuid) -> String {
+        self.w.public_id("orgs", org).await
+    }
+
+    /// `/v1/orgs/<public id>`.
+    async fn org_path(&self, org: Uuid) -> String {
+        format!("/v1/orgs/{}", self.pid(org).await)
     }
 
     /// A team alice owns, with bob as admin and carol as member.
@@ -147,8 +157,9 @@ async fn a_signed_in_person_creates_a_team_org_owns_it_lists_it_and_acts_in_it()
             .post("/v1/orgs", json!({ "name": "Acme" }))
             .await
             .expect(StatusCode::CREATED);
-    let id: Uuid = res.body["id"].as_str().unwrap().parse().unwrap();
-    assert_eq!(res.headers["location"], format!("/v1/orgs/{id}"));
+    let pid = res.body["id"].as_str().unwrap().to_owned();
+    let id: Uuid = c.w.internal_id(&pid).await;
+    assert_eq!(res.headers["location"], c.org_path(id).await);
     let mut keys: Vec<_> = res.body.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert_eq!(keys, ["created_at", "id", "name", "region", "updated_at"]);
@@ -158,7 +169,7 @@ async fn a_signed_in_person_creates_a_team_org_owns_it_lists_it_and_acts_in_it()
     assert!(
         c.mine("alice")
             .await
-            .contains(&json!({ "id": id, "name": "Acme", "personal": false, "role": "owner" }))
+            .contains(&json!({ "id": pid, "name": "Acme", "personal": false, "role": "owner" }))
     );
     let current = c.w.as_("alice").org(id).get("/v1/orgs/current").await;
     assert_eq!(current.expect(StatusCode::OK).body, res.body);
@@ -167,12 +178,13 @@ async fn a_signed_in_person_creates_a_team_org_owns_it_lists_it_and_acts_in_it()
         [org_event("org.created", c.alice.id, id)]
     );
     // Nobody else sees or reaches it.
-    assert_eq!(c.mine_ids("bob").await, [c.bob.org.to_string()]);
+    assert_eq!(c.mine_ids("bob").await, [c.pid(c.bob.org).await]);
     let bob = c.w.as_("bob").org(id).get("/v1/orgs/current").await;
     bob.expect(StatusCode::NOT_FOUND);
     // The personal org is listed as such.
+    let alice_org = c.pid(c.alice.org).await;
     assert!(c.mine("alice").await.iter().any(|o| {
-        o["id"] == json!(c.alice.org) && o["personal"] == json!(true) && o["role"] == json!("owner")
+        o["id"] == json!(alice_org) && o["personal"] == json!(true) && o["role"] == json!("owner")
     }));
 }
 
@@ -216,8 +228,9 @@ async fn the_dev_auth_create_is_unchanged_no_token_no_member_no_ledger_event() {
             .post("/v1/orgs", json!({ "name": "Dev" }))
             .await
             .expect(StatusCode::CREATED);
-    let id: Uuid = res.body["id"].as_str().unwrap().parse().unwrap();
-    assert_eq!(res.headers["location"], format!("/v1/orgs/{id}"));
+    let pid = res.body["id"].as_str().unwrap().to_owned();
+    let id: Uuid = c.w.internal_id(&pid).await;
+    assert_eq!(res.headers["location"], c.org_path(id).await);
     assert_eq!(c.w.count("memberships", id, "true").await, 0);
     assert!(c.w.ledger(id).await.is_empty());
     let current = c.w.anonymous().dev(id).get("/v1/orgs/current").await;
@@ -226,7 +239,7 @@ async fn the_dev_auth_create_is_unchanged_no_token_no_member_no_ledger_event() {
     let list = c.w.anonymous().dev(id).get("/v1/orgs").await;
     assert_eq!(
         list.expect(StatusCode::OK).body,
-        json!({ "items": [{ "id": id, "name": "Dev", "personal": false, "role": "owner" }] })
+        json!({ "items": [{ "id": pid, "name": "Dev", "personal": false, "role": "owner" }] })
     );
 }
 
@@ -255,7 +268,7 @@ async fn list_pages_by_org_id() {
 async fn an_owner_and_an_admin_rename_and_the_ledger_records_it_without_the_name() {
     let c = cast().await;
     let team = c.team("Team").await;
-    let path = format!("/v1/orgs/{team}");
+    let path = c.org_path(team).await;
     let before = c.w.as_("alice").org(team).get("/v1/orgs/current").await;
     let before = before.expect(StatusCode::OK).body;
     let res =
@@ -264,7 +277,7 @@ async fn an_owner_and_an_admin_rename_and_the_ledger_records_it_without_the_name
             .patch(&path, json!({ "name": "Team Two" }))
             .await
             .expect(StatusCode::OK);
-    assert_eq!(res.body["id"], json!(team));
+    assert_eq!(res.body["id"], json!(c.pid(team).await));
     assert_eq!(res.body["name"], "Team Two");
     assert_eq!(res.body["created_at"], before["created_at"]);
     assert!(res.body["updated_at"].as_str() > before["updated_at"].as_str());
@@ -285,7 +298,7 @@ async fn an_owner_and_an_admin_rename_and_the_ledger_records_it_without_the_name
     );
     assert!(!format!("{ledger:?}").contains("Team"));
     // The personal org can be renamed by its owner too.
-    let personal = format!("/v1/orgs/{}", c.alice.org);
+    let personal = c.org_path(c.alice.org).await;
     let mine = c.w.as_("alice").patch(&personal, json!({ "name": "Mine" }));
     mine.await.expect(StatusCode::OK);
 }
@@ -294,8 +307,8 @@ async fn an_owner_and_an_admin_rename_and_the_ledger_records_it_without_the_name
 async fn rename_member_is_403_non_member_and_other_ids_404_dev_header_401() {
     let c = cast().await;
     let team = c.team("Team").await;
-    let path = format!("/v1/orgs/{team}");
-    let personal = format!("/v1/orgs/{}", c.alice.org);
+    let path = c.org_path(team).await;
+    let personal = c.org_path(c.alice.org).await;
     let no = || json!({ "name": "No" });
     let in_team = |who: &'static str| c.w.as_(who).org(team);
     in_team("carol")
@@ -316,7 +329,7 @@ async fn rename_member_is_403_non_member_and_other_ids_404_dev_header_401() {
         r.expect(StatusCode::NOT_FOUND);
     }
     in_team("alice")
-        .patch("/v1/orgs/not-a-uuid", no())
+        .patch("/v1/orgs/not-a-public-id", no())
         .await
         .expect(StatusCode::NOT_FOUND);
     let dev = c.w.anonymous().dev(team).patch(&path, no()).await;
@@ -404,7 +417,7 @@ async fn icon_member_is_403_non_member_404_and_anything_but_a_small_image_data_u
 async fn only_an_owner_may_delete() {
     let c = cast().await;
     let team = c.team("Doomed").await;
-    let path = format!("/v1/orgs/{team}");
+    let path = c.org_path(team).await;
     for who in ["bob", "carol"] {
         let r = c.w.as_(who).org(team).delete(&path).await;
         r.expect(StatusCode::FORBIDDEN);
@@ -413,7 +426,7 @@ async fn only_an_owner_may_delete() {
     dave.expect(StatusCode::NOT_FOUND);
     let unbound = c.w.as_("alice").delete(&path).await;
     unbound.expect(StatusCode::NOT_FOUND);
-    let other = format!("/v1/orgs/{}", c.alice.org);
+    let other = c.org_path(c.alice.org).await;
     let crossed = c.w.as_("alice").org(team).delete(&other).await;
     crossed.expect(StatusCode::NOT_FOUND);
     let dev = c.w.anonymous().dev(team).delete(&path).await;
@@ -435,7 +448,7 @@ async fn delete_is_409_while_a_secret_exists_and_for_a_personal_org() {
     let res =
         c.w.as_("alice")
             .org(team)
-            .delete(&format!("/v1/orgs/{team}"))
+            .delete(&c.org_path(team).await)
             .await
             .expect(StatusCode::CONFLICT);
     assert_eq!(res.body["detail"], "the organization still has secrets");
@@ -451,14 +464,18 @@ async fn delete_is_409_while_a_secret_exists_and_for_a_personal_org() {
     assert_eq!(c.w.count("invites", team, "revoked_at IS NULL").await, 1);
     assert_eq!(c.w.ledger(team).await.len(), 1, "only org.created");
 
-    let personal = format!("/v1/orgs/{}", c.alice.org);
+    let personal = c.org_path(c.alice.org).await;
     let res = c.w.as_("alice").delete(&personal).await;
     let res = res.expect(StatusCode::CONFLICT);
     assert_eq!(
         res.body["detail"],
         "a personal organization cannot be deleted"
     );
-    assert!(c.mine_ids("alice").await.contains(&c.alice.org.to_string()));
+    assert!(
+        c.mine_ids("alice")
+            .await
+            .contains(&c.pid(c.alice.org).await)
+    );
 }
 
 #[tokio::test]
@@ -471,11 +488,11 @@ async fn an_owner_deletes_an_org_with_no_secret_a_soft_delete_that_keeps_its_dat
     c.w.plant(other, c.bob.id, "member").await;
     c.fill(other, c.alice.id).await;
 
-    let path = format!("/v1/orgs/{team}");
+    let path = c.org_path(team).await;
     let gone = c.w.as_("alice").org(team).delete(&path).await;
     gone.expect(StatusCode::NO_CONTENT);
     for who in ["alice", "bob", "carol"] {
-        assert!(!c.mine_ids(who).await.contains(&team.to_string()));
+        assert!(!c.mine_ids(who).await.contains(&c.pid(team).await));
         let r = c.w.as_(who).org(team).get("/v1/orgs/current").await;
         r.expect(StatusCode::NOT_FOUND);
     }
@@ -514,5 +531,5 @@ async fn an_owner_deletes_an_org_with_no_secret_a_soft_delete_that_keeps_its_dat
         c.w.count("mcp_clients", other, "revoked_at IS NULL").await,
         1
     );
-    assert!(c.mine_ids("bob").await.contains(&other.to_string()));
+    assert!(c.mine_ids("bob").await.contains(&c.pid(other).await));
 }

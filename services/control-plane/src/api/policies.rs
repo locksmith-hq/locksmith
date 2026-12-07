@@ -25,6 +25,7 @@ use crate::db::sql::{self, Row};
 use crate::policy::{self, PolicyKey};
 use crate::problem::ApiError;
 use crate::project_access::ProjectRole;
+use crate::public_id::Kind as PublicKind;
 
 /// One built-in policy and the workspace's state of it.
 #[derive(Debug, Serialize, ToSchema)]
@@ -143,8 +144,8 @@ pub async fn set(
 pub struct ProductionAccess {
     pub id: Uuid,
     pub project_id: Uuid,
-    /// The member it was given to (unset for a group).
-    pub user_id: Option<Uuid>,
+    /// The member it was given to, by user public id (unset for a group, or once the user left the workspace).
+    pub user_id: Option<String>,
     /// The group it was given to (Team; unset for a member).
     pub group_id: Option<Uuid>,
     /// When it ends by itself; unset until removed.
@@ -152,7 +153,8 @@ pub struct ProductionAccess {
     #[schema(value_type = Option<String>, format = DateTime)]
     pub expires_at: Option<OffsetDateTime>,
     pub reason: String,
-    pub created_by: Option<Uuid>,
+    /// Public id of the user who gave it.
+    pub created_by: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
@@ -168,8 +170,8 @@ pub struct ProductionAccessList {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewProductionAccess {
-    /// The member to give production access to (a member of the workspace).
-    pub user_id: Uuid,
+    /// The member to give production access to (a member of the workspace), by user public id.
+    pub user_id: String,
     /// Optional end (RFC 3339, in the future). Omit to keep it until removed.
     #[serde(default, with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
@@ -179,19 +181,20 @@ pub struct NewProductionAccess {
     pub reason: String,
 }
 
-const ACCESS_COLS: &str =
-    "id, project_id, user_id, group_id, expires_at, reason, created_by, created_at";
+const ACCESS_COLS: &str = "id, project_id, user_id, group_id, expires_at, reason, created_by, created_at, \
+     (SELECT u.public_id FROM users u WHERE u.id = user_id) AS user_public_id, \
+     (SELECT u.public_id FROM users u WHERE u.id = created_by) AS created_by_public_id";
 
 fn access_from_row(r: &sql::PgRow) -> sql::Result<ProductionAccess> {
     let expires: Option<OffsetDateTime> = r.try_get("expires_at")?;
     Ok(ProductionAccess {
         id: r.try_get("id")?,
         project_id: r.try_get("project_id")?,
-        user_id: r.try_get("user_id")?,
+        user_id: r.try_get("user_public_id")?,
         group_id: r.try_get("group_id")?,
         expires_at: expires.map(|t| t.to_offset(time::UtcOffset::UTC)),
         reason: r.try_get("reason")?,
-        created_by: r.try_get("created_by")?,
+        created_by: r.try_get("created_by_public_id")?,
         created_at: utc(r, "created_at")?,
     })
 }
@@ -280,9 +283,12 @@ pub async fn give(
                 if !policy::manages_production(&access.caller(), &scope, project_id) {
                     return Err(policy::production_managers_only());
                 }
+                let user_id = PublicKind::User
+                    .resolve_input(c, &input.user_id, "`user_id` must be a member of the workspace")
+                    .await?;
                 let member: Option<i32> =
                     sql::query_scalar("SELECT 1 FROM memberships WHERE user_id = $1")
-                        .bind(input.user_id)
+                        .bind(user_id)
                         .fetch_optional(&mut *c)
                         .await?;
                 if member.is_none() {
@@ -300,7 +306,7 @@ pub async fn give(
                 )))
                 .bind(org.org_id)
                 .bind(project_id)
-                .bind(input.user_id)
+                .bind(user_id)
                 .bind(input.expires_at)
                 .bind(input.reason)
                 .bind(org.user)
@@ -311,7 +317,7 @@ pub async fn give(
                     org.actor(),
                     org.org_id,
                     project_id,
-                    Some(input.user_id),
+                    Some(user_id),
                     None,
                     given.expires_at,
                 );

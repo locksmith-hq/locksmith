@@ -22,15 +22,17 @@ use super::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, all, utc};
 use crate::agent_rights;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
-use crate::db::sql::{self, Row};
+use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::ApiError;
+use crate::public_id::Kind as PublicKind;
 
 /// One audit event.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AuditEvent {
     /// Position in the org's chain, starting at 1 with no gaps.
     pub seq: i64,
-    pub id: Uuid,
+    /// The event's public id (`evt_` and 14 characters).
+    pub id: String,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub at: OffsetDateTime,
@@ -39,7 +41,8 @@ pub struct AuditEvent {
     /// The area of the console the event belongs to: `secrets`, `gateway` or `workspace` (the
     /// `category` filter's values).
     pub category: &'static str,
-    /// `agent:<id>`, `user:<id>` or `service:<code>`.
+    /// `agent:<id>`, `user:<id>` or `service:<code>`. A user is named by public id, as is every id of a kind the API
+    /// names by public id (an id of a row that is gone, or no longer visible, reads `unknown`).
     pub actor: String,
     /// `secret:<id>`, `agent:<id>`, `grant:<id>`, ...; absent when the event has no target.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -174,15 +177,15 @@ fn is_code(v: &str) -> bool {
         && c.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '_' || x == '.')
 }
 
-/// A ledger reference: `agent:<id>`, `service:<code>` (the shape the ledger's CHECK allows).
+/// A reference as a filter takes it: `agent:<id>`, `user:<public id>`, `service:<code>`.
 fn is_ref(v: &str) -> bool {
     v.split_once(':').is_some_and(|(t, id)| {
         !t.is_empty()
             && t.chars().all(|x| x.is_ascii_lowercase())
             && (1..=64).contains(&id.len())
-            && id.chars().all(|x| {
-                x.is_ascii_lowercase() || x.is_ascii_digit() || matches!(x, '_' | '.' | '-')
-            })
+            && id
+                .chars()
+                .all(|x| x.is_ascii_alphanumeric() || matches!(x, '_' | '.' | '-'))
     })
 }
 
@@ -252,10 +255,9 @@ impl AuditEventParams {
             })?,
             projects: uuids("project", self.project.as_deref())?,
             environments: uuids("environment", self.environment.as_deref())?,
-            sessions: uuids("session", self.session.as_deref())?
-                .into_iter()
-                .map(|u| u.hyphenated().to_string())
-                .collect(),
+            sessions: list("session", self.session.as_deref(), |v| {
+                PublicKind::Session.is(v)
+            })?,
             categories: list("category", self.category.as_deref(), |v| {
                 matches!(v, "secrets" | "gateway" | "workspace")
             })?,
@@ -270,7 +272,7 @@ impl AuditEventParams {
 /// Project and environment match an event whose target is one of their secrets, or whose
 /// attributes name one (a grant's `secret_id`). A secret deleted since is no longer matched.
 const LIST_SQL: &str = "\
-    SELECT seq, id, at, kind, actor, target, outcome, attrs::text AS attrs, prev_hash, hash \
+    SELECT seq, id, public_id, at, kind, actor, target, outcome, attrs::text AS attrs, prev_hash, hash \
     FROM audit_events e \
     WHERE ($1::bigint IS NULL OR seq < $1) \
       AND ((cardinality($3::text[]) = 0 AND cardinality($4::text[]) = 0) \
@@ -327,7 +329,7 @@ fn event_from_row(r: &sql::PgRow) -> sql::Result<AuditEvent> {
     let kind: String = r.try_get("kind")?;
     Ok(AuditEvent {
         seq: r.try_get("seq")?,
-        id: r.try_get("id")?,
+        id: r.try_get("public_id")?,
         at: utc(r, "at")?,
         category: category_of(&kind),
         kind,
@@ -339,6 +341,108 @@ fn event_from_row(r: &sql::PgRow) -> sql::Result<AuditEvent> {
         prev_digest: hex_of("prev_hash")?,
         digest: hex_of("hash")?,
     })
+}
+
+/// The ledger form of reference filters: `user:<public id>` becomes `user:<uuid>`. A public id that names no row
+/// stays as it is, so it matches nothing.
+async fn to_ledger_refs(c: &mut PgConnection, refs: Vec<String>) -> Result<Vec<String>, ApiError> {
+    let mut out = Vec::with_capacity(refs.len());
+    for r in refs {
+        let resolved = match r.split_once(':') {
+            Some((t, id)) => match PublicKind::of_ref_type(t).filter(|k| k.in_api() && k.is(id)) {
+                Some(k) => match k.resolve(c, id).await {
+                    Ok(uuid) => Some(format!("{t}:{}", uuid.hyphenated())),
+                    Err(e) if e.kind == crate::problem::Kind::NotFound => None,
+                    Err(e) => return Err(e),
+                },
+                None => None,
+            },
+            None => None,
+        };
+        out.push(resolved.unwrap_or(r));
+    }
+    Ok(out)
+}
+
+/// The ledger form of public ids of one kind (hyphenated uuids), for an attribute filter. An id that names no row
+/// stays as it is, so it matches nothing.
+async fn to_ledger_ids(
+    c: &mut PgConnection,
+    kind: PublicKind,
+    ids: Vec<String>,
+) -> Result<Vec<String>, ApiError> {
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        match kind.resolve(c, &id).await {
+            Ok(uuid) => out.push(uuid.hyphenated().to_string()),
+            Err(e) if e.kind == crate::problem::Kind::NotFound => out.push(id),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
+/// Rewrites the uuids in events' actors, targets and attributes to public ids, for the kinds the API names by public
+/// id ([`crate::public_id::IN_API`]). A uuid of such a kind that the org can no longer see (a user who left) reads
+/// `unknown`, so no internal id leaves. Ids of the other kinds stay until their kind moves to public ids. The digests
+/// still cover the ledger's own form (the export has it).
+async fn to_public(c: &mut PgConnection, events: &mut [AuditEvent]) -> Result<(), ApiError> {
+    let ref_id = |r: &str| -> Option<Uuid> {
+        r.split_once(':')
+            .and_then(|(_, id)| Uuid::try_parse(id).ok())
+    };
+    let mut ids: Vec<Uuid> = Vec::new();
+    for e in events.iter() {
+        ids.extend(ref_id(&e.actor));
+        ids.extend(e.target.as_deref().and_then(ref_id));
+        if let Some(attrs) = e.attrs.as_object() {
+            for v in attrs.values() {
+                ids.extend(attr_uuid(v));
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let map = crate::public_id::lookup(c, &ids, crate::public_id::IN_API).await?;
+    let rewrite_ref = |r: &str| -> Option<String> {
+        let (t, id) = r.split_once(':')?;
+        let kind = PublicKind::of_ref_type(t)?;
+        let uuid = Uuid::try_parse(id).ok()?;
+        if !kind.in_api() {
+            return None;
+        }
+        Some(match map.get(&uuid) {
+            Some(public) => format!("{t}:{public}"),
+            None => format!("{t}:unknown"),
+        })
+    };
+    for e in events.iter_mut() {
+        if let Some(r) = rewrite_ref(&e.actor) {
+            e.actor = r;
+        }
+        if let Some(r) = e.target.as_deref().and_then(rewrite_ref) {
+            e.target = Some(r);
+        }
+        if let Some(attrs) = e.attrs.as_object_mut() {
+            for (key, v) in attrs.iter_mut() {
+                let Some(uuid) = attr_uuid(v) else { continue };
+                let public = match (map.get(&uuid), PublicKind::of_attr(key)) {
+                    (Some(public), _) => public.clone(),
+                    (None, Some(kind)) if kind.in_api() => "unknown".to_owned(),
+                    _ => continue,
+                };
+                *v = serde_json::json!({ "id": public });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The uuid in an identifier attribute (`{"id": "<uuid>"}`).
+fn attr_uuid(v: &serde_json::Value) -> Option<Uuid> {
+    v.get("id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| Uuid::try_parse(s).ok())
 }
 
 /// `GET /v1/audit/events`: the org's events, newest first.
@@ -371,7 +475,7 @@ pub async fn list_events(
         .as_deref()
         .map(|c| decode_cursor(c).ok_or_else(|| ApiError::validation("`cursor` is not valid")))
         .transpose()?;
-    let f = params.filters()?;
+    let mut f = params.filters()?;
     let access = state.access(org);
     let mut rows = state
         .db()
@@ -387,6 +491,10 @@ pub async fn list_events(
                     ),
                     None => (None, Vec::new()),
                 };
+                // Filters name rows by public id; the ledger holds uuids.
+                f.actors = to_ledger_refs(c, f.actors).await?;
+                f.targets = to_ledger_refs(c, f.targets).await?;
+                f.sessions = to_ledger_ids(c, PublicKind::Session, f.sessions).await?;
                 let rows = sql::query(LIST_SQL)
                     .bind(before)
                     .bind(i64::from(limit) + 1)
@@ -409,9 +517,11 @@ pub async fn list_events(
                     .bind(f.categories)
                     .bind(SECRETS_CODES)
                     .bind(GATEWAY_CODES)
-                    .fetch_all(c)
+                    .fetch_all(&mut *c)
                     .await?;
-                all(&rows, event_from_row)
+                let mut events = all(&rows, event_from_row)?;
+                to_public(c, &mut events).await?;
+                Ok::<_, ApiError>(events)
             })
         })
         .await?;
@@ -441,7 +551,8 @@ pub struct AuditCheckpoint {
 /// The newest `locksmith-audit verify` run recorded for the org.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AuditVerifyRun {
-    pub id: Uuid,
+    /// The run's public id (`avr_` and 14 characters).
+    pub id: String,
     /// `db` or `dir`.
     pub mode: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -518,7 +629,7 @@ pub async fn status(
                 })
                 .transpose()?;
                 let verify = sql::query(
-                    "SELECT id, mode, started_at, finished_at, ok, events, checkpoints, \
+                    "SELECT id, public_id, mode, started_at, finished_at, ok, events, checkpoints, \
                      broken_seq, break_kind, truncated_at FROM audit_verify_runs \
                      ORDER BY finished_at DESC, id DESC LIMIT 1",
                 )
@@ -526,7 +637,7 @@ pub async fn status(
                 .await?
                 .map(|r| -> sql::Result<AuditVerifyRun> {
                     Ok(AuditVerifyRun {
-                        id: r.try_get("id")?,
+                        id: r.try_get("public_id")?,
                         mode: r.try_get("mode")?,
                         started_at: utc(&r, "started_at")?,
                         finished_at: utc(&r, "finished_at")?,

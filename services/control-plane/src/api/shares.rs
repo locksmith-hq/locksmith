@@ -73,7 +73,8 @@ pub struct Share {
     pub secret_name: Option<String>,
     /// The version shared (1 for a pasted value).
     pub version: i32,
-    pub created_by: Option<Uuid>,
+    /// Public id of the user who made it; null once they are no longer a member of the workspace.
+    pub created_by: Option<String>,
     pub created_by_email: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
@@ -251,7 +252,7 @@ fn state_of(row: &PgRow, now: OffsetDateTime) -> sql::Result<String> {
 macro_rules! share_cols {
     () => {
         "sh.id, sh.label, sh.project_id, sh.environment_id, sh.secret_id, s.name AS secret_name, sh.version, \
-         sh.created_by, u.email AS created_by_email, sh.created_at, sh.expires_at, sh.views, sh.max_views, \
+         u.public_id AS created_by_public_id, u.email AS created_by_email, sh.created_at, sh.expires_at, sh.views, sh.max_views, \
          sh.revoked_at, sh.wrapped_dek IS NOT NULL AS has_key \
          FROM secret_shares sh \
          LEFT JOIN secrets s ON s.org_id = sh.org_id AND s.id = sh.secret_id \
@@ -276,7 +277,7 @@ fn from_row(r: &PgRow, now: OffsetDateTime) -> sql::Result<Share> {
         secret_id,
         secret_name: r.try_get("secret_name")?,
         version: r.try_get("version")?,
-        created_by: r.try_get("created_by")?,
+        created_by: r.try_get("created_by_public_id")?,
         created_by_email: r.try_get("created_by_email")?,
         created_at: utc(r, "created_at")?,
         expires_at: utc(r, "expires_at")?,

@@ -137,15 +137,15 @@ impl Fixture {
     async fn start() -> Self {
         let pg = common::Pg::migrated().await;
         let app = app::build(state(pg.app_db(PoolSettings::default()), true));
-        let a = Self::tenant(&app, "org-a").await;
-        let b = Self::tenant(&app, "org-b").await;
+        let a = Self::tenant(&app, &pg, "org-a").await;
+        let b = Self::tenant(&app, &pg, "org-b").await;
         Self { app, pg, a, b }
     }
 
-    async fn tenant(app: &Router, name: &str) -> Tenant {
+    async fn tenant(app: &Router, pg: &common::Pg, name: &str) -> Tenant {
         let r = call(app, "POST", "/v1/orgs", None, Some(json!({ "name": name }))).await;
         assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
-        let org: Uuid = r.body["id"].as_str().unwrap().parse().unwrap();
+        let org: Uuid = pg.internal_id(r.body["id"].as_str().unwrap()).await;
         let id = |r: Reply| {
             assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
             r.body["id"].as_str().unwrap().to_owned()

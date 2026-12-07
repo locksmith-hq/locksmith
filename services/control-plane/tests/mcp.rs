@@ -69,7 +69,7 @@ async fn start() -> Fixture {
         )
         .await;
         assert_eq!(s, StatusCode::CREATED, "{b}");
-        orgs.push(b["id"].as_str().unwrap().parse().unwrap());
+        orgs.push(pg.internal_id(b["id"].as_str().unwrap()).await);
     }
     Fixture {
         app,

@@ -726,6 +726,10 @@ struct Team {
     alice_org: String,
     bob_org: String,
     team: String,
+    /// The orgs' public ids: what `X-Locksmith-Org` and the API's `id` take.
+    alice_org_p: String,
+    bob_org_p: String,
+    team_p: String,
 }
 
 async fn team(issuer: &Issuer, key: &TestKey, app: &Router) -> Team {
@@ -758,6 +762,15 @@ async fn team(issuer: &Issuer, key: &TestKey, app: &Router) -> Team {
     .execute(&mut c)
     .await
     .unwrap();
+    let public = |id: String| {
+        ls_control_plane::db::sql::query_scalar::<_, String>(
+            "SELECT public_id FROM orgs WHERE id = $1::uuid",
+        )
+        .bind(id)
+    };
+    let alice_org_p = public(alice_org.clone()).fetch_one(&mut c).await.unwrap();
+    let bob_org_p = public(bob_org.clone()).fetch_one(&mut c).await.unwrap();
+    let team_p = public(team.to_string()).fetch_one(&mut c).await.unwrap();
     Team {
         alice,
         bob,
@@ -766,6 +779,9 @@ async fn team(issuer: &Issuer, key: &TestKey, app: &Router) -> Team {
         alice_org,
         bob_org,
         team: team.to_string(),
+        alice_org_p,
+        bob_org_p,
+        team_p,
     }
 }
 
@@ -775,7 +791,7 @@ async fn org_header_member_acts_in_the_team_org_and_no_header_is_the_personal_or
     let issuer = Issuer::start_db(&[&key]).await;
     let app = issuer.app(false);
     let t = team(&issuer, &key, &app).await;
-    let team_header = [(ORG, t.team.as_str())];
+    let team_header = [(ORG, t.team_p.as_str())];
 
     // With the header: the team org, its data and the caller's role there.
     let (status, body) = send(&app, "/whoami", Some(&t.bob), &team_header).await;
@@ -785,7 +801,7 @@ async fn org_header_member_acts_in_the_team_org_and_no_header_is_the_personal_or
     let org: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(
         (org["id"].as_str(), org["name"].as_str()),
-        (Some(t.team.as_str()), Some("Team"))
+        (Some(t.team_p.as_str()), Some("Team"))
     );
     let role_of = |token: &str, headers: &[(&str, &str)]| {
         let (app, token) = (app.clone(), token.to_owned());
@@ -804,28 +820,28 @@ async fn org_header_member_acts_in_the_team_org_and_no_header_is_the_personal_or
     assert_eq!(role_of(&t.bob, &team_header).await, "Some(Member)");
     assert_eq!(role_of(&t.alice, &team_header).await, "Some(Owner)");
     // The personal org is not readable under the team's binding.
-    let personal = format!("/v1/orgs/{}", t.bob_org);
+    let personal = format!("/v1/orgs/{}", t.bob_org_p);
     assert_eq!(
         send(&app, &personal, Some(&t.bob), &team_header).await.0,
         StatusCode::NOT_FOUND
     );
-    // The value is trimmed and case-insensitive.
-    let upper = format!(" {} ", t.team.to_uppercase());
+    // The value is trimmed.
+    let padded = format!(" {} ", t.team_p);
     assert_eq!(
-        send(&app, "/whoami", Some(&t.bob), &[(ORG, &upper)])
+        send(&app, "/whoami", Some(&t.bob), &[(ORG, &padded)])
             .await
             .1,
         t.team
     );
 
     // Without the header, or naming the personal org: the personal org, as its owner.
-    for headers in [&[][..], &[(ORG, t.bob_org.as_str())][..]] {
+    for headers in [&[][..], &[(ORG, t.bob_org_p.as_str())][..]] {
         let (status, body) = send(&app, "/v1/orgs/current", Some(&t.bob), headers).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let org: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(
             (org["id"].as_str(), org["name"].as_str()),
-            (Some(t.bob_org.as_str()), Some("Personal"))
+            (Some(t.bob_org_p.as_str()), Some("Personal"))
         );
         assert_eq!(role_of(&t.bob, headers).await, "Some(Owner)");
     }
@@ -932,21 +948,22 @@ async fn org_header_non_member_unknown_and_malformed_get_the_same_404() {
     let issuer = Issuer::start_db(&[&key]).await;
     let app = issuer.app(false);
     let t = team(&issuer, &key, &app).await;
-    let unknown = uuid::Uuid::now_v7().to_string();
-    let simple = t.team.replace('-', "");
-    let braced = format!("{{{}}}", t.team);
+    let unknown = "org_00000000000000".to_owned();
+    // Public ids are case-sensitive, and the internal uuid is no name for an org.
+    let simple = t.team_p.to_lowercase();
+    let braced = t.team.clone();
 
     // Carol is in no org but her own; alice is in the team but not in bob's personal org.
     let cases: [(&str, &[(&str, &str)]); 8] = [
-        (&t.carol, &[(ORG, &t.team)]),
+        (&t.carol, &[(ORG, &t.team_p)]),
         (&t.carol, &[(ORG, &unknown)]),
-        (&t.carol, &[(ORG, &t.alice_org)]),
-        (&t.alice, &[(ORG, &t.bob_org)]),
+        (&t.carol, &[(ORG, &t.alice_org_p)]),
+        (&t.alice, &[(ORG, &t.bob_org_p)]),
         (&t.carol, &[(ORG, "not-a-uuid")]),
         (&t.carol, &[(ORG, "")]),
-        // Other UUID spellings and a repeated header are malformed, even for a member.
+        // Another spelling and a repeated header are malformed, even for a member.
         (&t.alice, &[(ORG, &simple)]),
-        (&t.alice, &[(ORG, &t.team), (ORG, &t.alice_org)]),
+        (&t.alice, &[(ORG, &t.team_p), (ORG, &t.alice_org_p)]),
     ];
     for (token, headers) in cases {
         for uri in ["/whoami", "/v1/orgs/current", "/v1/agents"] {
@@ -961,8 +978,8 @@ async fn org_header_non_member_unknown_and_malformed_get_the_same_404() {
     let (status, body) = send(&app, "/whoami", Some(&t.alice), &[(ORG, &braced)]).await;
     assert_eq!((status, body.as_str()), (StatusCode::NOT_FOUND, NOT_FOUND));
     // Naming the org in the path does not help either.
-    let path = format!("/v1/orgs/{}", t.team);
-    let (status, body) = send(&app, &path, Some(&t.carol), &[(ORG, &t.team)]).await;
+    let path = format!("/v1/orgs/{}", t.team_p);
+    let (status, body) = send(&app, &path, Some(&t.carol), &[(ORG, &t.team_p)]).await;
     assert_eq!((status, body.as_str()), (StatusCode::NOT_FOUND, NOT_FOUND));
 }
 

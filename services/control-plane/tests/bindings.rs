@@ -60,7 +60,7 @@ async fn list(app: &Router, org: Uuid) -> (StatusCode, String) {
     send(app, req).await
 }
 
-async fn new_org(app: &Router, name: &str) -> Uuid {
+async fn new_org(app: &Router, pg: &common::Pg, name: &str) -> Uuid {
     let req = Request::builder()
         .method("POST")
         .uri("/v1/orgs")
@@ -69,11 +69,12 @@ async fn new_org(app: &Router, name: &str) -> Uuid {
         .unwrap();
     let (status, body) = send(app, req).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    serde_json::from_str::<Value>(&body).unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap()
+    pg.internal_id(
+        serde_json::from_str::<Value>(&body).unwrap()["id"]
+            .as_str()
+            .unwrap(),
+    )
+    .await
 }
 
 fn pg_item(name: &str) -> Value {
@@ -110,8 +111,8 @@ async fn bindings_put_without_service_token_is_refused() {
 async fn bindings_snapshot_is_stored_replaced_and_isolated_per_org() {
     let pg = common::Pg::migrated().await;
     let app = app_with(pg.app_db(PoolSettings::default()));
-    let org_a = new_org(&app, "a").await;
-    let org_b = new_org(&app, "b").await;
+    let org_a = new_org(&app, &pg, "a").await;
+    let org_b = new_org(&app, &pg, "b").await;
 
     // No snapshot yet: an empty list.
     let (status, body) = list(&app, org_a).await;
@@ -165,7 +166,7 @@ async fn bindings_snapshot_is_stored_replaced_and_isolated_per_org() {
 async fn bindings_mcp_rows_are_stored_and_served_with_their_tool_rules() {
     let pg = common::Pg::migrated().await;
     let app = app_with(pg.app_db(PoolSettings::default()));
-    let org = new_org(&app, "mcp").await;
+    let org = new_org(&app, &pg, "mcp").await;
     let mcp = json!({
         "kind": "mcp", "name": "github", "origin": "https://api.githubcopilot.com/mcp/",
         "header": "Authorization", "default_decision": "hide",
@@ -200,7 +201,7 @@ async fn bindings_mcp_rows_are_stored_and_served_with_their_tool_rules() {
 async fn bindings_secret_material_is_refused_and_never_stored_or_served() {
     let pg = common::Pg::migrated().await;
     let app = app_with(pg.app_db(PoolSettings::default()));
-    let org = new_org(&app, "a").await;
+    let org = new_org(&app, &pg, "a").await;
 
     // Fields the contract does not name (a password, a template, a secret id) are a 400.
     for (field, value) in [
@@ -263,7 +264,7 @@ async fn bindings_secret_material_is_refused_and_never_stored_or_served() {
 async fn bindings_oversized_or_nameless_snapshot_is_refused() {
     let pg = common::Pg::migrated().await;
     let app = app_with(pg.app_db(PoolSettings::default()));
-    let org = new_org(&app, "a").await;
+    let org = new_org(&app, &pg, "a").await;
     let (status, _) = put(&app, org, Some(TOKEN), json!({"items": [pg_item(" ")]})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let long = "x".repeat(600);
@@ -331,8 +332,8 @@ fn aws_item(role: &str, secret: Uuid) -> Value {
 async fn bindings_aws_rows_show_allowed_actions_of_the_orgs_delegate_grants_only() {
     let pg = common::Pg::migrated().await;
     let app = app_with(pg.app_db(PoolSettings::default()));
-    let org_a = new_org(&app, "a").await;
-    let org_b = new_org(&app, "b").await;
+    let org_a = new_org(&app, &pg, "a").await;
+    let org_b = new_org(&app, &pg, "b").await;
     let a = secrets(&app, org_a, &["AWS_DEPLOY", "AWS_IDLE", "UPSTREAM"]).await;
     let b = secrets(&app, org_b, &["AWS_B"]).await;
     let (deploy, idle, upstream, b_secret) = (a[0], a[1], a[2], b[0]);

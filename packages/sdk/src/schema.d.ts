@@ -1927,7 +1927,7 @@ export interface components {
             token: string;
         };
         AcceptedInvite: {
-            /** Format: uuid */
+            /** @description The joined org's public id. */
             org_id: string;
             role: components["schemas"]["OrgRole"];
         };
@@ -1941,7 +1941,7 @@ export interface components {
             can_write: boolean;
             /** Format: date-time */
             created_at: string;
-            /** Format: uuid */
+            /** @description Public id of the user who gave it. */
             created_by?: string | null;
             /**
              * Format: uuid
@@ -1968,10 +1968,7 @@ export interface components {
              * @description The one key; unset for the whole environment or project (new secrets included).
              */
             secret_id?: string | null;
-            /**
-             * Format: uuid
-             * @description The member it was given to (unset for a group).
-             */
+            /** @description The member it was given to, by user public id (unset for a group, or once the user left the workspace). */
             user_id?: string | null;
         };
         AccessGrantList: {
@@ -2133,7 +2130,7 @@ export interface components {
             agent_id: string;
             /** Format: date-time */
             created_at: string;
-            /** Format: uuid */
+            /** @description Public id of the user who gave it. */
             created_by?: string | null;
             /**
              * Format: uuid
@@ -2174,7 +2171,7 @@ export interface components {
              *     token's lifetime).
              */
             expires_at: string;
-            /** Format: uuid */
+            /** @description The session's public id (`se_` and 14 characters). */
             id: string;
             /**
              * @description The caller's address on the last call. `null` unless the reader is a workspace owner or
@@ -2299,7 +2296,10 @@ export interface components {
         };
         /** @description One audit event. */
         AuditEvent: {
-            /** @description `agent:<id>`, `user:<id>` or `service:<code>`. */
+            /**
+             * @description `agent:<id>`, `user:<id>` or `service:<code>`. A user is named by public id, as is every id of a kind the API
+             *     names by public id (an id of a row that is gone, or no longer visible, reads `unknown`).
+             */
             actor: string;
             /** Format: date-time */
             at: string;
@@ -2312,7 +2312,7 @@ export interface components {
             category: string;
             /** @description This event's SHA-256 chain digest, lowercase hex. */
             digest: string;
-            /** Format: uuid */
+            /** @description The event's public id (`evt_` and 14 characters). */
             id: string;
             /** @description Static event code, e.g. `relay.attempt` or `agent.created`. */
             kind: string;
@@ -2360,7 +2360,7 @@ export interface components {
             events: number;
             /** Format: date-time */
             finished_at: string;
-            /** Format: uuid */
+            /** @description The run's public id (`avr_` and 14 characters). */
             id: string;
             /** @description `db` or `dir`. */
             mode: string;
@@ -2647,10 +2647,10 @@ export interface components {
             email: string;
             /** Format: date-time */
             expires_at: string;
-            /** Format: uuid */
+            /** @description The invite's public id (`inv_` and 14 characters). */
             id: string;
-            /** Format: uuid */
-            invited_by: string;
+            /** @description Public id of the user who sent it; null once they are no longer a member of the org. */
+            invited_by: string | null;
             /** Format: date-time */
             revoked_at: string | null;
             role: components["schemas"]["OrgRole"];
@@ -2827,7 +2827,7 @@ export interface components {
             issuer: string;
             /** @description How the user signed in for this request's token. */
             login: components["schemas"]["LoginMethod"];
-            /** Format: uuid */
+            /** @description The user's public id (`usr_` and 14 characters). */
             user_id: string;
         };
         /** @description One member of the bound org. `email` is null for an identity whose issuer gave none. */
@@ -2856,7 +2856,7 @@ export interface components {
              */
             groups: components["schemas"]["MemberGroup"][];
             role: components["schemas"]["OrgRole"];
-            /** Format: uuid */
+            /** @description The user's public id (`usr_` and 14 characters). */
             user_id: string;
         };
         /** @description One member, with the projects they can open. */
@@ -2901,10 +2901,7 @@ export interface components {
              * @description One key of the environment; omit for every secret of it, new ones included.
              */
             secret_id?: string | null;
-            /**
-             * Format: uuid
-             * @description The member to give it to (a member of the workspace).
-             */
+            /** @description The member to give it to (a member of the workspace), by user public id. */
             user_id: string;
         };
         NewAgent: {
@@ -3030,7 +3027,7 @@ export interface components {
             /** @description Why, for the record (at most 256 characters). */
             reason?: string;
             targets: components["schemas"]["GrantTarget"][];
-            /** @description Members of the workspace to give to. */
+            /** @description Members of the workspace to give to, by user public id. */
             users?: string[];
         };
         /**
@@ -3135,10 +3132,7 @@ export interface components {
             expires_at?: string | null;
             /** @description Why, for the record (at most 256 characters). */
             reason?: string;
-            /**
-             * Format: uuid
-             * @description The member to give production access to (a member of the workspace).
-             */
+            /** @description The member to give production access to (a member of the workspace), by user public id. */
             user_id: string;
         };
         NewProject: {
@@ -3437,7 +3431,7 @@ export interface components {
         Org: {
             /** Format: date-time */
             created_at: string;
-            /** Format: uuid */
+            /** @description The org's public id (`org_` and 14 characters). */
             id: string;
             name: string;
             region: string;
@@ -3470,7 +3464,7 @@ export interface components {
         };
         /** @description One org of `GET /v1/orgs`. */
         OrgListItem: {
-            /** Format: uuid */
+            /** @description The org's public id: the value of `X-Locksmith-Org` that selects it. */
             id: string;
             name: string;
             /** @description The caller's own default org. */
@@ -3549,10 +3543,10 @@ export interface components {
                 email: string;
                 /** Format: date-time */
                 expires_at: string;
-                /** Format: uuid */
+                /** @description The invite's public id (`inv_` and 14 characters). */
                 id: string;
-                /** Format: uuid */
-                invited_by: string;
+                /** @description Public id of the user who sent it; null once they are no longer a member of the org. */
+                invited_by: string | null;
                 /** Format: date-time */
                 revoked_at: string | null;
                 role: components["schemas"]["OrgRole"];
@@ -3610,7 +3604,7 @@ export interface components {
                  */
                 groups: components["schemas"]["MemberGroup"][];
                 role: components["schemas"]["OrgRole"];
-                /** Format: uuid */
+                /** @description The user's public id (`usr_` and 14 characters). */
                 user_id: string;
             }[];
             next?: string | null;
@@ -3618,7 +3612,7 @@ export interface components {
         /** @description One page of a list. `next` is absent on the last page. */
         Paged_OrgListItem: {
             items: {
-                /** Format: uuid */
+                /** @description The org's public id: the value of `X-Locksmith-Org` that selects it. */
                 id: string;
                 name: string;
                 /** @description The caller's own default org. */
@@ -3820,7 +3814,7 @@ export interface components {
         ProductionAccess: {
             /** Format: date-time */
             created_at: string;
-            /** Format: uuid */
+            /** @description Public id of the user who gave it. */
             created_by?: string | null;
             /**
              * Format: date-time
@@ -3837,10 +3831,7 @@ export interface components {
             /** Format: uuid */
             project_id: string;
             reason: string;
-            /**
-             * Format: uuid
-             * @description The member it was given to (unset for a group).
-             */
+            /** @description The member it was given to, by user public id (unset for a group, or once the user left the workspace). */
             user_id?: string | null;
         };
         ProductionAccessList: {
@@ -3881,8 +3872,8 @@ export interface components {
         /** @description The person whose agent it is. */
         ProfilePerson: {
             email: string | null;
-            /** Format: uuid */
-            user_id: string;
+            /** @description The user's public id; null once they are no longer a member of the workspace. */
+            user_id: string | null;
         };
         /**
          * @description The client as it registered itself (RFC 7591), and where it sends the person back after
@@ -4192,7 +4183,7 @@ export interface components {
         Share: {
             /** Format: date-time */
             created_at: string;
-            /** Format: uuid */
+            /** @description Public id of the user who made it; null once they are no longer a member of the workspace. */
             created_by?: string | null;
             created_by_email?: string | null;
             /** Format: uuid */
@@ -5859,7 +5850,7 @@ export interface operations {
             query?: {
                 /** @description Only grants in this project. */
                 project_id?: string;
-                /** @description Only grants to this member (not through a group). */
+                /** @description Only grants to this member (not through a group), by user public id. */
                 user_id?: string;
                 /** @description Only grants on this secret, or on its whole environment. */
                 secret_id?: string;
@@ -6451,7 +6442,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The session */
+                /** @description The session's public id */
                 session_id: string;
             };
             cookie?: never;
@@ -6510,7 +6501,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Session id */
+                /** @description The session's public id */
                 session_id: string;
             };
             cookie?: never;
@@ -10320,7 +10311,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Invite id */
+                /** @description Invite public id */
                 invite_id: string;
             };
             cookie?: never;
@@ -10456,7 +10447,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The member's user id */
+                /** @description The member's user public id */
                 user_id: string;
             };
             cookie?: never;
@@ -10515,7 +10506,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The member's user id */
+                /** @description The member's user public id */
                 user_id: string;
             };
             cookie?: never;
@@ -10581,7 +10572,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The member's user id */
+                /** @description The member's user public id */
                 user_id: string;
             };
             cookie?: never;
@@ -10662,7 +10653,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The member's user id */
+                /** @description The member's user public id */
                 user_id: string;
             };
             cookie?: never;
@@ -10743,7 +10734,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The member's user id */
+                /** @description The member's user public id */
                 user_id: string;
             };
             cookie?: never;
@@ -10858,7 +10849,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Org id */
+                /** @description Org public id */
                 org_id: string;
             };
             cookie?: never;
@@ -10917,7 +10908,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Org id. It must be the org the request is bound to. */
+                /** @description Org public id. It must be the org the request is bound to. */
                 org_id: string;
             };
             cookie?: never;
@@ -10983,7 +10974,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Org id. It must be the org the request is bound to. */
+                /** @description Org public id. It must be the org the request is bound to. */
                 org_id: string;
             };
             cookie?: never;

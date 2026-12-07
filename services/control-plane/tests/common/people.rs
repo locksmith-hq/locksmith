@@ -31,6 +31,8 @@ const AUDIENCE: &str = "locksmith-api";
 const KID: &str = "people";
 pub const ORG: &str = "x-locksmith-org";
 pub const DEV_ORG: &str = "x-locksmith-dev-org";
+/// A test-only marker: [`Call::org`] names the org by uuid, and the call sends its public id as [`ORG`].
+const ORG_BY_UUID: &str = "x-test-org-uuid";
 
 /// The app with dev auth on, a mock issuer and a migrated database.
 pub struct World {
@@ -207,6 +209,29 @@ impl World {
         .unwrap();
     }
 
+    /// The public id of the row `id` of `table`, read as the superuser.
+    pub async fn public_id(&self, table: &str, id: Uuid) -> String {
+        let mut c = self.pg.admin().await;
+        // Test-only: `table` is a literal in the tests.
+        sql::query_scalar(AssertSqlSafe(format!(
+            "SELECT public_id FROM {table} WHERE id = $1"
+        )))
+        .bind(id)
+        .fetch_one(&mut c)
+        .await
+        .unwrap()
+    }
+
+    /// The public id of user `id`.
+    pub async fn user_public(&self, id: Uuid) -> String {
+        self.public_id("users", id).await
+    }
+
+    /// The internal uuid of the row with public id `public`, read as the superuser.
+    pub async fn internal_id(&self, public: &str) -> Uuid {
+        self.pg.internal_id(public).await
+    }
+
     /// The role of `user` in `org`, if they are a member.
     pub async fn role_of(&self, org: Uuid, user: Uuid) -> Option<String> {
         let mut c = self.pg.admin().await;
@@ -243,9 +268,10 @@ impl Call<'_> {
         self
     }
 
-    /// Select an org with `X-Locksmith-Org`.
+    /// Select an org with `X-Locksmith-Org`. The header takes the org's public id: the call looks it up when it
+    /// is sent.
     pub fn org(self, org: Uuid) -> Self {
-        self.header(ORG, &org.to_string())
+        self.header(ORG_BY_UUID, &org.to_string())
     }
 
     /// Name an org with the dev-only header.
@@ -294,6 +320,11 @@ impl Call<'_> {
     async fn send_body(self, verb: Method, uri: &str, body: Body) -> Reply {
         let mut b = Request::builder().method(verb).uri(uri);
         for (name, value) in &self.headers {
+            if name == ORG_BY_UUID {
+                let org: Uuid = value.parse().unwrap();
+                b = b.header(ORG, self.world.public_id("orgs", org).await);
+                continue;
+            }
             b = b.header(name, value);
         }
         let resp = self

@@ -21,11 +21,9 @@ async fn org_with_agent(w: &World, name: &str) -> (Uuid, Uuid) {
         .anonymous()
         .post("/v1/orgs", json!({ "name": name }))
         .await;
-    let org: Uuid = r.expect(StatusCode::CREATED).body["id"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
+    let org: Uuid = w
+        .internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
+        .await;
     (org, agent(w, org, &format!("{name}-agent")).await)
 }
 
@@ -73,12 +71,20 @@ async fn fresh(w: &World, at: (Uuid, Uuid), kind: &str) -> Uuid {
     session(w, at, Uuid::new_v4(), kind, 0.0, 0.0).await
 }
 
+/// The org's listed sessions, each `id` (a public id) swapped for the row's uuid so tests compare it with the rows
+/// they planted.
 async fn listed(w: &World, org: Uuid) -> Vec<Value> {
     let r = w.anonymous().dev(org).get(SESSIONS).await;
-    r.expect(StatusCode::OK).body["items"]
+    let mut items = r.expect(StatusCode::OK).body["items"]
         .as_array()
         .unwrap()
-        .clone()
+        .clone();
+    for item in &mut items {
+        let public = item["id"].as_str().unwrap().to_owned();
+        assert!(public.starts_with("se_"), "{public}");
+        item["id"] = json!(w.internal_id(&public).await.to_string());
+    }
+    items
 }
 
 /// The ids of the listed sessions in `state`, sorted.
@@ -238,11 +244,18 @@ async fn revoking_a_session_revokes_its_token_is_recorded_and_refuses_what_is_no
         let path = format!("{SESSIONS}/{id}/revoke");
         w.anonymous().dev(x.0).post(&path, Value::Null).await.status
     };
-    assert_eq!(revoke(&theirs.to_string()).await, StatusCode::NOT_FOUND);
+    let (theirs_p, one_p) = (
+        w.public_id("agent_sessions", theirs).await,
+        w.public_id("agent_sessions", one).await,
+    );
+    assert_eq!(revoke(&theirs_p).await, StatusCode::NOT_FOUND);
+    assert_eq!(revoke("se_00000000000000").await, StatusCode::NOT_FOUND);
     assert_eq!(revoke(MISSING).await, StatusCode::NOT_FOUND);
     assert_eq!(revoke("not-a-uuid").await, StatusCode::NOT_FOUND);
-    assert_eq!(revoke(&one.to_string()).await, StatusCode::NO_CONTENT);
+    // The internal uuid names nothing.
     assert_eq!(revoke(&one.to_string()).await, StatusCode::NOT_FOUND);
+    assert_eq!(revoke(&one_p).await, StatusCode::NO_CONTENT);
+    assert_eq!(revoke(&one_p).await, StatusCode::NOT_FOUND);
 
     let left = listed(&w, x.0).await;
     assert_eq!(ids(&left, "live"), sorted(&[keep]));
@@ -484,7 +497,7 @@ async fn a_profile_says_who_connected_an_agent_from_what_and_hides_addresses_fro
     assert_eq!(p["credential"], "oauth");
     assert_eq!(
         p["person"],
-        json!({ "user_id": bob.id, "email": "bob@acme.test" })
+        json!({ "user_id": w.user_public(bob.id).await, "email": "bob@acme.test" })
     );
     assert_eq!(p["product"], "Claude Code");
     assert_eq!(p["logo"], "claude");
@@ -507,7 +520,7 @@ async fn a_profile_says_who_connected_an_agent_from_what_and_hides_addresses_fro
 
     let before = &named(&mine, "Cursor 2");
     assert_eq!(before["type"], "person");
-    assert_eq!(before["person"]["user_id"], carol.id.to_string());
+    assert_eq!(before["person"]["user_id"], w.user_public(carol.id).await);
     assert_eq!(before["product"], "Cursor");
     assert_eq!(before["logo"], "cursor");
     for part in ["mcp", "registration", "connected", "block"] {

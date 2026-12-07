@@ -21,7 +21,7 @@ async fn me_shows_the_profile_and_how_the_user_signed_in() {
         .await
         .expect(StatusCode::OK)
         .body;
-    assert_eq!(me["user_id"], json!(alice.id.to_string()));
+    assert_eq!(me["user_id"], json!(w.user_public(alice.id).await));
     assert_eq!(me["email"], json!("alice@acme.test"));
     assert_eq!(me["email_verified"], json!(true));
     assert_eq!(me["display_name"], json!(null));
@@ -116,11 +116,12 @@ async fn the_display_name_and_picture_change_only_the_callers_row() {
         .await
         .expect(StatusCode::OK)
         .body;
+    let alice_public = w.user_public(alice.id).await;
     let row = list["items"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|m| m["user_id"] == json!(alice.id.to_string()))
+        .find(|m| m["user_id"] == json!(alice_public))
         .unwrap()
         .clone();
     assert_eq!(row["display_name"], json!("Alice Liddell"));

@@ -25,10 +25,12 @@ use crate::audit;
 use crate::auth::{OrgBinding, OrgRole, Person};
 use crate::db::sql::{self, Row};
 use crate::problem::ApiError;
+use crate::public_id::Kind;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Org {
-    pub id: Uuid,
+    /// The org's public id (`org_` and 14 characters).
+    pub id: String,
     pub name: String,
     pub region: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -47,13 +49,13 @@ pub struct NewOrg {
 
 macro_rules! cols {
     () => {
-        "id, name, region, created_at, updated_at"
+        "public_id, name, region, created_at, updated_at"
     };
 }
 
 fn from_row(r: &sql::PgRow) -> sql::Result<Org> {
     Ok(Org {
-        id: r.try_get("id")?,
+        id: r.try_get("public_id")?,
         name: r.try_get("name")?,
         region: r.try_get("region")?,
         created_at: utc(r, "created_at")?,
@@ -115,13 +117,14 @@ pub async fn create(
             })
         })
         .await?;
-    Ok(created(format!("/v1/orgs/{id}"), org))
+    Ok(created(format!("/v1/orgs/{}", org.id), org))
 }
 
 /// One org of `GET /v1/orgs`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OrgListItem {
-    pub id: Uuid,
+    /// The org's public id: the value of `X-Locksmith-Org` that selects it.
+    pub id: String,
     pub name: String,
     /// The caller's own default org.
     pub personal: bool,
@@ -160,7 +163,7 @@ pub async fn list(
             Box::pin(async move {
                 let Some(user) = user else {
                     let rows = sql::query(
-                        "SELECT id, name, false AS personal, 'owner' AS role FROM orgs \
+                        "SELECT id, public_id, name, false AS personal, 'owner' AS role FROM orgs \
                          WHERE id = $1 AND ($2::uuid IS NULL OR id > $2)",
                     )
                     .bind(org_id)
@@ -174,7 +177,7 @@ pub async fn list(
                     .execute(&mut *c)
                     .await?;
                 let rows = sql::query(
-                    "SELECT o.id, o.name, u.personal_org_id = o.id AS personal, m.role \
+                    "SELECT o.id, o.public_id, o.name, u.personal_org_id = o.id AS personal, m.role \
                      FROM memberships m \
                      JOIN orgs o ON o.id = m.org_id \
                      JOIN users u ON u.id = m.user_id \
@@ -192,15 +195,18 @@ pub async fn list(
         })
         .await?;
     let items = super::all(&rows, |r| {
-        Ok(OrgListItem {
-            id: r.try_get("id")?,
-            name: r.try_get("name")?,
-            personal: r.try_get("personal")?,
-            role: OrgRole::parse(r.try_get("role")?)
-                .ok_or_else(|| sql::Error::Decode("unknown org role".into()))?,
-        })
+        Ok((
+            r.try_get("id")?,
+            OrgListItem {
+                id: r.try_get("public_id")?,
+                name: r.try_get("name")?,
+                personal: r.try_get("personal")?,
+                role: OrgRole::parse(r.try_get("role")?)
+                    .ok_or_else(|| sql::Error::Decode("unknown org role".into()))?,
+            },
+        ))
     })?;
-    Ok(Json(Paged::new(items, page, |o| o.id)))
+    Ok(Json(Paged::keyed(items, page)))
 }
 
 /// `GET /v1/orgs/current`: the org the request is bound to. A human's org is resolved on the
@@ -231,7 +237,7 @@ pub async fn get_current(
     operation_id = "get_org",
     tag = "orgs",
     summary = "Get the bound org",
-    params(("org_id" = Uuid, Path, description = "Org id")),
+    params(("org_id" = String, Path, description = "Org public id")),
     responses(
         (status = 200, description = "OK", body = Org),
         ReadErrors,
@@ -241,12 +247,13 @@ pub async fn get_current(
 pub async fn get_one(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiPath(org_id): ApiPath<Uuid>,
+    ApiPath(org_id): ApiPath<String>,
 ) -> Result<Json<Org>, ApiError> {
-    if org_id != org.org_id {
+    let found = load(&state, org).await?;
+    if found.id != org_id {
         return Err(ApiError::not_found());
     }
-    Ok(Json(load(&state, org).await?))
+    Ok(Json(found))
 }
 
 /// The bound org's row, read inside its own tenant transaction.
@@ -267,21 +274,35 @@ async fn load(state: &AppState, scope: impl Into<crate::db::Scope>) -> Result<Or
         .await
 }
 
-/// The org a path names, when it is the bound one. Only the bound org exists as far as a request
+/// The org a path names (by public id), when it is the bound one. Only the bound org exists as far as a request
 /// can tell: another id, or a malformed one, is `404`.
-fn bound(org: &OrgBinding, path_id: &str) -> Result<Uuid, ApiError> {
-    (path_id.len() == 36)
-        .then(|| Uuid::try_parse(path_id).ok())
-        .flatten()
-        .filter(|id| *id == org.org_id)
-        .ok_or_else(ApiError::not_found)
+async fn bound(state: &AppState, org: OrgBinding, path_id: &str) -> Result<Uuid, ApiError> {
+    if !Kind::Org.is(path_id) {
+        return Err(ApiError::not_found());
+    }
+    let path_id = path_id.to_owned();
+    let org_id = org.org_id;
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                // The orgs policy shows the bound org alone: any other id is not found.
+                let id = Kind::Org.resolve(c, &path_id).await?;
+                if id == org_id {
+                    Ok(id)
+                } else {
+                    Err(ApiError::not_found())
+                }
+            })
+        })
+        .await
 }
 
 /// Path of the org routes that change the bound org.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Path)]
 pub struct OrgPath {
-    /// Org id. It must be the org the request is bound to.
+    /// Org public id. It must be the org the request is bound to.
     org_id: String,
 }
 
@@ -307,7 +328,7 @@ pub async fn rename(
     ApiPath(path): ApiPath<OrgPath>,
     ApiJson(input): ApiJson<NewOrg>,
 ) -> Result<Json<Org>, ApiError> {
-    let org_id = bound(&org, &path.org_id)?;
+    let org_id = bound(&state, org, &path.org_id).await?;
     let me = org.manager(true)?;
     validate_name(&input.name)?;
     let renamed = state
@@ -357,7 +378,7 @@ pub async fn delete(
     org: OrgBinding,
     ApiPath(path): ApiPath<OrgPath>,
 ) -> Result<StatusCode, ApiError> {
-    let org_id = bound(&org, &path.org_id)?;
+    let org_id = bound(&state, org, &path.org_id).await?;
     let me = org.manager(false)?;
     state
         .db()

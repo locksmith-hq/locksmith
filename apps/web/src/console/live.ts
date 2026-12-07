@@ -165,10 +165,17 @@ export const auditIds = {
       .map(([, v]) => v),
 };
 
+/** A user's public id (`usr_...`) by their email, when the console knows them as a member. */
+export const userIdOf = (email: string): string | undefined => ids.member.get(email);
+/** The email of the member with public id `userId`, when the console knows them. */
+export const emailOfUser = (userId: string): string | undefined => [...ids.member].find(([, v]) => v === userId)?.[0];
+
 /** A ledger reference (`agent:<id>`, `user:<id>`, `secret:<id>`) by the name the console shows for it. */
 export function refName(ref: string): string {
   const [type, id] = ref.split(":") as [string, string | undefined];
   if (!id) return ref;
+  // The API names a row that is gone (a user who left the workspace) `unknown`.
+  if (id === "unknown") return type === "user" ? "Former user" : `Removed ${type}`;
   if (type === "agent") return agentNameOf(id);
   if (type === "user") return [...ids.member].find(([, v]) => v === id)?.[0] ?? ref;
   if (type === "secret") {

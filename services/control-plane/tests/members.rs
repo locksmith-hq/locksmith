@@ -21,6 +21,8 @@ struct Cast {
     bob: Person,
     carol: Person,
     dave: Person,
+    /// Each person's user public id, by uuid.
+    public: std::collections::HashMap<Uuid, String>,
 }
 
 async fn cast() -> Cast {
@@ -31,12 +33,17 @@ async fn cast() -> Cast {
         w.person("carol").await,
         w.person("dave").await,
     );
+    let mut public = std::collections::HashMap::new();
+    for p in [alice, bob, carol, dave] {
+        public.insert(p.id, w.user_public(p.id).await);
+    }
     Cast {
         w,
         alice,
         bob,
         carol,
         dave,
+        public,
     }
 }
 
@@ -49,7 +56,7 @@ async fn bobs_org() -> Cast {
     c
 }
 
-fn member(id: impl std::fmt::Display) -> String {
+fn member_path(id: impl std::fmt::Display) -> String {
     format!("{MEMBERS}/{id}")
 }
 
@@ -93,6 +100,16 @@ fn parsed(ledger: Vec<Entry>) -> Vec<(String, String, Option<String>, Value)> {
 }
 
 impl Cast {
+    /// `/v1/orgs/current/members/<user public id>`.
+    async fn member(&self, user: Uuid) -> String {
+        member_path(self.w.user_public(user).await)
+    }
+
+    /// A person's user public id.
+    fn u(&self, user: Uuid) -> String {
+        self.public[&user].clone()
+    }
+
     /// The ledger of `org` without the sign-in events of its people.
     async fn events(&self, org: Uuid) -> Vec<(String, String, Option<String>, Value)> {
         parsed(self.w.ledger(org).await)
@@ -109,7 +126,9 @@ impl Cast {
             .await
             .expect(StatusCode::CREATED);
         (
-            r.body["invite"]["id"].as_str().unwrap().parse().unwrap(),
+            self.w
+                .internal_id(r.body["invite"]["id"].as_str().unwrap())
+                .await,
             r.body["token"].as_str().unwrap().to_owned(),
         )
     }
@@ -149,7 +168,7 @@ async fn members_are_listed_with_email_and_role_in_pages_and_only_for_the_bound_
     assert_eq!(items.len(), 3);
     let carol = items
         .iter()
-        .find(|m| m["user_id"] == json!(c.carol.id))
+        .find(|m| m["user_id"] == json!(c.u(c.carol.id)))
         .unwrap();
     assert_eq!(carol["email"], "carol@acme.test");
     assert_eq!(carol["role"], "member");
@@ -195,7 +214,7 @@ async fn members_are_listed_with_email_and_role_in_pages_and_only_for_the_bound_
             .iter()
             .map(|m| m["user_id"].clone())
             .collect::<Vec<_>>(),
-        [json!(c.dave.id)]
+        [json!(c.u(c.dave.id))]
     );
     let dev = c.w.anonymous().dev(c.bob.org).get(MEMBERS).await;
     assert_eq!(
@@ -243,13 +262,18 @@ async fn groups_are_listed_on_every_plan_and_the_user_page_shows_groups_and_proj
     // The list names each member's groups, with no plan that has the `groups` feature.
     let list = c.w.as_("bob").get(MEMBERS).await.expect(StatusCode::OK);
     let items = list.body["items"].as_array().unwrap();
-    let of = |id: Uuid| items.iter().find(|m| m["user_id"] == json!(id)).unwrap();
+    let of = |id: Uuid| {
+        items
+            .iter()
+            .find(|m| m["user_id"] == json!(c.u(id)))
+            .unwrap()
+    };
     assert_eq!(of(c.carol.id)["groups"], platform);
     assert_eq!(of(c.alice.id)["groups"], json!([]));
 
     // An owner reads carol's page: her groups, and the projects she opens (the open build makes
     // every member an admin of every project), by name.
-    let page = c.w.as_("bob").get(&member(c.carol.id)).await;
+    let page = c.w.as_("bob").get(&c.member(c.carol.id).await).await;
     let page = page.expect(StatusCode::OK).body;
     assert_eq!(page["email"], "carol@acme.test");
     assert_eq!(page["role"], "member");
@@ -271,23 +295,23 @@ async fn groups_are_listed_on_every_plan_and_the_user_page_shows_groups_and_proj
     // A member reads their own page, not another member's; nobody reads a stranger's.
     c.w.as_("carol")
         .org(c.bob.org)
-        .get(&member(c.carol.id))
+        .get(&c.member(c.carol.id).await)
         .await
         .expect(StatusCode::OK);
     let refused =
         c.w.as_("carol")
             .org(c.bob.org)
-            .get(&member(c.alice.id))
+            .get(&c.member(c.alice.id).await)
             .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
     c.w.as_("bob")
-        .get(&member(c.dave.id))
+        .get(&c.member(c.dave.id).await)
         .await
         .expect(StatusCode::NOT_FOUND);
     // The dev header reads it as it reads the list.
     c.w.anonymous()
         .dev(c.bob.org)
-        .get(&member(c.carol.id))
+        .get(&c.member(c.carol.id).await)
         .await
         .expect(StatusCode::OK);
 }
@@ -299,8 +323,10 @@ async fn a_member_reads_the_list_but_cannot_change_a_role_remove_anyone_or_touch
     c.w.as_("bob").get(MEMBERS).await.expect(StatusCode::OK);
     let bob = || c.w.as_("bob");
     let refused = [
-        bob().patch(&member(c.carol.id), role("admin")).await,
-        bob().delete(&member(c.carol.id)).await,
+        bob()
+            .patch(&c.member(c.carol.id).await, role("admin"))
+            .await,
+        bob().delete(&c.member(c.carol.id).await).await,
         bob()
             .post(
                 INVITES,
@@ -327,9 +353,11 @@ async fn an_admin_changes_and_removes_members_but_cannot_make_change_or_remove_a
     let c = bobs_org().await;
     c.w.plant(c.bob.org, c.bob.id, "admin").await;
     let bob = || c.w.as_("bob");
-    let res = bob().patch(&member(c.carol.id), role("admin")).await;
+    let res = bob()
+        .patch(&c.member(c.carol.id).await, role("admin"))
+        .await;
     let res = res.expect(StatusCode::OK);
-    assert_eq!(res.body["user_id"], json!(c.carol.id));
+    assert_eq!(res.body["user_id"], json!(c.u(c.carol.id)));
     assert_eq!(res.body["email"], "carol@acme.test");
     assert_eq!(res.body["role"], "admin");
     let changed = entry(
@@ -340,9 +368,13 @@ async fn an_admin_changes_and_removes_members_but_cannot_make_change_or_remove_a
     );
     assert_eq!(c.events(c.bob.org).await, std::slice::from_ref(&changed));
     for r in [
-        bob().patch(&member(c.carol.id), role("owner")).await,
-        bob().patch(&member(c.alice.id), role("member")).await,
-        bob().delete(&member(c.alice.id)).await,
+        bob()
+            .patch(&c.member(c.carol.id).await, role("owner"))
+            .await,
+        bob()
+            .patch(&c.member(c.alice.id).await, role("member"))
+            .await,
+        bob().delete(&c.member(c.alice.id).await).await,
         bob()
             .post(
                 INVITES,
@@ -361,7 +393,7 @@ async fn an_admin_changes_and_removes_members_but_cannot_make_change_or_remove_a
         Some("admin")
     );
 
-    let gone = bob().delete(&member(c.carol.id)).await;
+    let gone = bob().delete(&c.member(c.carol.id).await).await;
     gone.expect(StatusCode::NO_CONTENT);
     assert_eq!(c.w.role_of(c.bob.org, c.carol.id).await, None);
     let removed = entry(
@@ -377,7 +409,7 @@ async fn an_admin_changes_and_removes_members_but_cannot_make_change_or_remove_a
 async fn an_owner_promotes_and_demotes_owners_and_an_unchanged_role_writes_no_event() {
     let c = bobs_org().await;
     let patch = async |who: Uuid, to: &'static str| {
-        let path = member(who);
+        let path = c.member(who).await;
         let r = c.w.as_("bob").patch(&path, role(to)).await;
         r.expect(StatusCode::OK);
     };
@@ -401,9 +433,9 @@ async fn the_last_owner_cannot_be_demoted_removed_or_leave() {
     c.w.plant(c.bob.org, c.alice.id, "admin").await;
     for r in [
         c.w.as_("bob")
-            .patch(&member(c.bob.id), role("member"))
+            .patch(&c.member(c.bob.id).await, role("member"))
             .await,
-        c.w.as_("bob").delete(&member(c.bob.id)).await,
+        c.w.as_("bob").delete(&c.member(c.bob.id).await).await,
     ] {
         let r = r.expect(StatusCode::CONFLICT);
         assert_eq!(r.body["type"], "urn:locksmith:problem:conflict");
@@ -412,14 +444,14 @@ async fn the_last_owner_cannot_be_demoted_removed_or_leave() {
     // he acts in by default with no membership check: he still cannot be removed from it or
     // leave it.
     c.w.plant(c.bob.org, c.alice.id, "owner").await;
-    let bob_path = member(c.bob.id);
+    let bob_path = c.member(c.bob.id).await;
     let by_alice = c.w.as_("alice").org(c.bob.org).delete(&bob_path).await;
     let r = by_alice.expect(StatusCode::CONFLICT);
     assert_eq!(
         r.body["detail"],
         "a user cannot be removed from their personal organization"
     );
-    let leave = c.w.as_("bob").delete(&member(c.bob.id)).await;
+    let leave = c.w.as_("bob").delete(&c.member(c.bob.id).await).await;
     leave.expect(StatusCode::CONFLICT);
     assert_eq!(
         c.w.role_of(c.bob.org, c.bob.id).await.as_deref(),
@@ -431,7 +463,7 @@ async fn the_last_owner_cannot_be_demoted_removed_or_leave() {
 #[tokio::test]
 async fn two_owners_demoting_each_other_at_once_leave_exactly_one_owner() {
     let c = bobs_org().await;
-    let (bob_path, alice_path) = (member(c.bob.id), member(c.alice.id));
+    let (bob_path, alice_path) = (c.member(c.bob.id).await, c.member(c.alice.id).await);
     let (a, b) = tokio::join!(
         c.w.as_("alice")
             .org(c.bob.org)
@@ -457,7 +489,7 @@ async fn two_owners_demoting_each_other_at_once_leave_exactly_one_owner() {
 async fn a_member_leaves_an_org_that_is_not_their_personal_one_and_its_last_owner_cannot() {
     let c = bobs_org().await;
     let carol = c.w.as_("carol").org(c.bob.org);
-    let left = carol.delete(&member(c.carol.id)).await;
+    let left = carol.delete(&c.member(c.carol.id).await).await;
     left.expect(StatusCode::NO_CONTENT);
     assert_eq!(c.w.role_of(c.bob.org, c.carol.id).await, None);
     assert_eq!(
@@ -472,7 +504,7 @@ async fn a_member_leaves_an_org_that_is_not_their_personal_one_and_its_last_owne
     // Alice alone owns it now: she cannot leave.
     c.w.plant(c.bob.org, c.bob.id, "member").await;
     let alice = c.w.as_("alice").org(c.bob.org);
-    let stay = alice.delete(&member(c.alice.id)).await;
+    let stay = alice.delete(&c.member(c.alice.id).await).await;
     stay.expect(StatusCode::CONFLICT);
     assert_eq!(
         c.w.role_of(c.bob.org, c.alice.id).await.as_deref(),
@@ -485,10 +517,10 @@ async fn not_a_member_or_a_malformed_id_is_404_and_a_bad_body_400() {
     let c = bobs_org().await;
     let bob = || c.w.as_("bob");
     for r in [
-        bob().patch(&member(c.dave.id), role("admin")).await,
-        bob().delete(&member(c.dave.id)).await,
-        bob().patch(&member("nope"), role("admin")).await,
-        bob().delete(&member("nope")).await,
+        bob().patch(&c.member(c.dave.id).await, role("admin")).await,
+        bob().delete(&c.member(c.dave.id).await).await,
+        bob().patch(&member_path("nope"), role("admin")).await,
+        bob().delete(&member_path("nope")).await,
     ] {
         r.expect(StatusCode::NOT_FOUND);
     }
@@ -497,7 +529,7 @@ async fn not_a_member_or_a_malformed_id_is_404_and_a_bad_body_400() {
         json!({}),
         json!({ "role": "admin", "extra": 1 }),
     ] {
-        let r = bob().patch(&member(c.carol.id), body).await;
+        let r = bob().patch(&c.member(c.carol.id).await, body).await;
         r.expect(StatusCode::BAD_REQUEST);
     }
     assert!(c.events(c.bob.org).await.is_empty());
@@ -508,19 +540,21 @@ async fn writes_need_a_signed_in_person_the_dev_header_and_a_bad_credential_are_
     let c = bobs_org().await;
     let dev = || c.w.anonymous().dev(c.bob.org);
     for r in [
-        dev().patch(&member(c.carol.id), role("admin")).await,
-        dev().delete(&member(c.carol.id)).await,
+        dev()
+            .patch(&c.member(c.carol.id).await, role("admin"))
+            .await,
+        dev().delete(&c.member(c.carol.id).await).await,
         dev()
             .post(INVITES, json!({ "email": "a@b.test", "role": "member" }))
             .await,
         dev().get(INVITES).await,
         dev().post(ACCEPT, json!({ "token": "A".repeat(43) })).await,
         c.w.anonymous()
-            .patch(&member(c.carol.id), role("admin"))
+            .patch(&c.member(c.carol.id).await, role("admin"))
             .await,
         c.w.anonymous()
             .header("authorization", "Bearer NOT-A-TOKEN")
-            .delete(&member(c.carol.id))
+            .delete(&c.member(c.carol.id).await)
             .await,
     ] {
         r.expect(StatusCode::UNAUTHORIZED);
@@ -537,16 +571,16 @@ async fn a_stranger_changes_removes_and_reads_nothing_of_another_org() {
     // Carol is a member of bob's org, not of dave's: to dave she does not exist.
     for r in [
         c.w.as_("dave")
-            .patch(&member(c.carol.id), role("admin"))
+            .patch(&c.member(c.carol.id).await, role("admin"))
             .await,
-        c.w.as_("dave").delete(&member(c.carol.id)).await,
+        c.w.as_("dave").delete(&c.member(c.carol.id).await).await,
         c.w.as_("dave")
-            .patch(&member(c.bob.id), role("member"))
+            .patch(&c.member(c.bob.id).await, role("member"))
             .await,
         // Naming bob's org does not help someone who is not in it.
         c.w.as_("dave")
             .org(c.bob.org)
-            .patch(&member(c.carol.id), role("admin"))
+            .patch(&c.member(c.carol.id).await, role("admin"))
             .await,
     ] {
         r.expect(StatusCode::NOT_FOUND);
@@ -589,7 +623,7 @@ async fn an_invite_token_is_returned_once_and_stored_only_as_its_sha256() {
     let created = &res.body["invite"];
     assert_eq!(created["email"], "bob@acme.test");
     assert_eq!(created["role"], "member");
-    assert_eq!(created["invited_by"], json!(c.alice.id));
+    assert_eq!(created["invited_by"], json!(c.u(c.alice.id)));
     assert_eq!(created["accepted_at"], Value::Null);
     assert_eq!(created["revoked_at"], Value::Null);
     let at = |field: &str| {
@@ -598,7 +632,7 @@ async fn an_invite_token_is_returned_once_and_stored_only_as_its_sha256() {
     };
     assert_eq!((at("expires_at") - at("created_at")).whole_days(), 7);
 
-    let id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
+    let id: Uuid = c.w.internal_id(created["id"].as_str().unwrap()).await;
     let row = c.invite_row(id).await;
     assert_eq!(row.get::<Uuid, _>("org_id"), c.alice.org);
     assert_eq!(row.get::<String, _>("hash"), sha256_hex(token));
@@ -686,7 +720,8 @@ async fn an_invite_is_accepted_once_by_the_invited_verified_address_and_by_nobod
     c.accept("xbob", &token).await.expect(StatusCode::FORBIDDEN);
 
     let ok = c.accept("bob", &token).await.expect(StatusCode::OK);
-    assert_eq!(ok.body, json!({ "org_id": c.alice.org, "role": "admin" }));
+    let alice_org = c.w.public_id("orgs", c.alice.org).await;
+    assert_eq!(ok.body, json!({ "org_id": alice_org, "role": "admin" }));
     assert_eq!(
         c.w.role_of(c.alice.org, c.bob.id).await.as_deref(),
         Some("admin")
@@ -712,7 +747,7 @@ async fn an_invite_is_accepted_once_by_the_invited_verified_address_and_by_nobod
             .as_array()
             .unwrap()
             .iter()
-            .any(|m| m["user_id"] == json!(c.bob.id))
+            .any(|m| m["user_id"] == json!(c.u(c.bob.id)))
     );
     let in_org = c.w.as_("bob").org(c.alice.org).get(INVITES).await;
     in_org.expect(StatusCode::OK);
@@ -733,7 +768,7 @@ async fn an_expired_a_revoked_and_an_already_a_member_invite_are_the_same_404() 
     )
     .await;
     let (revoked, revoked_token) = c.invite("alice", "carol@acme.test", "member").await;
-    let uri = format!("{INVITES}/{revoked}");
+    let uri = format!("{INVITES}/{}", c.w.public_id("invites", revoked).await);
     c.w.as_("alice")
         .delete(&uri)
         .await
@@ -796,7 +831,8 @@ async fn invites_stay_inside_their_org() {
     // Dave is bound to his own org.
     let list = c.w.as_("dave").get(INVITES).await.expect(StatusCode::OK);
     assert_eq!(list.body["items"], json!([]));
-    let r = c.w.as_("dave").delete(&format!("{INVITES}/{id}")).await;
+    let pid = c.w.public_id("invites", id).await;
+    let r = c.w.as_("dave").delete(&format!("{INVITES}/{pid}")).await;
     r.expect(StatusCode::NOT_FOUND);
     assert!(!c.invite_row(id).await.get::<bool, _>("revoked"));
     let (mine, _) = c.invite("dave", "erin@acme.test", "member").await;

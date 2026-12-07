@@ -84,6 +84,33 @@ pub async fn role_in(
     .await
 }
 
+/// The org whose public id is `public_id` (the `X-Locksmith-Org` header), when `user_id` may act in it: their
+/// personal org, or an org they are a member of (migration 0024 shows those orgs to `app.login_user`). `None`
+/// otherwise, the same as an org that does not exist.
+pub async fn org_by_public_id(
+    db: &Database,
+    user_id: Uuid,
+    personal_org: Uuid,
+    public_id: String,
+) -> Result<Option<Uuid>, ApiError> {
+    db.with_org(personal_org, move |c| {
+        Box::pin(async move {
+            sql::query("SELECT set_config('app.login_user', $1, true)")
+                .bind(user_id.to_string())
+                .execute(&mut *c)
+                .await?;
+            let id = sql::query_scalar(
+                "SELECT id FROM orgs WHERE public_id = $1 AND deleted_at IS NULL",
+            )
+            .bind(public_id)
+            .fetch_optional(c)
+            .await?;
+            Ok(id)
+        })
+    })
+    .await
+}
+
 /// Ledger a refusal for an identity that already has a user (an org to attribute it to). An
 /// identity with no user has no org chain to write to and gets no row at all. Best effort: the
 /// refusal stands whether or not the event could be written.

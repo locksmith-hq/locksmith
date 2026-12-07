@@ -83,11 +83,8 @@ async fn new_org(w: &World, name: &str) -> Uuid {
         .anonymous()
         .post("/v1/orgs", json!({ "name": name }))
         .await;
-    r.expect(StatusCode::CREATED).body["id"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap()
+    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
+        .await
 }
 
 async fn setup(name: &str) -> Setup {

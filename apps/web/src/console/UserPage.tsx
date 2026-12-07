@@ -1,4 +1,5 @@
-// The user page (`#/members/user/<email>`): one user of the workspace, opened from a row of User Management. Their
+// The user page (`#/members/user/<user id>`, the user's public id; a pending invite, or an older link, names the
+// email instead): one user of the workspace, opened from a row of User Management. Their
 // details, the projects they can open with their role on each, their groups, and their agents with the agents' recent
 // sessions. Connected, the groups and projects come from `GET /v1/orgs/current/members/{user_id}`, which answers with
 // the reach the API enforces for that user. Groups are listed on every plan; changing them is the Team plan's.
@@ -21,12 +22,21 @@ import { AgentName } from "./agentName";
 import type { Agent, Member, ProjectRole, Session, UserProject } from "./data";
 import * as seed from "./data";
 import { Crumbs, Head, ago } from "./kit";
-import { isLive, remote } from "./live";
+import { emailOfUser, isLive, remote, userIdOf } from "./live";
 import { useLocked } from "./plans";
 import { personOf } from "./Sessions";
 
-/** The link to a user's page. Pending invites have one too: the page then says they have not joined. */
-export const userHref = (email: string) => `#/members/user/${encodeURIComponent(email)}`;
+/**
+ * The link to a user's page, by the user's public id when the console knows it. Pending invites have one too, by
+ * email: the page then says they have not joined.
+ */
+export const userHref = (email: string) => `#/members/user/${encodeURIComponent(userIdOf(email) ?? email)}`;
+
+/** The email a user page's route names: a user public id (`usr_...`) is looked up, anything else is an email. */
+export const userRouteEmail = (part: string): string => {
+  const v = decodeURIComponent(part);
+  return v.startsWith("usr_") ? (emailOfUser(v) ?? v) : v;
+};
 
 export interface UserPageProps {
   email: string;

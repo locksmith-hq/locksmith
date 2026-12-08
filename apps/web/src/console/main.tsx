@@ -15,10 +15,10 @@ import { createAuth } from "./auth";
 import { SignIn } from "./SignIn";
 import { chooseOrg, load, rememberOrg } from "./live";
 import { signedOriginFetch } from "./signed-origin";
-import { loadSettings, setting } from "./settings";
+import { loadSettings, setting } from "./runtimeSettings";
 
 const root = createRoot(document.getElementById("root")!);
-// A self-hosted build reads its settings from the server first (./settings.ts); a cloud build has them built in.
+// A self-hosted build reads its settings from the server first (./runtimeSettings.ts); a cloud build has them built in.
 let settingsFailed: unknown;
 await loadSettings().catch((e: unknown) => (settingsFailed = e));
 const url: string | undefined = setting("VITE_API_URL");

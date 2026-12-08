@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadSettings, setting } from "./settings";
+import { loadSettings, setting } from "./runtimeSettings";
 
 const json = (body: unknown, status = 200) =>
   (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;

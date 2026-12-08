@@ -1,6 +1,6 @@
 // Access pages inside one Secret Management project: machines and approvals.
 // The per-project stores are in access-store.ts. On a control plane, machines are its workload identities.
-import { setting } from "../settings";
+import { setting } from "../runtimeSettings";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Label } from "@locksmith-hq/ui/label";

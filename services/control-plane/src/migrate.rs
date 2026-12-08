@@ -286,6 +286,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "public id registry",
         include_str!("../migrations/0057_public_id_registry.sql"),
     ),
+    (
+        58,
+        "install admission",
+        include_str!("../migrations/0058_install_admission.sql"),
+    ),
 ];
 
 /// The migrator over the embedded migrations.

@@ -240,8 +240,9 @@ export function buildWorkloadIdentity(f: WorkloadForm): NewWorkloadIdentity {
 }
 
 export class ApiError extends LocksmithError {
-  constructor(status: number, message: string) {
-    super(status, { detail: message });
+  /** `type` is the problem's type URN (`urn:locksmith:problem:<slug>`), when the API sent one. */
+  constructor(status: number, message: string, type?: string) {
+    super(status, type ? { detail: message, type } : { detail: message });
     this.name = "ApiError";
   }
 }
@@ -481,7 +482,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     try {
       return unwrap(r);
     } catch (e) {
-      if (e instanceof LocksmithError) throw new ApiError(e.status, e.message);
+      if (e instanceof LocksmithError) throw new ApiError(e.status, e.message, e.problem.type);
       throw e;
     }
   }

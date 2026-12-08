@@ -6002,6 +6002,33 @@
         ],
         "type": "string"
       },
+      "SetupClaim": {
+        "additionalProperties": false,
+        "description": "The token from the setup link. It travels in the body, never a query string. No `Debug`.",
+        "properties": {
+          "token": {
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
+      "SetupDone": {
+        "properties": {
+          "org_id": {
+            "description": "The workspace's public id: the caller owns it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "org_id"
+        ],
+        "type": "object"
+      },
       "Share": {
         "description": "One share link, as its maker and the workspace's owners and admins see it. Never the link, its key or the value.",
         "properties": {
@@ -17753,6 +17780,97 @@
         "summary": "Remove production access (workspace owners and admins, project admins)",
         "tags": [
           "policies"
+        ]
+      }
+    },
+    "/v1/setup": {
+      "post": {
+        "operationId": "claim_setup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupClaim"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupDone"
+                }
+              }
+            },
+            "description": "The caller owns the install's workspace"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "Become the owner of a new self-hosted install",
+        "tags": [
+          "orgs"
         ]
       }
     },

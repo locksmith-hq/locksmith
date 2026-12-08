@@ -413,6 +413,25 @@ where
     if let Some(mailer) = &mailer {
         state = state.with_mailer(mailer.clone());
     }
+    // A self-hosted install with one workspace: invite-only, and a setup link while nobody has signed in.
+    let setup_announce = match &config.install {
+        crate::install::Install::Shared => None,
+        crate::install::Install::Single { workspace_name } => {
+            let single = Arc::new(crate::install::SingleWorkspace::new(workspace_name.clone()));
+            state = state.with_single_workspace(single.clone());
+            let console = state.console_url().map_or_else(
+                || format!("http://localhost:{}", config.bind.port()),
+                str::to_owned,
+            );
+            tracing::info!("one-workspace install: sign-up is invite-only");
+            Some(tokio::spawn(crate::install::announce_setup(
+                database.clone(),
+                readiness.clone(),
+                single,
+                console,
+            )))
+        }
+    };
     let notifications = {
         let (db, console) = (database.clone(), state.console_url().map(str::to_owned));
         tokio::spawn(async move {
@@ -477,6 +496,9 @@ where
     }
     probe.abort();
     notifications.abort();
+    if let Some(task) = setup_announce {
+        task.abort();
+    }
     if let Some(job) = checkpoints {
         job.abort();
     }

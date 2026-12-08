@@ -33,12 +33,35 @@ pub struct ResolvedUser {
     pub org_created: bool,
 }
 
+/// Who may become a user on first sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    /// Anyone with a verified email (the hosted service).
+    Open,
+    /// A self-hosted single-workspace install ([`crate::install`]): only an identity with an open
+    /// invite to the workspace for its verified email. Its first sign-in accepts that invite.
+    Invited,
+    /// The install's setup link was spent on this sign-in (`POST /v1/setup`): the first owner.
+    Setup,
+}
+
 /// Find or create the user for `identity` and return its personal org.
 ///
 /// `403` ([`ApiError::email_verification_required`]) when the identity's email is not verified,
 /// before the database is touched: an unverified address may be someone else's, so it gets no
 /// user, no org and no link.
 pub async fn resolve(db: &Database, identity: &HumanIdentity) -> Result<ResolvedUser, ApiError> {
+    resolve_with(db, identity, Admission::Open).await
+}
+
+/// [`resolve`], admitting a new identity only as `admission` allows: with [`Admission::Invited`]
+/// an identity with no user and no open invite is `403` ([`ApiError::not_invited`]) and nothing is
+/// written. An identity that already has a user is never refused here.
+pub async fn resolve_with(
+    db: &Database,
+    identity: &HumanIdentity,
+    admission: Admission,
+) -> Result<ResolvedUser, ApiError> {
     if !identity.email_verified {
         record_unverified(db, identity).await;
         return Err(ApiError::email_verification_required());
@@ -52,7 +75,9 @@ pub async fn resolve(db: &Database, identity: &HumanIdentity) -> Result<Resolved
     let subject = identity.subject.clone();
     let email_owned = email.map(str::to_owned);
     db.with_login(&identity.issuer, &identity.subject, email, move |c| {
-        Box::pin(async move { resolve_in_tx(c, &issuer, &subject, email_owned.as_deref()).await })
+        Box::pin(async move {
+            resolve_in_tx(c, &issuer, &subject, email_owned.as_deref(), admission).await
+        })
     })
     .await
 }
@@ -157,6 +182,7 @@ async fn resolve_in_tx(
     issuer: &str,
     subject: &str,
     email: Option<&str>,
+    admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
     if let Some(found) = find(c, issuer, subject).await? {
         return known(c, found, email).await;
@@ -215,12 +241,67 @@ async fn resolve_in_tx(
         let event = audit::org_personal_created(user_id, org_id, issuer);
         audit::append(c, org_id, &event).await?;
     }
+    // Invite-only: the first sign-in accepts the open invite for this address, or nothing above
+    // is kept (the error rolls the transaction back). A linked identity joins an existing user,
+    // who was admitted already.
+    if admission == Admission::Invited && linked.is_none() {
+        let accepted = match email {
+            Some(email) => accept_install_invite(c, user_id, email).await?,
+            None => false,
+        };
+        if !accepted {
+            return Err(ApiError::not_invited());
+        }
+    }
     Ok(ResolvedUser {
         user_id,
         org_id,
         created: true,
         org_created: linked.is_none(),
     })
+}
+
+/// Accept the oldest open invite for `email` to the install's workspace, as `user_id`: their
+/// membership with the invited role, the invite marked accepted and `invite.accepted` in the
+/// workspace's ledger, as `POST /v1/invites/accept` does. False when there is no workspace yet or
+/// no open invite. Leaves the transaction bound to the workspace.
+async fn accept_install_invite(
+    c: &mut sql::PgConnection,
+    user_id: Uuid,
+    email: &str,
+) -> Result<bool, ApiError> {
+    let Some(workspace) = crate::install::workspace_in(c).await? else {
+        return Ok(false);
+    };
+    bind_org(c, workspace).await?;
+    let invite: Option<(Uuid, String)> = sql::query_as(
+        "SELECT id, role FROM invites \
+         WHERE org_id = $1 AND email = lower($2) \
+           AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now() \
+         ORDER BY created_at, id LIMIT 1 FOR UPDATE",
+    )
+    .bind(workspace)
+    .bind(email)
+    .fetch_optional(&mut *c)
+    .await?;
+    let Some((invite_id, role)) = invite else {
+        return Ok(false);
+    };
+    sql::query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)")
+        .bind(workspace)
+        .bind(user_id)
+        .bind(&role)
+        .execute(&mut *c)
+        .await?;
+    sql::query("UPDATE invites SET accepted_at = now() WHERE id = $1")
+        .bind(invite_id)
+        .execute(&mut *c)
+        .await?;
+    let role =
+        ls_audit::Text::parse(&role).map_err(|_| ApiError::bare(crate::problem::Kind::Internal))?;
+    let event = audit::invite_accepted(user_id, workspace, invite_id, role);
+    audit::append(c, workspace, &event).await?;
+    Ok(true)
 }
 
 /// A known identity: bind its org and keep its email claim current. A token without an email

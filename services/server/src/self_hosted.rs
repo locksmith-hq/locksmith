@@ -31,6 +31,7 @@ pub async fn serve(
     lookup: Lookup,
     build: impl FnOnce(AppState) -> axum::Router,
 ) -> ExitCode {
+    let lookup = with_defaults(lookup);
     let loaded: Arc<OnceLock<Console>> = Arc::new(OnceLock::new());
     let for_embed = loaded.clone();
     let api = ls_control_plane::config::Config::from_lookup(|k| lookup(k));
@@ -89,6 +90,24 @@ pub async fn serve(
     .await
 }
 
+/// The defaults of a self-hosted install, under whatever the environment sets: one workspace (decision SH-5).
+/// `serve all` also points its gateway at the API next to it, serving every workspace by the agent's token.
+fn with_defaults(lookup: Lookup) -> Lookup {
+    Arc::new(move |k: &str| {
+        lookup(k).or_else(|| match k {
+            ls_control_plane::install::ENV_INSTALL => Some("single".to_owned()),
+            ls_gateway::config::ENV_ORG_MODE => Some("token".to_owned()),
+            ls_gateway::config::ENV_CONTROL_PLANE_URL => {
+                let bind = lookup(ls_control_plane::config::ENV_BIND)
+                    .unwrap_or_else(|| "127.0.0.1:8080".to_owned());
+                let port = bind.trim().rsplit(':').next()?.parse::<u16>().ok()?;
+                Some(format!("http://127.0.0.1:{port}"))
+            }
+            _ => None,
+        })
+    })
+}
+
 /// One companion that ends when either ends.
 fn join(a: Option<Companion>, b: Companion) -> Companion {
     match a {
@@ -99,5 +118,33 @@ fn join(a: Option<Companion>, b: Companion) -> Companion {
                 r = b => r,
             }
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_self_hosted_install_has_one_workspace_unless_told_otherwise() {
+        let none: Lookup = Arc::new(|_: &str| None);
+        assert_eq!(
+            with_defaults(none)(ls_control_plane::install::ENV_INSTALL).as_deref(),
+            Some("single")
+        );
+        let shared: Lookup = Arc::new(|k: &str| {
+            (k == ls_control_plane::install::ENV_INSTALL).then(|| "shared".to_owned())
+        });
+        assert_eq!(
+            with_defaults(shared)(ls_control_plane::install::ENV_INSTALL).as_deref(),
+            Some("shared")
+        );
+        let bound: Lookup = Arc::new(|k: &str| {
+            (k == ls_control_plane::config::ENV_BIND).then(|| "0.0.0.0:9000".to_owned())
+        });
+        assert_eq!(
+            with_defaults(bound)(ls_gateway::config::ENV_CONTROL_PLANE_URL).as_deref(),
+            Some("http://127.0.0.1:9000")
+        );
     }
 }

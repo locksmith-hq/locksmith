@@ -65,6 +65,7 @@ check
 first_key="$(curl -fsS "$API/config.json" | sed -n 's/.*"sealVerifyingKey":"\([^"]*\)".*/\1/p')"
 [ -n "$first_key" ] || fail "no seal verifying key in /config.json"
 docker logs "$APP" 2>&1 | grep -q 'local-kek' || fail "the first start did not report the keys it made"
+docker logs "$APP" 2>&1 | grep -q '/#/setup/' || fail "the first start printed no setup link"
 
 docker rm -f "$APP" >/dev/null
 start

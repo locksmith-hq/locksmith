@@ -20,6 +20,8 @@ pub enum Kind {
     Unprocessable,
     Unauthenticated,
     EmailVerificationRequired,
+    /// A self-hosted install lets in invited people only, and this one has no open invite.
+    NotInvited,
     Forbidden,
     /// The workspace's plan does not include the feature.
     PlanFeature,
@@ -43,6 +45,7 @@ impl Kind {
             Kind::Unprocessable => StatusCode::UNPROCESSABLE_ENTITY,
             Kind::Unauthenticated => StatusCode::UNAUTHORIZED,
             Kind::EmailVerificationRequired
+            | Kind::NotInvited
             | Kind::Forbidden
             | Kind::PlanFeature
             | Kind::PlanLimit
@@ -64,6 +67,7 @@ impl Kind {
             Kind::Unprocessable => "unprocessable",
             Kind::Unauthenticated => "unauthenticated",
             Kind::EmailVerificationRequired => "email-verification-required",
+            Kind::NotInvited => "not-invited",
             Kind::Forbidden => "forbidden",
             Kind::PlanFeature => "plan-feature",
             Kind::PlanLimit => "plan-limit",
@@ -84,6 +88,7 @@ impl Kind {
             Kind::Unprocessable => "Request refused",
             Kind::Unauthenticated => "Authentication required",
             Kind::EmailVerificationRequired => "Email verification required",
+            Kind::NotInvited => "Invite required",
             Kind::Forbidden => "Forbidden",
             Kind::PlanFeature => "Not included in this plan",
             Kind::PlanLimit => "Plan limit reached",
@@ -156,6 +161,15 @@ impl ApiError {
     /// `403`: the token is valid but its email is not verified (T1 spec: unverified email).
     pub fn email_verification_required() -> Self {
         Self::bare(Kind::EmailVerificationRequired)
+    }
+
+    /// `403`: a self-hosted install that lets in invited people only, and no open invite for this
+    /// identity's email (or the install has no owner yet).
+    pub fn not_invited() -> Self {
+        Self::new(
+            Kind::NotInvited,
+            "This Locksmith lets in invited users only. Ask an admin to invite your email address.",
+        )
     }
 
     /// `403`: the person is in the org, but their role does not allow this.

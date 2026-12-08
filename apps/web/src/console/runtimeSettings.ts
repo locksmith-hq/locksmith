@@ -11,6 +11,7 @@ const runtimeNames = {
   VITE_OIDC_RESOURCE: "oidcResource",
   VITE_OIDC_SIGNUP: "oidcSignup",
   VITE_SEAL_VERIFYING_KEY: "sealVerifyingKey",
+  VITE_SINGLE_WORKSPACE: "singleWorkspace",
 } as const;
 
 type SettingName = keyof typeof runtimeNames;

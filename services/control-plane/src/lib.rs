@@ -15,6 +15,7 @@ pub mod config;
 pub mod db;
 pub mod enrollment;
 pub mod gateway_binding_spec;
+pub mod install;
 pub mod invite_token;
 pub mod issuer_admin;
 pub mod kms;

@@ -200,8 +200,8 @@ a.brand .ls-wordmark { font-size: 1em; }
 
 /* Phone: the page action drops under the heading, and request rows stack. */
 @media (max-width: 860px) {
-  .screen-head { flex-wrap: wrap; align-items: flex-start; }
-  .screen-head > div { flex-basis: 100%; }
+  :is(.screen-head, .ls-screen-head) { flex-wrap: wrap; align-items: flex-start; }
+  :is(.screen-head, .ls-screen-head) > div { flex-basis: 100%; }
   .req .row { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -209,8 +209,8 @@ a.brand .ls-wordmark { font-size: 1em; }
 
 /* Phone: nothing inside a page may be wider than the screen. Long addresses wrap, fixed-width inputs shrink,
    and stacked detail layouts fall to one column that is allowed to shrink. */
-.screen-head > div { min-width: 0; }
-.screen-head h1 { overflow-wrap: anywhere; }
+:is(.screen-head, .ls-screen-head) > div { min-width: 0; }
+:is(.screen-head, .ls-screen-head) :is(h1, h2) { overflow-wrap: anywhere; }
 @media (max-width: 860px) {
   main input, main select { max-width: 100%; }
   main [class$="-stack"], main [class*="-stack "] { grid-template-columns: minmax(0, 1fr); }
@@ -304,7 +304,9 @@ main select[aria-hidden="true"] { min-width: 0; }
 .nav [data-slot="sidebar-menu-item"] > a { white-space: nowrap; }
 .nav [data-slot="sidebar-menu-sub"] { gap: 2px; margin: 2px 0 4px 17px; padding: 0 0 0 8px; }
 .nav [data-slot="sidebar-menu-sub"] a { height: 30px; font-size: 13.5px; }
-.page-tabs { display: flex; justify-content: safe center; overflow-x: auto; scrollbar-width: none; }
+.page-tabs { display: flex; overflow-x: auto; scrollbar-width: none; }
+.page-tabs [data-slot="tabs"] { flex: none; }
+.page-tabs [data-slot="tabs-list"] { flex-wrap: nowrap; }
 .page-tabs [data-slot="tabs-trigger"] { flex: none; white-space: nowrap; }
 .app[data-folded] :is([data-slot="sidebar-menu-sub"], .nav .chev) { display: none; }
 

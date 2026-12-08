@@ -71,5 +71,22 @@ jobs:
       - name: Smoke test (one container)
         run: scripts/image-smoke.sh ghcr.io/locksmith-hq/locksmith:smoke
 
-      - name: Smoke test (compose bundle)
-        run: scripts/bundle-smoke.sh smoke
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install Playwright
+        run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+
+      - name: Compose bundle, smoke test and browser test
+        run: scripts/bundle-smoke.sh --e2e smoke
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: selfhost-e2e-report
+          path: |
+            apps/web/playwright-report-selfhost
+            apps/web/test-results
+          if-no-files-found: ignore

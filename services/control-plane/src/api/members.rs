@@ -785,12 +785,37 @@ pub async fn revoke(
 )]
 pub async fn accept(
     State(state): State<AppState>,
-    org: OrgBinding,
+    headers: axum::http::HeaderMap,
+    org: Result<OrgBinding, ApiError>,
     ApiJson(input): ApiJson<AcceptInvite>,
 ) -> Result<Json<AcceptedInvite>, ApiError> {
-    let me = org.user.ok_or_else(ApiError::unauthenticated)?;
     let token_hash = input.token.hash().ok_or_else(ApiError::not_found)?;
     let single_workspace = state.single_workspace().is_some();
+    let org = match org {
+        Ok(org) => org,
+        // A self-hosted install: a person with no user yet (or whose issuer did not verify their
+        // email) gets in through the link itself, which accepts the invite as they become a user.
+        Err(refused) if single_workspace => {
+            let authorization = headers
+                .get(axum::http::header::AUTHORIZATION)
+                .ok_or(refused)?;
+            let identity = crate::auth::human_identity(&state, authorization.as_bytes()).await?;
+            let user = crate::users::resolve_with(
+                state.db(),
+                &identity,
+                crate::users::Admission::InviteLink(token_hash),
+            )
+            .await?;
+            OrgBinding {
+                org_id: user.org_id,
+                role: Some(OrgRole::Owner),
+                member: None,
+                user: Some(user.user_id),
+            }
+        }
+        Err(refused) => return Err(refused),
+    };
+    let me = org.user.ok_or_else(ApiError::unauthenticated)?;
     let accepted = state
         .db()
         .with_org(org, move |c| {

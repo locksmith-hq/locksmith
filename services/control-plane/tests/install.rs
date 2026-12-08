@@ -166,3 +166,69 @@ async fn install_a_shared_install_has_no_setup_and_open_sign_up() {
         .expect(StatusCode::NOT_FOUND);
     w.as_("bob").get("/v1/orgs").await.expect(StatusCode::OK);
 }
+
+#[tokio::test]
+async fn install_links_prove_the_email_when_the_issuer_did_not() {
+    // Subjects starting with `x` have an email the issuer did not verify (no mail server).
+    let (w, token) = install().await;
+    let done = w
+        .as_("xada")
+        .post(SETUP, json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    let workspace = w.internal_id(done.body["org_id"].as_str().unwrap()).await;
+    assert_eq!(
+        workspace_of(&orgs(&w, "xada").await)["role"],
+        json!("owner")
+    );
+
+    let invite = w
+        .as_("xada")
+        .org(workspace)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "xbob@acme.test", "role": "admin" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let link = invite.body["token"].as_str().unwrap().to_owned();
+
+    // Without the link an unverified address proves nothing.
+    w.as_("xbob")
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    // Someone else's link does not work for another address.
+    w.as_("xcarol")
+        .post("/v1/invites/accept", json!({ "token": link }))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    // With it, bob gets in and joins as invited, then keeps signing in.
+    let joined = w
+        .as_("xbob")
+        .post("/v1/invites/accept", json!({ "token": link }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(
+        joined.body,
+        json!({ "org_id": done.body["org_id"], "role": "admin" })
+    );
+    assert_eq!(
+        workspace_of(&orgs(&w, "xbob").await)["role"],
+        json!("admin")
+    );
+    // The link is spent.
+    w.as_("xcarol")
+        .post("/v1/invites/accept", json!({ "token": link }))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn install_a_shared_install_still_needs_a_verified_email() {
+    let w = World::start().await;
+    w.as_("xdan")
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+}

@@ -43,6 +43,18 @@ pub enum Admission {
     Invited,
     /// The install's setup link was spent on this sign-in (`POST /v1/setup`): the first owner.
     Setup,
+    /// A self-hosted install's invite link, presented with this sign-in (`POST /v1/invites/accept`):
+    /// the open invite with this token hash, for the identity's email, is accepted.
+    InviteLink(crate::invite_token::TokenHash),
+}
+
+impl Admission {
+    /// On a self-hosted install the setup and invite links prove the email (decision of
+    /// 2026-12-08: no mail server is needed), so an identity whose issuer did not verify it may
+    /// still get in through one, and keep signing in as the address the link proved.
+    fn links_prove_email(self) -> bool {
+        !matches!(self, Self::Open)
+    }
 }
 
 /// Find or create the user for `identity` and return its personal org.
@@ -62,10 +74,11 @@ pub async fn resolve_with(
     identity: &HumanIdentity,
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
-    if !identity.email_verified {
+    if !identity.email_verified && !admission.links_prove_email() {
         record_unverified(db, identity).await;
         return Err(ApiError::email_verification_required());
     }
+    let verified = identity.email_verified;
     let email = identity
         .email
         .as_deref()
@@ -74,9 +87,17 @@ pub async fn resolve_with(
     let issuer = identity.issuer.clone();
     let subject = identity.subject.clone();
     let email_owned = email.map(str::to_owned);
-    db.with_login(&identity.issuer, &identity.subject, email, move |c| {
+    // An unverified address opens no other user's row (no linking by email).
+    let login_email = email.filter(|_| verified);
+    db.with_login(&identity.issuer, &identity.subject, login_email, move |c| {
         Box::pin(async move {
-            resolve_in_tx(c, &issuer, &subject, email_owned.as_deref(), admission).await
+            let login = Login {
+                issuer: &issuer,
+                subject: &subject,
+                email: email_owned.as_deref(),
+                verified,
+            };
+            resolve_in_tx(c, login, admission).await
         })
     })
     .await
@@ -177,15 +198,38 @@ async fn find(
         .await
 }
 
+/// The identity being resolved: its key, its email claim and whether the issuer verified it.
+#[derive(Clone, Copy)]
+struct Login<'a> {
+    issuer: &'a str,
+    subject: &'a str,
+    email: Option<&'a str>,
+    verified: bool,
+}
+
 async fn resolve_in_tx(
     c: &mut sql::PgConnection,
-    issuer: &str,
-    subject: &str,
-    email: Option<&str>,
+    login: Login<'_>,
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
+    let Login {
+        issuer,
+        subject,
+        email,
+        verified,
+    } = login;
     if let Some(found) = find(c, issuer, subject).await? {
-        return known(c, found, email).await;
+        return known(c, found, email, verified).await;
+    }
+    // A new identity with an unverified email gets in only with a setup or invite link.
+    if !verified && !matches!(admission, Admission::Setup | Admission::InviteLink(_)) {
+        return Err(match admission {
+            Admission::Open => ApiError::email_verification_required(),
+            _ => ApiError::not_invited(),
+        });
+    }
+    if email.is_none() && admission != Admission::Open {
+        return Err(ApiError::not_invited());
     }
 
     // Serialise first sign-ins of one identity: the loser waits here, then finds the winner's
@@ -195,11 +239,11 @@ async fn resolve_in_tx(
         .execute(&mut *c)
         .await?;
     if let Some(found) = find(c, issuer, subject).await? {
-        return known(c, found, email).await;
+        return known(c, found, email, verified).await;
     }
 
     // Link by verified email: join the personal org of an existing user with the same address.
-    let linked: Option<Uuid> = match email {
+    let linked: Option<Uuid> = match email.filter(|_| verified) {
         Some(email) => {
             sql::query_scalar(
                 "SELECT personal_org_id FROM users \
@@ -244,13 +288,19 @@ async fn resolve_in_tx(
     // Invite-only: the first sign-in accepts the open invite for this address, or nothing above
     // is kept (the error rolls the transaction back). A linked identity joins an existing user,
     // who was admitted already.
-    if admission == Admission::Invited && linked.is_none() {
-        let accepted = match email {
-            Some(email) => accept_install_invite(c, user_id, email).await?,
-            None => false,
+    if linked.is_none() {
+        let accepted = match (admission, email) {
+            (Admission::Invited, Some(email)) => accept_install_invite(c, user_id, email).await?,
+            (Admission::InviteLink(hash), Some(email)) => {
+                accept_invite_link(c, user_id, email, hash).await?
+            }
+            _ => true,
         };
         if !accepted {
-            return Err(ApiError::not_invited());
+            return Err(match admission {
+                Admission::InviteLink(_) => ApiError::not_found(),
+                _ => ApiError::not_invited(),
+            });
         }
     }
     Ok(ResolvedUser {
@@ -304,6 +354,54 @@ async fn accept_install_invite(
     Ok(true)
 }
 
+/// Accept the open invite whose token hash is `hash`, when it is for `email`: as
+/// [`accept_install_invite`] does, reached through `app.invite_hash` and `app.login_user`
+/// (migration 0023). False when there is no such open invite or the address differs.
+async fn accept_invite_link(
+    c: &mut sql::PgConnection,
+    user_id: Uuid,
+    email: &str,
+    hash: crate::invite_token::TokenHash,
+) -> Result<bool, ApiError> {
+    sql::query(
+        "SELECT set_config('app.login_user', $1, true), set_config('app.invite_hash', $2, true)",
+    )
+    .bind(user_id.to_string())
+    .bind(hex::encode(hash))
+    .execute(&mut *c)
+    .await?;
+    let invite: Option<(Uuid, Uuid, String, String)> = sql::query_as(
+        "SELECT id, org_id, email, role FROM invites \
+         WHERE token_hash = $1 AND accepted_at IS NULL AND revoked_at IS NULL \
+           AND expires_at > now() FOR UPDATE",
+    )
+    .bind(hash.as_slice())
+    .fetch_optional(&mut *c)
+    .await?;
+    let Some((invite_id, org_id, invited, role)) = invite else {
+        return Ok(false);
+    };
+    if invited != email.to_lowercase() {
+        return Ok(false);
+    }
+    bind_org(c, org_id).await?;
+    sql::query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)")
+        .bind(org_id)
+        .bind(user_id)
+        .bind(&role)
+        .execute(&mut *c)
+        .await?;
+    sql::query("UPDATE invites SET accepted_at = now() WHERE id = $1")
+        .bind(invite_id)
+        .execute(&mut *c)
+        .await?;
+    let role =
+        ls_audit::Text::parse(&role).map_err(|_| ApiError::bare(crate::problem::Kind::Internal))?;
+    let event = audit::invite_accepted(user_id, org_id, invite_id, role);
+    audit::append(c, org_id, &event).await?;
+    Ok(true)
+}
+
 /// A known identity: bind its org and keep its email claim current. A token without an email
 /// claim (an access token from an issuer that puts it only in the ID token) keeps the stored one:
 /// the console and agent names show it ("Claude Code (dana@acme.example)").
@@ -311,7 +409,25 @@ async fn known(
     c: &mut sql::PgConnection,
     (user_id, org_id, stored_email): (Uuid, Uuid, Option<String>),
     email: Option<&str>,
+    verified: bool,
 ) -> Result<ResolvedUser, ApiError> {
+    // Unverified (only reachable where links prove the email): the user signs in as the address
+    // a link proved, and an unverified change of address is refused rather than taken.
+    if !verified {
+        let same = match (email, stored_email.as_deref()) {
+            (Some(claim), Some(stored)) => claim.eq_ignore_ascii_case(stored),
+            _ => false,
+        };
+        if !same {
+            return Err(ApiError::email_verification_required());
+        }
+        return Ok(ResolvedUser {
+            user_id,
+            org_id,
+            created: false,
+            org_created: false,
+        });
+    }
     if email.is_some() && stored_email.as_deref() != email {
         bind_org(c, org_id).await?;
         sql::query("UPDATE users SET email = $1, email_verified = true WHERE id = $2")

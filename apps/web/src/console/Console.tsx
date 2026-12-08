@@ -1116,7 +1116,7 @@ export function Console() {
             </div>
           </header>
           {here && tabs.length > 0 && (
-            <div className="page-tabs border-b border-border px-7 max-[860px]:px-4">
+            <div className="page-tabs border-b border-border px-7 pt-4 max-[860px]:px-4 max-[860px]:pt-2.5">
               <Tabs value={here.section.id}>
                 <TabsList variant="line" aria-label={here.page.label}>
                   {tabs.map((t) => (

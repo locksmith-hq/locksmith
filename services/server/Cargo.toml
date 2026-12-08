@@ -17,26 +17,37 @@ path = "src/lib.rs"
 name = "locksmith-server"
 path = "src/main.rs"
 
+# The self-hosted command: `locksmith serve api|gateway|all`, `migrate`, `healthcheck` (decision SH-3).
+[[bin]]
+name = "locksmith"
+path = "src/bin/locksmith.rs"
+
 [dependencies]
 # The public API: `server::run_with` is the whole process, this crate adds the core to it.
 ls-control-plane = { path = "../control-plane" }
 # The core as a library: its state from configuration, its routes, and the seal key operation.
 ls-core-service = { path = "../core" }
+# The gateway as a library, for `locksmith serve gateway` and `serve all` (self-hosted, SH-3).
+ls-gateway = { path = "../gateway" }
 axum = "0.8.9"
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
+# The console's public settings (`/config.json`) and files.
+base64 = "0.22"
+bytes = "1"
+secrecy = "0.10"
+serde = { workspace = true }
+serde_json = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+tempfile = "3.27"
 # The Postgres test (`tests/sealed_pg.rs`): the API stores what the core in this process made.
-secrecy = "0.10"
 ls-pg-test = { path = "../../crates/ls-pg-test" }
 ls-envelope = { path = "../../crates/ls-envelope" }
 ls-crypto = { path = "../../crates/ls-crypto" }
-base64 = "0.22"
 getrandom = "0.2"
 http = "1"
 http-body-util = "0.1"
-serde_json = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util"] }

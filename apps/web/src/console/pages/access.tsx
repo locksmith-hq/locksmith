@@ -1,5 +1,6 @@
 // Access pages inside one Secret Management project: machines and approvals.
 // The per-project stores are in access-store.ts. On a control plane, machines are its workload identities.
+import { setting } from "../settings";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Label } from "@locksmith-hq/ui/label";
@@ -23,7 +24,7 @@ const HOW: Record<Kind, string> = {
 };
 
 /** The audience a workload identity expects by default: the control plane's own address, as the GitHub action asks. */
-const defaultAudience = (api = import.meta.env.VITE_API_URL ?? "/", here = location.href) =>
+const defaultAudience = (api = setting("VITE_API_URL") ?? "/", here = location.href) =>
   new URL(api, here).href.replace(/\/$/, "");
 
 // ---------------------------------------------------------------- Machines

@@ -38,12 +38,22 @@ for _ in $(seq 1 120); do
 done
 [ "$healthy" -ge 4 ] || fail "not every service became healthy"
 
-curl -fsS http://localhost:8080/readyz >/dev/null || fail "server /readyz"
+# Healthy is not ready: the sign-in server answers 503 while it finishes starting.
+# Wait up to two minutes for each URL to answer 200, then check what it says.
+wait_ok() {
+  for _ in $(seq 1 40); do
+    curl -fsS "$1" >/dev/null 2>&1 && return 0
+    sleep 3
+  done
+  return 1
+}
+wait_ok http://localhost:8080/readyz || fail "server /readyz"
+wait_ok http://localhost:8081/healthz || fail "gateway /healthz"
+DISCOVERY=http://localhost:8180/realms/locksmith/.well-known/openid-configuration
+wait_ok "$DISCOVERY" || fail "sign-in discovery"
 curl -fsS http://localhost:8080/config.json | grep -q '"oidcIssuer":"http://localhost:8180/realms/locksmith"' \
   || fail "the console's sign-in settings"
-curl -fsS http://localhost:8081/healthz >/dev/null || fail "gateway /healthz"
-curl -fsS http://localhost:8180/realms/locksmith/.well-known/openid-configuration | grep -q '"issuer"' \
-  || fail "sign-in discovery"
+curl -fsS "$DISCOVERY" | grep -q '"issuer"' || fail "sign-in discovery"
 SETUP_LINK="$(compose logs --no-log-prefix locksmith 2>&1 | grep -o 'http://[^ ]*/#/setup/[A-Za-z0-9_-]*' | tail -n1 || true)"
 [ -n "$SETUP_LINK" ] || fail "no setup link in the server's logs"
 

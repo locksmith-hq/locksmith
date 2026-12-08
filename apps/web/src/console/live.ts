@@ -3,7 +3,7 @@
 // yet (groups, sharing, integrations) are removed, so nothing invented sits next to real data.
 // shortcut: read once per page load. Changes go through `write`; an action that is not wired to it yet still
 // changes only the page's own copy.
-import { setting } from "./settings";
+import { setting } from "./runtimeSettings";
 import { detectService } from "@locksmith/service-catalog";
 import {
   buildWorkloadIdentity,
@@ -193,7 +193,7 @@ const iso = (ts: number | null) => (ts === null ? null : new Date(ts * 1000).toI
 
 /**
  * The seal-key signer's public key, built into the console (`VITE_SEAL_VERIFYING_KEY`), or for a self-hosted build
- * the one in the server's `/config.json` (./settings.ts), as trusted as the script itself. It is never taken from the
+ * the one in the server's `/config.json` (./runtimeSettings.ts), as trusted as the script itself. It is never taken from the
  * API: a key the API serves is trusted only if this key signed it.
  */
 function pinnedSealKey(): string {

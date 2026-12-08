@@ -16,6 +16,7 @@
 pub mod cli;
 pub mod config;
 pub mod console;
+pub mod keys;
 pub mod seal_keys;
 pub mod self_hosted;
 

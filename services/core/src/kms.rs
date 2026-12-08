@@ -49,3 +49,10 @@ pub fn aws(config: &AwsKmsConfig) -> Result<Arc<dyn DekKeyWrapper>, WrapError> {
         ls_envelope::AwsCredentials::from_env()?,
     )?))
 }
+
+/// Build the local key wrapper of a self-hosted install (decision SH-1) from its base64 key.
+pub fn local(kek: &secrecy::SecretString) -> Result<Arc<dyn DekKeyWrapper>, WrapError> {
+    Ok(Arc::new(ls_envelope::LocalKeyWrapper::from_base64(
+        kek.expose_secret(),
+    )?))
+}

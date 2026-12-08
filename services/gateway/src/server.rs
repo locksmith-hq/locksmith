@@ -141,6 +141,22 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
             };
             Arc::new(aws_kms)
         }
+        // The local key of a self-hosted install (decision SH-1, containment).
+        UnwrapConfig::Local(kek) => {
+            match ls_envelope::LocalKeyWrapper::from_base64(kek.expose_secret()) {
+                Ok(local) => {
+                    tracing::info!("data keys are unwrapped with the local key (containment)");
+                    Arc::new(local)
+                }
+                Err(_) => {
+                    tracing::error!(
+                        "environment variable {} has an invalid value",
+                        config::ENV_LOCAL_KEK
+                    );
+                    return Err(StartFailed);
+                }
+            }
+        }
     };
     // Agent tokens (S4 task 2.1): verified through the control plane's JWKS, cached by kid.
     let Ok(mut jwks) = HttpJwks::new(&config.control_plane_url) else {
@@ -262,10 +278,13 @@ pub async fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let config = match Config::from_lookup(
-        |k| ssm.get(k).or_else(|| std::env::var(k).ok()),
-        |path| std::fs::read_to_string(path).ok(),
-    ) {
+    run_with_lookup(move |k| ssm.get(k).or_else(|| std::env::var(k).ok())).await
+}
+
+/// As [`run`], with every setting answered by `lookup` (no SSM step): the self-hosted
+/// `locksmith serve gateway`, whose keys are made on first start.
+pub async fn run_with_lookup(lookup: impl Fn(&str) -> Option<String>) -> ExitCode {
+    let config = match Config::from_lookup(lookup, |path| std::fs::read_to_string(path).ok()) {
         Ok(c) => c,
         Err(e) => {
             tracing_subscriber::fmt()

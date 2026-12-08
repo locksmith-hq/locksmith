@@ -14,7 +14,10 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use crate::self_hosted::Mode;
+use std::sync::Arc;
+
+use crate::keys;
+use crate::self_hosted::{Lookup, Mode};
 
 /// The default readiness URL of `locksmith serve api`.
 pub const DEFAULT_HEALTH_URL: &str = "http://127.0.0.1:8080/readyz";
@@ -72,16 +75,50 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, Usage> {
     }
 }
 
+/// Every setting for `serve`: the environment, then, with `LOCKSMITH_DATA_DIR` set, the keys made on first start.
+/// Runs before telemetry is up, so it reports on stderr (file names only, never a value).
+fn settings() -> Result<Lookup, ExitCode> {
+    let env = |k: &str| std::env::var(k).ok();
+    let Some(dir) = env(keys::ENV_DATA_DIR).filter(|d| !d.trim().is_empty()) else {
+        return Ok(Arc::new(env));
+    };
+    match keys::prepare(std::path::Path::new(&dir), env) {
+        Ok(store) => {
+            if !store.made().is_empty() {
+                eprintln!(
+                    "made new keys in {dir}/keys ({}). Back this directory up with the database: without it no secret can be opened.",
+                    store.made().join(", ")
+                );
+            }
+            Ok(Arc::new(keys::overlay(env, store)))
+        }
+        Err(e) => {
+            eprintln!("cannot start: {e}");
+            Err(ExitCode::FAILURE)
+        }
+    }
+}
+
+async fn serve(part: Part) -> ExitCode {
+    let lookup = match settings() {
+        Ok(l) => l,
+        Err(code) => return code,
+    };
+    match part {
+        Part::Api => {
+            crate::self_hosted::serve(Mode::Api, lookup, ls_control_plane::app::build).await
+        }
+        Part::All => {
+            crate::self_hosted::serve(Mode::All, lookup, ls_control_plane::app::build).await
+        }
+        Part::Gateway => ls_gateway::server::run_with_lookup(move |k| lookup(k)).await,
+    }
+}
+
 /// Run a command to its end.
 pub async fn run(command: Command) -> ExitCode {
     match command {
-        Command::Serve(Part::Api) => {
-            crate::self_hosted::serve(Mode::Api, ls_control_plane::app::build).await
-        }
-        Command::Serve(Part::All) => {
-            crate::self_hosted::serve(Mode::All, ls_control_plane::app::build).await
-        }
-        Command::Serve(Part::Gateway) => ls_gateway::server::run().await,
+        Command::Serve(part) => serve(part).await,
         Command::Migrate => migrate().await,
         Command::Healthcheck(url) => match healthcheck(&url).await {
             Ok(()) => ExitCode::SUCCESS,

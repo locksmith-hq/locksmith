@@ -52,6 +52,12 @@ pub const ENV_AUDIT_CHECKPOINT_ML_DSA_SEED: &str = "LOCKSMITH_AUDIT_CHECKPOINT_M
 pub const ENV_GATEWAY_SERVICE_TOKEN: &str = "LOCKSMITH_GATEWAY_SERVICE_TOKEN";
 /// S4: the Ed25519 seed (32 bytes, base64) that signs agent tokens.
 pub const ENV_AGENT_SIGNING_KEY: &str = "LOCKSMITH_AGENT_SIGNING_KEY";
+/// Self-hosted key store (decision SH-1): a local 32-byte key-encryption key (standard base64) that wraps secret-version
+/// DEKs when neither OpenBao nor AWS KMS is set. Secret value: never logged.
+pub const ENV_LOCAL_KEK: &str = "LOCKSMITH_LOCAL_KEK";
+/// Self-hosted key store: the Ed25519 seed (32 bytes, standard base64) that signs audit checkpoints when OpenBao transit
+/// does not. With [`ENV_AUDIT_CHECKPOINT_ML_DSA_SEED`] they are hybrid, as with OpenBao. Secret value: never logged.
+pub const ENV_LOCAL_CHECKPOINT_KEY: &str = "LOCKSMITH_LOCAL_CHECKPOINT_KEY";
 
 /// T1: the OIDC issuer (`iss`) human access tokens must carry.
 pub const ENV_OIDC_ISSUER: &str = "LOCKSMITH_OIDC_ISSUER";
@@ -183,6 +189,10 @@ pub struct Config {
     /// The OpenBao transit key that signs audit checkpoints (S5 design decision 4). `None` when
     /// `OPENBAO_AUDIT_CHECKPOINT_TOKEN` is unset: the checkpoint job then does not run.
     pub audit_checkpoint: Option<CheckpointKmsConfig>,
+    /// [`ENV_LOCAL_KEK`]: used only when neither [`Self::kms`] nor [`Self::aws_kms`] is set.
+    pub local_kek: Option<SecretString>,
+    /// [`ENV_LOCAL_CHECKPOINT_KEY`]: used only when [`Self::audit_checkpoint`] is not set.
+    pub local_checkpoint: Option<LocalCheckpointConfig>,
     /// The bearer token the gateway presents on `/internal/v1` (S3 design decision 2). `None`
     /// when unset: every internal request is then refused (`401`, fail closed).
     pub gateway_service_token: Option<SecretString>,
@@ -241,6 +251,13 @@ pub struct CheckpointKmsConfig {
     pub addr: String,
     pub token: SecretString,
     pub key: String,
+    /// [`ENV_AUDIT_CHECKPOINT_ML_DSA_SEED`]: when set, checkpoints are hybrid Ed25519 + ML-DSA-65.
+    pub ml_dsa_seed: Option<SecretString>,
+}
+
+/// A local Ed25519 key for audit checkpoints (self-hosted). No `Debug`/`Clone`: it holds the seed.
+pub struct LocalCheckpointConfig {
+    pub seed: SecretString,
     /// [`ENV_AUDIT_CHECKPOINT_ML_DSA_SEED`]: when set, checkpoints are hybrid Ed25519 + ML-DSA-65.
     pub ml_dsa_seed: Option<SecretString>,
 }
@@ -306,6 +323,17 @@ impl Config {
                     .filter(|v| !v.trim().is_empty())
                     .map(SecretString::from),
             }),
+        };
+
+        let local_checkpoint = match get(ENV_LOCAL_CHECKPOINT_KEY).filter(|v| !v.trim().is_empty())
+        {
+            Some(seed) if audit_checkpoint.is_none() => Some(LocalCheckpointConfig {
+                seed: SecretString::from(seed),
+                ml_dsa_seed: get(ENV_AUDIT_CHECKPOINT_ML_DSA_SEED)
+                    .filter(|v| !v.trim().is_empty())
+                    .map(SecretString::from),
+            }),
+            _ => None,
         };
 
         let kms = match openbao_addr {
@@ -446,15 +474,26 @@ impl Config {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
+        // The local key store is the fallback: OpenBao or AWS KMS, when set, always wins.
+        let local_kek = if kms.is_none() && aws_kms.is_none() {
+            get(ENV_LOCAL_KEK)
+                .filter(|v| !v.trim().is_empty())
+                .map(SecretString::from)
+        } else {
+            None
+        };
+
         Ok(Self {
             database_url,
             database_owner_url,
             bind,
             otlp_endpoint,
             dev_auth,
+            local_kek,
             kms,
             aws_kms,
             audit_checkpoint,
+            local_checkpoint,
             gateway_service_token,
             gateway_url,
             agent_signing_key,
@@ -1042,6 +1081,43 @@ mod tests {
             .ok()
             .unwrap();
         assert!(!c.dev_auth);
+    }
+
+    #[test]
+    fn the_local_key_store_is_only_the_fallback() {
+        let c = Config::from_lookup(lookup(&with(&[
+            (
+                ENV_LOCAL_KEK,
+                "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ),
+            (
+                ENV_LOCAL_CHECKPOINT_KEY,
+                "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ),
+        ])))
+        .ok()
+        .unwrap();
+        assert!(c.local_kek.is_some() && c.kms.is_none());
+        assert!(c.local_checkpoint.is_some_and(|l| l.ml_dsa_seed.is_none()));
+
+        // OpenBao set: it wraps and signs; the local keys are ignored.
+        let c = Config::from_lookup(lookup(&with(&[
+            (
+                ENV_LOCAL_KEK,
+                "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ),
+            (
+                ENV_LOCAL_CHECKPOINT_KEY,
+                "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            ),
+            (ENV_OPENBAO_ADDR, "http://127.0.0.1:8200"),
+            (ENV_OPENBAO_TOKEN, "tok-hunter4"),
+            (ENV_AUDIT_CHECKPOINT_TOKEN, "tok-sign"),
+        ])))
+        .ok()
+        .unwrap();
+        assert!(c.kms.is_some() && c.local_kek.is_none());
+        assert!(c.audit_checkpoint.is_some() && c.local_checkpoint.is_none());
     }
 
     #[test]

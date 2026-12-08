@@ -170,10 +170,11 @@ where
     };
 
     let mut state = AppState::new(config.dev_auth, readiness.clone(), database.clone());
-    let wrapper = match (&config.kms, &config.aws_kms) {
-        (Some(k), _) => Some(("OpenBao transit", kms::openbao(k))),
-        (None, Some(k)) => Some(("AWS KMS", kms::aws(k))),
-        (None, None) => None,
+    let wrapper = match (&config.kms, &config.aws_kms, &config.local_kek) {
+        (Some(k), _, _) => Some(("OpenBao transit", kms::openbao(k))),
+        (None, Some(k), _) => Some(("AWS KMS", kms::aws(k))),
+        (None, None, Some(k)) => Some(("the local key (containment)", kms::local(k))),
+        (None, None, None) => None,
     };
     match wrapper {
         Some((name, Ok(wrapper))) => {
@@ -191,15 +192,27 @@ where
         ),
     }
     // S5: the audit checkpoint job signs through OpenBao transit with a sign-only token.
-    let checkpoints = match config.audit_checkpoint.as_ref().map(checkpoint::openbao) {
+    let checkpoint_signer = match (&config.audit_checkpoint, &config.local_checkpoint) {
+        (Some(c), _) => Some(checkpoint::openbao(c)),
+        (None, Some(c)) => {
+            tracing::info!("audit checkpoints are signed with the local key");
+            Some(checkpoint::local(c))
+        }
+        (None, None) => None,
+    };
+    let post_quantum = config
+        .audit_checkpoint
+        .as_ref()
+        .is_some_and(|c| c.ml_dsa_seed.is_some())
+        || config
+            .local_checkpoint
+            .as_ref()
+            .is_some_and(|c| c.ml_dsa_seed.is_some());
+    let checkpoints = match checkpoint_signer {
         Some(Ok(signer)) => {
-            if config
-                .audit_checkpoint
-                .as_ref()
-                .is_some_and(|c| c.ml_dsa_seed.is_some())
-            {
+            if post_quantum {
                 tracing::info!(
-                    "audit checkpoints are signed with OpenBao transit Ed25519 and ML-DSA-65 (post-quantum)"
+                    "audit checkpoints are signed with Ed25519 and ML-DSA-65 (post-quantum)"
                 );
             } else {
                 tracing::warn!(
@@ -213,7 +226,7 @@ where
             )
         }
         Some(Err(e)) => {
-            tracing::error!(error = %e, "invalid OpenBao audit checkpoint configuration");
+            tracing::error!(error = %e, "invalid audit checkpoint key configuration");
             return ExitCode::FAILURE;
         }
         None => {

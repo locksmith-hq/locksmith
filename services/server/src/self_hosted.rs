@@ -21,18 +21,24 @@ pub enum Mode {
     All,
 }
 
-fn env(k: &str) -> Option<String> {
-    std::env::var(k).ok()
-}
+/// Every setting, by variable name: the environment, then the keys made on first start ([`crate::keys`]).
+pub type Lookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// Run the API (and in [`Mode::All`] the gateway) until the process is told to stop. `build` turns the API's
 /// state into its router ([`ls_control_plane::app::build`] in the open build); the console is put in front of it.
-pub async fn serve(mode: Mode, build: impl FnOnce(AppState) -> axum::Router) -> ExitCode {
+pub async fn serve(
+    mode: Mode,
+    lookup: Lookup,
+    build: impl FnOnce(AppState) -> axum::Router,
+) -> ExitCode {
     let loaded: Arc<OnceLock<Console>> = Arc::new(OnceLock::new());
     let for_embed = loaded.clone();
-    ls_control_plane::server::run_with(
+    let api = ls_control_plane::config::Config::from_lookup(|k| lookup(k));
+    ls_control_plane::server::run_configured(
+        api,
         move || async move {
-            let settings = CoreSettings::from_env().map_err(|e| {
+            let env = |k: &str| lookup(k);
+            let settings = CoreSettings::from_lookup(env).map_err(|e| {
                 tracing::error!(error = %e, "invalid core configuration");
                 StartFailed
             })?;

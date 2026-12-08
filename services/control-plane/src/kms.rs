@@ -10,8 +10,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use ls_envelope::{
-    AwsCredentials, AwsKms, BaoToken, Binding, DataKey, KeyWrapper, OpenBaoTransit, WrapError,
-    WrapKeyId, WrappedDek,
+    AwsCredentials, AwsKms, BaoToken, Binding, DataKey, KeyWrapper, LocalKeyWrapper,
+    OpenBaoTransit, WrapError, WrapKeyId, WrappedDek,
 };
 use secrecy::ExposeSecret;
 
@@ -50,4 +50,10 @@ pub fn aws(config: &AwsKmsConfig) -> Result<Arc<dyn DekWrapper>, WrapError> {
         key,
         AwsCredentials::from_env()?,
     )?))
+}
+
+/// Build the local key wrapper of a self-hosted install (decision SH-1) from its base64 key.
+/// Errors carry nothing about the key.
+pub fn local(kek: &secrecy::SecretString) -> Result<Arc<dyn DekWrapper>, WrapError> {
+    Ok(Arc::new(LocalKeyWrapper::from_base64(kek.expose_secret())?))
 }

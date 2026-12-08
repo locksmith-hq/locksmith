@@ -30,6 +30,8 @@ mod awskms;
 pub mod header;
 mod hpke_wrap;
 #[cfg(feature = "kms")]
+mod local;
+#[cfg(feature = "kms")]
 mod openbao;
 mod seal_key_sig;
 mod sealed_write;
@@ -45,6 +47,8 @@ pub use hpke_wrap::{
     X25519_PUBLIC_KEY_LEN, XWING_ENC_LEN, XWING_PUBLIC_KEY_LEN, XWING_WRAPPED_DEK_LEN,
     open_dek_hpke, seal_dek_hpke,
 };
+#[cfg(feature = "kms")]
+pub use local::{DEFAULT_LOCAL_KEY_NAME, LocalKeyWrapper};
 pub use ls_crypto::{SecretBytes, SecretKey32};
 #[cfg(feature = "kms")]
 pub use openbao::{BaoToken, OpenBaoTransit, TransitSignature, TransitSigner};

@@ -35,6 +35,9 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-
 base64 = "0.22"
 bytes = "1"
 secrecy = "0.10"
+# Keys made on first start (`keys.rs`).
+getrandom = "0.2"
+zeroize = "1.9.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
@@ -46,7 +49,6 @@ tempfile = "3.27"
 ls-pg-test = { path = "../../crates/ls-pg-test" }
 ls-envelope = { path = "../../crates/ls-envelope" }
 ls-crypto = { path = "../../crates/ls-crypto" }
-getrandom = "0.2"
 http = "1"
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }

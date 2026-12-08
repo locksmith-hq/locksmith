@@ -19,6 +19,9 @@ pub const ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS: &str =
 pub const ENV_DEK_TOKEN: &str = "LOCKSMITH_CORE_OPENBAO_DEK_TOKEN";
 pub const ENV_DEK_KEY: &str = "LOCKSMITH_CORE_DEK_KEY";
 pub const ENV_DEK_KEY_VERSION: &str = "LOCKSMITH_CORE_DEK_KEY_VERSION";
+/// Self-hosted key store (decision SH-1): the local key-encryption key (32 bytes, standard base64) that wraps seal
+/// private keys when neither OpenBao nor AWS KMS is set. The same variable the API and the gateway read.
+pub const ENV_LOCAL_KEK: &str = "LOCKSMITH_LOCAL_KEK";
 pub const DEFAULT_DEK_KEY: &str = "gateway";
 /// The AWS KMS key (ARN) seal private keys are wrapped with instead of OpenBao (cloud deployments; `kms:Encrypt` only).
 pub const ENV_AWS_KMS_KEY_ARN: &str = "LOCKSMITH_CORE_AWS_KMS_KEY_ARN";
@@ -67,6 +70,8 @@ pub struct Config {
     /// AWS KMS wrapping for data keys instead of OpenBao. `None` when its key ARN is unset; never
     /// set together with `dek_kms`. Credentials come from the AWS environment.
     pub aws_kms: Option<AwsKms>,
+    /// [`ENV_LOCAL_KEK`]: used only when neither `dek_kms` nor `aws_kms` is set. Secret.
+    pub local_kek: Option<SecretString>,
     /// Base64 32-byte Ed25519 seed for agent tokens. Secret.
     pub agent_signing_key: Option<SecretString>,
     pub seal_signing_key: Option<SecretString>,
@@ -178,6 +183,14 @@ impl Config {
                 },
             }),
         };
+        // The local key store is the fallback: OpenBao or AWS KMS, when set, always wins.
+        let local_kek = if dek_kms.is_none() && aws_kms.is_none() {
+            get(ENV_LOCAL_KEK)
+                .filter(|v| !v.trim().is_empty())
+                .map(SecretString::from)
+        } else {
+            None
+        };
         let workload_allow_private_issuers =
             match get(ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS).as_deref() {
                 None | Some("" | "0") => false,
@@ -193,6 +206,7 @@ impl Config {
             checkpoint_kms,
             dek_kms,
             aws_kms,
+            local_kek,
             agent_signing_key: get(ENV_AGENT_SIGNING_KEY)
                 .filter(|v| !v.trim().is_empty())
                 .map(SecretString::from),

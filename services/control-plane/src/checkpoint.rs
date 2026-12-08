@@ -32,7 +32,7 @@ use tracing::Instrument;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::config::CheckpointKmsConfig;
+use crate::config::{CheckpointKmsConfig, LocalCheckpointConfig};
 use crate::db::sql::{self, PgConnection};
 use crate::db::{Database, DbReadiness};
 
@@ -141,6 +141,67 @@ pub fn openbao(config: &CheckpointKmsConfig) -> Result<Arc<dyn CheckpointSigner>
     let token = BaoToken::new(config.token.expose_secret().to_owned());
     let ed25519: Arc<dyn CheckpointSigner> =
         Arc::new(TransitSigner::new(&config.addr, &config.key, token)?);
+    Ok(match &config.ml_dsa_seed {
+        None => ed25519,
+        Some(seed) => Arc::new(HybridSigner::new(ed25519, ml_dsa_key(seed)?)),
+    })
+}
+
+/// Ed25519 checkpoint signing with a local key (self-hosted, decision SH-1). The key id is
+/// `local-checkpoint:<first 8 bytes of the verifying key, hex>`, so a new key is told apart.
+pub struct LocalSigner {
+    key: ed25519_dalek::SigningKey,
+    key_id: String,
+}
+
+impl LocalSigner {
+    pub fn from_seed(seed: Zeroizing<[u8; 32]>) -> Self {
+        let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let vk = key.verifying_key().to_bytes();
+        let key_id = format!(
+            "local-checkpoint:{}",
+            vk[..8]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
+        Self { key, key_id }
+    }
+
+    /// The public key a verifier pins (32 bytes).
+    pub fn verifying_key(&self) -> [u8; 32] {
+        self.key.verifying_key().to_bytes()
+    }
+}
+
+impl CheckpointSigner for LocalSigner {
+    fn sign<'a>(&'a self, message: &'a [u8]) -> SignFuture<'a> {
+        use ed25519_dalek::Signer as _;
+        let signature = self.key.sign(message).to_bytes().to_vec();
+        Box::pin(std::future::ready(Ok(Signed {
+            key_id: self.key_id.clone(),
+            signature,
+        })))
+    }
+}
+
+fn seed32(seed: &SecretString) -> Result<Zeroizing<[u8; 32]>, WrapError> {
+    use base64::Engine as _;
+    let bytes = Zeroizing::new(
+        base64::engine::general_purpose::STANDARD
+            .decode(seed.expose_secret().trim())
+            .map_err(|_| WrapError::InvalidConfig)?,
+    );
+    Ok(Zeroizing::new(
+        <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| WrapError::InvalidConfig)?,
+    ))
+}
+
+/// Build the local checkpoint signer, made hybrid with ML-DSA-65 when that seed is set. Errors
+/// carry no seed.
+pub fn local(config: &LocalCheckpointConfig) -> Result<Arc<dyn CheckpointSigner>, WrapError> {
+    let ed25519: Arc<dyn CheckpointSigner> =
+        Arc::new(LocalSigner::from_seed(seed32(&config.seed)?));
     Ok(match &config.ml_dsa_seed {
         None => ed25519,
         Some(seed) => Arc::new(HybridSigner::new(ed25519, ml_dsa_key(seed)?)),
@@ -381,4 +442,53 @@ fn now_micros() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     i64::try_from(d.as_micros()).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_local_signer_signs_with_ed25519_and_can_be_hybrid() {
+        use ed25519_dalek::Verifier as _;
+        let seed = SecretString::from("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=");
+        let plain = local(&LocalCheckpointConfig {
+            seed: seed.clone(),
+            ml_dsa_seed: None,
+        })
+        .unwrap();
+        let s = plain.sign(b"checkpoint").await.unwrap();
+        assert!(s.key_id.starts_with("local-checkpoint:"));
+        assert_eq!(s.signature.len(), ls_audit::hybrid::ED25519_SIGNATURE_LEN);
+        let mut raw = [0u8; 32];
+        for (i, b) in raw.iter_mut().enumerate() {
+            *b = u8::try_from(i).unwrap();
+        }
+        let vk = ed25519_dalek::VerifyingKey::from_bytes(
+            &LocalSigner::from_seed(Zeroizing::new(raw)).verifying_key(),
+        )
+        .unwrap();
+        let sig = ed25519_dalek::Signature::from_slice(&s.signature).unwrap();
+        assert!(vk.verify(b"checkpoint", &sig).is_ok());
+
+        let hybrid = local(&LocalCheckpointConfig {
+            seed,
+            ml_dsa_seed: Some(SecretString::from(
+                "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=",
+            )),
+        })
+        .unwrap();
+        let h = hybrid.sign(b"checkpoint").await.unwrap();
+        assert!(h.key_id.contains("+ml-dsa-65:"));
+        assert!(h.signature.len() > ls_audit::hybrid::ED25519_SIGNATURE_LEN);
+
+        let bad = local(&LocalCheckpointConfig {
+            seed: SecretString::from("short"),
+            ml_dsa_seed: None,
+        });
+        assert_eq!(
+            bad.err().map(|e| e.to_string()),
+            Some(WrapError::InvalidConfig.to_string())
+        );
+    }
 }

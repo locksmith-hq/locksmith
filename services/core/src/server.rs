@@ -71,10 +71,11 @@ pub fn state(config: Config) -> Result<AppState, StartError> {
             crate::checkpoint_api::openbao(kms).map_err(|_| StartError::CheckpointSigning)?;
         state = state.with_signer(signer);
     }
-    let dek_kms = match (&config.dek_kms, &config.aws_kms) {
-        (Some(kms), _) => Some(crate::kms::openbao(kms)),
-        (None, Some(kms)) => Some(crate::kms::aws(kms)),
-        (None, None) => None,
+    let dek_kms = match (&config.dek_kms, &config.aws_kms, &config.local_kek) {
+        (Some(kms), _, _) => Some(crate::kms::openbao(kms)),
+        (None, Some(kms), _) => Some(crate::kms::aws(kms)),
+        (None, None, Some(kek)) => Some(crate::kms::local(kek)),
+        (None, None, None) => None,
     };
     if let Some(kms) = dek_kms {
         state = state.with_dek_kms(kms.map_err(|_| StartError::DekKms)?);

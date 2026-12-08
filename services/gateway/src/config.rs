@@ -74,6 +74,9 @@ pub const ENV_CONTROL_PLANE_SIGV4: &str = "LOCKSMITH_GATEWAY_CONTROL_PLANE_SIGV4
 /// token, that org's bindings read from the control plane; no bindings setting and no Postgres
 /// listener). Owner decision GW-1, change g1-multi-tenant-gateway.
 pub const ENV_ORG_MODE: &str = "LOCKSMITH_GATEWAY_ORG_MODE";
+/// Self-hosted key store (decision SH-1): the local key-encryption key (32 bytes, standard base64) that unwraps data
+/// keys when neither OpenBao nor AWS KMS is set. The same variable the API and the core read. Secret value.
+pub const ENV_LOCAL_KEK: &str = "LOCKSMITH_LOCAL_KEK";
 
 /// Shortest accepted bearer token, in bytes. Shorter values are rejected, not accepted as a
 /// guessable credential.
@@ -182,6 +185,8 @@ pub enum Upkeep {
 pub enum UnwrapConfig {
     OpenBao(OpenBaoConfig),
     AwsKms(AwsKmsConfig),
+    /// [`ENV_LOCAL_KEK`]: the local key (containment), when neither OpenBao nor AWS KMS is set.
+    Local(SecretString),
 }
 
 /// AWS KMS settings (no secret: credentials come from the AWS environment).
@@ -706,6 +711,11 @@ impl Config {
                     .filter(|v| !v.trim().is_empty())
                     .unwrap_or_else(|| DEFAULT_AWS_KMS_KEY_NAME.to_owned()),
             }),
+            None if get(ENV_OPENBAO_ADDR).is_none_or(|v| v.trim().is_empty())
+                && get(ENV_LOCAL_KEK).is_some_and(|v| !v.trim().is_empty()) =>
+            {
+                UnwrapConfig::Local(SecretString::from(get(ENV_LOCAL_KEK).unwrap_or_default()))
+            }
             None => UnwrapConfig::OpenBao(OpenBaoConfig {
                 addr: required(ENV_OPENBAO_ADDR)?,
                 token: token(ENV_OPENBAO_TOKEN).or_else(|e| match e {
@@ -897,12 +907,12 @@ mod tests {
                     key: "aws".to_owned(),
                 }
             ),
-            UnwrapConfig::OpenBao(_) => panic!("expected AWS KMS"),
+            UnwrapConfig::OpenBao(_) | UnwrapConfig::Local(_) => panic!("expected AWS KMS"),
         }
         e.insert(ENV_AWS_KMS_KEY_NAME, "prod".to_owned());
         match load(&e, &toml).unwrap().unwrap {
             UnwrapConfig::AwsKms(k) => assert_eq!(k.key, "prod"),
-            UnwrapConfig::OpenBao(_) => panic!("expected AWS KMS"),
+            UnwrapConfig::OpenBao(_) | UnwrapConfig::Local(_) => panic!("expected AWS KMS"),
         }
         // Both KMSes configured is ambiguous: refused.
         e.insert(ENV_OPENBAO_ADDR, "http://localhost:8200".to_owned());
@@ -1056,12 +1066,33 @@ mod tests {
     }
 
     #[test]
+    fn the_local_key_is_used_only_without_openbao() {
+        let toml = bindings_toml("");
+        let mut e = env();
+        e.insert(
+            ENV_LOCAL_KEK,
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_owned(),
+        );
+        // OpenBao is configured in env(): it wins.
+        assert!(matches!(
+            load(&e, &toml).unwrap().unwrap,
+            UnwrapConfig::OpenBao(_)
+        ));
+        e.remove(ENV_OPENBAO_ADDR);
+        e.remove(ENV_OPENBAO_TOKEN);
+        assert!(matches!(
+            load(&e, &toml).unwrap().unwrap,
+            UnwrapConfig::Local(_)
+        ));
+    }
+
+    #[test]
     fn config_loads_with_defaults() {
         let c = load(&env(), &bindings_toml("")).expect("valid config");
         assert_eq!(c.bind, DEFAULT_BIND.parse().unwrap());
         match &c.unwrap {
             UnwrapConfig::OpenBao(o) => assert_eq!(o.key, "gateway"),
-            UnwrapConfig::AwsKms(_) => panic!("OpenBao is the default"),
+            UnwrapConfig::AwsKms(_) | UnwrapConfig::Local(_) => panic!("OpenBao is the default"),
         }
         assert_eq!(c.upkeep, Upkeep::Timer);
         assert_eq!(c.bindings.as_ref().unwrap().bindings.len(), 1);

@@ -44,8 +44,10 @@ deny = [
   # ls-core-service holds the keys: only ls-server (the API and the core in one process) may depend on it, so
   # the API crate itself can never name a key type.
   { crate = "ls-core-service", wrappers = ["ls-server"] },
-  # ls-gateway is AGPL-3.0 and also a library: no crate may depend on it (the wrapper name matches no crate).
-  { crate = "ls-gateway", wrappers = ["no-crate-may-depend-on-ls-gateway"] },
+  # ls-gateway is AGPL-3.0 and also a library: only ls-server may depend on it, for the self-hosted `locksmith`
+  # command (`serve gateway` as its own process, `serve all` for trying it out; decision SH-3). The API crate never
+  # links the gateway.
+  { crate = "ls-gateway", wrappers = ["ls-server"] },
   # ls-service (shared service plumbing) is AGPL-3.0: only the AGPL server services may depend on it.
   { crate = "ls-service", wrappers = ["ls-control-plane", "ls-gateway", "ls-core-service"] },
   # Paid code is not in this repository. Core asks the ls-entitlements trait; a private build injects its own

@@ -21,6 +21,7 @@ __pycache__/
 # Playwright output
 apps/web/test-results/
 apps/web/playwright-report/
+apps/web/playwright-report-selfhost/
 
 # OpenTofu
 .terraform/

@@ -11,6 +11,7 @@ import {
 } from "@locksmith-hq/ui/sidebar";
 import { Popover, PopoverContent, PopoverTrigger } from "@locksmith-hq/ui/popover";
 import { Collapsible, CollapsibleContent } from "@locksmith-hq/ui/collapsible";
+import { PageHeader } from "@locksmith-hq/ui/page-header";
 import { Tabs, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
@@ -46,7 +47,7 @@ import { pageKey } from "./page-key";
 import { Dashboard } from "./Dashboard";
 import { current, navModel, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
-import { Icon, Logo, TabBusy, TabLoader, warn } from "./kit";
+import { Head, Icon, Logo, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
 import { Loader as KitLoader } from "@locksmith-hq/ui/loader";
 import * as seed from "./data";
 import { signOut } from "./auth";
@@ -771,6 +772,12 @@ export function Console() {
   };
   const scoped: Scope = { scope, project: inScope, pick: pickScope };
   const tabs = here && "sections" in here.page && here.page.sections.length > 1 ? here.page.sections : [];
+  // On a phone the tabs scroll sideways; keep the open one in view.
+  useEffect(() => {
+    document
+      .querySelector('.page-tabs [data-slot="tabs-trigger"][data-state="active"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [where]);
   const countOf = (product: string, pg: string) =>
     product === "access" && pg === "sessions"
       ? live.filter((x) => inProjectScope(x, inScope)).length
@@ -1115,157 +1122,166 @@ export function Console() {
               <Workspace at={at} limit={wsLimit} />
             </div>
           </header>
-          {here && tabs.length > 0 && (
-            <div className="page-tabs border-b border-border px-7 pt-4 max-[860px]:px-4 max-[860px]:pt-2.5">
-              <Tabs value={here.section.id}>
-                <TabsList variant="line" aria-label={here.page.label}>
-                  {tabs.map((t) => (
-                    <TabsTrigger key={t.id} value={t.id} asChild>
-                      <a href={t.href}>{t.label}</a>
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-            </div>
-          )}
           <TabBusy value={loaded.where !== where}>
             <main className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
-              {loaded.whole !== whole ? (
-                <Loader />
-              ) : gate && (lacks(planOf[at]!, gate) || !pageFor(`secrets/${route[2]}`)) ? (
-                <section>
-                  <Locked feature={gate} />
-                </section>
-              ) : page === "secrets" ? (
-                route[1] ? (
-                  <Project db={db} acl={acl} id={route[1]} tab={proj ? tab : undefined} env={route[3]} />
-                ) : (
-                  <AllSecrets db={db} acl={acl} />
-                )
-              ) : page === "access" ? (
-                tab === "agents" ? (
-                  <Agents key={route[2] ?? ""} db={db} />
-                ) : tab === "activity" ? (
-                  <Activity session={route[2] === "session" ? route[3] : undefined} blocked={route[2] === "blocked"} />
-                ) : tab === "sessions" ? (
-                  route[2] ? (
-                    <SessionPage key={route[2]} id={decodeURIComponent(route[2])} db={db} />
-                  ) : (
-                    <Sessions db={db} />
-                  )
-                ) : tab === "grants" ? (
-                  <Grants key={route[2] ?? ""} db={db} />
-                ) : tab === "settings" ? (
-                  <GatewaySettings db={db} owner={viewer.role === "Owner"} />
-                ) : (
-                  <Soon id="access" tab={tab} sub={route[2]} say={say} />
-                )
-              ) : HubPage ? (
-                <HubPage sub={route[1]} say={say} />
-              ) : page === "upgrade" ? (
-                <Upgrade
-                  name={ws.name}
-                  plan={planOf[at]!}
-                  setPlan={(p) => {
-                    setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
-                    say(`${ws.name} is now on ${p}`);
-                  }}
-                  say={say}
-                />
-              ) : page === "billing" ? (
-                <Billing
-                  ws={at}
-                  name={ws.name}
-                  plan={planOf[at]!}
-                  setPlan={(p) => {
-                    setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
-                    say(`${ws.name} is now on ${p}`);
-                  }}
-                />
-              ) : page === "projects" && route[1] && route[1] !== "new" ? (
-                !settingsOf ? (
-                  <EmptyState
-                    kind="no-access"
-                    title={`There is no project named ${route[1]}, or you do not manage it`}
-                    action={
-                      <Button asChild variant="outline">
-                        <a href="#/projects">Back to projects</a>
-                      </Button>
-                    }
-                  />
-                ) : (
-                  <ProjectSettings p={settingsOf} db={db} />
-                )
-              ) : page === "projects" ? (
-                <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
-              ) : page === "environments" ? (
-                <Environments env={route[1]} secrets={db.secrets} />
-              ) : page === "settings" ? (
-                <Settings key={ws.name} ws={ws} say={say} />
-              ) : page === "integrations" ? (
-                <Integrations say={say} />
-              ) : page === "sharing" ? (
-                <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
-              ) : page === "sm" && route[1] === "activity" ? (
-                <section>
-                  <Head
-                    title="Activity"
-                    sub="Changes to secrets and who may read them, across the projects you can open. Agent activity is in the Agent Gateway."
-                  />
-                  <ActivityLog area="secrets" scope={visible.map((p) => p.id)} />
-                </section>
-              ) : page === "sm" ? (
-                <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
-              ) : page === "activity" && isAdmin ? (
-                <WorkspaceActivity />
-              ) : page === "members" && route[1] === "user" ? (
-                <UserPage
-                  key={route[2] ?? ""}
-                  email={userRouteEmail(route[2] ?? "")}
-                  pm={acl.pm}
-                  agents={db.agents}
-                  sessions={db.sessions}
-                />
-              ) : page === "members" ? (
-                <Members acl={acl} tab={route[1]} />
-              ) : page === "account" ? (
-                <Account appearance={appearance} setAppearance={setAppearance} say={say} />
-              ) : page === "app" ? (
-                <Soon id={route[1]} tab={product ? tab : undefined} sub={route[3]} say={say} />
-              ) : page === "switch" ? (
-                <SignInTo
-                  at={Number(route[1])}
-                  from={ws.name}
-                  signIn={(i) => {
-                    setAt(i);
-                    location.hash = "#/home";
-                  }}
-                />
-              ) : page === "welcome" ? (
-                wsLimit ? (
-                  <section>
-                    <Head title="Create a workspace" />
-                    <WorkspaceLimit limit={wsLimit!} />
-                  </section>
-                ) : (
-                  <Welcome
-                    create={(w) =>
-                      write(
-                        // A person has one personal workspace; what they can add is an organization.
-                        (r) => (w.org ? r.createOrg(w.name) : r.unsupported("Creating another personal workspace")),
-                        () => {
-                          seed.workspaces.push(w);
-                          setPlanOf((x) => [...x, "Free"]);
-                          setAt(seed.workspaces.length - 1);
-                        },
-                        warn,
-                      )
-                    }
-                  />
-                )
-              ) : (
-                <Hub db={db} org={ws.org} name={ws.name} />
+              {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
+              {here && tabs.length > 0 && (
+                <>
+                  <PageHeader title={here.page.label} />
+                  <div className="page-tabs mb-6 border-b border-border">
+                    <Tabs value={here.section.id}>
+                      <TabsList variant="line" aria-label={here.page.label}>
+                        {tabs.map((t) => (
+                          <TabsTrigger key={t.id} value={t.id} asChild>
+                            <a href={t.href}>{t.label}</a>
+                          </TabsTrigger>
+                        ))}
+                      </TabsList>
+                    </Tabs>
+                  </div>
+                </>
               )}
+              <UnderTabs.Provider value={here && tabs.length > 0 ? [here.page.label, here.section.label] : null}>
+                {loaded.whole !== whole ? (
+                  <Loader />
+                ) : gate && (lacks(planOf[at]!, gate) || !pageFor(`secrets/${route[2]}`)) ? (
+                  <section>
+                    <Locked feature={gate} />
+                  </section>
+                ) : page === "secrets" ? (
+                  route[1] ? (
+                    <Project db={db} acl={acl} id={route[1]} tab={proj ? tab : undefined} env={route[3]} />
+                  ) : (
+                    <AllSecrets db={db} acl={acl} />
+                  )
+                ) : page === "access" ? (
+                  tab === "agents" ? (
+                    <Agents key={route[2] ?? ""} db={db} />
+                  ) : tab === "activity" ? (
+                    <Activity
+                      session={route[2] === "session" ? route[3] : undefined}
+                      blocked={route[2] === "blocked"}
+                    />
+                  ) : tab === "sessions" ? (
+                    route[2] ? (
+                      <SessionPage key={route[2]} id={decodeURIComponent(route[2])} db={db} />
+                    ) : (
+                      <Sessions db={db} />
+                    )
+                  ) : tab === "grants" ? (
+                    <Grants key={route[2] ?? ""} db={db} />
+                  ) : tab === "settings" ? (
+                    <GatewaySettings db={db} owner={viewer.role === "Owner"} />
+                  ) : (
+                    <Soon id="access" tab={tab} sub={route[2]} say={say} />
+                  )
+                ) : HubPage ? (
+                  <HubPage sub={route[1]} say={say} />
+                ) : page === "upgrade" ? (
+                  <Upgrade
+                    name={ws.name}
+                    plan={planOf[at]!}
+                    setPlan={(p) => {
+                      setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
+                      say(`${ws.name} is now on ${p}`);
+                    }}
+                    say={say}
+                  />
+                ) : page === "billing" ? (
+                  <Billing
+                    ws={at}
+                    name={ws.name}
+                    plan={planOf[at]!}
+                    setPlan={(p) => {
+                      setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
+                      say(`${ws.name} is now on ${p}`);
+                    }}
+                  />
+                ) : page === "projects" && route[1] && route[1] !== "new" ? (
+                  !settingsOf ? (
+                    <EmptyState
+                      kind="no-access"
+                      title={`There is no project named ${route[1]}, or you do not manage it`}
+                      action={
+                        <Button asChild variant="outline">
+                          <a href="#/projects">Back to projects</a>
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <ProjectSettings p={settingsOf} db={db} />
+                  )
+                ) : page === "projects" ? (
+                  <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
+                ) : page === "environments" ? (
+                  <Environments env={route[1]} secrets={db.secrets} />
+                ) : page === "settings" ? (
+                  <Settings key={ws.name} ws={ws} say={say} />
+                ) : page === "integrations" ? (
+                  <Integrations say={say} />
+                ) : page === "sharing" ? (
+                  <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
+                ) : page === "sm" && route[1] === "activity" ? (
+                  <section>
+                    <Head
+                      title="Activity"
+                      sub="Changes to secrets and who may read them, across the projects you can open. Agent activity is in the Agent Gateway."
+                    />
+                    <ActivityLog area="secrets" scope={visible.map((p) => p.id)} />
+                  </section>
+                ) : page === "sm" ? (
+                  <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
+                ) : page === "activity" && isAdmin ? (
+                  <WorkspaceActivity />
+                ) : page === "members" && route[1] === "user" ? (
+                  <UserPage
+                    key={route[2] ?? ""}
+                    email={userRouteEmail(route[2] ?? "")}
+                    pm={acl.pm}
+                    agents={db.agents}
+                    sessions={db.sessions}
+                  />
+                ) : page === "members" ? (
+                  <Members acl={acl} tab={route[1]} />
+                ) : page === "account" ? (
+                  <Account appearance={appearance} setAppearance={setAppearance} say={say} />
+                ) : page === "app" ? (
+                  <Soon id={route[1]} tab={product ? tab : undefined} sub={route[3]} say={say} />
+                ) : page === "switch" ? (
+                  <SignInTo
+                    at={Number(route[1])}
+                    from={ws.name}
+                    signIn={(i) => {
+                      setAt(i);
+                      location.hash = "#/home";
+                    }}
+                  />
+                ) : page === "welcome" ? (
+                  wsLimit ? (
+                    <section>
+                      <Head title="Create a workspace" />
+                      <WorkspaceLimit limit={wsLimit!} />
+                    </section>
+                  ) : (
+                    <Welcome
+                      create={(w) =>
+                        write(
+                          // A person has one personal workspace; what they can add is an organization.
+                          (r) => (w.org ? r.createOrg(w.name) : r.unsupported("Creating another personal workspace")),
+                          () => {
+                            seed.workspaces.push(w);
+                            setPlanOf((x) => [...x, "Free"]);
+                            setAt(seed.workspaces.length - 1);
+                          },
+                          warn,
+                        )
+                      }
+                    />
+                  )
+                ) : (
+                  <Hub db={db} org={ws.org} name={ws.name} />
+                )}
+              </UnderTabs.Provider>
             </main>
           </TabBusy>
         </div>
@@ -1281,15 +1297,6 @@ export function Console() {
   );
 }
 
-const Head = ({ title, sub, children }: { title: string; sub?: React.ReactNode; children?: React.ReactNode }) => (
-  <div className="screen-head">
-    <div>
-      <h1>{title}</h1>
-      {sub && <p className="lede">{sub}</p>}
-    </div>
-    {children}
-  </div>
-);
 /** `project`: the project in the header's scope; the dashboard then counts only its sessions and secrets. */
 /** What the shell gives every page: the workspace's plan and the project scope. */
 function Shell({ plan, scope, children }: { plan: PlanId; scope: Scope; children: React.ReactNode }) {

@@ -20,7 +20,11 @@
 .ls-screen-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 20px; }
 .ls-screen-head > div { flex: 1 1 280px; margin-right: auto; }
 .ls-screen-head h1 { margin: 0; font-size: var(--font-size-2xl); line-height: 32px; font-weight: 700; letter-spacing: -0.02em; }
+.ls-screen-head h2 { margin: 0; font-size: var(--font-size-xl); line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
 .ls-lede { margin: 6px 0 0; color: var(--muted-foreground); max-width: 66ch; }
+.ls-screen-head .ls-lede:first-child { margin-top: 0; }
+/* Under page tabs the header sits closer to the tabs above it and the content below. */
+.ls-screen-head[data-level="2"] { margin-bottom: 16px; }
 
 [data-slot="table-row"][data-bad="true"] { background: var(--warning-weak); }
 [data-slot="table-row"][data-bad="true"] [data-slot="table-cell"]:last-child { color: var(--warning-text); font-weight: 600; }

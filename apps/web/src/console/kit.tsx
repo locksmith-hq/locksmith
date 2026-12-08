@@ -129,12 +129,22 @@ export interface PageProps {
 }
 export type Pages = Record<string, ComponentType<PageProps>>;
 
+/**
+ * On a page with tabs the shell draws the page's title and the tabs; this holds the page's and the open tab's names.
+ * A page's Head under the tabs is then the tab's header: level 2, and without a title that only repeats one of them.
+ */
+export const UnderTabs = createContext<string[] | null>(null);
+
 /** Page title, one-line explanation, and the page's main action(s) on the right. */
-export const Head = ({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) => (
-  <PageHeader title={title} lede={sub}>
-    {children}
-  </PageHeader>
-);
+export const Head = ({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) => {
+  const tabs = useContext(UnderTabs);
+  const repeats = tabs?.some((t) => t.toLowerCase() === title.toLowerCase());
+  return (
+    <PageHeader title={repeats ? undefined : title} level={tabs ? 2 : 1} lede={sub}>
+      {children}
+    </PageHeader>
+  );
+};
 
 /**
  * Empty state that says what is missing and what to do about it, on the kit's EmptyState. The first sentence

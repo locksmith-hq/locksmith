@@ -106,8 +106,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One self-hosted image: `locksmith serve api|gateway|all` and the console (SH-3).
-        image: [locksmith]
+        # The self-hosted images: `locksmith serve api|gateway|all` with the console (SH-3), and sign-in (SH-2).
+        image: [locksmith, locksmith-keycloak]
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -206,7 +206,7 @@ jobs:
         if: env.DRY_RUN != 'true'
         run: |
           : > images.txt
-          for img in locksmith; do
+          for img in locksmith locksmith-keycloak; do
             name="$REGISTRY/$img"
             tags=(-t "$name:$VERSION")
             # A stable release also moves the minor, major and latest tags, so a user can pin as loosely as they like.
@@ -264,6 +264,11 @@ jobs:
 
       - name: Homebrew formula
         run: scripts/gen-formula.sh dist > dist/smith.rb
+
+      - name: Self-hosted bundle (compose.yaml pinned to this version, .env.example)
+        run: |
+          sed "s/__LOCKSMITH_VERSION__/$VERSION/g" infra/docker/compose.yaml > dist/compose.yaml
+          cp infra/docker/.env.example dist/env.example
 
       - uses: actions/upload-artifact@v4
         with:

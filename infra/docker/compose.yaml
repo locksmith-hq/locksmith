@@ -1,0 +1,101 @@
+# Locksmith, self-hosted: the server, its gateway, sign-in and Postgres.
+#
+#   1. Put this file in an empty folder with `.env` (a copy of `env.example` from the same release) and set
+#      POSTGRES_PASSWORD in it.
+#   2. docker compose up -d
+#   3. docker compose logs locksmith | grep setup     and open the link it prints: you become the owner.
+#
+# Keys are made on first start in the `data` volume. Back it up together with the database: without it no secret
+# can be opened. Upgrade: change LOCKSMITH_VERSION (or download this file from the new release), then
+# `docker compose pull && docker compose up -d`; the server migrates the database at start.
+#
+# On a host other than localhost, browsers only seal secrets on an https:// address: put a TLS proxy in front and
+# set LOCKSMITH_URL, LOCKSMITH_AUTH_URL and LOCKSMITH_GATEWAY_URL to the https addresses.
+name: locksmith
+
+x-locksmith: &locksmith
+  image: ghcr.io/locksmith-hq/locksmith:${LOCKSMITH_VERSION:-__LOCKSMITH_VERSION__}
+  restart: unless-stopped
+  volumes: ["data:/data"]
+
+services:
+  locksmith:
+    <<: *locksmith
+    command: ["serve", "api"]
+    environment:
+      # The database's own user: the server migrates with it and gives its request role a password of its own.
+      DATABASE_OWNER_URL: postgres://locksmith:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/locksmith
+      LOCKSMITH_CONSOLE_URL: ${LOCKSMITH_URL:-http://localhost:8080}
+      LOCKSMITH_GATEWAY_URL: ${LOCKSMITH_GATEWAY_URL:-http://localhost:8081}
+      LOCKSMITH_WORKSPACE_NAME: ${LOCKSMITH_WORKSPACE_NAME:-Locksmith}
+      # Sign-in: the browser reaches Keycloak at LOCKSMITH_AUTH_URL, the server fetches its keys inside this network.
+      LOCKSMITH_OIDC_ISSUER: ${LOCKSMITH_AUTH_URL:-http://localhost:8180}/realms/locksmith
+      LOCKSMITH_OIDC_AUDIENCE: locksmith-api
+      LOCKSMITH_OIDC_JWKS_URL: http://keycloak:8080/realms/locksmith/protocol/openid-connect/certs
+      LOCKSMITH_CONSOLE_OIDC_CLIENT_ID: locksmith-web
+    ports: ["${LOCKSMITH_PORT:-8080}:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  gateway:
+    <<: *locksmith
+    command: ["serve", "gateway"]
+    environment:
+      LOCKSMITH_CONTROL_PLANE_URL: http://locksmith:8080
+    ports: ["${LOCKSMITH_GATEWAY_PORT:-8081}:8081"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/locksmith", "healthcheck", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    # The server makes the keys on first start; the gateway reads them from the same volume.
+    depends_on:
+      locksmith: {condition: service_healthy}
+
+  keycloak:
+    image: ghcr.io/locksmith-hq/locksmith-keycloak:${LOCKSMITH_VERSION:-__LOCKSMITH_VERSION__}
+    restart: unless-stopped
+    environment:
+      KC_HOSTNAME: ${LOCKSMITH_AUTH_URL:-http://localhost:8180}
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: locksmith
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      KC_PROXY_HEADERS: xforwarded
+      # The console's address, for the realm's redirect rules.
+      LOCKSMITH_URL: ${LOCKSMITH_URL:-http://localhost:8080}
+    ports: ["${LOCKSMITH_AUTH_PORT:-8180}:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      # No curl in the image: speak HTTP over bash's /dev/tcp to the management port.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: locksmith
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: locksmith
+    volumes: ["db:/var/lib/postgresql"]
+    configs:
+      - source: keycloak-db
+        target: /docker-entrypoint-initdb.d/keycloak.sql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "locksmith", "-d", "locksmith"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+configs:
+  # Sign-in keeps its own database next to Locksmith's (made once, when the database volume is new).
+  keycloak-db:
+    content: |
+      CREATE DATABASE keycloak;
+
+volumes:
+  data:
+  db:

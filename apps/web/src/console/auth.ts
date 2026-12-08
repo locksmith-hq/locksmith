@@ -98,6 +98,23 @@ export function safeReturnTo(v: unknown): string {
   return typeof v === "string" && /^\/(?![/\\])/.test(v) && !/[\r\n]/.test(v) ? v : "/";
 }
 
+/** A setup link (#/setup/<token>) or invite link (#/invite/<token>): using it is what admits a new user. */
+export const isAdmissionLink = (returnTo: string) => /#\/(setup|invite)\/[\w-]+$/.test(returnTo);
+
+const NOT_INVITED = "urn:locksmith:problem:not-invited";
+
+/** What the sign-in page says when the API refuses a sign-in. */
+async function rejectedNotice(r: Response): Promise<string> {
+  if (r.status !== 403) return "Sign-in was rejected. Try again.";
+  try {
+    const p = (await r.json()) as { type?: string; detail?: string };
+    if (p.type === NOT_INVITED && p.detail) return p.detail;
+  } catch {
+    /* no problem body */
+  }
+  return "Verify your email address, then sign in again.";
+}
+
 let current: AuthService | undefined;
 /** Ends the console's own session, for its Sign out buttons. On sample data there is none, and this does nothing. */
 export const signOut = () => void current?.signOut();
@@ -254,17 +271,15 @@ export function createAuth(cfg: AuthConfig): AuthService {
         const resumedAt = Number(stored(sessionStorage, RESUMING_KEY)) || 0;
         const authTime = (u.profile.auth_time ?? 0) * 1000;
         const reused = resumedAt > 0 && authTime > 0 && authTime < resumedAt - RESUME_SKEW_MS;
-        // Records auth.sign_in and creates the user and personal org on first sign-in.
-        const r = reused ? undefined : await api("/v1/auth/sign-in", u.access_token);
+        // Records auth.sign_in and creates the user and personal org on first sign-in. Back from a setup or invite
+        // link, the link is what lets a new user in (an invite-only install refuses them before it), so the console
+        // records the sign-in after it has used the link.
+        const r = reused || isAdmissionLink(returnTo) ? undefined : await api("/v1/auth/sign-in", u.access_token);
         if (r && !r.ok) {
           forget();
           user = null;
           await mgr.removeUser();
-          set({
-            status: "signed-out",
-            notice:
-              r.status === 403 ? "Verify your email address, then sign in again." : "Sign-in was rejected. Try again.",
-          });
+          set({ status: "signed-out", notice: await rejectedNotice(r) });
           return;
         }
         store(sessionStorage, RESUMING_KEY, null);

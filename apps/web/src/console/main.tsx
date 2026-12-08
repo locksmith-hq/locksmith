@@ -88,6 +88,8 @@ async function open(): Promise<boolean> {
       throw new Error("This setup link does not work any more. Restart Locksmith and use the new link in its logs.");
     }
   }
+  // Back from a setup or invite link, the sign-in is recorded now that the link has let this user in.
+  if (invite || setup) await personal.send("POST", "/v1/auth/sign-in").catch(() => undefined);
   let listed;
   try {
     listed = await personal.listOrgs();

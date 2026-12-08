@@ -61,6 +61,10 @@ pub struct PublicSettings {
     /// The core's hybrid seal verifying key, standard base64. `None` when this process makes no seal keys.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seal_verifying_key: Option<String>,
+    /// `"1"` on a self-hosted install with one workspace (`LOCKSMITH_INSTALL=single`): the console shows only the
+    /// workspace and opens setup links.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub single_workspace: Option<String>,
 }
 
 impl PublicSettings {
@@ -81,6 +85,9 @@ impl PublicSettings {
             oidc_resource: get(ENV_CONSOLE_OIDC_RESOURCE),
             oidc_signup: get(ENV_CONSOLE_OIDC_SIGNUP).filter(|v| v == "0" || v == "1"),
             seal_verifying_key: seal_verifying_key.map(|k| B64.encode(k)),
+            single_workspace: get(ls_control_plane::install::ENV_INSTALL)
+                .filter(|v| v.eq_ignore_ascii_case("single"))
+                .map(|_| "1".to_owned()),
         }
     }
 }

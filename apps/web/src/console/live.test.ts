@@ -5,6 +5,7 @@ import * as seed from "./data";
 import {
   auditIds,
   chooseOrg,
+  visibleOrgs,
   hasOlderEvents,
   load,
   pollingAllowed,
@@ -940,4 +941,12 @@ test("timers read only while the page is visible and someone used it lately, so 
   visibility.mockReturnValue("hidden");
   expect(pollingAllowed(start + 1_000)).toBe(false);
   visibility.mockRestore();
+});
+
+test("a one-workspace install shows only its workspace once the person is in it", () => {
+  const personal = { id: "o1", name: "Personal", personal: true, role: "owner" };
+  const workspace = { id: "o2", name: "Acme", personal: false, role: "member" };
+  expect(visibleOrgs([personal, workspace], true)).toEqual([workspace]);
+  expect(visibleOrgs([personal], true)).toEqual([personal]);
+  expect(visibleOrgs([personal, workspace], false)).toEqual([personal, workspace]);
 });

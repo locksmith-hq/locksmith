@@ -225,6 +225,8 @@ pub struct Config {
     pub mail: Option<MailConfig>,
     /// The web console's origins allowed by CORS (`LOCKSMITH_WEB_ORIGINS`). Public values only.
     pub web_origins: Vec<String>,
+    /// `single` for a self-hosted install with one workspace ([`crate::install`]).
+    pub install: crate::install::Install,
 }
 
 /// OpenBao transit settings for wrapping DEKs. No `Debug`/`Clone`: it holds the control
@@ -483,7 +485,10 @@ impl Config {
             None
         };
 
+        let install = crate::install::Install::from_lookup(&get)?;
+
         Ok(Self {
+            install,
             database_url,
             database_owner_url,
             bind,

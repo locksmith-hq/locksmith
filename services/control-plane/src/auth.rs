@@ -232,16 +232,24 @@ async fn human_login(
     state: &AppState,
     authorization: &[u8],
 ) -> Result<(human::HumanIdentity, users::ResolvedUser), ApiError> {
+    let identity = human_identity(state, authorization).await?;
+    let user = users::resolve_with(state.db(), &identity, state.admission()).await?;
+    Ok((identity, user))
+}
+
+/// Verify the bearer token in an `Authorization` value, without resolving a user: `401` for any
+/// bad token. For the routes that decide themselves how the person gets in (`POST /v1/setup`).
+pub(crate) async fn human_identity(
+    state: &AppState,
+    authorization: &[u8],
+) -> Result<human::HumanIdentity, ApiError> {
     let auth = state.human_auth().ok_or_else(ApiError::unauthenticated)?;
     let token = bearer(authorization)
         .and_then(|t| std::str::from_utf8(t).ok())
         .ok_or_else(ApiError::unauthenticated)?;
-    let identity = auth
-        .verify(token)
+    auth.verify(token)
         .await
-        .map_err(|_| ApiError::unauthenticated())?;
-    let user = users::resolve(state.db(), &identity).await?;
-    Ok((identity, user))
+        .map_err(|_| ApiError::unauthenticated())
 }
 
 /// The person behind a request that acts before any org is bound (`POST /v1/orgs`). A bearer

@@ -49,3 +49,12 @@ adversarial:
   - '!packages/**'
   - '!docs/**/*.{md,html,svg,png}'
   - '!*.md'
+
+# The self-hosted image (infra/docker/locksmith.Dockerfile): the Rust server and the console it serves.
+image:
+  - '**'
+  - '!apps/{site,docs,desktop,keycloak-theme}/**'
+  - '!integrations/**'
+  - '!tests/**'
+  - '!docs/**'
+  - '!*.md'

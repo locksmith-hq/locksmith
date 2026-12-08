@@ -785,11 +785,37 @@ pub async fn revoke(
 )]
 pub async fn accept(
     State(state): State<AppState>,
-    org: OrgBinding,
+    headers: axum::http::HeaderMap,
+    org: Result<OrgBinding, ApiError>,
     ApiJson(input): ApiJson<AcceptInvite>,
 ) -> Result<Json<AcceptedInvite>, ApiError> {
-    let me = org.user.ok_or_else(ApiError::unauthenticated)?;
     let token_hash = input.token.hash().ok_or_else(ApiError::not_found)?;
+    let single_workspace = state.single_workspace().is_some();
+    let org = match org {
+        Ok(org) => org,
+        // A self-hosted install: a person with no user yet (or whose issuer did not verify their
+        // email) gets in through the link itself, which accepts the invite as they become a user.
+        Err(refused) if single_workspace => {
+            let authorization = headers
+                .get(axum::http::header::AUTHORIZATION)
+                .ok_or(refused)?;
+            let identity = crate::auth::human_identity(&state, authorization.as_bytes()).await?;
+            let user = crate::users::resolve_with(
+                state.db(),
+                &identity,
+                crate::users::Admission::InviteLink(token_hash),
+            )
+            .await?;
+            OrgBinding {
+                org_id: user.org_id,
+                role: Some(OrgRole::Owner),
+                member: None,
+                user: Some(user.user_id),
+            }
+        }
+        Err(refused) => return Err(refused),
+    };
+    let me = org.user.ok_or_else(ApiError::unauthenticated)?;
     let accepted = state
         .db()
         .with_org(org, move |c| {
@@ -815,18 +841,47 @@ pub async fn accept(
                 )
                 .bind(token_hash.as_slice())
                 .fetch_optional(&mut *c)
-                .await?
-                .ok_or_else(ApiError::not_found)?;
-                let invited: String = invite.try_get("email")?;
-                let matches = match &user {
-                    Some(u) => {
-                        u.try_get::<bool, _>("email_verified")?
-                            && u.try_get::<Option<String>, _>("email")?
-                                .is_some_and(|e| e.to_lowercase() == invited)
-                    }
-                    None => false,
+                .await?;
+                let matches = |invited: &str| -> sql::Result<bool> {
+                    Ok(match &user {
+                        Some(u) => {
+                            u.try_get::<bool, _>("email_verified")?
+                                && u.try_get::<Option<String>, _>("email")?
+                                    .is_some_and(|e| e.to_lowercase() == invited)
+                        }
+                        None => false,
+                    })
                 };
-                if !matches {
+                let Some(invite) = invite else {
+                    // A self-hosted install accepts an invite at its person's first sign-in
+                    // (`users::resolve_with`), before the console sends the link's token: answer
+                    // that person as if this call had accepted it. Anyone else, and anyone on a
+                    // shared install, gets the `404`.
+                    if !single_workspace {
+                        return Err(ApiError::not_found());
+                    }
+                    let accepted = sql::query(
+                        "SELECT i.org_id, i.email, m.role FROM invites i \
+                         JOIN memberships m ON m.org_id = i.org_id AND m.user_id = $2 \
+                         WHERE i.token_hash = $1 AND i.accepted_at IS NOT NULL AND i.revoked_at IS NULL",
+                    )
+                    .bind(token_hash.as_slice())
+                    .bind(me)
+                    .fetch_optional(&mut *c)
+                    .await?
+                    .ok_or_else(ApiError::not_found)?;
+                    if !matches(&accepted.try_get::<String, _>("email")?)? {
+                        return Err(ApiError::not_found());
+                    }
+                    let role = role_col(&accepted, "role")?;
+                    let org_id = PublicKind::Org
+                        .of(c, accepted.try_get("org_id")?)
+                        .await?
+                        .ok_or_else(ApiError::not_found)?;
+                    return Ok(AcceptedInvite { org_id, role });
+                };
+                let invited: String = invite.try_get("email")?;
+                if !matches(&invited)? {
                     return Err(ApiError::not_found());
                 }
                 let invite_id: Uuid = invite.try_get("id")?;

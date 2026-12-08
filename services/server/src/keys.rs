@@ -75,6 +75,12 @@ const KEYS: &[Key] = &[
         vars: &["LOCKSMITH_GATEWAY_SERVICE_TOKEN"],
         kind: Kind::Token,
     },
+    // The request role's database password, set at each start when DATABASE_URL is not given ([`crate::app_role`]).
+    Key {
+        file: "db-app-password",
+        vars: &[crate::app_role::ENV_APP_DB_PASSWORD],
+        kind: Kind::Token,
+    },
 ];
 
 /// Why the key store could not be prepared. Names only.

@@ -36,6 +36,7 @@ mod responses;
 mod sealed;
 pub(crate) mod secrets;
 mod session;
+mod setup;
 mod shares;
 pub(crate) mod versions;
 mod workload_identities;
@@ -92,6 +93,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(members::invite, members::invites))
         .routes(routes!(members::revoke))
         .routes(routes!(members::accept))
+        .routes(routes!(setup::claim))
         .routes(routes!(orgs::get_one, orgs::rename, orgs::delete))
         .routes(routes!(
             default_environments::get,

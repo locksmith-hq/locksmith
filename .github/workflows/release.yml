@@ -106,7 +106,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [control-plane, gateway]
+        # The self-hosted images: `locksmith serve api|gateway|all` with the console (SH-3), and sign-in (SH-2).
+        image: [locksmith, locksmith-keycloak]
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -132,7 +133,8 @@ jobs:
           context: .
           file: infra/docker/${{ matrix.image }}.Dockerfile
           platforms: linux/${{ matrix.arch }}
-          outputs: type=image,name=${{ env.REGISTRY }}/locksmith-${{ matrix.image }},push-by-digest=true,name-canonical=true,push=${{ env.DRY_RUN != 'true' }}
+          build-args: VERSION=${{ needs.version.outputs.version }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=${{ env.DRY_RUN != 'true' }}
 
       - name: Save digest
         if: env.DRY_RUN != 'true'
@@ -204,10 +206,14 @@ jobs:
         if: env.DRY_RUN != 'true'
         run: |
           : > images.txt
-          for img in control-plane gateway; do
-            name="$REGISTRY/locksmith-$img"
+          for img in locksmith locksmith-keycloak; do
+            name="$REGISTRY/$img"
             tags=(-t "$name:$VERSION")
-            case "$VERSION" in *-*) ;; *) tags+=(-t "$name:latest") ;; esac
+            # A stable release also moves the minor, major and latest tags, so a user can pin as loosely as they like.
+            case "$VERSION" in
+              *-*) ;;
+              *) tags+=(-t "$name:${VERSION%.*}" -t "$name:${VERSION%%.*}" -t "$name:latest") ;;
+            esac
             docker buildx imagetools create "${tags[@]}" \
               "$name@$(cat "digests/$img-amd64")" "$name@$(cat "digests/$img-arm64")"
             digest="$(docker buildx imagetools inspect "$name:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)"
@@ -258,6 +264,11 @@ jobs:
 
       - name: Homebrew formula
         run: scripts/gen-formula.sh dist > dist/smith.rb
+
+      - name: Self-hosted bundle (compose.yaml pinned to this version, .env.example)
+        run: |
+          sed "s/__LOCKSMITH_VERSION__/$VERSION/g" infra/docker/compose.yaml > dist/compose.yaml
+          cp infra/docker/.env.example dist/env.example
 
       - uses: actions/upload-artifact@v4
         with:

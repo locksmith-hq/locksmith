@@ -36,6 +36,14 @@ impl InviteToken {
     }
 }
 
+impl InviteToken {
+    /// The token's text, for the one place that shows a token outside a response body: the
+    /// self-hosted setup link, printed once in the logs ([`crate::install`], decision SH-4).
+    pub(crate) fn link_text(&self) -> &str {
+        self.0.expose_secret()
+    }
+}
+
 impl Serialize for InviteToken {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(self.0.expose_secret())

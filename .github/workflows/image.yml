@@ -1,0 +1,75 @@
+name: image
+
+# Builds the self-hosted images (infra/docker) and smoke-tests them: one container next to a Postgres
+# (scripts/image-smoke.sh), then the compose bundle as a user starts it (scripts/bundle-smoke.sh). Nothing is pushed;
+# release.yml publishes the images and the bundle.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Which jobs this pull request needs (.github/affected.yml). Everything else (main, manual) runs it all.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      image: ${{ github.event_name != 'pull_request' || steps.f.outputs.image == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          sparse-checkout: .github
+      - uses: dorny/paths-filter@v3
+        id: f
+        if: github.event_name == 'pull_request'
+        with:
+          filters: .github/affected.yml
+          predicate-quantifier: every
+
+  image:
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: infra/docker/locksmith.Dockerfile
+          load: true
+          tags: ghcr.io/locksmith-hq/locksmith:smoke
+          cache-from: type=gha,scope=locksmith-image
+          cache-to: type=gha,scope=locksmith-image,mode=max
+
+      - name: Build sign-in image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: infra/docker/locksmith-keycloak.Dockerfile
+          load: true
+          tags: ghcr.io/locksmith-hq/locksmith-keycloak:smoke
+          cache-from: type=gha,scope=locksmith-keycloak-image
+          cache-to: type=gha,scope=locksmith-keycloak-image,mode=max
+
+      - name: Smoke test (one container)
+        run: scripts/image-smoke.sh ghcr.io/locksmith-hq/locksmith:smoke
+
+      - name: Smoke test (compose bundle)
+        run: scripts/bundle-smoke.sh smoke

@@ -13,7 +13,7 @@ import "./console.css";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { createAuth } from "./auth";
 import { SignIn } from "./SignIn";
-import { chooseOrg, load, rememberOrg } from "./live";
+import { chooseOrg, load, rememberOrg, visibleOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
 import { loadSettings, setting } from "./runtimeSettings";
 
@@ -78,7 +78,28 @@ async function open(): Promise<boolean> {
       throw new Error("This invite link does not work any more. Ask whoever invited you for a new one.");
     }
   }
-  const mine = await personal.listOrgs();
+  // A one-time setup link (#/setup/<token>, printed in a new self-hosted install's logs) makes this person its owner.
+  const setup = /^#\/setup\/([\w-]+)$/.exec(location.hash)?.[1];
+  if (setup) {
+    history.replaceState(null, "", `${location.pathname}#/home`);
+    try {
+      rememberOrg((await personal.send<{ org_id: string }>("POST", "/v1/setup", { token: setup })).org_id);
+    } catch {
+      throw new Error("This setup link does not work any more. Restart Locksmith and use the new link in its logs.");
+    }
+  }
+  let listed;
+  try {
+    listed = await personal.listOrgs();
+  } catch (e) {
+    // A self-hosted install lets in invited users only.
+    if ((e as { problem?: { type?: string } }).problem?.type === "urn:locksmith:problem:not-invited") {
+      page((e as Error).message);
+      return false;
+    }
+    throw e;
+  }
+  const mine = visibleOrgs(listed, setting("VITE_SINGLE_WORKSPACE") === "1");
   const browserTimezone = () => {
     try {
       return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;

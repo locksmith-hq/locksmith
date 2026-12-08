@@ -92,6 +92,10 @@ pub async fn create(
     if owner.is_none() && !state.dev_auth() {
         return Err(ApiError::unauthenticated());
     }
+    // A self-hosted single-workspace install has exactly the workspace its setup made.
+    if owner.is_some() && state.single_workspace().is_some() {
+        return Err(ApiError::conflict("this install has one workspace"));
+    }
     validate_name(&input.name)?;
     let id = Uuid::now_v7();
     let org = state

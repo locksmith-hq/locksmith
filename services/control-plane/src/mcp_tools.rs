@@ -184,7 +184,7 @@ pub async fn call(
 /// The person behind the token, resolved as a console sign-in does (`403` for an unverified
 /// email, which has no user or org to attribute anything to).
 pub async fn caller(state: &AppState, principal: &McpPrincipal) -> Result<ResolvedUser, ApiError> {
-    users::resolve(state.db(), &principal.0).await
+    users::resolve_with(state.db(), &principal.0, state.admission()).await
 }
 
 /// The person's org, resolved as a console sign-in does (`403` for an unverified email).

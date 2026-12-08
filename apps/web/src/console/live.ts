@@ -70,6 +70,15 @@ export function chooseOrg(list: OrgChoice[]): OrgChoice | undefined {
   }
   return list.find((o) => o.id === want) ?? list.find((o) => o.personal) ?? list[0];
 }
+/**
+ * The organizations the console offers. A self-hosted install with one workspace keeps every person's personal
+ * organization out of sight: only the workspace shows, once the person is in it.
+ */
+export function visibleOrgs(list: OrgChoice[], singleWorkspace: boolean): OrgChoice[] {
+  if (!singleWorkspace) return list;
+  const shared = list.filter((o) => !o.personal);
+  return shared.length > 0 ? shared : list;
+}
 /** Opens the console again on fresh data: everything is read once per page load. */
 function reopen() {
   location.hash = "#/home";

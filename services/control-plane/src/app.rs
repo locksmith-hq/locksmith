@@ -139,6 +139,7 @@ pub struct AppState {
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
+    single: Option<Arc<crate::install::SingleWorkspace>>,
 }
 
 impl AppState {
@@ -162,6 +163,7 @@ impl AppState {
             share_rewrap: None,
             agent_oauth: None,
             mailer: None,
+            single: None,
         }
     }
 
@@ -337,6 +339,27 @@ impl AppState {
     /// The console's origin (`LOCKSMITH_CONSOLE_URL`), for the links in notification email.
     pub fn console_url(&self) -> Option<&str> {
         self.agent_oauth.as_deref().map(|o| o.console_url.as_str())
+    }
+
+    /// Run as a self-hosted install with one workspace ([`crate::install`]): setup link, invite-only sign-up, no
+    /// other orgs.
+    pub fn with_single_workspace(mut self, single: Arc<crate::install::SingleWorkspace>) -> Self {
+        self.single = Some(single);
+        self
+    }
+
+    /// The single-workspace state, when this is such an install.
+    pub fn single_workspace(&self) -> Option<&Arc<crate::install::SingleWorkspace>> {
+        self.single.as_ref()
+    }
+
+    /// How a new identity gets in ([`crate::users::resolve_with`]).
+    pub fn admission(&self) -> crate::users::Admission {
+        if self.single.is_some() {
+            crate::users::Admission::Invited
+        } else {
+            crate::users::Admission::Open
+        }
     }
 
     /// The database, reachable only through tenant transactions ([`Database::with_org`]).

@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Smoke test of the self-hosted image: start it the way the README tells a user to (a Postgres and one container with
+# a data volume), then check the API, the console, the gateway, and that a restart reuses the keys it made.
+#   scripts/image-smoke.sh [image]        (default: locksmith:smoke)
+set -euo pipefail
+
+IMAGE="${1:-locksmith:smoke}"
+RUN="ls-smoke-$$"
+NET="$RUN-net"
+PG="$RUN-pg"
+APP="$RUN-app"
+VOL="$RUN-data"
+PG_PASSWORD="smoke-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+
+cleanup() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "--- locksmith logs" >&2
+    docker logs "$APP" 2>&1 | tail -n 80 >&2 || true
+  fi
+  docker rm -f "$APP" "$PG" >/dev/null 2>&1 || true
+  docker volume rm "$VOL" >/dev/null 2>&1 || true
+  docker network rm "$NET" >/dev/null 2>&1 || true
+  exit "$status"
+}
+trap cleanup EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+docker network create "$NET" >/dev/null
+docker run -d --name "$PG" --network "$NET" \
+  -e POSTGRES_USER=locksmith -e POSTGRES_PASSWORD="$PG_PASSWORD" -e POSTGRES_DB=locksmith \
+  postgres:18.7 >/dev/null
+for _ in $(seq 1 60); do
+  docker exec "$PG" pg_isready -U locksmith -d locksmith >/dev/null 2>&1 && break
+  sleep 1
+done
+docker exec "$PG" pg_isready -U locksmith -d locksmith >/dev/null || fail "postgres did not start"
+
+start() {
+  docker run -d --name "$APP" --network "$NET" -v "$VOL:/data" -p 127.0.0.1::8080 -p 127.0.0.1::8081 \
+    -e DATABASE_OWNER_URL="postgres://locksmith:$PG_PASSWORD@$PG:5432/locksmith" \
+    -e DATABASE_URL="postgres://locksmith_app:locksmith-app-dev-only@$PG:5432/locksmith" \
+    "$IMAGE" >/dev/null
+  API="http://$(docker port "$APP" 8080 | head -n1)"
+  GW="http://$(docker port "$APP" 8081 | head -n1)"
+  for _ in $(seq 1 90); do
+    [ "$(docker inspect -f '{{.State.Health.Status}}' "$APP")" = healthy ] && return 0
+    [ "$(docker inspect -f '{{.State.Running}}' "$APP")" = true ] || fail "the container exited"
+    sleep 2
+  done
+  fail "the container never became healthy"
+}
+
+check() {
+  curl -fsS "$API/readyz" >/dev/null || fail "/readyz"
+  curl -fsS "$API/" | grep -qi '<!doctype html' || fail "the console page"
+  curl -fsS "$API/config.json" | grep -q '"apiUrl"' || fail "/config.json"
+  curl -fsS "$GW/healthz" >/dev/null || fail "gateway /healthz"
+  docker exec "$APP" /usr/local/bin/locksmith version >/dev/null || fail "locksmith version"
+}
+
+start
+check
+first_key="$(curl -fsS "$API/config.json" | sed -n 's/.*"sealVerifyingKey":"\([^"]*\)".*/\1/p')"
+[ -n "$first_key" ] || fail "no seal verifying key in /config.json"
+docker logs "$APP" 2>&1 | grep -q 'local-kek' || fail "the first start did not report the keys it made"
+
+docker rm -f "$APP" >/dev/null
+start
+check
+second_key="$(curl -fsS "$API/config.json" | sed -n 's/.*"sealVerifyingKey":"\([^"]*\)".*/\1/p')"
+[ "$first_key" = "$second_key" ] || fail "the restart made new keys instead of reusing /data"
+if docker logs "$APP" 2>&1 | grep -q 'local-kek'; then fail "the restart made keys again"; fi
+
+echo "image smoke test passed"

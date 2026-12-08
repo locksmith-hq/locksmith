@@ -13,6 +13,7 @@ const json = (b: unknown, status = 200) =>
 let nav: string[];
 let fetchMock: ReturnType<typeof vi.fn>;
 let signInStatus: number;
+let signInBody: unknown;
 /** The ID token's `auth_time` (seconds), or undefined to leave it out. */
 let authTime: number | undefined;
 
@@ -27,6 +28,7 @@ const mk = () =>
 beforeEach(() => {
   nav = [];
   signInStatus = 204;
+  signInBody = undefined;
   authTime = undefined;
   sessionStorage.clear();
   localStorage.clear();
@@ -50,7 +52,8 @@ beforeEach(() => {
         }),
       });
     }
-    if (url === "/v1/auth/sign-in" && init?.method === "POST") return new Response(null, { status: signInStatus });
+    if (url === "/v1/auth/sign-in" && init?.method === "POST")
+      return signInBody ? json(signInBody, signInStatus) : new Response(null, { status: signInStatus });
     if (url === "/v1/auth/sign-out" && init?.method === "POST") return new Response(null, { status: 204 });
     if (url.startsWith("/v1/")) return json({ items: [] });
     return json({}, 404);
@@ -105,6 +108,28 @@ test("a rejected sign-in call leaves the user signed out", async () => {
   await auth.start();
   expect(auth.getState()).toEqual({ status: "signed-out", notice: "Verify your email address, then sign in again." });
   expect(auth.token()).toBeUndefined();
+});
+
+test("an invite-only install's refusal shows its own words", async () => {
+  const detail = "This Locksmith lets in invited users only. Ask an admin to invite your email address.";
+  signInStatus = 403;
+  signInBody = { type: "urn:locksmith:problem:not-invited", detail };
+  const auth = mk();
+  await roundTrip(auth, "email");
+  await auth.start();
+  expect(auth.getState()).toEqual({ status: "signed-out", notice: detail });
+});
+
+test("back from a setup or invite link, the sign-in is left for the console to record after the link", async () => {
+  signInStatus = 403; // an invite-only install refuses the new user until the link is used
+  for (const link of ["/#/setup/tok_1", "/#/invite/tok_2"]) {
+    const auth = mk();
+    await roundTrip(auth, "email", link);
+    await auth.start();
+    expect(auth.getState().status).toBe("signed-in");
+    expect(window.location.pathname + window.location.hash).toBe(link);
+  }
+  expect(signIns()).toBe(0);
 });
 
 test("a failed token exchange shows a notice and cleans the URL", async () => {

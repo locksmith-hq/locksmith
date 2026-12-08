@@ -345,17 +345,17 @@ describe("console client", () => {
   });
 
   it("fetches a seal key and posts only sealed blobs", async () => {
-    const f = stub(json({ key_id: "k" }), json({ version: 1 }, 201));
+    const f = stub(json({ key_ref: "k" }), json({ version: 1 }, 201));
     const c = createClient("org");
-    expect(await c.getSealKey("p", "e")).toMatchObject({ key_id: "k" });
-    await c.createSealedVersion("p", "e", "s1", { version: 1, key_id: "k", ciphertext: "Y3Q=", wrapped_dek: "d2Q=" });
+    expect(await c.getSealKey("p", "e")).toMatchObject({ key_ref: "k" });
+    await c.createSealedVersion("p", "e", "s1", { version: 1, key_ref: "k", ciphertext: "Y3Q=", wrapped_dek: "d2Q=" });
     expect(f.mock.calls.map((a) => `${(a[1] as RequestInit).method} ${a[0]}`)).toEqual([
       "GET /v1/projects/p/environments/e/seal-key",
       "POST /v1/projects/p/environments/e/secrets/s1/sealed-versions",
     ]);
     expect(Object.keys(JSON.parse((f.mock.calls[1]![1] as RequestInit).body as string)).sort()).toEqual([
       "ciphertext",
-      "key_id",
+      "key_ref",
       "version",
       "wrapped_dek",
     ]);

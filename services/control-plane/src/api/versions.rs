@@ -31,7 +31,8 @@ pub struct SecretVersion {
     pub secret_id: Uuid,
     /// 1 for the first version, then 2, 3, ...
     pub version: u32,
-    /// The KMS key the version's data key is wrapped under, e.g. `gateway:v1`.
+    /// The key the version's data key is wrapped under, e.g. `gateway:v1`, or `seal:<key ref>` for a value sealed in
+    /// the browser (the seal key's opaque `key_ref`).
     pub key_id: String,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
@@ -84,12 +85,23 @@ impl<'de> Deserialize<'de> for SecretValue {
     }
 }
 
+/// A seal key is named by its opaque ref, never by its uuid.
+fn shown_key_id(stored: String) -> String {
+    match stored
+        .strip_prefix("seal:")
+        .and_then(|id| Uuid::try_parse(id).ok())
+    {
+        Some(id) => format!("seal:{}", crate::public_id::to_ref(id)),
+        None => stored,
+    }
+}
+
 pub(super) fn from_row(secret_id: Uuid, r: &sql::PgRow) -> sql::Result<SecretVersion> {
     let version: i32 = r.try_get("version")?;
     Ok(SecretVersion {
         secret_id,
         version: u32::try_from(version).unwrap_or_default(),
-        key_id: r.try_get("key_id")?,
+        key_id: shown_key_id(r.try_get("key_id")?),
         created_at: utc(r, "created_at")?,
     })
 }

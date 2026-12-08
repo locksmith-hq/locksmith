@@ -97,7 +97,12 @@ async fn an_environment_seal_key_is_made_by_the_core_in_process_and_stored() {
     assert_eq!(status, StatusCode::OK, "{key}");
 
     // What the client checks before it seals: the core's signature over this environment's key.
-    let key_id: Uuid = key["key_id"].as_str().unwrap().parse().unwrap();
+    // The key's internal id comes only as an opaque ref (the console never sees a uuid).
+    let key_id = ls_control_plane::public_id::from_ref(key["key_ref"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        ls_control_plane::public_id::from_ref(key["org_ref"].as_str().unwrap()),
+        Some(org)
+    );
     let public = SealPublicKey::from_bytes(&bytes(&key["public_key"])).unwrap();
     verify_seal_key(
         &verifying_key,

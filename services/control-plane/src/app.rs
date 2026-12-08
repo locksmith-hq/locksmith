@@ -354,13 +354,68 @@ fn api_router() -> OpenApiRouter<AppState> {
 }
 
 /// The OpenAPI 3.1 document for the whole service, built from the router definitions.
-pub fn openapi() -> utoipa::openapi::OpenApi {
-    api_router().split_for_parts().1
+pub fn openapi() -> serde_json::Value {
+    public_ids_in_spec(&api_router().split_for_parts().1)
+}
+
+/// The handlers declare uuids, but a client of a `/v1` route sends and gets public ids
+/// ([`crate::public_id_layer`]): drop `format: uuid` from everything a non-internal path reaches. Schemas only
+/// `/internal` routes use keep it.
+fn public_ids_in_spec(api: &utoipa::openapi::OpenApi) -> serde_json::Value {
+    use serde_json::Value;
+    fn refs(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(Value::String(r)) = m.get("$ref")
+                    && let Some(name) = r.strip_prefix("#/components/schemas/")
+                {
+                    out.push(name.to_owned());
+                }
+                m.values().for_each(|x| refs(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| refs(x, out)),
+            _ => {}
+        }
+    }
+    fn strip(v: &mut Value) {
+        match v {
+            Value::Object(m) => {
+                if m.get("format").and_then(Value::as_str) == Some("uuid") {
+                    m.remove("format");
+                }
+                m.values_mut().for_each(strip);
+            }
+            Value::Array(a) => a.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut doc = serde_json::to_value(api).unwrap_or(Value::Null);
+    let mut todo = Vec::new();
+    if let Some(Value::Object(paths)) = doc.get_mut("paths") {
+        for (path, item) in paths.iter_mut() {
+            if !path.starts_with("/internal") {
+                refs(item, &mut todo);
+                strip(item);
+            }
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(name) = todo.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        if let Some(schema) = doc.pointer_mut(&format!("/components/schemas/{name}")) {
+            refs(schema, &mut todo);
+            strip(schema);
+        }
+    }
+    doc
 }
 
 /// Routes without layers or state applied: the `/v1` API, health, and `/openapi.json`.
 pub fn routes() -> Router<AppState> {
     let (router, api) = api_router().split_for_parts();
+    let api = public_ids_in_spec(&api);
     router
         .route("/openapi.json", get(move || async move { Json(api) }))
         .fallback(fallback)
@@ -402,7 +457,8 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
     let id_header = HeaderName::from_static(REQUEST_ID_HEADER);
     let router = router.merge(mcp_endpoint::router(&state));
     let cors = cors(&state.web_origins);
-    router.with_state(state).layer(
+    let edge = state.clone();
+    let inner = router.with_state(state).layer(
         ServiceBuilder::new()
             .layer(SetRequestIdLayer::new(id_header.clone(), MakeRequestUuid))
             .layer(
@@ -417,7 +473,22 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
             ))
             .layer(RequestBodyLimitLayer::new(BODY_LIMIT_BYTES))
             .layer(cors),
-    )
+    );
+    // Public ids are swapped before the inner router matches a route, so its path parameters are the uuids.
+    let outer = Router::new()
+        .fallback_service(inner)
+        .layer(axum::middleware::from_fn_with_state(
+            edge.clone(),
+            crate::public_id_layer::translate,
+        ));
+    #[cfg(feature = "test-uuid-responses")]
+    let outer = outer.layer(axum::middleware::from_fn_with_state(
+        edge,
+        crate::public_id_layer::back_to_uuids,
+    ));
+    #[cfg(not(feature = "test-uuid-responses"))]
+    drop(edge);
+    outer
 }
 
 /// The full application.

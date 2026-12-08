@@ -162,7 +162,17 @@ async fn a_signed_in_person_creates_a_team_org_owns_it_lists_it_and_acts_in_it()
     assert_eq!(res.headers["location"], c.org_path(id).await);
     let mut keys: Vec<_> = res.body.as_object().unwrap().keys().cloned().collect();
     keys.sort();
-    assert_eq!(keys, ["created_at", "id", "name", "region", "updated_at"]);
+    assert_eq!(
+        keys,
+        [
+            "created_at",
+            "id",
+            "name",
+            "region",
+            "seal_ref",
+            "updated_at"
+        ]
+    );
     assert_eq!(c.w.count("memberships", id, "true").await, 1);
     let owner = format!("user_id = '{}' AND role = 'owner'", c.alice.id);
     assert_eq!(c.w.count("memberships", id, &owner).await, 1);

@@ -141,11 +141,23 @@ fn blob(alg: u8, key: &str, len: usize) -> String {
     B64.encode(b)
 }
 
+/// The opaque ref of a uuid (`public_id::to_ref`).
+fn ref_of(id: &str) -> String {
+    ls_control_plane::public_id::to_ref(id.parse().unwrap())
+}
+
+/// The uuid inside a seal key's `key_ref`, as text.
+fn key_uuid(k: &Value) -> String {
+    ls_control_plane::public_id::from_ref(k["key_ref"].as_str().unwrap())
+        .unwrap()
+        .to_string()
+}
+
 /// A body sealed to `key` for `version`. The payload's own key id is a data key's.
 fn sealed(key: &str, version: u32) -> Value {
     json!({
         "version": version,
-        "key_id": key,
+        "key_ref": ref_of(key),
         "ciphertext": blob(1, "0198c0de-0000-7000-8000-00000000d0d0", 72),
         "wrapped_dek": blob(4, key, 1188),
     })
@@ -166,15 +178,17 @@ async fn a_seal_key_is_made_once_per_environment_and_returned_without_the_privat
         fields,
         [
             "environment_id",
-            "key_id",
-            "org_id",
+            "environment_ref",
+            "key_ref",
+            "org_ref",
             "public_key",
             "signature",
             "signing_key_id"
         ]
     );
-    assert_eq!(k["org_id"], s.org.to_string());
+    assert_eq!(k["org_ref"], ref_of(&s.org.to_string()));
     assert_eq!(k["environment_id"], s.env_id.to_string());
+    assert_eq!(k["environment_ref"], ref_of(&s.env_id.to_string()));
     assert_eq!(k["signing_key_id"], SIGNING_KEY);
     assert_eq!(k["public_key"], B64.encode([7u8; 1216]));
     assert_eq!(k["signature"], B64.encode([9u8; 64 + 3309]));
@@ -198,7 +212,7 @@ async fn a_seal_key_is_made_once_per_environment_and_returned_without_the_privat
 async fn an_x25519_seal_key_is_replaced_on_next_read() {
     let s = setup("seal-rotate").await;
     let old = s.key().await;
-    let old_id: Uuid = old["key_id"].as_str().unwrap().parse().unwrap();
+    let old_id: Uuid = key_uuid(&old).parse().unwrap();
     s.w.exec(
         "UPDATE environment_seal_keys SET public_key = decode(repeat('07', 32), 'hex'), \
          signature = decode(repeat('09', 64), 'hex') WHERE id = $1",
@@ -207,7 +221,7 @@ async fn an_x25519_seal_key_is_replaced_on_next_read() {
     .await;
 
     let new = s.key().await;
-    assert_ne!(new["key_id"], old["key_id"]);
+    assert_ne!(new["key_ref"], old["key_ref"]);
     assert_eq!(new["public_key"], B64.encode([7u8; 1216]));
     assert_eq!(s.core.made.load(Ordering::SeqCst), 2);
     assert_eq!(
@@ -228,7 +242,7 @@ async fn an_x25519_seal_key_is_replaced_on_next_read() {
     let r = s
         .post(json!({
             "version": 1,
-            "key_id": old_id.to_string(),
+            "key_ref": ref_of(&old_id.to_string()),
             "ciphertext": blob(1, &Uuid::now_v7().to_string(), 64),
             "wrapped_dek": blob(4, &old_id.to_string(), 1188),
         }))
@@ -276,7 +290,7 @@ async fn no_key_service_is_a_503_and_stores_nothing() {
 async fn consecutive_versions_sealed_to_the_active_key_are_stored_and_listed() {
     let s = setup("sealed-versions").await;
     let k = s.key().await;
-    let key = k["key_id"].as_str().unwrap();
+    let key = &key_uuid(&k);
 
     let r = s.post(sealed(key, 1)).await.expect(StatusCode::CREATED);
     assert_eq!(
@@ -285,7 +299,7 @@ async fn consecutive_versions_sealed_to_the_active_key_are_stored_and_listed() {
     );
     assert_eq!(r.body["secret_id"], s.secret.to_string());
     assert_eq!(r.body["version"], 1);
-    assert_eq!(r.body["key_id"], format!("seal:{key}"));
+    assert_eq!(r.body["key_id"], format!("seal:{}", ref_of(key)));
     let mut fields: Vec<_> = r.body.as_object().unwrap().keys().cloned().collect();
     fields.sort();
     assert_eq!(fields, ["created_at", "key_id", "secret_id", "version"]);
@@ -315,7 +329,10 @@ async fn consecutive_versions_sealed_to_the_active_key_are_stored_and_listed() {
         .collect();
     assert_eq!(
         versions,
-        [(1, format!("seal:{key}")), (2, format!("seal:{key}"))]
+        [
+            (1, format!("seal:{}", ref_of(key))),
+            (2, format!("seal:{}", ref_of(key)))
+        ]
     );
 
     // Another org cannot write to it.
@@ -330,7 +347,7 @@ async fn consecutive_versions_sealed_to_the_active_key_are_stored_and_listed() {
 async fn a_known_service_gets_its_binding_and_only_a_catalog_binding_is_replaced() {
     let s = setup("sealed-catalog").await;
     let k = s.key().await;
-    let key = k["key_id"].as_str().unwrap();
+    let key = &key_uuid(&k);
     let bindings = async || {
         let call = s.w.anonymous().dev(s.org);
         let r = call
@@ -413,7 +430,7 @@ async fn a_known_service_gets_its_binding_and_only_a_catalog_binding_is_replaced
 async fn each_saved_version_is_in_the_ledger_with_ids_and_the_version_only() {
     let s = setup("sealed-ledger").await;
     let k = s.key().await;
-    let key = k["key_id"].as_str().unwrap();
+    let key = &key_uuid(&k);
     s.post(sealed(key, 1)).await.expect(StatusCode::CREATED);
     s.post(sealed(key, 2)).await.expect(StatusCode::CREATED);
     // A refused write records nothing.
@@ -443,7 +460,7 @@ async fn each_saved_version_is_in_the_ledger_with_ids_and_the_version_only() {
 async fn a_plaintext_value_malformed_blobs_and_another_key_are_refused() {
     let s = setup("sealed-refused").await;
     let k = s.key().await;
-    let key = k["key_id"].as_str().unwrap();
+    let key = &key_uuid(&k);
     let stranger = "0198c0de-0000-7000-8000-00000000beef";
     let good = sealed(key, 1);
 
@@ -553,7 +570,10 @@ async fn an_x25519_sealed_data_key_is_resealed_to_the_xwing_key_once() {
     assert_eq!(key["wrapped_key"], B64.encode([8u8; 80]));
     assert_eq!(s.gateway(s.org).get(&key_uri).await.body, key);
     assert_eq!(s.core.made.load(Ordering::SeqCst), 1);
-    assert_eq!(s.key().await["key_id"], key["key_id"]);
+    assert_eq!(
+        s.key().await["key_ref"],
+        ref_of(key["key_id"].as_str().unwrap())
+    );
     s.gateway(s.other)
         .get(&key_uri)
         .await
@@ -610,7 +630,7 @@ async fn an_x25519_sealed_data_key_is_resealed_to_the_xwing_key_once() {
 async fn the_reseal_key_of_an_x25519_environment_is_a_new_xwing_key() {
     let s = setup("reseal-rotate").await;
     let old = s.key().await;
-    let old_id: Uuid = old["key_id"].as_str().unwrap().parse().unwrap();
+    let old_id: Uuid = key_uuid(&old).parse().unwrap();
     s.w.exec(
         "UPDATE environment_seal_keys SET public_key = decode(repeat('07', 32), 'hex'), \
          signature = decode(repeat('09', 64), 'hex') WHERE id = $1",
@@ -624,7 +644,7 @@ async fn the_reseal_key_of_an_x25519_environment_is_a_new_xwing_key() {
         .await
         .expect(StatusCode::OK)
         .body;
-    assert_ne!(key["key_id"], old["key_id"]);
+    assert_ne!(key["key_id"].as_str().unwrap(), old_id.to_string());
     assert_eq!(s.core.made.load(Ordering::SeqCst), 2);
     assert_eq!(
         s.w.count("environment_seal_keys", s.org, "status = 'retired'")

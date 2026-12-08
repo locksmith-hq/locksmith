@@ -1,6 +1,7 @@
 // Seals a secret value in the browser (t7 design decision 4), so the API only ever receives ciphertext.
 // The crypto is ls-envelope compiled to WebAssembly (`crates/ls-seal-wasm`, rebuilt by `scripts/seal-wasm.sh`);
-// this file only converts ids and base64 and checks the key belongs to the environment being written.
+// this file only converts base64 and checks the key belongs to the environment being written. The ids a value is
+// bound to are internal ids the API hands over only as opaque `*_ref` values (16 bytes, base64url).
 // Nothing here logs, stores or returns the value.
 import init, {
   seal as sealWasm,
@@ -11,9 +12,11 @@ import init, {
 
 /** An environment seal key as the API returns it (`GET .../seal-key`). Public data only. */
 export interface SealKey {
-  key_id: string;
-  org_id: string;
+  key_ref: string;
+  org_ref: string;
+  /** The environment's public id. */
   environment_id: string;
+  environment_ref: string;
   /** X-Wing (ML-KEM-768 + X25519) public key, 1216 bytes, base64. */
   public_key: string;
   /** Hybrid Ed25519 + ML-DSA-65 signature over (org, environment, key id, public key), 3373 bytes, base64. */
@@ -33,9 +36,10 @@ export interface SealInput {
    * from the API. */
   verifyingKey: string;
   key: SealKey;
-  /** The environment the caller is writing to: the key must be this environment's. */
+  /** The environment the caller is writing to (its public id): the key must be this environment's. */
   environmentId: string;
-  secretId: string;
+  /** The secret's `seal_ref`. */
+  secretRef: string;
   /** The version being written: the secret's `version_count` + 1. */
   version: number;
 }
@@ -51,14 +55,11 @@ export function initSeal(source?: BufferSource | URL | string): Promise<unknown>
   return ready;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function uuidBytes(id: string): Uint8Array {
-  if (!UUID.test(id)) throw new Error("not a UUID");
-  const hex = id.replace(/-/g, "");
-  const out = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return out;
+/** The 16 bytes of a `*_ref` value. */
+function refBytes(ref: string): Uint8Array {
+  const b = fromB64Url(ref);
+  if (b.length !== 16) throw new Error("not a sealing ref");
+  return b;
 }
 
 function fromB64(s: string): Uint8Array {
@@ -80,17 +81,16 @@ function toB64(b: Uint8Array): string {
  */
 export async function sealValue(input: SealInput): Promise<SealedValue> {
   await initSeal();
-  if (input.key.environment_id.toLowerCase() !== input.environmentId.toLowerCase())
-    throw new Error("the seal key belongs to another environment");
+  if (input.key.environment_id !== input.environmentId) throw new Error("the seal key belongs to another environment");
   if (!Number.isInteger(input.version) || input.version < 1) throw new Error("the version must be 1 or more");
   const sealed = sealWasm(
     input.value,
     fromB64(input.verifyingKey),
-    uuidBytes(input.key.org_id),
-    uuidBytes(input.environmentId),
-    uuidBytes(input.secretId),
+    refBytes(input.key.org_ref),
+    refBytes(input.key.environment_ref),
+    refBytes(input.secretRef),
     input.version,
-    uuidBytes(input.key.key_id),
+    refBytes(input.key.key_ref),
     fromB64(input.key.public_key),
     fromB64(input.key.signature),
   );
@@ -145,19 +145,24 @@ export async function newShareLink(): Promise<ShareLink> {
   return { key, publicKey: toB64(sharePublicKeyWasm(k)), lookup: await shareLookup(key) };
 }
 
-/** Seal a pasted value for a share link (version 1, bound to the org and the share id the console chose). */
+/** 16 fresh random bytes as a `*_ref` value: what a pasted share value is bound to. */
+export function newBindRef(): string {
+  return toB64Url(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+/** Seal a pasted value for a share link (version 1, bound to the org's `seal_ref` and a bind ref the console chose). */
 export async function sealShare(input: {
   value: string;
   link: ShareLink;
-  orgId: string;
-  shareId: string;
+  orgRef: string;
+  bindRef: string;
 }): Promise<SealedValue> {
   await initSeal();
   const sealed = shareSealWasm(
     input.value,
     fromB64Url(input.link.key),
-    uuidBytes(input.orgId),
-    uuidBytes(input.shareId),
+    refBytes(input.orgRef),
+    refBytes(input.bindRef),
   );
   try {
     return { ciphertext: toB64(sealed.ciphertext), wrapped_dek: toB64(sealed.wrappedDek) };
@@ -168,8 +173,8 @@ export async function sealShare(input: {
 
 /** What the API answers for an open share: where its envelope is bound and the two blobs. */
 export interface OpenedShareMaterial {
-  org_id: string;
-  bind_id: string;
+  org_ref: string;
+  bind_ref: string;
   version: number;
   ciphertext: string;
   wrapped_dek: string;
@@ -180,8 +185,8 @@ export async function openShare(key: string, m: OpenedShareMaterial): Promise<st
   await initSeal();
   const bytes = shareOpenWasm(
     fromB64Url(key),
-    uuidBytes(m.org_id),
-    uuidBytes(m.bind_id),
+    refBytes(m.org_ref),
+    refBytes(m.bind_ref),
     m.version,
     fromB64(m.ciphertext),
     fromB64(m.wrapped_dek),

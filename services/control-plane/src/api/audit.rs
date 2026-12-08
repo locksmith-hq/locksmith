@@ -349,7 +349,7 @@ async fn to_ledger_refs(c: &mut PgConnection, refs: Vec<String>) -> Result<Vec<S
     let mut out = Vec::with_capacity(refs.len());
     for r in refs {
         let resolved = match r.split_once(':') {
-            Some((t, id)) => match PublicKind::of_ref_type(t).filter(|k| k.in_api() && k.is(id)) {
+            Some((t, id)) => match PublicKind::of_ref_type(t).filter(|k| k.is(id)) {
                 Some(k) => match k.resolve(c, id).await {
                     Ok(uuid) => Some(format!("{t}:{}", uuid.hyphenated())),
                     Err(e) if e.kind == crate::problem::Kind::NotFound => None,
@@ -382,10 +382,9 @@ async fn to_ledger_ids(
     Ok(out)
 }
 
-/// Rewrites the uuids in events' actors, targets and attributes to public ids, for the kinds the API names by public
-/// id ([`crate::public_id::IN_API`]). A uuid of such a kind that the org can no longer see (a user who left) reads
-/// `unknown`, so no internal id leaves. Ids of the other kinds stay until their kind moves to public ids. The digests
-/// still cover the ledger's own form (the export has it).
+/// Rewrites the uuids in events' actors, targets and attributes to public ids. A uuid the org can no longer see (a
+/// user who left) or that names no row reads `unknown`, so no internal id leaves. The digests still cover the
+/// ledger's own form (the export has it).
 async fn to_public(c: &mut PgConnection, events: &mut [AuditEvent]) -> Result<(), ApiError> {
     let ref_id = |r: &str| -> Option<Uuid> {
         r.split_once(':')
@@ -403,14 +402,11 @@ async fn to_public(c: &mut PgConnection, events: &mut [AuditEvent]) -> Result<()
     }
     ids.sort_unstable();
     ids.dedup();
-    let map = crate::public_id::lookup(c, &ids, crate::public_id::IN_API).await?;
+    let map = crate::public_id::lookup(c, &ids, &PublicKind::ALL).await?;
     let rewrite_ref = |r: &str| -> Option<String> {
         let (t, id) = r.split_once(':')?;
-        let kind = PublicKind::of_ref_type(t)?;
+        PublicKind::of_ref_type(t)?;
         let uuid = Uuid::try_parse(id).ok()?;
-        if !kind.in_api() {
-            return None;
-        }
         Some(match map.get(&uuid) {
             Some(public) => format!("{t}:{public}"),
             None => format!("{t}:unknown"),
@@ -428,7 +424,7 @@ async fn to_public(c: &mut PgConnection, events: &mut [AuditEvent]) -> Result<()
                 let Some(uuid) = attr_uuid(v) else { continue };
                 let public = match (map.get(&uuid), PublicKind::of_attr(key)) {
                     (Some(public), _) => public.clone(),
-                    (None, Some(kind)) if kind.in_api() => "unknown".to_owned(),
+                    (None, Some(_)) => "unknown".to_owned(),
                     _ => continue,
                 };
                 *v = serde_json::json!({ "id": public });

@@ -39,8 +39,8 @@ deny = [
   # cfg(windows) only); any other crate that pulls it in is still rejected.
   { name = "openssl-sys", wrappers = ["libsqlite3-sys"] },
   # ls-control-plane is AGPL-3.0: only the AGPL ls-gateway and ls-server (the single binary) may depend on it,
-  # never an Apache-2.0 crate.
-  { crate = "ls-control-plane", wrappers = ["ls-gateway", "ls-server"] },
+  # never an Apache-2.0 crate. It also names itself, as a dev-dependency, to turn on its test-only feature.
+  { crate = "ls-control-plane", wrappers = ["ls-control-plane", "ls-gateway", "ls-server"] },
   # ls-core-service holds the keys: only ls-server (the API and the core in one process) may depend on it, so
   # the API crate itself can never name a key type.
   { crate = "ls-core-service", wrappers = ["ls-server"] },

@@ -16,9 +16,9 @@ import {
 
 // The WebAssembly sealer is exercised in packages/seal; here it is a stand-in that shows what it was given.
 vi.mock("@locksmith/seal", () => ({
-  sealValue: vi.fn(async (i: { value: string; secretId: string; version: number }) => {
+  sealValue: vi.fn(async (i: { value: string; secretRef: string; version: number }) => {
     if (i.value === "refuse") throw new Error("the environment key is not signed by this workspace's gateway");
-    return { ciphertext: `ct:${i.secretId}:${i.version}`, wrapped_dek: "wd" };
+    return { ciphertext: `ct:${i.secretRef}:${i.version}`, wrapped_dek: "wd" };
   }),
 }));
 
@@ -817,7 +817,14 @@ test("a member opens the projects their project roles give them, with that role"
 
 test("adding a secret seals the value in the browser; a failed seal leaves no empty secret", async () => {
   const calls: unknown[][] = [];
-  const key = { key_id: "k1", org_id: "o1", environment_id: "e1", public_key: "pk", signature: "sig" };
+  const key = {
+    key_ref: "k1",
+    org_ref: "o1",
+    environment_id: "e1",
+    environment_ref: "e1",
+    public_key: "pk",
+    signature: "sig",
+  };
   const api = {
     getOrg: async () => ({ id: "o1", name: "Org", region: "eu", ...stamp }),
     listProjects: async () => [{ id: "p1", name: "shop", description: "", ...stamp }],
@@ -840,12 +847,16 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
     listMcpTools: async () => [],
     listMcpClients: async () => [],
     getSealKey: async (...a: unknown[]) => (calls.push(["getSealKey", ...a]), key),
-    createSecret: async (...a: unknown[]) => (calls.push(["createSecret", ...a]), { id: `s${calls.length}` }),
+    createSecret: async (...a: unknown[]) => (
+      calls.push(["createSecret", ...a]),
+      { id: `s${calls.length}`, seal_ref: `ref-s${calls.length}` }
+    ),
     createSealedVersion: async (...a: unknown[]) => (
       calls.push(["createSealedVersion", ...a]),
       { version: (a[3] as { version: number }).version }
     ),
     deleteSecret: async (...a: unknown[]) => void calls.push(["deleteSecret", ...a]),
+    getSecret: async (...a: unknown[]) => (calls.push(["getSecret", ...a]), { id: a[2], seal_ref: `ref-${a[2]}` }),
   } as unknown as Client;
   await load(api, "o1");
   const settle = () => new Promise((r) => setTimeout(r));
@@ -875,7 +886,13 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
   expect(calls).toEqual([
     ["getSealKey", "p1", "e1"],
     ["createSecret", "p1", "e1", { name: "API_KEY" }],
-    ["createSealedVersion", "p1", "e1", "s2", { version: 1, key_id: "k1", ciphertext: "ct:s2:1", wrapped_dek: "wd" }],
+    [
+      "createSealedVersion",
+      "p1",
+      "e1",
+      "s2",
+      { version: 1, key_ref: "k1", ciphertext: "ct:ref-s2:1", wrapped_dek: "wd" },
+    ],
   ]);
   expect(got).toEqual(["s2"]);
   expect(JSON.stringify(calls)).not.toContain("plain-value");
@@ -900,13 +917,13 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
     (m) => said.push(m),
   );
   await settle();
-  expect(calls.map((c) => c[0])).toEqual(["getSealKey", "createSealedVersion"]);
+  expect(calls.map((c) => c[0])).toEqual(["getSecret", "getSealKey", "createSealedVersion"]);
   expect(calls.at(-1)).toEqual([
     "createSealedVersion",
     "p1",
     "e1",
     "s9",
-    { version: 5, key_id: "k1", ciphertext: "ct:s9:5", wrapped_dek: "wd" },
+    { version: 5, key_ref: "k1", ciphertext: "ct:ref-s9:5", wrapped_dek: "wd" },
   ]);
   expect(got.at(-1)).toBe(5);
   vi.unstubAllEnvs();

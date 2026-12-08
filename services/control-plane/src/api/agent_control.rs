@@ -171,7 +171,11 @@ async fn read_sessions(
                     _ => None,
                 };
                 let rows = sql::query(
-                    "SELECT s.public_id, s.agent_id, a.name AS agent_name, s.kind, s.slug, s.started_at, \
+                    // A slug that is a secret's uuid is shown as its public id, or `unknown` once it names no row.
+                    "SELECT s.public_id, s.agent_id, a.name AS agent_name, s.kind, \
+                     CASE WHEN s.slug ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
+                          THEN coalesce((SELECT p.public_id FROM public_ids p WHERE p.id = s.slug::uuid), 'unknown') \
+                          ELSE s.slug END AS slug, s.started_at, \
                      s.last_seen_at, s.revoked_at, s.calls, s.ip, s.user_agent, \
                      s.started_at > now() - make_interval(secs => $1) AS live \
                      FROM agent_sessions s \

@@ -1,0 +1,573 @@
+//! The API shows only public ids (owner, 2026-12-08). Handlers work with uuids; this layer, at the edge of every `/v1`
+//! route a person's client calls, swaps them:
+//!
+//! - in a request, a public id in the path, the query or a JSON body becomes its row's uuid (kinds a handler already
+//!   takes by public id, [`public_id::IN_API`], are left for the handler);
+//! - in a response, every uuid in a JSON body (values, object keys, uuids inside text) and in `Location` becomes its
+//!   row's public id.
+//!
+//! Both look ids up in `public_ids` (migration 0057), which holds every row's pair, deleted rows included. A public id
+//! with no row becomes a fresh uuid that names nothing, so the handler answers as it does for an unknown id.
+//!
+//! A uuid with no public id that is still in a response is a leak. A debug build (local runs and tests) panics naming
+//! where it was, so a test that reaches it fails; a release build logs where it was and sends it.
+//!
+//! Left alone: `/internal` (service calls name rows by uuid), the OAuth flows and the token endpoints machines call
+//! (`/v1/oauth`, `/v1/agent-tokens`, `/v1/workload-tokens`), and the `/mcp` endpoint. The uuids sealing binds a value
+//! to travel as base64 (`*_ref` fields), which this layer neither reads nor changes.
+
+use std::collections::{BTreeSet, HashMap};
+
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::{Request, State};
+use axum::http::{HeaderValue, Uri, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::app::{AppState, BODY_LIMIT_BYTES};
+use crate::db::sql;
+use crate::problem::{ApiError, Kind as ProblemKind};
+use crate::public_id::Kind;
+
+/// Whether the layer handles `path`.
+pub fn applies(path: &str) -> bool {
+    path.starts_with("/v1/")
+        && !path.starts_with("/v1/oauth")
+        && path != "/v1/agent-tokens"
+        && path != "/v1/workload-tokens"
+}
+
+/// The middleware (`axum::middleware::from_fn_with_state`).
+pub async fn translate(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    if !applies(req.uri().path()) {
+        return next.run(req).await;
+    }
+    let req = match to_internal(&state, req).await {
+        Ok(req) => req,
+        Err(e) => return e.into_response(),
+    };
+    let path = req.uri().path().to_owned();
+    let resp = next.run(req).await;
+    match to_public(&state, &path, resp).await {
+        Ok(resp) => resp,
+        Err(e) => e.into_response(),
+    }
+}
+
+// ---- requests ----
+
+/// A public id the layer takes from a request: one whose kind's handler takes uuids.
+fn requested(s: &str) -> bool {
+    Kind::of_public(s).is_some_and(|k| !k.in_api())
+}
+
+async fn to_internal(state: &AppState, req: Request) -> Result<Request, ApiError> {
+    let (mut parts, body) = req.into_parts();
+    let json = is_json(parts.headers.get(header::CONTENT_TYPE));
+    let bytes = if json {
+        Some(
+            to_bytes(body, BODY_LIMIT_BYTES)
+                .await
+                .map_err(|_| ApiError::bare(ProblemKind::PayloadTooLarge))?,
+        )
+    } else {
+        None
+    };
+    let mut body_value: Option<Value> = bytes.as_ref().and_then(|b| serde_json::from_slice(b).ok());
+
+    let mut wanted = BTreeSet::new();
+    let path = parts.uri.path().to_owned();
+    for seg in path.split('/') {
+        if requested(seg) {
+            wanted.insert(seg.to_owned());
+        }
+    }
+    let query = parts.uri.query().map(str::to_owned);
+    let pairs: Vec<(String, String)> = query
+        .as_deref()
+        .map(|q| {
+            url::form_urlencoded::parse(q.as_bytes())
+                .into_owned()
+                .collect()
+        })
+        .unwrap_or_default();
+    for (_, v) in &pairs {
+        for part in v.split(',') {
+            if requested(part) {
+                wanted.insert(part.to_owned());
+            }
+        }
+    }
+    if let Some(v) = &body_value {
+        collect_public(v, &mut wanted);
+    }
+    if wanted.is_empty() {
+        let body = bytes.map(Body::from).unwrap_or(Body::empty());
+        return Ok(Request::from_parts(parts, body));
+    }
+
+    let found = uuids_of(state, wanted.into_iter().collect()).await?;
+    // A public id that names no row becomes a uuid that names none either.
+    let swap = |s: &str| -> Option<String> {
+        requested(s).then(|| {
+            found
+                .get(s)
+                .copied()
+                .unwrap_or_else(Uuid::now_v7)
+                .to_string()
+        })
+    };
+
+    let new_path: Vec<String> = path
+        .split('/')
+        .map(|seg| swap(seg).unwrap_or_else(|| seg.to_owned()))
+        .collect();
+    let mut uri = new_path.join("/");
+    if query.is_some() {
+        let mut ser = url::form_urlencoded::Serializer::new(String::new());
+        for (k, v) in &pairs {
+            let v: Vec<String> = v
+                .split(',')
+                .map(|p| swap(p).unwrap_or_else(|| p.to_owned()))
+                .collect();
+            ser.append_pair(k, &v.join(","));
+        }
+        uri.push('?');
+        uri.push_str(&ser.finish());
+    }
+    parts.uri = uri
+        .parse::<Uri>()
+        .map_err(|_| ApiError::bare(ProblemKind::Internal))?;
+
+    let body = match body_value.as_mut() {
+        Some(v) => {
+            swap_public(v, &swap);
+            let out = serde_json::to_vec(v).map_err(|_| ApiError::bare(ProblemKind::Internal))?;
+            parts.headers.remove(header::CONTENT_LENGTH);
+            Body::from(out)
+        }
+        None => bytes.map(Body::from).unwrap_or(Body::empty()),
+    };
+    Ok(Request::from_parts(parts, body))
+}
+
+fn collect_public(v: &Value, out: &mut BTreeSet<String>) {
+    match v {
+        Value::String(s) if requested(s) => {
+            out.insert(s.clone());
+        }
+        Value::Array(items) => items.iter().for_each(|i| collect_public(i, out)),
+        Value::Object(map) => map.values().for_each(|i| collect_public(i, out)),
+        _ => {}
+    }
+}
+
+fn swap_public(v: &mut Value, swap: &impl Fn(&str) -> Option<String>) {
+    match v {
+        Value::String(s) => {
+            if let Some(id) = swap(s) {
+                *s = id;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|i| swap_public(i, swap)),
+        Value::Object(map) => map.values_mut().for_each(|i| swap_public(i, swap)),
+        _ => {}
+    }
+}
+
+async fn uuids_of(
+    state: &AppState,
+    publics: Vec<String>,
+) -> Result<HashMap<String, Uuid>, ApiError> {
+    let rows: Vec<(String, Uuid)> = state
+        .db()
+        .without_org(move |c| {
+            Box::pin(async move {
+                sql::query_as("SELECT public_id, id FROM public_ids WHERE public_id = ANY($1)")
+                    .bind(publics)
+                    .fetch_all(c)
+                    .await
+            })
+        })
+        .await?;
+    Ok(rows.into_iter().collect())
+}
+
+// ---- responses ----
+
+async fn to_public(state: &AppState, path: &str, resp: Response) -> Result<Response, ApiError> {
+    let (mut parts, body) = resp.into_parts();
+    let location = parts
+        .headers
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let json = is_json(parts.headers.get(header::CONTENT_TYPE));
+    if !json && location.as_deref().is_none_or(|l| uuids_in(l).is_empty()) {
+        return Ok(Response::from_parts(parts, body));
+    }
+    let bytes: Bytes = to_bytes(body, usize::MAX)
+        .await
+        .map_err(|_| ApiError::bare(ProblemKind::Internal))?;
+    let mut value: Option<Value> = if json {
+        serde_json::from_slice(&bytes).ok()
+    } else {
+        None
+    };
+
+    let mut ids = BTreeSet::new();
+    if let Some(l) = &location {
+        ids.extend(uuids_in(l));
+    }
+    if let Some(v) = &value {
+        collect_uuids(v, &mut ids);
+    }
+    if ids.is_empty() {
+        return Ok(Response::from_parts(parts, Body::from(bytes)));
+    }
+    let found = publics_of(state, ids.into_iter().collect()).await?;
+
+    let mut leaks = Vec::new();
+    if let Some(l) = &location {
+        let new = replace_uuids(l, &found, &mut leaks, "Location");
+        if let Ok(h) = HeaderValue::from_str(&new) {
+            parts.headers.insert(header::LOCATION, h);
+        }
+    }
+    let body = match value.as_mut() {
+        Some(v) => {
+            swap_uuids(v, &found, &mut leaks, "$".to_owned());
+            parts.headers.remove(header::CONTENT_LENGTH);
+            Body::from(serde_json::to_vec(v).map_err(|_| ApiError::bare(ProblemKind::Internal))?)
+        }
+        None => Body::from(bytes),
+    };
+    if !leaks.is_empty() {
+        tracing::error!(path, at = ?leaks, "a response names a row by uuid: it has no public id");
+        // Debug builds (local runs and every test) stop here, so a test that reaches a leak fails.
+        debug_assert!(
+            leaks.is_empty(),
+            "{path}: internal id in the response at {}",
+            leaks.join(", ")
+        );
+    }
+    Ok(Response::from_parts(parts, body))
+}
+
+async fn publics_of(state: &AppState, ids: Vec<Uuid>) -> Result<HashMap<Uuid, String>, ApiError> {
+    let rows: Vec<(Uuid, String)> = state
+        .db()
+        .without_org(move |c| {
+            Box::pin(async move {
+                sql::query_as("SELECT id, public_id FROM public_ids WHERE id = ANY($1)")
+                    .bind(ids)
+                    .fetch_all(c)
+                    .await
+            })
+        })
+        .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Keys whose values are text a person wrote: a uuid typed into a name is not an id, so it is left as written.
+const FREE_TEXT: &[&str] = &[
+    "name",
+    "description",
+    "reason",
+    "note",
+    "title",
+    "body",
+    "label",
+    "email",
+];
+
+fn collect_uuids(v: &Value, out: &mut BTreeSet<Uuid>) {
+    match v {
+        Value::String(s) => out.extend(uuids_in(s)),
+        Value::Array(items) => items.iter().for_each(|i| collect_uuids(i, out)),
+        Value::Object(map) => {
+            for (k, v) in map {
+                out.extend(uuids_in(k));
+                if !FREE_TEXT.contains(&k.as_str()) {
+                    collect_uuids(v, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn swap_uuids(v: &mut Value, found: &HashMap<Uuid, String>, leaks: &mut Vec<String>, at: String) {
+    match v {
+        Value::String(s) => {
+            if !uuids_in(s).is_empty() {
+                *s = replace_uuids(s, found, leaks, &at);
+            }
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter_mut().enumerate() {
+                swap_uuids(item, found, leaks, format!("{at}[{i}]"));
+            }
+        }
+        Value::Object(map) => {
+            let old = std::mem::take(map);
+            for (k, mut item) in old {
+                let key = if uuids_in(&k).is_empty() {
+                    k
+                } else {
+                    replace_uuids(&k, found, leaks, &format!("{at} (a key)"))
+                };
+                if !FREE_TEXT.contains(&key.as_str()) {
+                    swap_uuids(&mut item, found, leaks, format!("{at}.{key}"));
+                }
+                map.insert(key, item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `s` with each uuid in it replaced by its public id. A uuid with none stays, and `at` is noted as a leak.
+fn replace_uuids(
+    s: &str,
+    found: &HashMap<Uuid, String>,
+    leaks: &mut Vec<String>,
+    at: &str,
+) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut last = 0;
+    for (start, id) in uuid_spans(s) {
+        out.push_str(&s[last..start]);
+        match found.get(&id) {
+            Some(public) => out.push_str(public),
+            None => {
+                leaks.push(at.to_owned());
+                out.push_str(&s[start..start + 36]);
+            }
+        }
+        last = start + 36;
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+/// The uuids written in `s` (hyphenated, either case), each standing alone: no hex digit or hyphen right before or
+/// after it.
+fn uuids_in(s: &str) -> Vec<Uuid> {
+    uuid_spans(s).into_iter().map(|(_, id)| id).collect()
+}
+
+fn uuid_spans(s: &str) -> Vec<(usize, Uuid)> {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    if b.len() < 36 {
+        return out;
+    }
+    let mut i = 0;
+    while i + 36 <= b.len() {
+        let alone_before = i == 0 || !(b[i - 1].is_ascii_hexdigit() || b[i - 1] == b'-');
+        let alone_after =
+            i + 36 == b.len() || !(b[i + 36].is_ascii_hexdigit() || b[i + 36] == b'-');
+        if alone_before
+            && alone_after
+            && shaped(&b[i..i + 36])
+            && let Ok(id) = Uuid::try_parse_ascii(&b[i..i + 36])
+        {
+            out.push((i, id));
+            i += 36;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn shaped(b: &[u8]) -> bool {
+    b.iter().enumerate().all(|(i, c)| match i {
+        8 | 13 | 18 | 23 => *c == b'-',
+        _ => c.is_ascii_hexdigit(),
+    })
+}
+
+fn is_json(v: Option<&HeaderValue>) -> bool {
+    v.and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.contains("json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_only_whole_uuids() {
+        let a = "0198c0de-0000-7000-8000-000000000001";
+        assert_eq!(uuids_in(a).len(), 1);
+        assert_eq!(uuids_in(&format!("/v1/projects/{a}/environments")).len(), 1);
+        assert_eq!(uuids_in(&format!("agent:{a}")).len(), 1);
+        assert!(uuids_in(&format!("{a}0")).is_empty());
+        assert!(uuids_in(&format!("f{a}")).is_empty());
+        assert!(uuids_in("0198c0de00007000800000000000000100000").is_empty());
+        assert_eq!(uuids_in(&a.to_uppercase()).len(), 1);
+    }
+
+    #[test]
+    fn replaces_and_notes_leaks() {
+        let a: Uuid = "0198c0de-0000-7000-8000-000000000001".parse().unwrap();
+        let b: Uuid = "0198c0de-0000-7000-8000-000000000002".parse().unwrap();
+        let found = HashMap::from([(a, "prj_AAAAAAAAAAAAAA".to_owned())]);
+        let mut leaks = Vec::new();
+        let mut v =
+            serde_json::json!({ "id": a, "list": [format!("agent:{a}")], (b.to_string()): 1 });
+        swap_uuids(&mut v, &found, &mut leaks, "$".into());
+        assert_eq!(v["id"], "prj_AAAAAAAAAAAAAA");
+        assert_eq!(v["list"][0], "agent:prj_AAAAAAAAAAAAAA");
+        assert_eq!(leaks, ["$ (a key)"]);
+    }
+
+    #[test]
+    fn scope() {
+        assert!(applies("/v1/projects"));
+        assert!(!applies("/internal/v1/agent-access"));
+        assert!(!applies("/v1/oauth/token"));
+        assert!(!applies("/v1/agent-tokens"));
+        assert!(!applies("/mcp/x"));
+        assert!(requested("prj_AAAAAAAAAAAAAA"));
+        assert!(!requested("org_AAAAAAAAAAAAAA"), "orgs are a handler's own");
+    }
+}
+
+// ---- tests written against uuids ----
+
+/// For this crate's own integration tests only (feature `test-uuid-responses`, which only its dev-dependency on itself
+/// turns on): most of them were written when responses carried uuids, so this outer layer turns the public ids of
+/// kinds no handler names by public id back into uuids before a test reads them. [`translate`] runs inside it, so its
+/// leak check still sees every response. A request with `x-test-public-ids` gets the public response.
+#[cfg(feature = "test-uuid-responses")]
+pub async fn back_to_uuids(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let keep = req.headers().contains_key("x-test-public-ids") || !applies(req.uri().path());
+    let resp = next.run(req).await;
+    if keep {
+        return resp;
+    }
+    let (mut parts, body) = resp.into_parts();
+    let location = parts
+        .headers
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    if let Some(l) = location {
+        let mut wanted = BTreeSet::new();
+        test_compat::collect(&Value::String(l.clone()), &mut wanted);
+        if let Ok(found) = uuids_of(&state, wanted.into_iter().collect()).await {
+            let mut v = Value::String(l);
+            test_compat::swap(&mut v, &found);
+            if let Some(h) = v.as_str().and_then(|s| HeaderValue::from_str(s).ok()) {
+                parts.headers.insert(header::LOCATION, h);
+            }
+        }
+    }
+    if !is_json(parts.headers.get(header::CONTENT_TYPE)) {
+        return Response::from_parts(parts, body);
+    }
+    let Ok(bytes) = to_bytes(body, usize::MAX).await else {
+        return ApiError::bare(ProblemKind::Internal).into_response();
+    };
+    let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) else {
+        return Response::from_parts(parts, Body::from(bytes));
+    };
+    let mut wanted = BTreeSet::new();
+    test_compat::collect(&v, &mut wanted);
+    if wanted.is_empty() {
+        return Response::from_parts(parts, Body::from(bytes));
+    }
+    let Ok(found) = uuids_of(&state, wanted.into_iter().collect()).await else {
+        return ApiError::bare(ProblemKind::Internal).into_response();
+    };
+    test_compat::swap(&mut v, &found);
+    parts.headers.remove(header::CONTENT_LENGTH);
+    Response::from_parts(
+        parts,
+        Body::from(serde_json::to_vec(&v).unwrap_or_default()),
+    )
+}
+
+#[cfg(feature = "test-uuid-responses")]
+mod test_compat {
+    use super::*;
+
+    /// The public ids written in `s` whose kind's handler takes uuids, with where each starts.
+    fn spans(s: &str) -> Vec<(usize, usize)> {
+        let b = s.as_bytes();
+        let mut out = Vec::new();
+        for (i, c) in b.iter().enumerate() {
+            if *c != b'_' {
+                continue;
+            }
+            for plen in [2usize, 3] {
+                if i < plen || i + 1 + crate::public_id::RANDOM_CHARS > b.len() {
+                    continue;
+                }
+                let start = i - plen;
+                let end = i + 1 + crate::public_id::RANDOM_CHARS;
+                let before_ok = start == 0 || !b[start - 1].is_ascii_alphanumeric();
+                let after_ok = end == b.len() || !b[end].is_ascii_alphanumeric();
+                if before_ok && after_ok && requested(&s[start..end]) {
+                    out.push((start, end));
+                }
+            }
+        }
+        out
+    }
+
+    pub(super) fn collect(v: &Value, out: &mut BTreeSet<String>) {
+        match v {
+            Value::String(s) => {
+                for (a, b) in spans(s) {
+                    out.insert(s[a..b].to_owned());
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|i| collect(i, out)),
+            Value::Object(map) => {
+                for (k, v) in map {
+                    for (a, b) in spans(k) {
+                        out.insert(k[a..b].to_owned());
+                    }
+                    collect(v, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn replace(s: &str, found: &HashMap<String, Uuid>) -> String {
+        let mut out = String::with_capacity(s.len());
+        let mut last = 0;
+        for (a, b) in spans(s) {
+            out.push_str(&s[last..a]);
+            match found.get(&s[a..b]) {
+                Some(id) => out.push_str(&id.to_string()),
+                None => out.push_str(&s[a..b]),
+            }
+            last = b;
+        }
+        out.push_str(&s[last..]);
+        out
+    }
+
+    pub(super) fn swap(v: &mut Value, found: &HashMap<String, Uuid>) {
+        match v {
+            Value::String(s) => *s = replace(s, found),
+            Value::Array(items) => items.iter_mut().for_each(|i| swap(i, found)),
+            Value::Object(map) => {
+                let old = std::mem::take(map);
+                for (k, mut item) in old {
+                    swap(&mut item, found);
+                    map.insert(replace(&k, found), item);
+                }
+            }
+            _ => {}
+        }
+    }
+}

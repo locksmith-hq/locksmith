@@ -108,8 +108,8 @@ pub struct ShareList {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PastedValue {
-    /// The id the browser bound the value to (a fresh UUID).
-    pub bind_id: Uuid,
+    /// The 16 bytes the browser bound the value to (fresh random bytes), base64url: opaque sealing data, not an id.
+    pub bind_ref: String,
     /// A0-7 `secret-payload` blob, base64.
     #[schema(max_length = 100000)]
     pub ciphertext: String,
@@ -165,9 +165,9 @@ pub struct OpenShare {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OpenedShare {
     pub label: String,
-    /// The org and id the envelope is bound to, and its version.
-    pub org_id: Uuid,
-    pub bind_id: Uuid,
+    /// What the envelope is bound to (opaque sealing data: base64url of 16 bytes each), and its version.
+    pub org_ref: String,
+    pub bind_ref: String,
     pub version: i32,
     #[schema(content_encoding = "base64")]
     pub ciphertext: String,
@@ -404,7 +404,8 @@ pub async fn create(
             .ok()
             .filter(|b| is_hpke_wrap(b))
             .ok_or_else(|| ApiError::validation("`wrapped_dek` is not an HPKE-sealed data key"))?;
-        let bind_id = v.bind_id;
+        let bind_id = crate::public_id::from_ref(&v.bind_ref)
+            .ok_or_else(|| ApiError::validation("`bind_ref` must be 16 bytes in base64url"))?;
         let project = v.project_id;
         let access = state.access(org);
         let share = state
@@ -705,8 +706,8 @@ pub async fn open(
                 let facts = facts_of(org_id, id, &row)?;
                 let opened = OpenedShare {
                     label: row.try_get("label")?,
-                    org_id,
-                    bind_id: row.try_get("bind_id")?,
+                    org_ref: crate::public_id::to_ref(org_id),
+                    bind_ref: crate::public_id::to_ref(row.try_get("bind_id")?),
                     version: row.try_get("version")?,
                     ciphertext: B64.encode(row.try_get::<Vec<u8>, _>("ciphertext")?),
                     wrapped_dek: B64.encode(row.try_get::<Vec<u8>, _>("wrapped_dek")?),
@@ -815,7 +816,7 @@ mod tests {
             |i| i.secret = None,
             |i| {
                 i.pasted = Some(PastedValue {
-                    bind_id: Uuid::nil(),
+                    bind_ref: crate::public_id::to_ref(Uuid::nil()),
                     ciphertext: String::new(),
                     wrapped_dek: String::new(),
                     project_id: None,

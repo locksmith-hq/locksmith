@@ -644,7 +644,7 @@ async fn mcp_paging_uses_the_rest_cursor() {
 
 #[tokio::test]
 async fn mcp_a_person_in_org_a_cannot_see_org_b() {
-    let (_f, mut alice, mut bob, a, b) = two_people().await;
+    let (f, mut alice, mut bob, a, b) = two_people().await;
     assert_ne!(a.org, b.org);
 
     // Lists show only the caller's own org.
@@ -694,7 +694,9 @@ async fn mcp_a_person_in_org_a_cannot_see_org_b() {
     ] {
         assert!(!act_b.contains(&needle), "B saw A's {needle}");
     }
-    assert!(act_b.contains(&b.agent.to_string()));
+    // Activity names rows by public id, as the console does.
+    let b_agent = f.pg.public_id("agents", b.agent).await;
+    assert!(act_b.contains(&b_agent), "{act_b}");
 }
 
 #[tokio::test]

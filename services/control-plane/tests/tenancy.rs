@@ -173,6 +173,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "production_access",
             "project_members",
             "projects",
+            "public_ids",
             "secret_shares",
             "secret_versions",
             "secrets",

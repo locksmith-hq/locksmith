@@ -1943,30 +1943,19 @@ export interface components {
             created_at: string;
             /** @description Public id of the user who gave it. */
             created_by?: string | null;
-            /**
-             * Format: uuid
-             * @description The environment; unset for every environment of the project (new ones included).
-             */
+            /** @description The environment; unset for every environment of the project (new ones included). */
             environment_id?: string | null;
             /**
              * Format: date-time
              * @description When it ends by itself; unset until removed.
              */
             expires_at?: string | null;
-            /**
-             * Format: uuid
-             * @description The group it was given to (Team; unset for a member).
-             */
+            /** @description The group it was given to (Team; unset for a member). */
             group_id?: string | null;
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             project_id: string;
             reason: string;
-            /**
-             * Format: uuid
-             * @description The one key; unset for the whole environment or project (new secrets included).
-             */
+            /** @description The one key; unset for the whole environment or project (new secrets included). */
             secret_id?: string | null;
             /** @description The member it was given to, by user public id (unset for a group, or once the user left the workspace). */
             user_id?: string | null;
@@ -2013,7 +2002,6 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             description: string;
-            /** Format: uuid */
             id: string;
             name: string;
             /** Format: date-time */
@@ -2063,17 +2051,14 @@ export interface components {
          *     only; never the value.
          */
         AgentGrant: {
-            /** Format: uuid */
             agent_id: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             expires_at?: string | null;
-            /** Format: uuid */
             id: string;
             mode: components["schemas"]["GrantMode"];
             scope?: components["schemas"]["GrantScope"] | null;
-            /** Format: uuid */
             secret_id: string;
             secret_name: string;
         };
@@ -2093,7 +2078,6 @@ export interface components {
             paused: boolean;
         };
         AgentProfile: {
-            /** Format: uuid */
             agent_id: string;
             agent_name: string;
             block: components["schemas"]["ProfileBlock"] | null;
@@ -2126,24 +2110,18 @@ export interface components {
         AgentScopeGrant: {
             /** @description Not expired. */
             active: boolean;
-            /** Format: uuid */
             agent_id: string;
             /** Format: date-time */
             created_at: string;
             /** @description Public id of the user who gave it. */
             created_by?: string | null;
-            /**
-             * Format: uuid
-             * @description Unset for every environment of the project.
-             */
+            /** @description Unset for every environment of the project. */
             environment_id?: string | null;
             /** Format: date-time */
             expires_at?: string | null;
-            /** Format: uuid */
             id: string;
             /** @description Restricted secrets are included (the giver managed the project); otherwise they are left out. */
             includes_restricted: boolean;
-            /** Format: uuid */
             project_id: string;
             reason: string;
         };
@@ -2152,7 +2130,6 @@ export interface components {
         };
         /** @description One agent session as the gateway reported it: live, or ended in the last day. */
         AgentSession: {
-            /** Format: uuid */
             agent_id: string;
             agent_name: string;
             /**
@@ -2237,7 +2214,6 @@ export interface components {
         Announcement: {
             /** @description Plain text; a blank line starts a new paragraph. */
             body: string;
-            /** Format: uuid */
             id: string;
             /** @description The link's words, or null for the console's default ("Learn more"). */
             link_label: string | null;
@@ -2489,7 +2465,6 @@ export interface components {
             pattern: string;
         };
         ConnectedAgent: {
-            /** Format: uuid */
             id: string;
             name: string;
         };
@@ -2537,12 +2512,10 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             description: string;
-            /** Format: uuid */
             id: string;
             name: string;
             /** @description Tagged production: guarded in the console. Not tied to the environment's name or place. */
             production: boolean;
-            /** Format: uuid */
             project_id: string;
             /**
              * @description Restricted: only the workspace's owners and admins, the project's admins and those
@@ -2561,14 +2534,10 @@ export interface components {
         GatewayBinding: {
             /** Format: date-time */
             created_at: string;
-            /** Format: uuid */
             id: string;
             kind: components["schemas"]["GatewayBindingKind"];
             name: string;
-            /**
-             * Format: uuid
-             * @description The agent whose relay set a `first_use` pin.
-             */
+            /** @description The agent whose relay set a `first_use` pin. */
             pinned_by: string | null;
             source: components["schemas"]["BindingSource"];
             /** @description The kind's fields. A template holds the `{secret}` placeholder, never a secret. */
@@ -2626,11 +2595,8 @@ export interface components {
          *     only), or every secret of every environment of a project (neither).
          */
         GrantTarget: {
-            /** Format: uuid */
             environment_id?: string | null;
-            /** Format: uuid */
             project_id: string;
-            /** Format: uuid */
             secret_id?: string | null;
         };
         /**
@@ -2748,7 +2714,6 @@ export interface components {
             client_name: string;
             /** Format: date-time */
             first_seen_at: string;
-            /** Format: uuid */
             id: string;
             /** Format: date-time */
             last_seen_at: string;
@@ -2866,7 +2831,6 @@ export interface components {
         };
         /** @description A group a member is in. */
         MemberGroup: {
-            /** Format: uuid */
             id: string;
             name: string;
         };
@@ -2875,31 +2839,23 @@ export interface components {
             /** @description Whether keys or environments of the project were given to them or to one of their groups. */
             granted: boolean;
             name: string;
-            /** Format: uuid */
             project_id: string;
             role: components["schemas"]["ProjectRole"] | null;
         };
         NewAccessGrant: {
             /** @description Also write new versions (default: see it and let their agents use it). */
             can_write?: boolean;
-            /**
-             * Format: uuid
-             * @description The environment; omit for every environment of the project, new ones included.
-             */
+            /** @description The environment; omit for every environment of the project, new ones included. */
             environment_id?: string | null;
             /**
              * Format: date-time
              * @description Optional end (RFC 3339, in the future). Omit to keep it until removed.
              */
             expires_at?: string | null;
-            /** Format: uuid */
             project_id: string;
             /** @description Why, for the record (at most 256 characters). */
             reason?: string;
-            /**
-             * Format: uuid
-             * @description One key of the environment; omit for every secret of it, new ones included.
-             */
+            /** @description One key of the environment; omit for every secret of it, new ones included. */
             secret_id?: string | null;
             /** @description The member to give it to (a member of the workspace), by user public id. */
             user_id: string;
@@ -2930,10 +2886,7 @@ export interface components {
             /** @description Defaults to `relay`. */
             mode?: components["schemas"]["GrantMode"];
             scope?: components["schemas"]["GrantScope"] | null;
-            /**
-             * Format: uuid
-             * @description The secret the agent may relay (same org).
-             */
+            /** @description The secret the agent may relay (same org). */
             secret_id: string;
         };
         /** @description Body of `POST /internal/v1/mcp/agent-clients`: the agent that just initialized an MCP session. */
@@ -3237,8 +3190,8 @@ export interface components {
         NewSealedVersion: {
             /** @description A0-7 `secret-payload` blob, base64. */
             ciphertext: string;
-            /** @description The seal key the data key was sealed to (`SealKey.key_id`). */
-            key_id: string;
+            /** @description The seal key the data key was sealed to (`SealKey.key_ref`). */
+            key_ref: string;
             /**
              * @description A known service the client detected from the value's prefix before sealing (GW-2), by
              *     its catalog id. The secret gets that service's relay binding unless it already has one
@@ -3287,10 +3240,7 @@ export interface components {
             secret?: components["schemas"]["SharedSecret"] | null;
         };
         NewWorkloadIdentity: {
-            /**
-             * Format: uuid
-             * @description The existing agent whose token the workload receives (same org).
-             */
+            /** @description The existing agent whose token the workload receives (same org). */
             agent_id: string;
             /** @description The `aud` the external token must carry. */
             audience: string;
@@ -3313,7 +3263,6 @@ export interface components {
             body: string;
             /** Format: date-time */
             created_at: string;
-            /** Format: uuid */
             id: string;
             kind: components["schemas"]["Kind"];
             level: components["schemas"]["Level"];
@@ -3408,17 +3357,13 @@ export interface components {
         };
         /** @description What the link's page needs to open the value with the link key. Ciphertext and a sealed key only. */
         OpenedShare: {
-            /** Format: uuid */
-            bind_id: string;
+            bind_ref: string;
             ciphertext: string;
             /** Format: date-time */
             expires_at: string;
             label: string;
-            /**
-             * Format: uuid
-             * @description The org and id the envelope is bound to, and its version.
-             */
-            org_id: string;
+            /** @description What the envelope is bound to (opaque sealing data: base64url of 16 bytes each), and its version. */
+            org_ref: string;
             /** Format: int32 */
             version: number;
             /**
@@ -3435,6 +3380,8 @@ export interface components {
             id: string;
             name: string;
             region: string;
+            /** @description Opaque sealing data (the org's internal id, base64url): what a share link's value is bound to. */
+            seal_ref: string;
             /** Format: date-time */
             updated_at: string;
         };
@@ -3483,7 +3430,6 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 description: string;
-                /** Format: uuid */
                 id: string;
                 name: string;
                 /** Format: date-time */
@@ -3494,17 +3440,14 @@ export interface components {
         /** @description One page of a list. `next` is absent on the last page. */
         Paged_AgentGrant: {
             items: {
-                /** Format: uuid */
                 agent_id: string;
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
                 expires_at?: string | null;
-                /** Format: uuid */
                 id: string;
                 mode: components["schemas"]["GrantMode"];
                 scope?: components["schemas"]["GrantScope"] | null;
-                /** Format: uuid */
                 secret_id: string;
                 secret_name: string;
             }[];
@@ -3516,12 +3459,10 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 description: string;
-                /** Format: uuid */
                 id: string;
                 name: string;
                 /** @description Tagged production: guarded in the console. Not tied to the environment's name or place. */
                 production: boolean;
-                /** Format: uuid */
                 project_id: string;
                 /**
                  * @description Restricted: only the workspace's owners and admins, the project's admins and those
@@ -3562,7 +3503,6 @@ export interface components {
                 client_name: string;
                 /** Format: date-time */
                 first_seen_at: string;
-                /** Format: uuid */
                 id: string;
                 /** Format: date-time */
                 last_seen_at: string;
@@ -3633,7 +3573,6 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 description: string;
-                /** Format: uuid */
                 id: string;
                 name: string;
                 /** Format: date-time */
@@ -3647,18 +3586,17 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 description: string;
-                /** Format: uuid */
                 environment_id: string;
-                /** Format: uuid */
                 id: string;
                 name: string;
-                /** Format: uuid */
                 project_id: string;
                 /**
                  * @description Only the workspace's owners and admins, the project's admins and those granted it reach
                  *     it (PK-3). Its environment can be restricted as a whole too.
                  */
                 restricted: boolean;
+                /** @description Opaque sealing data (the secret's internal id, base64url): what the browser binds a sealed value to. */
+                seal_ref: string;
                 /** Format: date-time */
                 updated_at: string;
                 /**
@@ -3672,7 +3610,6 @@ export interface components {
         /** @description One page of a list. `next` is absent on the last page. */
         Paged_WorkloadIdentity: {
             items: {
-                /** Format: uuid */
                 agent_id: string;
                 audience: string;
                 conditions: components["schemas"]["ConditionView"][];
@@ -3680,7 +3617,6 @@ export interface components {
                 created_at: string;
                 /** @description `lsw_...`: names the org and this policy. Not a secret. */
                 handle: string;
-                /** Format: uuid */
                 id: string;
                 issuer: string;
                 /** @description `github` or `oidc`. */
@@ -3693,17 +3629,11 @@ export interface components {
         };
         /** @description A pasted value, sealed in the browser to the link key: version 1, bound to `(org, bind_id)`. */
         PastedValue: {
-            /**
-             * Format: uuid
-             * @description The id the browser bound the value to (a fresh UUID).
-             */
-            bind_id: string;
+            /** @description The 16 bytes the browser bound the value to (fresh random bytes), base64url: opaque sealing data, not an id. */
+            bind_ref: string;
             /** @description A0-7 `secret-payload` blob, base64. */
             ciphertext: string;
-            /**
-             * Format: uuid
-             * @description The project whose Secret sharing page made it, so it is listed there. The caller must be able to open it.
-             */
+            /** @description The project whose Secret sharing page made it, so it is listed there. The caller must be able to open it. */
             project_id?: string | null;
             /** @description The data key sealed with HPKE to the link key (alg_id 3, 100 bytes), base64. */
             wrapped_dek: string;
@@ -3821,14 +3751,9 @@ export interface components {
              * @description When it ends by itself; unset until removed.
              */
             expires_at?: string | null;
-            /**
-             * Format: uuid
-             * @description The group it was given to (Team; unset for a member).
-             */
+            /** @description The group it was given to (Team; unset for a member). */
             group_id?: string | null;
-            /** Format: uuid */
             id: string;
-            /** Format: uuid */
             project_id: string;
             reason: string;
             /** @description The member it was given to, by user public id (unset for a group, or once the user left the workspace). */
@@ -3907,7 +3832,6 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             description: string;
-            /** Format: uuid */
             id: string;
             name: string;
             /** Format: date-time */
@@ -3921,7 +3845,6 @@ export interface components {
         ProjectRole: "viewer" | "developer" | "admin";
         /** @description One role on one project. */
         ProjectRoleOn: {
-            /** Format: uuid */
             project_id: string;
             role: components["schemas"]["ProjectRole"];
         };
@@ -4082,15 +4005,14 @@ export interface components {
         /**
          * @description An environment's seal key: the public half and the core's hybrid signature over
          *     (org, environment, key id, public key). Public data only: the wrapped private key is never
-         *     returned.
+         *     returned. The signature binds internal ids, which come as opaque `_ref` values (base64url of the 16 bytes).
          */
         SealKey: {
-            /** Format: uuid */
+            /** @description The environment's public id. */
             environment_id: string;
-            /** Format: uuid */
-            key_id: string;
-            /** Format: uuid */
-            org_id: string;
+            environment_ref: string;
+            key_ref: string;
+            org_ref: string;
             /** @description X-Wing (ML-KEM-768 + X25519) public key, 1216 bytes, base64. */
             public_key: string;
             /** @description Ed25519 then ML-DSA-65 signature, 3373 bytes, base64. */
@@ -4113,18 +4035,17 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             description: string;
-            /** Format: uuid */
             environment_id: string;
-            /** Format: uuid */
             id: string;
             name: string;
-            /** Format: uuid */
             project_id: string;
             /**
              * @description Only the workspace's owners and admins, the project's admins and those granted it reach
              *     it (PK-3). Its environment can be restricted as a whole too.
              */
             restricted: boolean;
+            /** @description Opaque sealing data (the secret's internal id, base64url): what the browser binds a sealed value to. */
+            seal_ref: string;
             /** Format: date-time */
             updated_at: string;
             /**
@@ -4137,9 +4058,11 @@ export interface components {
         SecretVersion: {
             /** Format: date-time */
             created_at: string;
-            /** @description The KMS key the version's data key is wrapped under, e.g. `gateway:v1`. */
+            /**
+             * @description The key the version's data key is wrapped under, e.g. `gateway:v1`, or `seal:<key ref>` for a value sealed in
+             *     the browser (the seal key's opaque `key_ref`).
+             */
             key_id: string;
-            /** Format: uuid */
             secret_id: string;
             /**
              * Format: int32
@@ -4186,11 +4109,9 @@ export interface components {
             /** @description Public id of the user who made it; null once they are no longer a member of the workspace. */
             created_by?: string | null;
             created_by_email?: string | null;
-            /** Format: uuid */
             environment_id?: string | null;
             /** Format: date-time */
             expires_at: string;
-            /** Format: uuid */
             id: string;
             /**
              * @description `secret` for a saved secret, `value` for a pasted value.
@@ -4201,11 +4122,9 @@ export interface components {
             label: string;
             /** Format: int32 */
             max_views: number;
-            /** Format: uuid */
             project_id?: string | null;
             /** Format: date-time */
             revoked_at?: string | null;
-            /** Format: uuid */
             secret_id?: string | null;
             /** @description The saved secret's name (a pasted value has none). */
             secret_name?: string | null;
@@ -4240,11 +4159,8 @@ export interface components {
         SharedSecret: {
             /** @description Must be `true` for a secret in a production environment: the person confirmed they share production. */
             confirm_production?: boolean;
-            /** Format: uuid */
             environment_id: string;
-            /** Format: uuid */
             project_id: string;
-            /** Format: uuid */
             secret_id: string;
         };
         /** @description Slack is not available yet, so it is only ever `configured: false`. */
@@ -4294,7 +4210,6 @@ export interface components {
          *     exchange route.
          */
         WorkloadIdentity: {
-            /** Format: uuid */
             agent_id: string;
             audience: string;
             conditions: components["schemas"]["ConditionView"][];
@@ -4302,7 +4217,6 @@ export interface components {
             created_at: string;
             /** @description `lsw_...`: names the org and this policy. Not a secret. */
             handle: string;
-            /** Format: uuid */
             id: string;
             issuer: string;
             /** @description `github` or `oidc`. */

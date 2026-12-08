@@ -29,6 +29,7 @@ pub mod policy;
 pub mod problem;
 pub mod project_access;
 pub mod public_id;
+pub mod public_id_layer;
 pub mod seal_keys;
 pub mod server;
 pub mod service_catalog;

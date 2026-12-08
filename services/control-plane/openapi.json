@@ -60,7 +60,6 @@
           },
           "environment_id": {
             "description": "The environment; unset for every environment of the project (new ones included).",
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -76,18 +75,15 @@
           },
           "group_id": {
             "description": "The group it was given to (Team; unset for a member).",
-            "format": "uuid",
             "type": [
               "string",
               "null"
             ]
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "project_id": {
-            "format": "uuid",
             "type": "string"
           },
           "reason": {
@@ -95,7 +91,6 @@
           },
           "secret_id": {
             "description": "The one key; unset for the whole environment or project (new secrets included).",
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -227,7 +222,6 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "name": {
@@ -330,7 +324,6 @@
         "description": "A grant: the agent may use the named secret in `mode` until `expires_at`. Names and ids\nonly; never the value.",
         "properties": {
           "agent_id": {
-            "format": "uuid",
             "type": "string"
           },
           "created_at": {
@@ -345,7 +338,6 @@
             ]
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "mode": {
@@ -363,7 +355,6 @@
             ]
           },
           "secret_id": {
-            "format": "uuid",
             "type": "string"
           },
           "secret_name": {
@@ -428,7 +419,6 @@
       "AgentProfile": {
         "properties": {
           "agent_id": {
-            "format": "uuid",
             "type": "string"
           },
           "agent_name": {
@@ -558,7 +548,6 @@
             "type": "boolean"
           },
           "agent_id": {
-            "format": "uuid",
             "type": "string"
           },
           "created_at": {
@@ -574,7 +563,6 @@
           },
           "environment_id": {
             "description": "Unset for every environment of the project.",
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -588,7 +576,6 @@
             ]
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "includes_restricted": {
@@ -596,7 +583,6 @@
             "type": "boolean"
           },
           "project_id": {
-            "format": "uuid",
             "type": "string"
           },
           "reason": {
@@ -632,7 +618,6 @@
         "description": "One agent session as the gateway reported it: live, or ended in the last day.",
         "properties": {
           "agent_id": {
-            "format": "uuid",
             "type": "string"
           },
           "agent_name": {
@@ -819,7 +804,6 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "link_label": {
@@ -1499,7 +1483,6 @@
       "ConnectedAgent": {
         "properties": {
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "name": {
@@ -1638,7 +1621,6 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "name": {
@@ -1649,7 +1631,6 @@
             "type": "boolean"
           },
           "project_id": {
-            "format": "uuid",
             "type": "string"
           },
           "restricted": {
@@ -1705,7 +1686,6 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "kind": {
@@ -1716,7 +1696,6 @@
           },
           "pinned_by": {
             "description": "The agent whose relay set a `first_use` pin.",
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -1877,18 +1856,15 @@
         "description": "What to give: one key (`secret_id` with its `environment_id`), every secret of an environment (`environment_id`\nonly), or every secret of every environment of a project (neither).",
         "properties": {
           "environment_id": {
-            "format": "uuid",
             "type": [
               "string",
               "null"
             ]
           },
           "project_id": {
-            "format": "uuid",
             "type": "string"
           },
           "secret_id": {
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -2172,7 +2148,6 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "last_seen_at": {
@@ -2478,7 +2453,6 @@
         "description": "A group a member is in.",
         "properties": {
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "name": {
@@ -2502,7 +2476,6 @@
             "type": "string"
           },
           "project_id": {
-            "format": "uuid",
             "type": "string"
           },
           "role": {
@@ -2534,7 +2507,6 @@
           },
           "environment_id": {
             "description": "The environment; omit for every environment of the project, new ones included.",
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -2549,7 +2521,6 @@
             ]
           },
           "project_id": {
-            "format": "uuid",
             "type": "string"
           },
           "reason": {
@@ -2558,7 +2529,6 @@
           },
           "secret_id": {
             "description": "One key of the environment; omit for every secret of it, new ones included.",
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -2643,7 +2613,6 @@
           },
           "secret_id": {
             "description": "The secret the agent may relay (same org).",
-            "format": "uuid",
             "type": "string"
           }
         },
@@ -2874,7 +2843,6 @@
           "agents": {
             "description": "Agents to give to.",
             "items": {
-              "format": "uuid",
               "type": "string"
             },
             "type": "array"
@@ -3333,8 +3301,8 @@
             "maxLength": 100000,
             "type": "string"
           },
-          "key_id": {
-            "description": "The seal key the data key was sealed to (`SealKey.key_id`).",
+          "key_ref": {
+            "description": "The seal key the data key was sealed to (`SealKey.key_ref`).",
             "type": "string"
           },
           "service": {
@@ -3360,7 +3328,7 @@
         },
         "required": [
           "version",
-          "key_id",
+          "key_ref",
           "ciphertext",
           "wrapped_dek"
         ],
@@ -3459,7 +3427,6 @@
         "properties": {
           "agent_id": {
             "description": "The existing agent whose token the workload receives (same org).",
-            "format": "uuid",
             "type": "string"
           },
           "audience": {
@@ -3508,7 +3475,6 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "kind": {
@@ -3825,8 +3791,7 @@
       "OpenedShare": {
         "description": "What the link's page needs to open the value with the link key. Ciphertext and a sealed key only.",
         "properties": {
-          "bind_id": {
-            "format": "uuid",
+          "bind_ref": {
             "type": "string"
           },
           "ciphertext": {
@@ -3840,9 +3805,8 @@
           "label": {
             "type": "string"
           },
-          "org_id": {
-            "description": "The org and id the envelope is bound to, and its version.",
-            "format": "uuid",
+          "org_ref": {
+            "description": "What the envelope is bound to (opaque sealing data: base64url of 16 bytes each), and its version.",
             "type": "string"
           },
           "version": {
@@ -3861,8 +3825,8 @@
         },
         "required": [
           "label",
-          "org_id",
-          "bind_id",
+          "org_ref",
+          "bind_ref",
           "version",
           "ciphertext",
           "wrapped_dek",
@@ -3887,6 +3851,10 @@
           "region": {
             "type": "string"
           },
+          "seal_ref": {
+            "description": "Opaque sealing data (the org's internal id, base64url): what a share link's value is bound to.",
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "type": "string"
@@ -3894,6 +3862,7 @@
         },
         "required": [
           "id",
+          "seal_ref",
           "name",
           "region",
           "created_at",
@@ -4024,7 +3993,6 @@
                   "type": "string"
                 },
                 "id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "name": {
@@ -4066,7 +4034,6 @@
               "description": "A grant: the agent may use the named secret in `mode` until `expires_at`. Names and ids\nonly; never the value.",
               "properties": {
                 "agent_id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "created_at": {
@@ -4081,7 +4048,6 @@
                   ]
                 },
                 "id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "mode": {
@@ -4099,7 +4065,6 @@
                   ]
                 },
                 "secret_id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "secret_name": {
@@ -4144,7 +4109,6 @@
                   "type": "string"
                 },
                 "id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "name": {
@@ -4155,7 +4119,6 @@
                   "type": "boolean"
                 },
                 "project_id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "restricted": {
@@ -4286,7 +4249,6 @@
                   "type": "string"
                 },
                 "id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "last_seen_at": {
@@ -4485,7 +4447,6 @@
                   "type": "string"
                 },
                 "id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "name": {
@@ -4534,23 +4495,24 @@
                   "type": "string"
                 },
                 "environment_id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "name": {
                   "type": "string"
                 },
                 "project_id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "restricted": {
                   "description": "Only the workspace's owners and admins, the project's admins and those granted it reach\nit (PK-3). Its environment can be restricted as a whole too.",
                   "type": "boolean"
+                },
+                "seal_ref": {
+                  "description": "Opaque sealing data (the secret's internal id, base64url): what the browser binds a sealed value to.",
+                  "type": "string"
                 },
                 "updated_at": {
                   "format": "date-time",
@@ -4565,6 +4527,7 @@
               },
               "required": [
                 "id",
+                "seal_ref",
                 "project_id",
                 "environment_id",
                 "name",
@@ -4598,7 +4561,6 @@
               "description": "A trust policy. The `handle` is the non-secret routing value a workload sends to the\nexchange route.",
               "properties": {
                 "agent_id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "audience": {
@@ -4619,7 +4581,6 @@
                   "type": "string"
                 },
                 "id": {
-                  "format": "uuid",
                   "type": "string"
                 },
                 "issuer": {
@@ -4671,9 +4632,8 @@
         "additionalProperties": false,
         "description": "A pasted value, sealed in the browser to the link key: version 1, bound to `(org, bind_id)`.",
         "properties": {
-          "bind_id": {
-            "description": "The id the browser bound the value to (a fresh UUID).",
-            "format": "uuid",
+          "bind_ref": {
+            "description": "The 16 bytes the browser bound the value to (fresh random bytes), base64url: opaque sealing data, not an id.",
             "type": "string"
           },
           "ciphertext": {
@@ -4683,7 +4643,6 @@
           },
           "project_id": {
             "description": "The project whose Secret sharing page made it, so it is listed there. The caller must be able to open it.",
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -4696,7 +4655,7 @@
           }
         },
         "required": [
-          "bind_id",
+          "bind_ref",
           "ciphertext",
           "wrapped_dek"
         ],
@@ -5010,18 +4969,15 @@
           },
           "group_id": {
             "description": "The group it was given to (Team; unset for a member).",
-            "format": "uuid",
             "type": [
               "string",
               "null"
             ]
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "project_id": {
-            "format": "uuid",
             "type": "string"
           },
           "reason": {
@@ -5321,7 +5277,6 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "name": {
@@ -5355,7 +5310,6 @@
         "description": "One role on one project.",
         "properties": {
           "project_id": {
-            "format": "uuid",
             "type": "string"
           },
           "role": {
@@ -5804,18 +5758,19 @@
         "type": "object"
       },
       "SealKey": {
-        "description": "An environment's seal key: the public half and the core's hybrid signature over\n(org, environment, key id, public key). Public data only: the wrapped private key is never\nreturned.",
+        "description": "An environment's seal key: the public half and the core's hybrid signature over\n(org, environment, key id, public key). Public data only: the wrapped private key is never\nreturned. The signature binds internal ids, which come as opaque `_ref` values (base64url of the 16 bytes).",
         "properties": {
           "environment_id": {
-            "format": "uuid",
+            "description": "The environment's public id.",
             "type": "string"
           },
-          "key_id": {
-            "format": "uuid",
+          "environment_ref": {
             "type": "string"
           },
-          "org_id": {
-            "format": "uuid",
+          "key_ref": {
+            "type": "string"
+          },
+          "org_ref": {
             "type": "string"
           },
           "public_key": {
@@ -5831,9 +5786,10 @@
           }
         },
         "required": [
-          "key_id",
-          "org_id",
+          "key_ref",
+          "org_ref",
           "environment_id",
+          "environment_ref",
           "public_key",
           "signature",
           "signing_key_id"
@@ -5875,23 +5831,24 @@
             "type": "string"
           },
           "environment_id": {
-            "format": "uuid",
             "type": "string"
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "name": {
             "type": "string"
           },
           "project_id": {
-            "format": "uuid",
             "type": "string"
           },
           "restricted": {
             "description": "Only the workspace's owners and admins, the project's admins and those granted it reach\nit (PK-3). Its environment can be restricted as a whole too.",
             "type": "boolean"
+          },
+          "seal_ref": {
+            "description": "Opaque sealing data (the secret's internal id, base64url): what the browser binds a sealed value to.",
+            "type": "string"
           },
           "updated_at": {
             "format": "date-time",
@@ -5906,6 +5863,7 @@
         },
         "required": [
           "id",
+          "seal_ref",
           "project_id",
           "environment_id",
           "name",
@@ -5925,11 +5883,10 @@
             "type": "string"
           },
           "key_id": {
-            "description": "The KMS key the version's data key is wrapped under, e.g. `gateway:v1`.",
+            "description": "The key the version's data key is wrapped under, e.g. `gateway:v1`, or `seal:<key ref>` for a value sealed in\nthe browser (the seal key's opaque `key_ref`).",
             "type": "string"
           },
           "secret_id": {
-            "format": "uuid",
             "type": "string"
           },
           "version": {
@@ -6066,7 +6023,6 @@
             ]
           },
           "environment_id": {
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -6077,7 +6033,6 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "kind": {
@@ -6094,7 +6049,6 @@
             "type": "integer"
           },
           "project_id": {
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -6108,7 +6062,6 @@
             ]
           },
           "secret_id": {
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -6201,15 +6154,12 @@
             "type": "boolean"
           },
           "environment_id": {
-            "format": "uuid",
             "type": "string"
           },
           "project_id": {
-            "format": "uuid",
             "type": "string"
           },
           "secret_id": {
-            "format": "uuid",
             "type": "string"
           }
         },
@@ -6330,7 +6280,6 @@
         "description": "A trust policy. The `handle` is the non-secret routing value a workload sends to the\nexchange route.",
         "properties": {
           "agent_id": {
-            "format": "uuid",
             "type": "string"
           },
           "audience": {
@@ -6351,7 +6300,6 @@
             "type": "string"
           },
           "id": {
-            "format": "uuid",
             "type": "string"
           },
           "issuer": {
@@ -8461,7 +8409,6 @@
             "name": "project_id",
             "required": false,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -8480,7 +8427,6 @@
             "name": "secret_id",
             "required": false,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -8662,7 +8608,6 @@
             "name": "grant_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -8741,7 +8686,6 @@
             "name": "grant_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -8916,7 +8860,6 @@
             "name": "agent_id",
             "required": false,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -9005,7 +8948,6 @@
             "name": "grant_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -9662,7 +9604,6 @@
             "name": "agent_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -9741,7 +9682,6 @@
             "name": "agent_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -9819,7 +9759,6 @@
             "name": "agent_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -9895,7 +9834,6 @@
             "name": "agent_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -10004,7 +9942,6 @@
             "name": "agent_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -10090,7 +10027,6 @@
             "name": "agent_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -10196,7 +10132,6 @@
             "name": "agent_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -10313,7 +10248,6 @@
             "name": "agent_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -10323,7 +10257,6 @@
             "name": "grant_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -11208,7 +11141,6 @@
             "name": "binding_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -11287,7 +11219,6 @@
             "name": "binding_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -11685,7 +11616,6 @@
             "name": "client_row_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -12798,7 +12728,6 @@
             "name": "id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -15413,7 +15342,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -15492,7 +15420,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -15568,7 +15495,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -15676,7 +15602,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -15784,7 +15709,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -15890,7 +15814,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -16006,7 +15929,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16016,7 +15938,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -16095,7 +16016,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16105,7 +16025,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -16181,7 +16100,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16191,7 +16109,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -16299,7 +16216,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16309,7 +16225,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -16417,7 +16332,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16427,7 +16341,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -16505,7 +16418,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16515,7 +16427,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16621,7 +16532,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16631,7 +16541,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -16747,7 +16656,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16757,7 +16665,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16767,7 +16674,6 @@
             "name": "secret_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -16846,7 +16752,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16856,7 +16761,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16866,7 +16770,6 @@
             "name": "secret_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -16942,7 +16845,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16952,7 +16854,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -16962,7 +16863,6 @@
             "name": "secret_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -17071,7 +16971,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -17081,7 +16980,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -17091,7 +16989,6 @@
             "name": "secret_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -17199,7 +17096,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -17209,7 +17105,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -17219,7 +17114,6 @@
             "name": "secret_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -17355,7 +17249,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -17365,7 +17258,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -17375,7 +17267,6 @@
             "name": "secret_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -17451,7 +17342,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -17461,7 +17351,6 @@
             "name": "environment_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -17471,7 +17360,6 @@
             "name": "secret_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -17597,7 +17485,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -17684,7 +17571,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -17791,7 +17677,6 @@
             "name": "project_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },
@@ -17801,7 +17686,6 @@
             "name": "access_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -17882,7 +17766,6 @@
             "name": "project_id",
             "required": false,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -18088,7 +17971,6 @@
             "name": "share_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -18371,7 +18253,6 @@
             "name": "id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -18450,7 +18331,6 @@
             "name": "id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }

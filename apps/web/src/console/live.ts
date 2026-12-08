@@ -48,6 +48,8 @@ let orgs: OrgChoice[] = [];
 let chosen = -1;
 // The organization the console is showing, for the calls that name it in their path.
 let currentOrg = "";
+/** The current org's `seal_ref`, what a pasted share value is bound to. */
+let currentOrgRef = "";
 
 /** Remembers, in this browser only, which organization to open next time. An id is not a secret. */
 export function rememberOrg(orgId: string) {
@@ -235,16 +237,24 @@ export function warmSeal(project: string, env: string) {
   }
 }
 
-async function writeSealed(pid: string, eid: string, secretId: string, version: number, value: string) {
+/** `secretRef` is the secret's `seal_ref`: the internal id the value is bound to, opaque to the console. */
+async function writeSealed(
+  pid: string,
+  eid: string,
+  secretId: string,
+  secretRef: string,
+  version: number,
+  value: string,
+) {
   const verifyingKey = pinnedSealKey();
   const [{ sealValue }, key] = await Promise.all([loadSealer(), sealKey(pid, eid)]);
   try {
-    const sealed = await sealValue({ value, verifyingKey, key, environmentId: eid, secretId, version });
+    const sealed = await sealValue({ value, verifyingKey, key, environmentId: eid, secretRef, version });
     // A known service is detected here, on the plaintext, so the API learns only its id (GW-2).
     const service = detectService(value)?.id;
     const v = await api!.createSealedVersion(pid, eid, secretId, {
       version,
-      key_id: key.key_id,
+      key_ref: key.key_ref,
       ...sealed,
       ...(service ? { service } : {}),
     });
@@ -539,7 +549,7 @@ export const remote = {
     void sealKey(pid, eid).catch(() => undefined);
     const s = await api!.createSecret(pid, eid, { name });
     try {
-      await writeSealed(pid, eid, s.id, 1, value);
+      await writeSealed(pid, eid, s.id, s.seal_ref, 1, value);
     } catch (e) {
       await api!.deleteSecret(pid, eid, s.id).catch(() => undefined);
       throw e;
@@ -548,7 +558,10 @@ export const remote = {
   },
   /** The next version of a secret, sealed in this browser the same way. Returns its number. */
   async newVersion(project: string, env: string, secretId: string, current: number, value: string) {
-    return writeSealed(id("project", project), id("env", `${project}/${env}`), secretId, current + 1, value);
+    const pid = id("project", project);
+    const eid = id("env", `${project}/${env}`);
+    const { seal_ref } = await api!.getSecret(pid, eid, secretId);
+    return writeSealed(pid, eid, secretId, seal_ref, current + 1, value);
   },
   /** A secret's versions, newest first, with when each was written. Never a value. */
   async versions(project: string, env: string, secretId: string): Promise<{ version: number; at: number }[]> {
@@ -570,12 +583,12 @@ export const remote = {
   async shareValue(
     input: ShareInput & { value: string; project?: string },
   ): Promise<{ share: seed.Share; link: string }> {
-    const { newShareLink, sealShare } = await loadSealer();
+    const { newShareLink, newBindRef, sealShare } = await loadSealer();
     const link = await newShareLink();
-    const bind = crypto.randomUUID();
+    const bind = newBindRef();
     const pasted = {
-      bind_id: bind,
-      ...(await sealShare({ value: input.value, link, orgId: currentOrg, shareId: bind })),
+      bind_ref: bind,
+      ...(await sealShare({ value: input.value, link, orgRef: currentOrgRef, bindRef: bind })),
       // Made on a project's page: listed there.
       ...(input.project ? { project_id: id("project", input.project) } : {}),
     };
@@ -1057,6 +1070,7 @@ export async function load(
 
   seed.live.on = true;
   currentOrg = org.id;
+  currentOrgRef = org.seal_ref;
   projects.forEach((p, i) => {
     ids.project.set(p.name, p.id);
     for (const e of envs[i]!) ids.env.set(`${p.name}/${e.name}`, e.id);

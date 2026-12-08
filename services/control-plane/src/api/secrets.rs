@@ -26,6 +26,8 @@ use crate::project_access::ProjectRole;
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Secret {
     pub id: Uuid,
+    /// Opaque sealing data (the secret's internal id, base64url): what the browser binds a sealed value to.
+    pub seal_ref: String,
     pub project_id: Uuid,
     pub environment_id: Uuid,
     pub name: String,
@@ -62,8 +64,10 @@ macro_rules! version_count_col {
 }
 
 fn from_row(r: &sql::PgRow) -> sql::Result<Secret> {
+    let id: Uuid = r.try_get("id")?;
     Ok(Secret {
-        id: r.try_get("id")?,
+        id,
+        seal_ref: crate::public_id::to_ref(id),
         project_id: r.try_get("project_id")?,
         environment_id: r.try_get("environment_id")?,
         name: r.try_get("name")?,

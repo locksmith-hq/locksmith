@@ -31,6 +31,8 @@ use crate::public_id::Kind;
 pub struct Org {
     /// The org's public id (`org_` and 14 characters).
     pub id: String,
+    /// Opaque sealing data (the org's internal id, base64url): what a share link's value is bound to.
+    pub seal_ref: String,
     pub name: String,
     pub region: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -49,13 +51,14 @@ pub struct NewOrg {
 
 macro_rules! cols {
     () => {
-        "public_id, name, region, created_at, updated_at"
+        "id, public_id, name, region, created_at, updated_at"
     };
 }
 
 fn from_row(r: &sql::PgRow) -> sql::Result<Org> {
     Ok(Org {
         id: r.try_get("public_id")?,
+        seal_ref: crate::public_id::to_ref(r.try_get("id")?),
         name: r.try_get("name")?,
         region: r.try_get("region")?,
         created_at: utc(r, "created_at")?,

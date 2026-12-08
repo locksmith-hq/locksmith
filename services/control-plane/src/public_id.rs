@@ -44,6 +44,8 @@ pub enum Kind {
     Announcement,
     McpClient,
     WorkloadIdentity,
+    ProjectMember,
+    Binding,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -58,7 +60,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -79,6 +81,8 @@ impl Kind {
         Self::Announcement,
         Self::McpClient,
         Self::WorkloadIdentity,
+        Self::ProjectMember,
+        Self::Binding,
     ];
 
     /// The prefix before the underscore.
@@ -104,6 +108,8 @@ impl Kind {
             Self::Announcement => "ann",
             Self::McpClient => "mcl",
             Self::WorkloadIdentity => "wid",
+            Self::ProjectMember => "pmb",
+            Self::Binding => "bnd",
         }
     }
 
@@ -130,6 +136,8 @@ impl Kind {
             Self::Announcement => "announcements",
             Self::McpClient => "mcp_clients",
             Self::WorkloadIdentity => "workload_identities",
+            Self::ProjectMember => "project_members",
+            Self::Binding => "gateway_binding_defs",
         }
     }
 
@@ -256,6 +264,23 @@ impl Kind {
     }
 }
 
+/// A uuid that sealing binds a value to, as the browser gets it (owner choice, 2026-12-08: the crypto stays bound to
+/// internal ids, which travel only as opaque sealing data): its 16 bytes in base64url without padding. Fields that
+/// carry one end in `_ref`; the edge layer neither reads nor changes them.
+pub fn to_ref(id: Uuid) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(id.as_bytes())
+}
+
+/// The uuid in a `_ref` value ([`to_ref`]).
+pub fn from_ref(s: &str) -> Option<Uuid> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(s)
+        .ok()?;
+    Uuid::from_slice(&bytes).ok()
+}
+
 /// The public ids of `ids`, live rows of the `kinds` tables first, then rows of the bound org kept in
 /// `deleted_rows`. A uuid the bound org cannot see is not in the map.
 pub async fn lookup(
@@ -317,13 +342,28 @@ mod tests {
         }
     }
 
-    /// The prefixes in migration 0056 are these.
+    /// The prefixes in migrations 0056 and 0057 are these, and 0057 registers every kind's table.
     #[test]
     fn migration_uses_the_same_prefixes() {
-        let sql = include_str!("../migrations/0056_public_ids.sql");
+        let first = include_str!("../migrations/0056_public_ids.sql");
+        let registry = include_str!("../migrations/0057_public_id_registry.sql");
         for k in Kind::ALL {
             let pair = format!("('{}', '{}')", k.table(), k.prefix());
-            assert!(sql.contains(&pair), "0056 lacks {pair}");
+            let column = format!(
+                "ALTER TABLE {} ADD COLUMN public_id text NOT NULL DEFAULT new_public_id('{}')",
+                k.table(),
+                k.prefix()
+            );
+            assert!(
+                first.contains(&pair) || registry.contains(&column),
+                "no migration gives {} its prefix",
+                k.table()
+            );
+            assert!(
+                registry.contains(&format!("'{}'", k.table())),
+                "0057 does not register {}",
+                k.table()
+            );
         }
     }
 }

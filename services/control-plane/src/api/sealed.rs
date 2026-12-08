@@ -47,12 +47,14 @@ const MAX_SERVICE_CHARS: usize = 32;
 
 /// An environment's seal key: the public half and the core's hybrid signature over
 /// (org, environment, key id, public key). Public data only: the wrapped private key is never
-/// returned.
+/// returned. The signature binds internal ids, which come as opaque `_ref` values (base64url of the 16 bytes).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SealKey {
-    pub key_id: Uuid,
-    pub org_id: Uuid,
+    pub key_ref: String,
+    pub org_ref: String,
+    /// The environment's public id.
     pub environment_id: Uuid,
+    pub environment_ref: String,
     /// X-Wing (ML-KEM-768 + X25519) public key, 1216 bytes, base64.
     pub public_key: String,
     /// Ed25519 then ML-DSA-65 signature, 3373 bytes, base64.
@@ -70,8 +72,8 @@ pub struct NewSealedVersion {
     /// is fixed before sealing.
     #[schema(minimum = 1, maximum = 2147483647)]
     pub version: i32,
-    /// The seal key the data key was sealed to (`SealKey.key_id`).
-    pub key_id: String,
+    /// The seal key the data key was sealed to (`SealKey.key_ref`).
+    pub key_ref: String,
     /// A0-7 `secret-payload` blob, base64.
     #[schema(max_length = 100000)]
     pub ciphertext: String,
@@ -127,10 +129,9 @@ fn check(input: NewSealedVersion) -> Result<Checked, ApiError> {
         .ok_or_else(|| ApiError::validation("`wrapped_dek` is not an HPKE-sealed data key"))?;
     let sealed_to = header(&wrapped_dek, ALG_HPKE_XWING)
         .ok_or_else(|| ApiError::validation("`wrapped_dek` is not an HPKE-sealed data key"))?;
-    let key_id = Uuid::try_parse(&input.key_id)
-        .ok()
-        .filter(|id| input.key_id.len() == 36 && *id.as_bytes() == sealed_to)
-        .ok_or_else(|| ApiError::validation("`wrapped_dek` was not sealed to `key_id`"))?;
+    let key_id = crate::public_id::from_ref(&input.key_ref)
+        .filter(|id| *id.as_bytes() == sealed_to)
+        .ok_or_else(|| ApiError::validation("`wrapped_dek` was not sealed to `key_ref`"))?;
     let service = match input.service.as_deref() {
         None => None,
         Some(id) => Some(
@@ -160,10 +161,16 @@ fn seal_key(r: &PgRow) -> Result<Active, ApiError> {
     let public_key: Vec<u8> = r.try_get("public_key")?;
     let signature: Vec<u8> = r.try_get("signature")?;
     let x25519 = public_key.len() == X25519_PUBLIC_KEY_LEN;
+    let (key_id, org_id, environment_id): (Uuid, Uuid, Uuid) = (
+        r.try_get("id")?,
+        r.try_get("org_id")?,
+        r.try_get("environment_id")?,
+    );
     let key = SealKey {
-        key_id: r.try_get("id")?,
-        org_id: r.try_get("org_id")?,
-        environment_id: r.try_get("environment_id")?,
+        key_ref: crate::public_id::to_ref(key_id),
+        org_ref: crate::public_id::to_ref(org_id),
+        environment_id,
+        environment_ref: crate::public_id::to_ref(environment_id),
         public_key: B64.encode(public_key),
         signature: B64.encode(signature),
         signing_key_id: r.try_get("signing_key_id")?,
@@ -366,7 +373,8 @@ pub async fn create(
                 )
                 .await?;
                 let key = active(c, environment_id).await?;
-                if key.map(|a| a.key.key_id) != Some(input.key_id) {
+                let active_ref = key.map(|a| a.key.key_ref);
+                if active_ref.as_deref() != Some(crate::public_id::to_ref(input.key_id).as_str()) {
                     return Err(ApiError::conflict(
                         "the environment's seal key changed; fetch it again and re-seal",
                     ));
@@ -437,7 +445,7 @@ mod tests {
     fn body(key: Uuid) -> NewSealedVersion {
         NewSealedVersion {
             version: 1,
-            key_id: key.to_string(),
+            key_ref: crate::public_id::to_ref(key),
             ciphertext: blob(ALG_AES_256_GCM, Uuid::from_u128(5), 64),
             wrapped_dek: blob(ALG_HPKE_XWING, key, HPKE_WRAP_LEN),
             service: None,
@@ -529,17 +537,17 @@ mod tests {
             ),
             (
                 NewSealedVersion {
-                    key_id: Uuid::from_u128(78).to_string(),
+                    key_ref: crate::public_id::to_ref(Uuid::from_u128(78)),
                     ..body(key)
                 },
-                "key_id",
+                "key_ref",
             ),
             (
                 NewSealedVersion {
-                    key_id: "nope".to_owned(),
+                    key_ref: "nope".to_owned(),
                     ..body(key)
                 },
-                "key_id",
+                "key_ref",
             ),
             (
                 NewSealedVersion {

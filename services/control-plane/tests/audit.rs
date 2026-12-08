@@ -1224,8 +1224,9 @@ async fn audit_read_api_pages_newest_first_and_is_org_scoped() {
     let first = &r.body["items"][0];
     assert_eq!(first["kind"], "relay.attempt");
     assert_eq!(first["outcome"], "pending");
-    assert_eq!(first["actor"], format!("agent:{agent}"));
-    assert_eq!(first["target"], format!("secret:{secret}"));
+    // The gateway named an agent and a secret that are no rows of this org: the API shows neither uuid.
+    assert_eq!(first["actor"], "agent:unknown");
+    assert_eq!(first["target"], "secret:unknown");
     assert_eq!(first["attrs"]["host"]["host"], "api.example.com");
     let recs = f.records(a).await;
     assert_eq!(first["digest"], hex::encode(recs[4].hash));

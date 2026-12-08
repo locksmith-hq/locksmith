@@ -3186,6 +3186,7 @@ dependencies = [
  "lettre",
  "ls-agent-token",
  "ls-audit",
+ "ls-control-plane",
  "ls-crypto",
  "ls-entitlements",
  "ls-envelope",

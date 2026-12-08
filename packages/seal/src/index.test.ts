@@ -1,6 +1,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
-import { initSeal, newShareLink, openShare, sealShare, sealValue, shareLookup, type SealKey } from "./index";
+import {
+  initSeal,
+  newBindRef,
+  newShareLink,
+  openShare,
+  sealShare,
+  sealValue,
+  shareLookup,
+  type SealKey,
+} from "./index";
 
 // The hybrid signer, X-Wing key and ids of vector "sequential" in crates/ls-envelope/vectors/seal-key-sig-v2.json
 // (written by pyca/cryptography: Ed25519 and ML-DSA-65 over an X-Wing key).
@@ -10,13 +19,15 @@ const vectors = JSON.parse(
 const v = vectors.vectors[0]!;
 const hex = (h: string) => Buffer.from(h, "hex");
 const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
-const uuid = (h: string) => `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+// A `*_ref` value: the 16 bytes of an internal id, base64url.
+const ref = (h: string) => Buffer.from(h.replace(/-/g, ""), "hex").toString("base64url");
 const SECRET = "0192f0a0-0000-7000-8000-0000000000c1";
 
 const key: SealKey = {
-  key_id: uuid(v.key_id!),
-  org_id: uuid(v.org_id!),
-  environment_id: uuid(v.environment_id!),
+  key_ref: ref(v.key_id!),
+  org_ref: ref(v.org_id!),
+  environment_id: "env_0000000000test",
+  environment_ref: ref(v.environment_id!),
   public_key: b64(hex(v.public_key!)),
   signature: b64(hex(v.signature!)),
 };
@@ -25,7 +36,7 @@ const input = {
   verifyingKey: b64(hex(v.vk_g!)),
   key,
   environmentId: key.environment_id,
-  secretId: SECRET,
+  secretRef: ref(SECRET),
   version: 1,
 };
 
@@ -63,7 +74,7 @@ describe("sealValue", () => {
       sealValue({ ...input, key: { ...key, signature: b64(hex(v.signature!).subarray(0, 64)) } }),
     ).rejects.toThrow();
     // A signed key, but the server says it is for another environment than the one being written.
-    await expect(sealValue({ ...input, environmentId: SECRET })).rejects.toThrow(/another environment/);
+    await expect(sealValue({ ...input, environmentId: "env_00000000other" })).rejects.toThrow(/another environment/);
     await expect(sealValue({ ...input, value: "" })).rejects.toThrow(/empty/);
     await expect(sealValue({ ...input, version: 0 })).rejects.toThrow();
   });
@@ -92,7 +103,6 @@ describe("sealValue", () => {
 
 describe("share links", () => {
   const ORG = "0192f0a0-0000-7000-8000-0000000000a1";
-  const SHARE = "0192f0a0-0000-7000-8000-0000000000b2";
 
   it("seals a pasted value that only the link key opens", async () => {
     const link = await newShareLink();
@@ -100,9 +110,11 @@ describe("share links", () => {
     expect(Buffer.from(link.publicKey, "base64").length).toBe(1216);
     expect(link.lookup).not.toContain(link.key);
     expect(await shareLookup(link.key)).toBe(link.lookup);
-    const sealed = await sealShare({ value: "canary-share-91", link, orgId: ORG, shareId: SHARE });
+    const bind = newBindRef();
+    expect(bind).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    const sealed = await sealShare({ value: "canary-share-91", link, orgRef: ref(ORG), bindRef: bind });
     expect(JSON.stringify(sealed)).not.toContain("canary-share-91");
-    const m = { org_id: ORG, bind_id: SHARE, version: 1, ...sealed };
+    const m = { org_ref: ref(ORG), bind_ref: bind, version: 1, ...sealed };
     expect(await openShare(link.key, m)).toBe("canary-share-91");
     const other = await newShareLink();
     await expect(openShare(other.key, m)).rejects.toThrow(/does not open/);

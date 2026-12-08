@@ -89,7 +89,13 @@ moka = { version = "0.12.16", default-features = false, features = ["sync"] }
 # Hashes in the audit API are shown as lowercase hex.
 hex = "0.4"
 
+[features]
+# Only this crate's own integration tests turn it on (see `public_id_layer::back_to_uuids`).
+test-uuid-responses = []
+
 [dev-dependencies]
+# Turns on `test-uuid-responses` for this crate's integration tests.
+ls-control-plane = { path = ".", features = ["test-uuid-responses"] }
 opentelemetry_sdk = { version = "0.33.1", features = ["testing"] }
 http-body-util = "0.1"
 ls-tenant-lint = { path = "../../crates/ls-tenant-lint" }

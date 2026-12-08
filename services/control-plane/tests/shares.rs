@@ -218,7 +218,7 @@ fn pasted(seed: u8, max_views: i32) -> Value {
         "lookup": lookup,
         "link_public_key": public,
         "pasted": {
-            "bind_id": Uuid::now_v7(),
+            "bind_ref": ls_control_plane::public_id::to_ref(Uuid::now_v7()),
             "ciphertext": B64.encode(ct),
             "wrapped_dek": B64.encode(hpke_blob()),
         },
@@ -265,7 +265,10 @@ async fn a_pasted_value_opens_until_its_views_run_out_and_is_recorded() {
     assert!(!text.contains(&link(1).0) && !text.contains("ciphertext"));
 
     let opened = open(&s.w, 1).await.expect(StatusCode::OK).body;
-    assert_eq!(opened["org_id"], s.org.to_string());
+    assert_eq!(
+        opened["org_ref"],
+        ls_control_plane::public_id::to_ref(s.org)
+    );
     assert_eq!(opened["version"], 1);
     assert_eq!(opened["views_left"], 0);
     assert_eq!(opened["wrapped_dek"], B64.encode(hpke_blob()));
@@ -303,7 +306,10 @@ async fn a_saved_secret_is_shared_at_its_current_version_once_the_gateway_sealed
     assert_eq!(*s.gw.asked.lock().unwrap(), [(s.org, id)]);
 
     let opened = open(&s.w, 2).await.expect(StatusCode::OK).body;
-    assert_eq!(opened["bind_id"], s.secret.to_string());
+    assert_eq!(
+        opened["bind_ref"],
+        ls_control_plane::public_id::to_ref(s.secret)
+    );
     assert_eq!(opened["version"], 2);
     // The stored ciphertext of v2, as it is.
     assert_eq!(opened["ciphertext"], B64.encode(vec![2u8; 60]));

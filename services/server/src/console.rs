@@ -1,0 +1,403 @@
+//! The web console, served by the API process for a self-hosted install (`locksmith serve api`).
+//!
+//! The console is a built Vite bundle (`apps/web`, built with `VITE_RUNTIME_CONFIG=1`). Its files are read once at
+//! start from [`ENV_CONSOLE_DIR`] and kept in memory; only those exact paths are ever answered, so no request path
+//! reaches the file system. `/` and `/connect` (the agent sign-in page) answer `index.html`. Every other request goes
+//! on to the API untouched, so the API's own routes (`/v1`, `/healthz`, `/readyz`, `/.well-known`) and its JSON 404
+//! are unchanged.
+//!
+//! `/config.json` holds the install's public settings, which a cloud build bakes in at build time instead: the API
+//! base (this origin), the sign-in issuer and client, and the seal verifying key of the core in this process. The
+//! verifying key is public. A console that reads it from here trusts it as much as the JavaScript it runs, which
+//! comes from the same origin; a cloud build keeps its build-time pin.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+
+/// Where the built console is. Unset: the image's default, [`DEFAULT_CONSOLE_DIR`], if it exists; otherwise no
+/// console is served.
+pub const ENV_CONSOLE_DIR: &str = "LOCKSMITH_CONSOLE_DIR";
+/// Where the image puts the console.
+pub const DEFAULT_CONSOLE_DIR: &str = "/usr/share/locksmith/console";
+/// The sign-in issuer as the browser reaches it. Unset: the API's `LOCKSMITH_OIDC_ISSUER`.
+pub const ENV_CONSOLE_OIDC_ISSUER: &str = "LOCKSMITH_CONSOLE_OIDC_ISSUER";
+/// The console's OAuth client id at that issuer.
+pub const ENV_CONSOLE_OIDC_CLIENT_ID: &str = "LOCKSMITH_CONSOLE_OIDC_CLIENT_ID";
+/// Optional: the `resource` the console asks the issuer for (the API's audience).
+pub const ENV_CONSOLE_OIDC_RESOURCE: &str = "LOCKSMITH_CONSOLE_OIDC_RESOURCE";
+/// Optional: `1` or `0` to show or hide the issuer's sign-up link.
+pub const ENV_CONSOLE_OIDC_SIGNUP: &str = "LOCKSMITH_CONSOLE_OIDC_SIGNUP";
+/// The API's issuer, the fallback for [`ENV_CONSOLE_OIDC_ISSUER`].
+const ENV_API_OIDC_ISSUER: &str = "LOCKSMITH_OIDC_ISSUER";
+
+/// Largest console file kept in memory; a bigger one means the directory is not a console build.
+const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+/// Most files kept, for the same reason.
+const MAX_FILES: usize = 2_000;
+
+/// The console's public settings (`/config.json`). Public values only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicSettings {
+    /// Always `/`: the API is on this origin.
+    pub api_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oidc_issuer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oidc_client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oidc_resource: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oidc_signup: Option<String>,
+    /// The core's hybrid seal verifying key, standard base64. `None` when this process makes no seal keys.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seal_verifying_key: Option<String>,
+}
+
+impl PublicSettings {
+    /// Read from `lookup`; `seal_verifying_key` is the core's raw verifying key, when there is one.
+    pub fn from_lookup(
+        lookup: impl Fn(&str) -> Option<String>,
+        seal_verifying_key: Option<&[u8]>,
+    ) -> Self {
+        let get = |k: &str| {
+            lookup(k)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+        Self {
+            api_url: "/".to_owned(),
+            oidc_issuer: get(ENV_CONSOLE_OIDC_ISSUER).or_else(|| get(ENV_API_OIDC_ISSUER)),
+            oidc_client_id: get(ENV_CONSOLE_OIDC_CLIENT_ID),
+            oidc_resource: get(ENV_CONSOLE_OIDC_RESOURCE),
+            oidc_signup: get(ENV_CONSOLE_OIDC_SIGNUP).filter(|v| v == "0" || v == "1"),
+            seal_verifying_key: seal_verifying_key.map(|k| B64.encode(k)),
+        }
+    }
+}
+
+/// One console file, in memory.
+struct File {
+    body: bytes::Bytes,
+    content_type: &'static str,
+    /// Vite's hashed assets never change under one name; everything else is checked on every load.
+    immutable: bool,
+}
+
+/// The console's files and settings. Cheap to clone.
+#[derive(Clone)]
+pub struct Console {
+    files: Arc<HashMap<String, File>>,
+    config: bytes::Bytes,
+}
+
+/// Why the console directory could not be loaded. Names only.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoadError {
+    /// No `index.html` in the directory.
+    NoIndex,
+    /// A file could not be read, or the directory is too large to be a console build.
+    Unreadable,
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoIndex => write!(
+                f,
+                "the console directory ({ENV_CONSOLE_DIR}) has no index.html"
+            ),
+            Self::Unreadable => write!(
+                f,
+                "the console directory ({ENV_CONSOLE_DIR}) could not be read"
+            ),
+        }
+    }
+}
+
+/// The console directory to serve: [`ENV_CONSOLE_DIR`] when set, otherwise the image's default when it exists.
+pub fn console_dir(lookup: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    match lookup(ENV_CONSOLE_DIR).filter(|v| !v.trim().is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => Some(PathBuf::from(DEFAULT_CONSOLE_DIR)).filter(|p| p.join("index.html").is_file()),
+    }
+}
+
+impl Console {
+    /// Read every file under `dir` into memory.
+    pub fn load(dir: &Path, settings: &PublicSettings) -> Result<Self, LoadError> {
+        let mut files = HashMap::new();
+        walk(dir, dir, &mut files)?;
+        if !files.contains_key("/index.html") {
+            return Err(LoadError::NoIndex);
+        }
+        let config = serde_json::to_vec(settings).map_err(|_| LoadError::Unreadable)?;
+        Ok(Self {
+            files: Arc::new(files),
+            config: config.into(),
+        })
+    }
+
+    fn file_for(&self, path: &str) -> Option<&File> {
+        let key = match path {
+            "/" | "/connect" => "/index.html",
+            p => p,
+        };
+        self.files.get(key)
+    }
+}
+
+fn walk(root: &Path, dir: &Path, files: &mut HashMap<String, File>) -> Result<(), LoadError> {
+    let entries = std::fs::read_dir(dir).map_err(|_| LoadError::Unreadable)?;
+    for entry in entries {
+        let entry = entry.map_err(|_| LoadError::Unreadable)?;
+        let kind = entry.file_type().map_err(|_| LoadError::Unreadable)?;
+        let path = entry.path();
+        if kind.is_dir() {
+            walk(root, &path, files)?;
+        } else if kind.is_file() {
+            let meta = entry.metadata().map_err(|_| LoadError::Unreadable)?;
+            if meta.len() > MAX_FILE_BYTES || files.len() >= MAX_FILES {
+                return Err(LoadError::Unreadable);
+            }
+            let rel = path.strip_prefix(root).map_err(|_| LoadError::Unreadable)?;
+            let Some(rel) = rel.to_str() else { continue };
+            let key = format!("/{}", rel.replace('\\', "/"));
+            let body = std::fs::read(&path).map_err(|_| LoadError::Unreadable)?;
+            files.insert(
+                key.clone(),
+                File {
+                    body: body.into(),
+                    content_type: content_type(&key),
+                    immutable: key.starts_with("/assets/"),
+                },
+            );
+        }
+        // Links and anything else are skipped: only plain files of the build are served.
+    }
+    Ok(())
+}
+
+fn content_type(path: &str) -> &'static str {
+    let ext = path.rsplit_once('.').map_or("", |(_, e)| e);
+    match ext {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json",
+        "webmanifest" => "application/manifest+json",
+        "wasm" => "application/wasm",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Middleware in front of the API's router: answers the console's files and `/config.json` for `GET` and `HEAD`,
+/// and passes everything else on.
+pub async fn serve(State(console): State<Console>, req: Request, next: Next) -> Response {
+    if req.method() != Method::GET && req.method() != Method::HEAD {
+        return next.run(req).await;
+    }
+    let path = req.uri().path();
+    if path == "/config.json" {
+        return respond(console.config.clone(), "application/json", false);
+    }
+    match console.file_for(path) {
+        Some(f) => respond(f.body.clone(), f.content_type, f.immutable),
+        None => next.run(req).await,
+    }
+}
+
+fn respond(body: bytes::Bytes, content_type: &'static str, immutable: bool) -> Response {
+    let mut res = (StatusCode::OK, Body::from(body)).into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(if immutable {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        }),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::Router;
+    use axum::routing::get;
+    use http_body_util::BodyExt as _;
+    use tower::ServiceExt as _;
+
+    fn lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |k| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| (*v).to_owned())
+        }
+    }
+
+    fn build_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<html>console</html>").unwrap();
+        std::fs::create_dir(dir.path().join("assets")).unwrap();
+        std::fs::write(dir.path().join("assets/app-1234.js"), "console.log(1)").unwrap();
+        dir
+    }
+
+    fn app(console: Console) -> Router {
+        Router::new()
+            .route("/v1/orgs", get(|| async { "api" }))
+            .fallback(|| async { (StatusCode::NOT_FOUND, "api 404") })
+            .layer(axum::middleware::from_fn_with_state(console, serve))
+    }
+
+    async fn call(
+        app: &Router,
+        method: Method,
+        path: &str,
+    ) -> (StatusCode, String, Option<String>) {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let cache = res
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .map(|v| v.to_str().unwrap().to_owned());
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8_lossy(&body).into_owned(), cache)
+    }
+
+    #[test]
+    fn settings_fall_back_to_the_api_issuer_and_encode_the_key() {
+        let s = PublicSettings::from_lookup(
+            lookup(&[
+                (ENV_API_OIDC_ISSUER, "http://keycloak:8080/realms/locksmith"),
+                (ENV_CONSOLE_OIDC_CLIENT_ID, "console"),
+                (ENV_CONSOLE_OIDC_SIGNUP, "maybe"),
+            ]),
+            Some(&[1, 2, 3]),
+        );
+        assert_eq!(s.api_url, "/");
+        assert_eq!(
+            s.oidc_issuer.as_deref(),
+            Some("http://keycloak:8080/realms/locksmith")
+        );
+        assert_eq!(s.oidc_client_id.as_deref(), Some("console"));
+        assert_eq!(s.oidc_signup, None, "only 0 or 1 is passed on");
+        assert_eq!(s.seal_verifying_key.as_deref(), Some("AQID"));
+
+        let browser = PublicSettings::from_lookup(
+            lookup(&[
+                (ENV_API_OIDC_ISSUER, "http://keycloak:8080/realms/locksmith"),
+                (
+                    ENV_CONSOLE_OIDC_ISSUER,
+                    "http://localhost:8180/realms/locksmith",
+                ),
+            ]),
+            None,
+        );
+        assert_eq!(
+            browser.oidc_issuer.as_deref(),
+            Some("http://localhost:8180/realms/locksmith")
+        );
+        let json = serde_json::to_value(&browser).unwrap();
+        assert!(json.get("sealVerifyingKey").is_none());
+        assert_eq!(json["apiUrl"], "/");
+    }
+
+    #[tokio::test]
+    async fn serves_the_console_and_passes_the_rest_to_the_api() {
+        let dir = build_dir();
+        let settings =
+            PublicSettings::from_lookup(lookup(&[(ENV_CONSOLE_OIDC_CLIENT_ID, "console")]), None);
+        let app = app(Console::load(dir.path(), &settings).unwrap());
+
+        let (s, body, cache) = call(&app, Method::GET, "/").await;
+        assert_eq!(
+            (s, body.as_str(), cache.as_deref()),
+            (StatusCode::OK, "<html>console</html>", Some("no-cache"))
+        );
+        let (s, body, _) = call(&app, Method::GET, "/connect").await;
+        assert_eq!((s, body.as_str()), (StatusCode::OK, "<html>console</html>"));
+        let (s, body, cache) = call(&app, Method::GET, "/assets/app-1234.js").await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(body, "console.log(1)");
+        assert!(cache.unwrap().contains("immutable"));
+        let (s, body, _) = call(&app, Method::GET, "/config.json").await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(body, r#"{"apiUrl":"/","oidcClientId":"console"}"#);
+
+        assert_eq!(call(&app, Method::GET, "/v1/orgs").await.1, "api");
+        assert_eq!(call(&app, Method::GET, "/missing.js").await.1, "api 404");
+        assert_eq!(
+            call(&app, Method::GET, "/assets/../index.html").await.1,
+            "api 404"
+        );
+        assert_eq!(
+            call(&app, Method::POST, "/").await.1,
+            "api 404",
+            "only GET and HEAD reach the console"
+        );
+    }
+
+    #[test]
+    fn a_directory_without_index_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("app.js"), "x").unwrap();
+        assert_eq!(
+            Console::load(dir.path(), &PublicSettings::default()).err(),
+            Some(LoadError::NoIndex)
+        );
+        assert_eq!(
+            Console::load(&dir.path().join("nope"), &PublicSettings::default()).err(),
+            Some(LoadError::Unreadable)
+        );
+    }
+
+    #[test]
+    fn the_default_directory_is_used_only_when_it_exists() {
+        let dir = build_dir();
+        let path = dir.path().to_str().unwrap().to_owned();
+        assert_eq!(
+            console_dir(lookup(&[(ENV_CONSOLE_DIR, &path)])),
+            Some(PathBuf::from(&path))
+        );
+        if !Path::new(DEFAULT_CONSOLE_DIR).exists() {
+            assert_eq!(console_dir(lookup(&[])), None);
+        }
+    }
+}

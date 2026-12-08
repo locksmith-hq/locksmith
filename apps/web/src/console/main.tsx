@@ -15,12 +15,16 @@ import { createAuth } from "./auth";
 import { SignIn } from "./SignIn";
 import { chooseOrg, load, rememberOrg } from "./live";
 import { signedOriginFetch } from "./signed-origin";
+import { loadSettings, setting } from "./settings";
 
 const root = createRoot(document.getElementById("root")!);
-const url: string | undefined = import.meta.env.VITE_API_URL;
+// A self-hosted build reads its settings from the server first (./settings.ts); a cloud build has them built in.
+let settingsFailed: unknown;
+await loadSettings().catch((e: unknown) => (settingsFailed = e));
+const url: string | undefined = setting("VITE_API_URL");
 const org: string | undefined = import.meta.env.VITE_DEV_ORG;
-const issuer: string | undefined = import.meta.env.VITE_OIDC_ISSUER;
-const clientId: string | undefined = import.meta.env.VITE_OIDC_CLIENT_ID;
+const issuer: string | undefined = setting("VITE_OIDC_ISSUER");
+const clientId: string | undefined = setting("VITE_OIDC_CLIENT_ID");
 // "1" when the API sits behind CloudFront origin access control on this origin (the dev console on AWS).
 if (import.meta.env.VITE_API_SIGNED_ORIGIN === "1")
   globalThis.fetch = signedOriginFetch(globalThis.fetch.bind(globalThis), "/v1");
@@ -40,9 +44,9 @@ async function open(): Promise<boolean> {
     redirectUri: `${location.origin}/`,
     hostedDomain: import.meta.env.VITE_OIDC_HOSTED_DOMAIN,
     // "1" or "0" overrides the issuer's default (Keycloak: on, Cognito: off).
-    signUp: import.meta.env.VITE_OIDC_SIGNUP ? import.meta.env.VITE_OIDC_SIGNUP === "1" : undefined,
+    signUp: setting("VITE_OIDC_SIGNUP") ? setting("VITE_OIDC_SIGNUP") === "1" : undefined,
     // The API's audience, requested as the access token's `aud` (Cognito sets none otherwise).
-    resource: import.meta.env.VITE_OIDC_RESOURCE || undefined,
+    resource: setting("VITE_OIDC_RESOURCE") || undefined,
     apiBase: base,
   });
   const page = (notice?: string) => root.render(<SignIn auth={auth} notice={notice} />);
@@ -127,6 +131,7 @@ async function open(): Promise<boolean> {
 const shareKey = /^#\/s\/([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1];
 
 try {
+  if (settingsFailed) throw settingsFailed;
   if (shareKey) {
     const { SharedLinkPage } = await import("./Sharing");
     const { Toaster } = await import("@locksmith-hq/ui/sonner");

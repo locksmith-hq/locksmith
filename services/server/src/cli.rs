@@ -1,0 +1,258 @@
+//! The `locksmith` command: one binary for a self-hosted install (decision SH-3).
+//!
+//! ```text
+//! locksmith serve [api|gateway|all]   run a part (default: api)
+//! locksmith migrate                   apply the schema migrations and exit
+//! locksmith healthcheck [URL]         exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
+//! locksmith version
+//! ```
+//!
+//! Settings are environment variables; `locksmith help` names where they are documented.
+
+use std::process::ExitCode;
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+use crate::self_hosted::Mode;
+
+/// The default readiness URL of `locksmith serve api`.
+pub const DEFAULT_HEALTH_URL: &str = "http://127.0.0.1:8080/readyz";
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// What to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Serve(Part),
+    Migrate,
+    Healthcheck(String),
+    Version,
+    Help,
+}
+
+/// The part `serve` runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Api,
+    Gateway,
+    All,
+}
+
+/// Why the arguments were refused. Shown with the usage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Usage(pub String);
+
+pub const USAGE: &str = "usage: locksmith <command>
+
+  serve [api|gateway|all]  run a part of Locksmith (default: api)
+                           api      the API, the core and the web console
+                           gateway  the gateway agents call (the part that decrypts)
+                           all      both in one process, for trying Locksmith on one machine
+  migrate                  apply the database migrations and exit
+  healthcheck [URL]        exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
+  version                  print the version
+
+Settings are environment variables (LOCKSMITH_*). See the self-hosting guide in the docs.";
+
+/// Read the arguments after the program name.
+pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, Usage> {
+    let args: Vec<String> = args.into_iter().collect();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        [] | ["serve"] | ["serve", "api"] => Ok(Command::Serve(Part::Api)),
+        ["serve", "gateway"] => Ok(Command::Serve(Part::Gateway)),
+        ["serve", "all"] => Ok(Command::Serve(Part::All)),
+        ["serve", other] => Err(Usage(format!("unknown part: {other}"))),
+        ["migrate"] => Ok(Command::Migrate),
+        ["healthcheck"] => Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned())),
+        ["healthcheck", url] => Ok(Command::Healthcheck((*url).to_owned())),
+        ["version" | "--version" | "-V"] => Ok(Command::Version),
+        ["help" | "--help" | "-h"] => Ok(Command::Help),
+        [first, ..] => Err(Usage(format!("unknown command: {first}"))),
+    }
+}
+
+/// Run a command to its end.
+pub async fn run(command: Command) -> ExitCode {
+    match command {
+        Command::Serve(Part::Api) => {
+            crate::self_hosted::serve(Mode::Api, ls_control_plane::app::build).await
+        }
+        Command::Serve(Part::All) => {
+            crate::self_hosted::serve(Mode::All, ls_control_plane::app::build).await
+        }
+        Command::Serve(Part::Gateway) => ls_gateway::server::run().await,
+        Command::Migrate => migrate().await,
+        Command::Healthcheck(url) => match healthcheck(&url).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(why) => {
+                eprintln!("unhealthy: {why}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::Version => {
+            println!("locksmith {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Command::Help => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+/// Apply the embedded migrations with the owner role's URL. Logs no connection details.
+async fn migrate() -> ExitCode {
+    use ls_control_plane::{config, db};
+    let Ok(url) = std::env::var(config::ENV_DATABASE_OWNER_URL) else {
+        eprintln!(
+            "environment variable {} is not set",
+            config::ENV_DATABASE_OWNER_URL
+        );
+        return ExitCode::FAILURE;
+    };
+    let Ok(options) = db::connect_options(&secrecy::SecretString::from(url)) else {
+        eprintln!(
+            "environment variable {} has an invalid value",
+            config::ENV_DATABASE_OWNER_URL
+        );
+        return ExitCode::FAILURE;
+    };
+    match ls_control_plane::migrate::run(options).await {
+        Ok(()) => {
+            println!("migrations applied");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("migrations failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `host:port` and path of a plain `http://` URL. The healthcheck runs inside the container, so TLS is never needed.
+fn split_http_url(url: &str) -> Result<(String, String), String> {
+    let rest = url
+        .strip_prefix("http://")
+        .ok_or_else(|| "only http:// URLs are checked".to_owned())?;
+    let (authority, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    if authority.is_empty() || authority.contains('@') {
+        return Err("the URL has no usable host".to_owned());
+    }
+    let authority = if authority
+        .rsplit_once(':')
+        .is_some_and(|(_, p)| p.chars().all(|c| c.is_ascii_digit()))
+        && !authority.ends_with(']')
+    {
+        authority.to_owned()
+    } else {
+        format!("{authority}:80")
+    };
+    Ok((authority, path.to_owned()))
+}
+
+/// GET the URL over HTTP/1.0 and require a `200` status line.
+pub async fn healthcheck(url: &str) -> Result<(), String> {
+    let (authority, path) = split_http_url(url)?;
+    let check = async {
+        let mut stream = tokio::net::TcpStream::connect(&authority)
+            .await
+            .map_err(|e| format!("cannot connect: {e}"))?;
+        let host = authority
+            .rsplit_once(':')
+            .map_or(authority.as_str(), |(h, _)| h);
+        stream
+            .write_all(format!("GET {path} HTTP/1.0\r\nHost: {host}\r\n\r\n").as_bytes())
+            .await
+            .map_err(|e| format!("cannot send: {e}"))?;
+        let mut head = vec![0u8; 64];
+        let n = stream
+            .read(&mut head)
+            .await
+            .map_err(|e| format!("cannot read: {e}"))?;
+        let line = String::from_utf8_lossy(&head[..n]);
+        let status = line.split_whitespace().nth(1).unwrap_or("");
+        if status == "200" {
+            Ok(())
+        } else {
+            Err(format!(
+                "status {}",
+                if status.is_empty() { "missing" } else { status }
+            ))
+        }
+    };
+    tokio::time::timeout(HEALTH_TIMEOUT, check)
+        .await
+        .map_err(|_| "timed out".to_owned())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(args: &[&str]) -> Result<Command, Usage> {
+        parse(args.iter().map(|s| (*s).to_owned()))
+    }
+
+    #[test]
+    fn parses_every_command() {
+        assert_eq!(p(&[]), Ok(Command::Serve(Part::Api)));
+        assert_eq!(p(&["serve"]), Ok(Command::Serve(Part::Api)));
+        assert_eq!(p(&["serve", "gateway"]), Ok(Command::Serve(Part::Gateway)));
+        assert_eq!(p(&["serve", "all"]), Ok(Command::Serve(Part::All)));
+        assert_eq!(p(&["migrate"]), Ok(Command::Migrate));
+        assert_eq!(
+            p(&["healthcheck"]),
+            Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned()))
+        );
+        assert_eq!(
+            p(&["healthcheck", "http://127.0.0.1:8081/readyz"]),
+            Ok(Command::Healthcheck(
+                "http://127.0.0.1:8081/readyz".to_owned()
+            ))
+        );
+        assert_eq!(p(&["--version"]), Ok(Command::Version));
+        assert_eq!(p(&["help"]), Ok(Command::Help));
+        assert!(p(&["serve", "core"]).is_err());
+        assert!(p(&["start"]).is_err());
+        assert!(p(&["serve", "api", "extra"]).is_err());
+    }
+
+    #[test]
+    fn splits_plain_http_urls_only() {
+        assert_eq!(
+            split_http_url("http://127.0.0.1:8080/readyz"),
+            Ok(("127.0.0.1:8080".to_owned(), "/readyz".to_owned()))
+        );
+        assert_eq!(
+            split_http_url("http://localhost"),
+            Ok(("localhost:80".to_owned(), "/".to_owned()))
+        );
+        assert!(split_http_url("https://example.com/").is_err());
+        assert!(split_http_url("http://user@host/").is_err());
+    }
+
+    async fn one_answer(reply: &'static str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 256];
+            let _ = s.read(&mut buf).await;
+            let _ = s.write_all(reply.as_bytes()).await;
+        });
+        format!("http://{addr}/readyz")
+    }
+
+    #[tokio::test]
+    async fn healthcheck_wants_a_200() {
+        let ok = one_answer("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await;
+        assert_eq!(healthcheck(&ok).await, Ok(()));
+        let down = one_answer("HTTP/1.1 503 Service Unavailable\r\n\r\n").await;
+        assert_eq!(healthcheck(&down).await, Err("status 503".to_owned()));
+        assert!(healthcheck("http://127.0.0.1:1/readyz").await.is_err());
+    }
+}

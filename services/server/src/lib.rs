@@ -13,8 +13,11 @@
 //! read by [`config`]. The core's own HTTP routes are served only when `LOCKSMITH_CORE_BIND`
 //! is set, on a loopback address, behind the same service token as `locksmith-core`.
 
+pub mod cli;
 pub mod config;
+pub mod console;
 pub mod seal_keys;
+pub mod self_hosted;
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -70,6 +73,8 @@ pub struct StartedCore {
     pub embedded: Embedded,
     /// Where the core's routes are served, when they are.
     pub listening: Option<SocketAddr>,
+    /// The core's public seal verifying key, when this process makes seal keys.
+    pub seal_verifying_key: Option<Vec<u8>>,
 }
 
 /// Build the core from its settings and, when asked, bind its loopback listener. Logs why it
@@ -82,7 +87,9 @@ pub async fn start_core(settings: CoreSettings) -> Result<StartedCore, StartFail
         }
         StartFailed
     })?;
-    let seal_keys = match state.seal_keys() {
+    let provisioner = state.seal_keys();
+    let seal_verifying_key = provisioner.as_ref().map(|p| p.verifying_key());
+    let seal_keys = match provisioner {
         Some(keys) => Some(Arc::new(seal_keys::InProcessSealKeys::new(keys)) as Arc<_>),
         None => {
             tracing::warn!(
@@ -103,6 +110,7 @@ pub async fn start_core(settings: CoreSettings) -> Result<StartedCore, StartFail
                 companion: None,
             },
             listening: None,
+            seal_verifying_key,
         });
     };
     let bound = match tokio::net::TcpListener::bind(bind).await {
@@ -120,5 +128,6 @@ pub async fn start_core(settings: CoreSettings) -> Result<StartedCore, StartFail
             companion: Some(Box::pin(ls_core_service::server::serve(listener, state))),
         },
         listening: Some(addr),
+        seal_verifying_key,
     })
 }

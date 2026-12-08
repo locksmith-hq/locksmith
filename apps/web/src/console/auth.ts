@@ -99,7 +99,7 @@ export function safeReturnTo(v: unknown): string {
 }
 
 /** A setup link (#/setup/<token>) or invite link (#/invite/<token>): using it is what admits a new user. */
-export const isAdmissionLink = (returnTo: string) => /#\/(setup|invite)\/[\w-]+$/.test(returnTo);
+const isAdmissionLink = (returnTo: string) => /#\/(setup|invite)\/[\w-]+$/.test(returnTo);
 
 const NOT_INVITED = "urn:locksmith:problem:not-invited";
 

@@ -22,5 +22,10 @@ export default defineConfig({
       ),
     },
   },
-  test: { exclude: ["e2e/**", "e2e-selfhost/**", "node_modules/**"], environment: "jsdom", setupFiles: ["./src/setup.ts"], globals: true },
+  test: {
+    exclude: ["e2e/**", "e2e-selfhost/**", "node_modules/**"],
+    environment: "jsdom",
+    setupFiles: ["./src/setup.ts"],
+    globals: true,
+  },
 });

@@ -323,6 +323,70 @@ pub async fn run(owner: PgConnectOptions) -> Result<(), MigrateError> {
     result
 }
 
+/// Why [`run_and_set_app_password`] failed. Holds no connection detail and no password.
+#[derive(Debug)]
+pub enum AppPasswordError {
+    Migrate(MigrateError),
+    /// The password is not URL-safe base64 text (it is inlined in `ALTER ROLE`, which takes no parameters).
+    BadPassword,
+    /// The owner URL's role may not change `locksmith_app` (it needs `CREATEROLE`, as the database's bootstrap user has).
+    Alter(sqlx_core::Error),
+}
+
+impl std::fmt::Display for AppPasswordError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Migrate(e) => write!(f, "migrations failed: {e}"),
+            Self::BadPassword => f.write_str("the app role password is not URL-safe base64"),
+            Self::Alter(_) => f.write_str(
+                "could not set the locksmith_app password: the owner URL's role needs CREATEROLE (use the database's bootstrap user)",
+            ),
+        }
+    }
+}
+
+/// A self-hosted install (self-host-docker.md S6): apply the migrations, then give `locksmith_app` the install's
+/// own password, so the request role never keeps migration 0001's development password. The password is checked to
+/// be URL-safe base64 (as `locksmith serve` makes it) before it is inlined.
+pub async fn run_and_set_app_password(
+    owner: PgConnectOptions,
+    password: &secrecy::SecretString,
+) -> Result<(), AppPasswordError> {
+    use secrecy::ExposeSecret as _;
+    let pw = password.expose_secret();
+    if pw.len() < 32
+        || !pw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(AppPasswordError::BadPassword);
+    }
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(10))
+        // The ALTER ROLE text holds the password: no statement of this pool is ever logged.
+        .connect_with(sqlx_core::connection::ConnectOptions::disable_statement_logging(owner))
+        .await
+        .map_err(|e| AppPasswordError::Migrate(MigrateError::from(e)))?;
+    let result = async {
+        migrator()
+            .run(&pool)
+            .await
+            .map_err(AppPasswordError::Migrate)?;
+        let alter = sqlx_core::sql_str::AssertSqlSafe(format!(
+            "ALTER ROLE locksmith_app WITH PASSWORD '{pw}'"
+        ));
+        sqlx_core::query::query(alter)
+            .execute(&pool)
+            .await
+            .map_err(AppPasswordError::Alter)?;
+        Ok(())
+    }
+    .await;
+    pool.close().await;
+    result
+}
+
 /// Retry [`run`] with backoff (1 s doubling to 30 s) until it succeeds, then mark `readiness`
 /// migrated. Errors are logged without connection details.
 pub async fn run_until_done(owner: PgConnectOptions, readiness: Arc<DbReadiness>) {

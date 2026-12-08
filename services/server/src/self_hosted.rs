@@ -32,6 +32,9 @@ pub async fn serve(
     build: impl FnOnce(AppState) -> axum::Router,
 ) -> ExitCode {
     let lookup = with_defaults(lookup);
+    let Ok(lookup) = crate::app_role::prepare(lookup).await else {
+        return ExitCode::FAILURE;
+    };
     let loaded: Arc<OnceLock<Console>> = Arc::new(OnceLock::new());
     let for_embed = loaded.clone();
     let api = ls_control_plane::config::Config::from_lookup(|k| lookup(k));

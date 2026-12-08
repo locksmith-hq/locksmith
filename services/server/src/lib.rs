@@ -13,6 +13,7 @@
 //! read by [`config`]. The core's own HTTP routes are served only when `LOCKSMITH_CORE_BIND`
 //! is set, on a loopback address, behind the same service token as `locksmith-core`.
 
+pub mod app_role;
 pub mod cli;
 pub mod config;
 pub mod console;

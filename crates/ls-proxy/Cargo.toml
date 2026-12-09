@@ -26,7 +26,7 @@ ruzstd = "0.9"
 toml = "1.2.1"
 x509-parser = "0.18.1"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
-ls-redact = { version = "0.1.0-beta.2", path = "../ls-redact" }
+ls-redact = { version = "0.1.0-beta.3", path = "../ls-redact" }
 time = { version = "0.3", features = ["parsing", "formatting"] }
 
 [dev-dependencies]

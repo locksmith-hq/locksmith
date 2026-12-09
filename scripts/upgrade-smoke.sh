@@ -139,7 +139,7 @@ compose up -d --no-deps locksmith
 refused=0
 started=0
 for _ in $(seq 1 30); do
-  if compose logs --no-log-prefix locksmith 2>&1 | grep -q 'a newer Locksmith ran against this database'; then
+  if grep -qF 'a newer Locksmith ran against this database' <<<"$(compose logs --no-log-prefix locksmith 2>&1)"; then
     refused=1
     break
   fi

@@ -1,0 +1,103 @@
+{{- $fullname := include "locksmith.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-keycloak
+  labels:
+    {{- include "locksmith.labels" . | nindent 4 }}
+    app.kubernetes.io/component: keycloak
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "locksmith.selectorLabels" (dict "ctx" . "component" "keycloak") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "locksmith.selectorLabels" (dict "ctx" . "component" "keycloak") | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: keycloak
+          image: {{ include "locksmith.keycloakImage" . }}
+          imagePullPolicy: {{ .Values.keycloakImage.pullPolicy }}
+          env:
+            {{- include "locksmith.dbPasswordEnv" . | nindent 12 }}
+            - name: KC_HOSTNAME
+              value: {{ .Values.urls.auth | quote }}
+            - name: KC_DB_URL
+              value: jdbc:postgresql://{{ include "locksmith.dbHost" . }}:{{ include "locksmith.dbPort" . }}/{{ .Values.postgresql.auth.keycloakDatabase }}
+            - name: KC_DB_USERNAME
+              value: {{ .Values.postgresql.auth.username | quote }}
+            - name: KC_DB_PASSWORD
+              value: $(LOCKSMITH_DB_PASSWORD)
+            - name: KC_PROXY_HEADERS
+              value: xforwarded
+            # The console's address, for the realm's redirect rules.
+            - name: LOCKSMITH_URL
+              value: {{ .Values.urls.console | quote }}
+            {{- with .Values.keycloak.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: management
+              containerPort: 9000
+          # Readiness on the management port, as the compose healthcheck asks it.
+          startupProbe:
+            httpGet: {path: /health/started, port: management}
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: {path: /health/live, port: management}
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: {path: /health/ready, port: management}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          {{- with .Values.keycloak.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-keycloak
+  labels:
+    {{- include "locksmith.labels" . | nindent 4 }}
+    app.kubernetes.io/component: keycloak
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "locksmith.selectorLabels" (dict "ctx" . "component" "keycloak") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.authPort }}
+      targetPort: http

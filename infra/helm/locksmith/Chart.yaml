@@ -1,0 +1,11 @@
+apiVersion: v2
+name: locksmith
+description: Locksmith, self-hosted on Kubernetes - the server, its gateway, sign-in (Keycloak) and an optional Postgres.
+type: application
+# The chart's own version. appVersion is the image tag used when image.tag is empty: pin a release in values.
+version: 0.1.0
+appVersion: "latest"
+home: https://github.com/locksmith-hq/locksmith
+sources:
+  - https://github.com/locksmith-hq/locksmith/tree/main/infra/helm/locksmith
+keywords: [secrets, credentials, gateway, agents]

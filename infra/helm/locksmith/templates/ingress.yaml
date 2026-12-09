@@ -1,0 +1,38 @@
+{{- if .Values.ingress.enabled }}
+{{- $fullname := include "locksmith.fullname" . }}
+{{- $hosts := .Values.ingress.hosts }}
+{{- if not (and $hosts.console $hosts.auth $hosts.gateway) }}
+{{- fail "ingress.enabled needs ingress.hosts.console, ingress.hosts.auth and ingress.hosts.gateway" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "locksmith.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range $host, $svc := dict $hosts.console (list $fullname $.Values.service.apiPort) $hosts.auth (list (printf "%s-keycloak" $fullname) $.Values.service.authPort) $hosts.gateway (list (printf "%s-gateway" $fullname) $.Values.service.gatewayPort) }}
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ index $svc 0 }}
+                port:
+                  number: {{ index $svc 1 }}
+    {{- end }}
+{{- end }}

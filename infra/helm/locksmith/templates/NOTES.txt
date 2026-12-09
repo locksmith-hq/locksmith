@@ -1,0 +1,31 @@
+{{- $fullname := include "locksmith.fullname" . -}}
+Locksmith is starting in namespace {{ .Release.Namespace }}. The first start makes the keys and migrates the database.
+
+1. Wait until every pod is ready:
+
+     kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }} -w
+
+2. Become the owner: the server prints a one-time setup link in its logs. Open it and create your account.
+
+     kubectl -n {{ .Release.Namespace }} logs deploy/{{ $fullname }} -c api | grep setup
+
+{{- if not .Values.ingress.enabled }}
+
+3. Reach it. Without an Ingress, forward the three ports (the default urls.* are these localhost addresses):
+
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $fullname }} 8080:{{ .Values.service.apiPort }} &
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $fullname }}-keycloak 8180:{{ .Values.service.authPort }} &
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $fullname }}-gateway 8081:{{ .Values.service.gatewayPort }} &
+
+   then open {{ .Values.urls.console }}
+{{- else }}
+
+3. Open {{ .Values.urls.console }}
+{{- end }}
+
+Back up the data volume ({{ .Values.persistence.existingClaim | default (printf "%s-data" $fullname) }}) together with the database:
+without its keys no secret can be opened. Browsers seal secrets only on https:// or localhost addresses.
+{{- if and .Values.smtp.host (not (and .Values.smtp.port .Values.smtp.from)) }}
+
+WARNING: smtp.host is set but smtp.port or smtp.from is not: email stays off.
+{{- end }}

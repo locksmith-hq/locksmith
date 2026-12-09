@@ -10,7 +10,8 @@
     "test": "vitest run",
     "tauri": "tauri",
     "lint": "oxlint -c ../../.oxlintrc.json .",
-    "format:check": "oxfmt --check -c ../../.oxfmtrc.json ."
+    "format:check": "oxfmt --check -c ../../.oxfmtrc.json .",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@locksmith-hq/ui": "*",

@@ -11,6 +11,7 @@
     "design-system/mcp"
   ],
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
     "build": "turbo run build",
     "test": "turbo run test",
     "lint": "turbo run lint format:check knip typecheck",

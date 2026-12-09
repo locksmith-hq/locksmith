@@ -3,6 +3,7 @@
 // yet (groups, sharing, integrations) are removed, so nothing invented sits next to real data.
 // shortcut: read once per page load. Changes go through `write`; an action that is not wired to it yet still
 // changes only the page's own copy.
+import { codeApi, type CodeApi, type CodeStatus } from "./EmailCode";
 import { setting } from "./runtimeSettings";
 import { detectService } from "@locksmith/service-catalog";
 import {
@@ -826,11 +827,37 @@ export const remote = {
     await refreshNotices();
     return state;
   },
+  /** Owners and admins: the methods the workspace accepts and whether it requires a code by email. */
+  async setSignInRules(rules: SignInRules) {
+    return api!.send<SignInRulesView>("PUT", "/v1/orgs/current/sign-in-rules", rules);
+  },
+  /** Ask for a code by email at every sign-in, or stop. Needs this sign-in proven first. */
+  async setAskEverySignIn(on: boolean) {
+    return api!.send<CodeStatus>("PUT", "/v1/me/sign-in-code/setting", { ask_every_sign_in: on });
+  },
   /** For an action no endpoint serves: it refuses, so the console never says it saved what it did not. */
   async unsupported(what: string): Promise<never> {
     throw new Error(`${what} is not connected to the control plane yet.`);
   },
 };
+
+/** The email code calls, for a change that needs this sign-in proven first. */
+export const signInCodes = (): CodeApi =>
+  codeApi((method, path, body) =>
+    api ? api.send(method, path, body) : Promise.reject(new Error("Sample data has no sign-in codes.")),
+  );
+
+/** A workspace's sign-in rules as the API takes them. */
+export interface SignInRules {
+  allow_password: boolean;
+  allow_google: boolean;
+  allow_github: boolean;
+  require_email_code: boolean;
+}
+interface SignInRulesView extends SignInRules {
+  can_send: boolean;
+  personal: boolean;
+}
 
 /** A project's or an environment's name from its id, as the console names them. */
 const nameOf = (map: Map<string, string>, value: string) => [...map].find(([, v]) => v === value)?.[0];
@@ -991,7 +1018,8 @@ function failure(e: unknown): string {
 export function send<T>(call: (r: typeof remote) => Promise<T>): Promise<T | undefined> {
   if (!api) return Promise.resolve(undefined);
   return call(remote).catch((e: unknown) => {
-    throw new Error(failure(e));
+    // The problem type stays on the error, so a caller can tell "enter a code first" from a refusal.
+    throw Object.assign(new Error(failure(e)), { problem: (e as { problem?: unknown } | null)?.problem });
   });
 }
 
@@ -1186,6 +1214,19 @@ export async function load(
   seed.account.login = me?.login ?? { kind: "", name: "" };
   seed.account.issuer = me?.issuer;
   seed.account.displayName = me?.display_name ?? undefined;
+  seed.account.askEverySignIn = me?.ask_every_sign_in ?? false;
+  const rules = await Promise.resolve()
+    .then(() => api.send<SignInRulesView>("GET", "/v1/orgs/current/sign-in-rules"))
+    .catch(() => null);
+  if (rules)
+    Object.assign(seed.signInRules, {
+      allow_password: rules.allow_password,
+      allow_google: rules.allow_google,
+      allow_github: rules.allow_github,
+      require_email_code: rules.require_email_code,
+      canSend: rules.can_send,
+      personal: rules.personal,
+    });
   const people = [...members]
     .sort((x, y) => Number(mine(y)) - Number(mine(x)))
     .map((m) => ({

@@ -581,7 +581,22 @@ export const account: {
   issuer?: string;
   /** The name the user chose on User settings; unset, the console shows the name from their sign-in. */
   displayName?: string;
+  /** The user asks for a code by email at every sign-in. */
+  askEverySignIn?: boolean;
 } = { login: { kind: "google", name: "Google" } };
+
+/**
+ * How people sign in to the open workspace (`GET /v1/orgs/current/sign-in-rules`). `canSend`: this Locksmith can send
+ * email, so a code can be required. `personal`: a personal workspace has no rules of its own.
+ */
+export const signInRules = {
+  allow_password: true,
+  allow_google: true,
+  allow_github: true,
+  require_email_code: false,
+  canSend: true,
+  personal: false,
+};
 
 export const members: Member[] = [
   { name: "Tomer Levy", email: "tomer@acme.example", role: "Owner", team: "Platform", seen: NOW - 2 * m },

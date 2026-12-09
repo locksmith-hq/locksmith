@@ -398,6 +398,14 @@ pub fn grants(st: &State) -> Result<Value> {
                         "expires_at": r.get("expires_at"),
                         "allowed_origin": r.get("allowed_origin"),
                     });
+                    // A public id only (`sec_` and letters and digits): anything else is dropped.
+                    if let Some(p) = r
+                        .get("public_id")
+                        .and_then(Value::as_str)
+                        .filter(|p| public_secret_id(p))
+                    {
+                        row["public_id"] = p.into();
+                    }
                     // A version number only: anything else the server put there is dropped.
                     if let Some(v) = r.get("current_version").and_then(Value::as_u64) {
                         row["current_version"] = v.into();
@@ -618,6 +626,13 @@ pub fn aws_credentials(st: &State, duration_secs: Option<u32>) -> Result<Zeroizi
 
 /// Canonical hyphenated UUID, lowercased, or a usage error (the id is sent verbatim to the
 /// gateway).
+/// A secret's public id: `sec_` and 1 to 32 ASCII letters and digits.
+pub fn public_secret_id(s: &str) -> bool {
+    s.strip_prefix("sec_").is_some_and(|rest| {
+        (1..=32).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
 pub fn uuid_like(s: &str) -> Result<String> {
     let ok = s.len() == 36
         && s.bytes().enumerate().all(|(i, b)| match i {

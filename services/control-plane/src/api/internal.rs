@@ -160,6 +160,8 @@ pub async fn material(
 pub struct ActiveGrant {
     pub grant_id: Uuid,
     pub secret_id: Uuid,
+    /// The secret's public id (`sec_...`): what an agent and its user see and type.
+    pub secret_public_id: String,
     pub secret_name: String,
     pub mode: GrantMode,
     /// The allow-list of a `delegate` grant; `null` for `relay`.
@@ -240,6 +242,8 @@ pub async fn agent_grants(
                      ORDER BY s.id, g.expires_at DESC NULLS FIRST)) x \
                      CROSS JOIN LATERAL (SELECT max(v.version) AS current_version FROM secret_versions v \
                        WHERE v.secret_id = x.secret_id) cv \
+                     CROSS JOIN LATERAL (SELECT p.public_id AS secret_public_id FROM secrets p \
+                       WHERE p.id = x.secret_id) sp \
                      ORDER BY x.id, x.secret_id"
                 ))
                 .bind(agent_id)
@@ -249,6 +253,7 @@ pub async fn agent_grants(
                     Ok(ActiveGrant {
                         grant_id: r.try_get("id")?,
                         secret_id: r.try_get("secret_id")?,
+                        secret_public_id: r.try_get("secret_public_id")?,
                         secret_name: r.try_get("secret_name")?,
                         mode: GrantMode::parse(r.try_get::<&str, _>("mode")?)?,
                         scope: scope_from_row(r)?,

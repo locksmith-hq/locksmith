@@ -86,7 +86,8 @@ pub enum Workload {
 
 #[derive(Args)]
 pub struct RelayArgs {
-    /// Secret id the gateway injects (must be granted to this agent).
+    /// The key the gateway injects, as `smith grants` lists it: its id (`sec_...`) or its name. Must be granted
+    /// to this agent.
     #[arg(long)]
     pub secret_id: String,
     /// Secret version to use. Default: the current version, as the gateway reports it for this agent's grant.
@@ -256,9 +257,14 @@ pub fn grants(json: bool) -> Result<ExitCode, Fail> {
             r.get(k).and_then(|x| x.as_str()).unwrap_or("-").to_owned()
         };
         for r in rows {
+            // The id the console shows (`sec_...`); the internal one only from an older gateway.
+            let id = r
+                .get("public_id")
+                .and_then(|x| x.as_str())
+                .map_or_else(|| s(r, "secret_id"), str::to_owned);
             let line = format!(
                 "{}  {}  {}  host={}  expires={}",
-                s(r, "secret_id"),
+                id,
                 s(r, "secret_name"),
                 s(r, "mode"),
                 s(r, "allowed_origin"),
@@ -270,24 +276,54 @@ pub fn grants(json: bool) -> Result<ExitCode, Fail> {
     Ok(ExitCode::Ok)
 }
 
-/// The newest version of `secret_id` in the gateway's grant list (`GET /v1/grants`), when it names one.
-fn current_version(grants: &serde_json::Value, secret_id: &str) -> Option<u32> {
-    grants["grants"]
-        .as_array()?
+/// The granted key `wanted` names in the gateway's grant list (`GET /v1/grants`), by its public id (`sec_...`), its
+/// internal id or its name: its internal id and newest version. A name that two granted keys share is refused (use
+/// the id), and a key that is not granted says so.
+fn granted_key(grants: &serde_json::Value, wanted: &str) -> Result<(String, Option<u32>), Fail> {
+    let empty = Vec::new();
+    let rows = grants["grants"].as_array().unwrap_or(&empty);
+    let text = |g: &serde_json::Value, k: &str| g[k].as_str().map(str::to_owned);
+    let found: Vec<&serde_json::Value> = rows
         .iter()
-        .filter(|g| {
-            g["secret_id"]
-                .as_str()
-                .is_some_and(|id| id.eq_ignore_ascii_case(secret_id))
-        })
-        .find_map(|g| g["current_version"].as_u64())
-        .and_then(|v| u32::try_from(v).ok())
-        .filter(|v| *v > 0)
+        .filter(|g| text(g, "public_id").as_deref() == Some(wanted))
+        .collect();
+    let found = if found.is_empty() {
+        rows.iter()
+            .filter(|g| text(g, "secret_id").is_some_and(|id| id.eq_ignore_ascii_case(wanted)))
+            .collect()
+    } else {
+        found
+    };
+    let found = if found.is_empty() {
+        rows.iter()
+            .filter(|g| text(g, "secret_name").as_deref() == Some(wanted))
+            .collect()
+    } else {
+        found
+    };
+    match found.as_slice() {
+        [] => Err(fail(
+            "this key is not granted to this agent: `smith grants` lists the keys it can use",
+        )),
+        [g] => {
+            let id = text(g, "secret_id")
+                .ok_or_else(|| fail("grants failed: unexpected response from the gateway"))?;
+            let version = g["current_version"]
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .filter(|v| *v > 0);
+            Ok((ls_connector::uuid_like(&id).map_err(Fail::from)?, version))
+        }
+        _ => Err(Fail(
+            ExitCode::Usage,
+            "more than one granted key has this name: pass its id from `smith grants`".to_owned(),
+        )),
+    }
 }
 
 pub fn relay(json: bool, a: RelayArgs) -> Result<ExitCode, Fail> {
     let st = State::load_fresh()?;
-    let secret_id = ls_connector::uuid_like(&a.secret_id)?;
+    let (secret_id, current) = granted_key(&ls_connector::grants(&st)?, a.secret_id.trim())?;
     let mut headers = Vec::new();
     for h in &a.headers {
         let (n, v) = h
@@ -310,8 +346,8 @@ pub fn relay(json: bool, a: RelayArgs) -> Result<ExitCode, Fail> {
     };
     let version = match a.version {
         Some(v) => v,
-        None => current_version(&ls_connector::grants(&st)?, &secret_id).ok_or_else(|| {
-            fail("the gateway reports no current version for this key: pass --version")
+        None => current.ok_or_else(|| {
+            fail("this key has no saved value yet: save one in the console first")
         })?,
     };
     let r = ls_connector::relay(
@@ -342,4 +378,50 @@ pub fn relay(json: bool, a: RelayArgs) -> Result<ExitCode, Fail> {
         }
     }
     Ok(ExitCode::Ok)
+}
+
+#[cfg(test)]
+mod granted_key_tests {
+    use super::granted_key;
+    use serde_json::json;
+
+    const A: &str = "01a25c6d-0000-7000-8000-000000000001";
+    const B: &str = "01a25c6d-0000-7000-8000-000000000002";
+
+    fn ok(l: &serde_json::Value, w: &str) -> (String, Option<u32>) {
+        granted_key(l, w).unwrap_or_else(|e| panic!("{}", e.1))
+    }
+
+    fn refused(l: &serde_json::Value, w: &str) -> String {
+        match granted_key(l, w) {
+            Ok(k) => panic!("found {k:?}"),
+            Err(e) => e.1,
+        }
+    }
+
+    fn list() -> serde_json::Value {
+        json!({ "grants": [
+            { "secret_id": A, "public_id": "sec_83nure423j33n", "secret_name": "STRIPE_KEY", "current_version": 2 },
+            { "secret_id": B, "public_id": "sec_9xk2b7fq1m0pa", "secret_name": "SHARED", "current_version": 1 },
+            { "secret_id": "01a25c6d-0000-7000-8000-000000000003", "secret_name": "SHARED" },
+        ]})
+    }
+
+    #[test]
+    fn a_key_is_found_by_its_public_id_its_internal_id_or_its_name() {
+        let l = list();
+        assert_eq!(ok(&l, "sec_83nure423j33n"), (A.to_owned(), Some(2)));
+        assert_eq!(ok(&l, &A.to_uppercase()), (A.to_owned(), Some(2)));
+        assert_eq!(ok(&l, "STRIPE_KEY"), (A.to_owned(), Some(2)));
+        assert_eq!(ok(&l, "sec_9xk2b7fq1m0pa"), (B.to_owned(), Some(1)));
+    }
+
+    #[test]
+    fn a_key_that_is_not_granted_or_a_shared_name_says_so() {
+        let l = list();
+        let missing = refused(&l, "sec_notgranted0000");
+        assert!(missing.contains("not granted"), "{missing}");
+        let shared = refused(&l, "SHARED");
+        assert!(shared.contains("more than one"), "{shared}");
+    }
 }

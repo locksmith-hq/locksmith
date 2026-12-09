@@ -85,6 +85,7 @@ fn grant(secret_id: Uuid, mode: &str, scope: Option<AwsGrantScope>) -> Grant {
     Grant {
         grant_id: Uuid::now_v7(),
         secret_id,
+        secret_public_id: None,
         secret_name: "AWS_BASE".to_owned(),
         mode: mode.to_owned(),
         scope,

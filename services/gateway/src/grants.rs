@@ -34,6 +34,9 @@ const MAX_GRANTS_RESPONSE: usize = 1024 * 1024;
 pub struct Grant {
     pub grant_id: Uuid,
     pub secret_id: Uuid,
+    /// The secret's public id (`sec_...`); `None` from a control plane that does not report it.
+    #[serde(default)]
+    pub secret_public_id: Option<String>,
     pub secret_name: String,
     pub mode: String,
     /// The allow-list of a `delegate` grant (D2); `None` for `relay`.
@@ -284,6 +287,9 @@ pub struct GrantList {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GrantView {
     pub secret_id: Uuid,
+    /// The secret's public id (`sec_...`), as the console shows it; `smith relay --secret-id` takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_id: Option<String>,
     pub secret_name: String,
     pub mode: String,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -309,6 +315,7 @@ pub(crate) fn grant_views(relay: &Relay, grants: Vec<Grant>) -> Vec<GrantView> {
                 .relay_for(g.secret_id)
                 .map(|b| b.origin.clone()),
             secret_id: g.secret_id,
+            public_id: g.secret_public_id,
             secret_name: g.secret_name,
             mode: g.mode,
             expires_at: g.expires_at,
@@ -472,6 +479,7 @@ mod tests {
         Grant {
             grant_id: Uuid::now_v7(),
             secret_id,
+            secret_public_id: None,
             secret_name: "S".to_owned(),
             mode: mode.to_owned(),
             scope: None,

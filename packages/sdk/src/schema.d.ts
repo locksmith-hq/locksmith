@@ -2116,6 +2116,8 @@ export interface components {
             /** Format: uuid */
             secret_id: string;
             secret_name: string;
+            /** @description The secret's public id (`sec_...`): what an agent and its user see and type. */
+            secret_public_id: string;
         };
         /** @enum {string} */
         ActorType: "user" | "agent" | "service";

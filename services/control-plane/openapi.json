@@ -193,11 +193,16 @@
           },
           "secret_name": {
             "type": "string"
+          },
+          "secret_public_id": {
+            "description": "The secret's public id (`sec_...`): what an agent and its user see and type.",
+            "type": "string"
           }
         },
         "required": [
           "grant_id",
           "secret_id",
+          "secret_public_id",
           "secret_name",
           "mode"
         ],

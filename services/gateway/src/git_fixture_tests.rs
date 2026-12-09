@@ -321,6 +321,7 @@ fn grant(secret_id: Uuid) -> Grant {
     Grant {
         grant_id: Uuid::now_v7(),
         secret_id,
+        secret_public_id: None,
         secret_name: "GIT".to_owned(),
         mode: "relay".to_owned(),
         scope: None,

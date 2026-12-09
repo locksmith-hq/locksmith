@@ -64,6 +64,7 @@ pub(super) fn grant(secret_id: Uuid, mode: &str, expires_at: Option<OffsetDateTi
     Grant {
         grant_id: Uuid::now_v7(),
         secret_id,
+        secret_public_id: None,
         secret_name: "TEST".to_owned(),
         mode: mode.to_owned(),
         scope: None,

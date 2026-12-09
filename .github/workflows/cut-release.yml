@@ -7,7 +7,7 @@ name: Cut release
 #   4. the tag starts release.yml (build, sign, images, GitHub release), which then asks locksmith-cloud to pin that
 #      commit and release the Enterprise image with the same version.
 # Pushing to main and creating a v* tag pass the rulesets only as the locksmith-release GitHub App (variable
-# RELEASE_APP_ID, secret RELEASE_APP_KEY); a tag pushed with the default token would start no workflow either.
+# RELEASE_APP_ID, secret RELEASE_APP_PRIVATE_KEY); a tag pushed with the default token would start no workflow either.
 # dry_run (the default) shows the version, the changelog and the diff, and pushes nothing.
 on:
   workflow_dispatch:
@@ -41,7 +41,7 @@ jobs:
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
       - uses: actions/checkout@v4
         with:

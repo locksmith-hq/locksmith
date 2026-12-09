@@ -27,6 +27,7 @@ export const inTime = (ts: number | null) => {
     : s < HOUR
       ? `in ${Math.ceil(s / 60)}m`
       : s < DAY
-        ? `in ${Math.ceil(s / HOUR)}h`
-        : `in ${Math.ceil(s / DAY)}d`;
+        ? `in ${Math.round(s / HOUR) || 1}h`
+        : // Rounded, not up: a 1-day link seen a moment after it was made still says 1d.
+          `in ${Math.round(s / DAY)}d`;
 };

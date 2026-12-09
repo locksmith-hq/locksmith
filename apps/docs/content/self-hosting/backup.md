@@ -56,15 +56,19 @@ Run these in the folder that holds `compose.yaml`, while Locksmith runs.
 1. Dump the database (Locksmith's and sign-in's, with their roles):
 
    ```sh
-   docker compose exec -T postgres pg_dumpall --clean --if-exists -U locksmith > locksmith-db.sql
+   (umask 077; docker compose exec -T postgres pg_dumpall --clean --if-exists -U locksmith > locksmith-db.sql)
    ```
+
+   `umask 077` makes the file readable by you alone: it holds the whole database, password hashes included.
 
 2. Copy the `data` volume. The Locksmith image has no shell, so use a small helper image:
 
    ```sh
    docker run --rm -v locksmith_data:/data:ro -v "$PWD":/backup alpine \
-     tar czf /backup/locksmith-data.tgz -C /data .
+     sh -c 'umask 077 && tar czf /backup/locksmith-data.tgz -C /data .'
    ```
+
+   It holds the install's keys: keep it, like the dump, readable by you alone.
 
 3. Copy `locksmith-db.sql`, `locksmith-data.tgz`, `.env` and `compose.yaml` to your backup store.
 

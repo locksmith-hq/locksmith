@@ -202,6 +202,8 @@ export function refName(ref: string): string {
     return s ? `${s.project}/${s.env}/${s.name}` : ref;
   }
   if (type === "service") return "Locksmith";
+  // Workspace events (a rename, a policy, an environment) target the workspace itself.
+  if (type === "org") return id === currentOrg ? "This workspace" : "Another workspace";
   return ref;
 }
 

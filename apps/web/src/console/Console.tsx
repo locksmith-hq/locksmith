@@ -41,7 +41,7 @@ import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
-import { agentAddresses, agentLoginCommand } from "./agentLogin";
+import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin";
 import { selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
@@ -567,7 +567,10 @@ function Workspace({ at, limit }: { at: number; limit: { best: PlanId; cap: numb
           <span>
             {w.name}
             {/* The personal workspace is called "Personal" by the API: no need to say it twice. */}
-            {w.name !== (w.org ? "Organization" : "Personal") && <small>{w.org ? "Organization" : "Personal"}</small>}
+            {/* A self-hosted install has one workspace: what kind it is says nothing there. */}
+            {!selfHosted() && w.name !== (w.org ? "Organization" : "Personal") && (
+              <small>{w.org ? "Organization" : "Personal"}</small>
+            )}
           </span>
           <Chevrons />
         </>
@@ -1645,8 +1648,9 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
   const cap = limitsOf(plan).users; // null on a per-seat plan: seats are bought on the billing page
   const full = cap !== null && users.length >= cap;
   const elevated = (role: string) => roles.find((r) => r.name === role)?.can.includes("sm.all");
+  // Without project roles (the open product, Free), every user works on every project, whoever looks.
   const projectsOf = (u: (typeof users)[number]) =>
-    elevated(u.role)
+    noGroups || elevated(u.role)
       ? "All projects"
       : seed.projects
           .filter((p) => acl.pm[p.id]?.[u.email])
@@ -3847,6 +3851,13 @@ function Agents({ db }: { db: Db }) {
             Run this on the agent's machine and paste the access key when smith asks for it. The key is shown once and
             cannot be retrieved again. In CI, put it in <code>LOCKSMITH_ENROLLMENT_SECRET</code> from your secret store
             instead.
+          </p>
+          <p className="muted">
+            No <code>smith</code> there yet? Download it for that machine's platform from a{" "}
+            <a className="ls-link" href={SMITH_RELEASES} target="_blank" rel="noreferrer">
+              Locksmith release
+            </a>
+            , check it against the release's signed <code>manifest.json</code>, and put it on the <code>PATH</code>.
           </p>
           <CodeBlock size="sm" className="mb-3">
             <CodeBlockContent language="bash">{agentLoginCommand(agentAddresses())}</CodeBlockContent>

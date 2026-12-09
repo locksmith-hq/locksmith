@@ -55,6 +55,9 @@ const KIND_LABEL: Record<string, string> = {
   "member.left": "Member left",
   "invite.accepted": "Invite accepted",
   "invite.revoked": "Invite cancelled",
+  "share.created": "Share link made",
+  "share.opened": "Share link opened",
+  "share.revoked": "Share link revoked",
   "org.created": "Workspace created",
   "org.renamed": "Workspace renamed",
   "org.sign_in_rules_changed": "Sign-in rules changed",
@@ -97,6 +100,7 @@ const KIND_LABEL: Record<string, string> = {
 const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
   ["Secret changes", ["secret.*"], "secrets"],
   ["Access to secrets", ["access_grant.*", "restriction.*"], "secrets"],
+  ["Share links", ["share.*"], "secrets"],
   ["Secret use (gateway)", ["relay.*", "credential.*", "git.*", "aws.*", "db.*"], "gateway"],
   ["MCP tool calls", ["mcp.*"], "gateway"],
   ["Grants", ["grant.*"], "gateway"],

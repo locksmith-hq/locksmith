@@ -358,14 +358,15 @@ pub async fn delete(
         .with_org(org, move |c| {
             Box::pin(async move {
                 access.require(c, project_id, ProjectRole::Admin).await?;
-                let production: Option<bool> = sql::query_scalar(
-                    "SELECT production FROM environments WHERE id = $1 AND project_id = $2 FOR UPDATE",
+                // A production or restricted environment is deleted only by someone who manages production.
+                let protected: Option<bool> = sql::query_scalar(
+                    "SELECT production OR restricted FROM environments WHERE id = $1 AND project_id = $2 FOR UPDATE",
                 )
                 .bind(environment_id)
                 .bind(project_id)
                 .fetch_optional(&mut *c)
                 .await?;
-                if production == Some(true) {
+                if protected == Some(true) {
                     manages_production(&access, c, project_id).await?;
                 }
                 let n = sql::query("DELETE FROM environments WHERE id = $1 AND project_id = $2")
@@ -392,7 +393,7 @@ pub async fn delete(
 }
 
 /// `403` unless the caller manages production on the project ([`policy::manages_production`]).
-async fn manages_production(
+pub(crate) async fn manages_production(
     access: &Access,
     c: &mut sql::PgConnection,
     project_id: Uuid,

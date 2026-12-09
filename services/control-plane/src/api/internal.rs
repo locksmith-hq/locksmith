@@ -517,10 +517,13 @@ impl RelayEventKind {
 }
 
 /// Set the secret's `last_used_at` (migration 0062), at most once a minute so a busy secret costs one write a minute.
+/// A row another write holds is skipped rather than waited for.
 async fn mark_used(c: &mut sql::PgConnection, secret_id: Uuid) -> sql::Result<()> {
     sql::query(
-        "UPDATE secrets SET last_used_at = now() WHERE id = $1 \
-         AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+        "UPDATE secrets SET last_used_at = now() WHERE id = (\
+           SELECT id FROM secrets WHERE id = $1 \
+           AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute') \
+           FOR UPDATE SKIP LOCKED)",
     )
     .bind(secret_id)
     .execute(c)
@@ -770,9 +773,6 @@ pub async fn append_event(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 tag_event(c, org_id, agent_id, jti, Some(used), &mut event).await?;
-                if let Some(secret) = used_secret {
-                    mark_used(c, secret).await?;
-                }
                 match attempt_id {
                     Some(a) => crate::audit::append_outcome_once(c, org_id, a, &event).await,
                     None => crate::audit::append(c, org_id, &event)
@@ -793,6 +793,16 @@ pub async fn append_event(
             ));
         }
     };
+    if let Some(secret) = used_secret {
+        // Best effort, after the event is in the ledger: a failure here never refuses or slows a relay.
+        let marked = state
+            .db()
+            .with_org::<(), sql::Error, _>(org_id, move |c| Box::pin(mark_used(c, secret)))
+            .await;
+        if let Err(e) = marked {
+            tracing::debug!(error = %e, "could not record when the secret was last used");
+        }
+    }
     Ok((
         status,
         Json(AppendedEvent {

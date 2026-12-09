@@ -624,8 +624,6 @@ pub fn aws_credentials(st: &State, duration_secs: Option<u32>) -> Result<Zeroizi
     .map_err(|_| fail(DENIED))
 }
 
-/// Canonical hyphenated UUID, lowercased, or a usage error (the id is sent verbatim to the
-/// gateway).
 /// A secret's public id: `sec_` and 1 to 32 ASCII letters and digits.
 pub fn public_secret_id(s: &str) -> bool {
     s.strip_prefix("sec_").is_some_and(|rest| {
@@ -633,6 +631,8 @@ pub fn public_secret_id(s: &str) -> bool {
     })
 }
 
+/// Canonical hyphenated UUID, lowercased, or a usage error (the id is sent verbatim to the
+/// gateway).
 pub fn uuid_like(s: &str) -> Result<String> {
     let ok = s.len() == 36
         && s.bytes().enumerate().all(|(i, b)| match i {

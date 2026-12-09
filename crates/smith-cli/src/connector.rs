@@ -302,6 +302,14 @@ fn granted_key(grants: &serde_json::Value, wanted: &str) -> Result<(String, Opti
         found
     };
     match found.as_slice() {
+        [] if wanted.starts_with("sec_")
+            && !rows.is_empty()
+            && rows.iter().all(|g| text(g, "public_id").is_none()) =>
+        {
+            Err(fail(
+                "this gateway does not report key ids yet: pass the key's name, or update the gateway",
+            ))
+        }
         [] => Err(fail(
             "this key is not granted to this agent: `smith grants` lists the keys it can use",
         )),
@@ -323,7 +331,13 @@ fn granted_key(grants: &serde_json::Value, wanted: &str) -> Result<(String, Opti
 
 pub fn relay(json: bool, a: RelayArgs) -> Result<ExitCode, Fail> {
     let st = State::load_fresh()?;
-    let (secret_id, current) = granted_key(&ls_connector::grants(&st)?, a.secret_id.trim())?;
+    let wanted = a.secret_id.trim();
+    // An internal id with a named version needs no lookup (older gateways and scripts keep working); anything else
+    // is resolved through the agent's grant list.
+    let (secret_id, current) = match (ls_connector::uuid_like(wanted), a.version) {
+        (Ok(id), Some(v)) => (id, Some(v)),
+        _ => granted_key(&ls_connector::grants(&st)?, wanted)?,
+    };
     let mut headers = Vec::new();
     for h in &a.headers {
         let (n, v) = h
@@ -347,7 +361,9 @@ pub fn relay(json: bool, a: RelayArgs) -> Result<ExitCode, Fail> {
     let version = match a.version {
         Some(v) => v,
         None => current.ok_or_else(|| {
-            fail("this key has no saved value yet: save one in the console first")
+            fail(
+                "this key has no saved value yet: save one in the console first, or pass --version",
+            )
         })?,
     };
     let r = ls_connector::relay(
@@ -423,5 +439,13 @@ mod granted_key_tests {
         assert!(missing.contains("not granted"), "{missing}");
         let shared = refused(&l, "SHARED");
         assert!(shared.contains("more than one"), "{shared}");
+    }
+
+    #[test]
+    fn a_public_id_on_a_gateway_that_reports_none_asks_for_the_name() {
+        let l = json!({ "grants": [{ "secret_id": A, "secret_name": "STRIPE_KEY", "current_version": 2 }] });
+        let old = refused(&l, "sec_83nure423j33n");
+        assert!(old.contains("update the gateway"), "{old}");
+        assert_eq!(ok(&l, "STRIPE_KEY"), (A.to_owned(), Some(2)));
     }
 }

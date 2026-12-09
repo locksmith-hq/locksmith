@@ -92,6 +92,16 @@ pub fn project_renamed(actor: Actor, org_id: Uuid, project_id: Uuid) -> Event {
     )
 }
 
+/// `project.deleted`: the project's id, never its name.
+pub fn project_deleted(actor: Actor, org_id: Uuid, project_id: Uuid) -> Event {
+    admin(
+        kind::PROJECT_DELETED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().id(attr::PROJECT_ID, project_id),
+    )
+}
+
 /// `environment.created`, `environment.changed` or `environment.deleted` (`kind`): the project and environment ids,
 /// and the production tag when it was set or changed. Never the environment's name.
 pub fn environment_event(

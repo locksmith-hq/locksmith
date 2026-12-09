@@ -723,6 +723,7 @@ mod tests {
             ("project_role.set", "workspace"),
             ("org.renamed", "workspace"),
             ("project.renamed", "workspace"),
+            ("project.deleted", "workspace"),
             ("something.new", "workspace"),
         ] {
             assert_eq!(category_of(kind), area, "{kind}");

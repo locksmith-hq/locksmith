@@ -374,16 +374,31 @@ pub async fn delete(
         .with_org(org, move |c| {
             Box::pin(async move {
                 access.require(c, project_id, ProjectRole::Admin).await?;
+                // Deleting the project deletes its environments: a production or restricted one needs someone who
+                // manages production, as deleting it alone does.
+                let protected: bool = sql::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM environments WHERE project_id = $1 \
+                     AND (production OR restricted))",
+                )
+                .bind(project_id)
+                .fetch_one(&mut *c)
+                .await?;
+                if protected {
+                    super::environments::manages_production(&access, c, project_id).await?;
+                }
                 sql::query("DELETE FROM environments WHERE project_id = $1")
                     .bind(project_id)
                     .execute(&mut *c)
                     .await?;
                 let n = sql::query("DELETE FROM projects WHERE id = $1")
                     .bind(project_id)
-                    .execute(c)
+                    .execute(&mut *c)
                     .await?
                     .rows_affected();
-                deleted_or_404(n)
+                let status = deleted_or_404(n)?;
+                let event = audit::project_deleted(org.actor(), org.org_id, project_id);
+                audit::append(c, org.org_id, &event).await?;
+                Ok::<_, ApiError>(status)
             })
         })
         .await?;

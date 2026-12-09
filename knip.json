@@ -70,6 +70,15 @@
         "src/**/*.ts"
       ]
     },
+    "tests/playwright": {
+      "entry": [
+        "stacks/*.global-setup.ts",
+        "{ui,backend}/**/*.spec.ts"
+      ],
+      "project": [
+        "**/*.ts"
+      ]
+    },
     "packages/seal": {
       "project": [
         "src/**/*.ts"

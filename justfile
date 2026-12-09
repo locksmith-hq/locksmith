@@ -267,13 +267,19 @@ api:
 auth-e2e:
     python3 -I scripts/auth-e2e.py
 
-# Browser end-to-end tests of the web console (Playwright): brings up the stack it needs, starts the API, runs apps/web/e2e.
+# Playwright end-to-end tests on the dev stack (tests/playwright: projects web, mobile, api, gateway): brings up the
+# stack, starts the API, runs them. Pass Playwright arguments: `just e2e-web --project=api`.
 e2e-web *args:
     bash scripts/e2e-web.sh {{args}}
 
 # Fetch and build everything `just e2e-web` needs (images, crates, Chromium) while online, so later runs work offline.
 e2e-web-prepare:
     bash scripts/e2e-web.sh --prepare
+
+# Playwright end-to-end test of the self-hosted bundle (tests/playwright, project selfhost): needs the images
+# ghcr.io/locksmith-hq/locksmith{,-keycloak}:<version> locally (the `image` workflow builds them as `smoke`).
+e2e-selfhost version="smoke":
+    bash scripts/bundle-smoke.sh --e2e {{version}}
 
 # M1 hub MCP sign-in: a scripted MCP client signs in on Keycloak (consent, PKCE, resource) and lists tools (needs `just up` and `just api`).
 mcp-e2e:
@@ -397,6 +403,7 @@ test name:
       tests/e2e) run just test-e2e ;;
       tests/adversarial) run bash tests/adversarial/run.sh selftest ;;
       tests/kit) run bash tests/kit/leak_scan_test.sh ;;
+      tests/playwright) run npm run typecheck --workspace tests/playwright; run npm run e2e:list --workspace tests/playwright ;;
       *)
         pkg=$(cargo metadata --no-deps --format-version 1 | jq -r --arg m "$PWD/$dir/Cargo.toml" '.packages[]|select(.manifest_path==$m)|.name')
         if [ -n "$pkg" ]; then run cargo nextest run -p "$pkg" --no-tests pass

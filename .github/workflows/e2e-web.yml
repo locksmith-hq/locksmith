@@ -1,7 +1,7 @@
 name: e2e-web
 
-# Browser end-to-end tests of the web console (apps/web/e2e): Playwright drives Chromium against Keycloak and the Rust
-# API from the local stack (`just e2e-web`). Nothing is mocked.
+# Playwright end-to-end tests on the dev stack (tests/playwright, E2E_STACK=dev): the console in Chromium against
+# Keycloak and the Rust API, and requests across the services, from the local stack (`just e2e-web`). Nothing is mocked.
 on:
   pull_request:
   push:
@@ -59,7 +59,7 @@ jobs:
       # The console imports the built design system and API client.
       - run: npx turbo run build --filter=@locksmith/web^...
       - run: npx playwright install --with-deps chromium
-        working-directory: apps/web
+        working-directory: tests/playwright
       - run: just e2e-web
         env:
           CI: "1"
@@ -68,7 +68,7 @@ jobs:
         with:
           name: e2e-web
           path: |
-            apps/web/playwright-report/
-            apps/web/test-results/
+            tests/playwright/playwright-report/
+            tests/playwright/test-results/
             target/e2e-web/
           retention-days: 7

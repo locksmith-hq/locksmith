@@ -1,4 +1,4 @@
-import { expect, open, reload, signIn, stamp, test, USERS } from "./fixtures";
+import { expect, open, reload, signIn, stamp, test, USERS } from "../../fixtures/console";
 
 test("sign in lands on the personal workspace, read from the API", async ({ page, calls }) => {
   await signIn(page);

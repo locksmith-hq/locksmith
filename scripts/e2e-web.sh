@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Browser end-to-end tests of the web console (apps/web/e2e) against the local stack: Postgres, OpenBao, the core
-# service and Keycloak from compose, plus the Rust API (`locksmith-api`, :8080) started here. The dev server sends
-# every /v1 call to it. Dev-only values from .env.example.
+# Playwright end-to-end tests on the dev stack (tests/playwright, E2E_STACK=dev: the `web`, `mobile`, `api` and
+# `gateway` projects) against the local stack: Postgres, OpenBao, the core service and Keycloak from compose, plus the
+# Rust API (`locksmith-api`, :8080) started here. Playwright starts the console's dev server, which sends every /v1
+# call to the API. Dev-only values from .env.example.
 # Usage: scripts/e2e-web.sh [playwright args...]   (`just e2e-web`)
 #        scripts/e2e-web.sh --prepare              (`just e2e-web-prepare`: fetch and build everything, run nothing)
 # After one --prepare (or one run) online, a run needs no network: each compose image is rebuilt only when its own
@@ -74,7 +75,7 @@ npx turbo run build --filter=@locksmith/web^... --output-logs=errors-only >"$log
   exit 1
 }
 if [ "$prepare" = 1 ]; then
-  (cd apps/web && npx playwright install chromium)
+  (cd tests/playwright && npx playwright install chromium)
   echo "e2e-web: ready; runs need no network until an image's inputs or a dependency change" >&2
   exit 0
 fi
@@ -84,5 +85,5 @@ LOCKSMITH_BIND=127.0.0.1:8080 LOCKSMITH_MCP_RESOURCE_URL=http://127.0.0.1:8080/m
 pids+=($!)
 wait_for http://127.0.0.1:8080/readyz "the Rust API" "$logs/control-plane.log"
 
-cd apps/web
-npx playwright test "$@"
+cd tests/playwright
+E2E_STACK=dev npx playwright test "$@"

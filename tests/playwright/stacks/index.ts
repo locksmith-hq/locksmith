@@ -1,0 +1,45 @@
+// The stacks the projects run against. A stack is what a script brings up before Playwright runs: the local
+// development stack (scripts/e2e-web.sh), the self-hosted bundle (scripts/bundle-smoke.sh --e2e), and later the
+// desktop app. E2E_STACK picks one; the config then runs only the projects that need it.
+import { readFileSync } from "node:fs";
+
+const STACKS = ["dev", "selfhost", "desktop"] as const;
+export type Stack = (typeof STACKS)[number];
+
+/** The stack this run targets (E2E_STACK, default `dev`). */
+export function currentStack(): Stack {
+  const s = process.env.E2E_STACK ?? "dev";
+  if (!(STACKS as readonly string[]).includes(s))
+    throw new Error(`E2E_STACK=${s}: expected one of ${STACKS.join(", ")}`);
+  return s as Stack;
+}
+
+/** Where each part of the local development stack listens (scripts/e2e-web.sh, infra/compose/compose.yaml). */
+export const DEV = {
+  /** The console's dev server, started by Playwright. The Keycloak client allows localhost:5173 only. */
+  console: "http://localhost:5173",
+  /** The Rust API (`locksmith-api`), started by scripts/e2e-web.sh. */
+  api: process.env.E2E_API_URL ?? "http://127.0.0.1:8080",
+  /** The agent gateway (`locksmith-gateway`, its default bind), when a run starts one. */
+  gateway: process.env.E2E_GATEWAY_URL ?? "http://127.0.0.1:8090",
+  /** Keycloak's own port, for its admin API (the console reaches Keycloak through the dev server). */
+  keycloak: process.env.E2E_KEYCLOAK_ADMIN_URL ?? "http://127.0.0.1:8180",
+  /** Mailpit's API, where Keycloak's emails land. */
+  mail: "http://127.0.0.1:8025/api/v1",
+  issuer: process.env.LOCKSMITH_OIDC_ISSUER ?? "http://localhost:5173/realms/locksmith",
+} as const;
+
+/** The self-hosted bundle (infra/docker/compose.yaml) as scripts/bundle-smoke.sh runs it. */
+export const SELFHOST = {
+  url: process.env.SELFHOST_URL ?? "http://localhost:8080",
+} as const;
+
+/**
+ * The public half of the compose core's dev-only seal-signing seed (bytes 0x20..0x3f, the default of
+ * LOCKSMITH_CORE_SEAL_SIGNING_KEY in infra/compose/compose.yaml), which the console pins. It is hybrid (Ed25519 then
+ * ML-DSA-65, 1984 bytes), and Node has no ML-DSA, so it is a file: the core's test
+ * `dev_seal_verifying_key_matches_the_compose_seed` checks it against the seed.
+ */
+export function devSealVerifyingKey(): string {
+  return readFileSync(new URL("dev-seal-verifying-key.b64", import.meta.url), "utf8").trim();
+}

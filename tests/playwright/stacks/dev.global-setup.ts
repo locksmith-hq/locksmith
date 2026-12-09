@@ -1,10 +1,11 @@
-// Before a run: make sure each parallel worker has its own verified person in the local Keycloak, so tests running at
+// Before a run: make sure each parallel worker has its own verified user in the local Keycloak, so tests running at
 // the same time never share a workspace. Uses the compose Keycloak's dev-only admin (infra/compose/compose.yaml) on
-// its loopback port; a person who already exists is kept as they are.
+// its loopback port; a user who already exists is kept as they are.
 import type { FullConfig } from "@playwright/test";
-import { workerEmail, WORKER_PASSWORD } from "./workers";
+import { workerEmail, WORKER_PASSWORD } from "../fixtures/users";
+import { DEV } from ".";
 
-const keycloak = process.env.E2E_KEYCLOAK_ADMIN_URL ?? "http://127.0.0.1:8180";
+const keycloak = DEV.keycloak;
 
 export default async function globalSetup(config: FullConfig) {
   const token = await adminToken();

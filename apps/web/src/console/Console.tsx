@@ -1938,6 +1938,33 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                               warn,
                             )
                           }
+                          onNewLink={
+                            u.invited
+                              ? () =>
+                                  write(
+                                    // The link is kept only as a hash, so it cannot be shown again: the invite is
+                                    // made again with the same role, and the old link stops working.
+                                    async (r) => {
+                                      await r.cancelInvite(u.email);
+                                      return r.invite(u.email, u.role);
+                                    },
+                                    (token) => {
+                                      setLink(
+                                        token
+                                          ? {
+                                              email: u.email,
+                                              url: `${location.origin}${location.pathname}#/invite/${token}`,
+                                            }
+                                          : null,
+                                      );
+                                      toast.success(`New invite link for ${u.email}`, {
+                                        description: "The old link no longer works.",
+                                      });
+                                    },
+                                    warn,
+                                  )
+                              : undefined
+                          }
                           onRemove={() =>
                             write(
                               (r) => (u.invited ? r.cancelInvite(u.email) : r.removeMember(u.email)),
@@ -1990,12 +2017,15 @@ function MemberActions({
   preview,
   onBlock,
   onUnblock,
+  onNewLink,
   onRemove,
 }: {
   u: seed.Member;
   preview?: () => void;
   onBlock: (d: BlockEnd) => void;
   onUnblock: () => void;
+  /** An open invite: make a new link (the old one stops working). */
+  onNewLink?: () => void;
   onRemove: () => void;
 }) {
   const block = useAgentBlock({ name: u.name, onBlock, person: true });
@@ -2017,7 +2047,8 @@ function MemberActions({
                 <DropdownMenuSubContent className="min-w-56">{block.items}</DropdownMenuSubContent>
               </DropdownMenuSub>
             ))}
-          {(preview || !u.invited) && <DropdownMenuSeparator />}
+          {onNewLink && <DropdownMenuItem onSelect={onNewLink}>New invite link</DropdownMenuItem>}
+          {(preview || !u.invited || onNewLink) && <DropdownMenuSeparator />}
           <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
             {u.invited ? "Cancel invite" : "Remove from workspace"}
           </DropdownMenuItem>
@@ -3310,7 +3341,7 @@ function SecretDetail({
         <div>
           <h3 className="m-0 text-sm font-semibold">Versions</h3>
           <p className="m-0 text-[13px] text-muted-foreground">
-            Agents always get the current version. Older versions are kept for the record.
+            Agents get the current version unless they ask for an older one by number. Older versions are kept.
           </p>
         </div>
         <div className="flex gap-2">

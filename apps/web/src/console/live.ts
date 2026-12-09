@@ -4,7 +4,7 @@
 // shortcut: read once per page load. Changes go through `write`; an action that is not wired to it yet still
 // changes only the page's own copy.
 import { codeApi, type CodeApi, type CodeStatus } from "./EmailCode";
-import { setting } from "./runtimeSettings";
+import { selfHosted, setting } from "./runtimeSettings";
 import { detectService } from "@locksmith/service-catalog";
 import {
   buildWorkloadIdentity,
@@ -1024,7 +1024,8 @@ export function write<T>(
 function failure(e: unknown): string {
   const problem = (e as { problem?: { type?: string } } | null)?.problem;
   const message = e instanceof Error ? e.message : String(e);
-  if (problem?.type === PLAN_LIMIT) return `${message}. Upgrade to add more (Plan and billing).`;
+  if (problem?.type === PLAN_LIMIT)
+    return selfHosted() ? `${message}.` : `${message}. Upgrade to add more (Plan and billing).`;
   // The workspace started asking for a code by email after this sign-in: the code page comes with a reload.
   if (problem?.type === "urn:locksmith:problem:second-step-required")
     return "This workspace now asks for a code by email. Reload the page to get one.";

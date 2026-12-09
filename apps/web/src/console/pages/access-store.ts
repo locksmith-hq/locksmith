@@ -5,7 +5,7 @@ import { live, projectMembers } from "../data";
 import { agentNameOf, workloadIdentities } from "../live";
 
 const ME = "Tomer Levy"; // organization owner
-export type Kind = "GitHub Actions" | "Kubernetes" | "Token";
+export type Kind = "GitHub Actions" | "Kubernetes" | "Agent platform" | "Token";
 export interface Mach {
   name: string;
   kind: Kind;
@@ -58,7 +58,7 @@ function perProject<T>(seed: (p: string) => T) {
 }
 
 /** What the Workload identities list calls each issuer kind. */
-const KIND_LABEL: Record<string, string> = {
+const KIND_LABEL: Record<string, Kind> = {
   github: "GitHub Actions",
   oidc: "Kubernetes",
   wag: "Agent platform",
@@ -89,7 +89,7 @@ export const toMachine = (w: WorkloadIdentity, project: string): Mach => {
   );
   return {
     name: w.name,
-    kind: KIND_LABEL[w.issuer_kind] ?? "OIDC",
+    kind: KIND_LABEL[w.issuer_kind] ?? "Kubernetes",
     cond: w.conditions.map((c) => condition(c.claim, c.pattern)),
     envs: order.filter((e) => envs.has(e)),
     last: w.last_used_at ? Math.floor(Date.parse(w.last_used_at) / 1000) : null,

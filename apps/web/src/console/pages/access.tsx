@@ -20,6 +20,7 @@ const pid = (project?: string) => project ?? "acme-api";
 const HOW: Record<Kind, string> = {
   "GitHub Actions": "Short-lived identity from GitHub; nothing stored",
   Kubernetes: "Short-lived identity from the cluster; nothing stored",
+  "Agent platform": "Short-lived grant signed by the agent's platform; nothing stored",
   Token: "Long-lived token that can leak (weakest)",
 };
 

@@ -5,7 +5,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
 import * as seed from "./data";
 import { Head } from "./kit";
-import { FEATURES, type PlanId } from "./plans";
+import { FEATURES, offersUpgrade, type PlanId } from "./plans";
 
 // Sample data: the console is not connected to a payment provider.
 const CARD = { brand: "Visa", last4: "4242", expires: "08/2028", email: "billing@acme.example" };
@@ -46,7 +46,7 @@ export function PlanAndBilling({
         ) : (
           <p className="text-muted-foreground">Everything in the open product, with no limits on what you keep.</p>
         )}
-        {plan !== "Enterprise" && (
+        {plan !== "Enterprise" && offersUpgrade() && (
           <Button asChild style={{ marginTop: 12 }}>
             <a href="#/upgrade">Upgrade</a>
           </Button>

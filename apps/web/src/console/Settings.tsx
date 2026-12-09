@@ -15,7 +15,8 @@ import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { parseProviders } from "./auth";
 import { selfHosted, setting } from "./runtimeSettings";
-import { FEATURES, GateBadge, useLocked, type Feature } from "./plans";
+import { FEATURES, GateBadge, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
+import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
 import "./settings.css";
 
 const START = { name: "", password: true, google: true, github: true, emailCode: false };
@@ -26,18 +27,24 @@ type Flag = { [K in keyof S]: S[K] extends boolean ? K : never }[keyof S];
 // when it does not. The row is always shown, so people can see the feature exists.
 function Paid({ feature, action }: { feature: Feature; action: string }) {
   const f = FEATURES[feature];
-  return useLocked(feature) ? (
+  const sales = salesLink();
+  if (!useLocked(feature)) {
+    return (
+      <Button variant="outline" size="sm" type="button">
+        {action}
+      </Button>
+    );
+  }
+  return f.plan !== "Enterprise" && offersUpgrade() ? (
     <Button asChild variant="outline" size="sm">
-      {f.plan === "Enterprise" ? (
-        <a href="mailto:sales@locksmith.example">Talk to us</a>
-      ) : (
-        <a href="#/upgrade">Upgrade</a>
-      )}
+      <a href="#/upgrade">Upgrade</a>
+    </Button>
+  ) : sales ? (
+    <Button asChild variant="outline" size="sm">
+      <a href={sales}>Talk to us</a>
     </Button>
   ) : (
-    <Button variant="outline" size="sm" type="button">
-      {action}
-    </Button>
+    <PlanBadge plan={f.plan} />
   );
 }
 

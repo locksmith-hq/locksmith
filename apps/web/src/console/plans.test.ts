@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { lacks, livePlan, setLivePlan } from "./plans";
+import { lacks, livePlan, offersUpgrade, salesLink, setLivePlan } from "./plans";
 
 const entitlements = (id: string, features: string[]) => ({
   plan: { id },
@@ -29,5 +29,20 @@ describe("lacks", () => {
     setLivePlan(entitlements("free", []));
     expect(lacks("Free", "groups")).toBe(true);
     expect(lacks("Free", "approvals")).toBe(true);
+  });
+});
+
+describe("plan changes and sales contact", () => {
+  it("a self-hosted install offers no upgrade and no sales contact", () => {
+    const env = { VITE_SINGLE_WORKSPACE: "1", VITE_SALES_URL: "mailto:sales@acme.example" };
+    expect(offersUpgrade(env)).toBe(false);
+    expect(salesLink(env)).toBeUndefined();
+  });
+
+  it("a cloud build offers an upgrade, and Talk to us only with a real address", () => {
+    expect(offersUpgrade({})).toBe(true);
+    expect(salesLink({})).toBeUndefined();
+    expect(salesLink({ VITE_SALES_URL: "javascript:alert(1)" })).toBeUndefined();
+    expect(salesLink({ VITE_SALES_URL: "https://acme.example/contact" })).toBe("https://acme.example/contact");
   });
 });

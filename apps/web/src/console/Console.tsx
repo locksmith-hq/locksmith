@@ -123,6 +123,8 @@ import {
   livePlan,
   useLocked,
   bestPlan,
+  offersUpgrade,
+  salesLink,
   workspaceCap,
   type PlanId,
 } from "./plans";
@@ -541,8 +543,13 @@ function WorkspaceLimit({ limit }: { limit: { best: PlanId; cap: number } }) {
         </>
       ) : (
         <>
-          The {limit.best} plan has up to {limit.cap} workspaces.{" "}
-          <a href="mailto:sales@locksmith.example">Talk to us</a> for more.
+          The {limit.best} plan has up to {limit.cap} workspaces.
+          {salesLink() && (
+            <>
+              {" "}
+              <a href={salesLink()}>Talk to us</a> for more.
+            </>
+          )}
         </>
       )}
     </p>
@@ -1238,7 +1245,7 @@ export function Console() {
                   )
                 ) : HubPage ? (
                   <HubPage sub={route[1]} say={say} />
-                ) : page === "upgrade" ? (
+                ) : page === "upgrade" && offersUpgrade() ? (
                   <Upgrade
                     name={ws.name}
                     plan={planOf[at]!}
@@ -1722,11 +1729,18 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
       {at === "users" && full && (
         <Alert>
           <AlertDescription>
-            This workspace has {users.length} of the {cap} users in the {plan} plan. Nobody is removed; to invite more,{" "}
-            <a className="ls-link" href="#/upgrade">
-              see the plans
-            </a>
-            .
+            This workspace has {users.length} of the {cap} users in the {plan} plan. Nobody is removed
+            {offersUpgrade() ? (
+              <>
+                ; to invite more,{" "}
+                <a className="ls-link" href="#/upgrade">
+                  see the plans
+                </a>
+                .
+              </>
+            ) : (
+              "."
+            )}
           </AlertDescription>
         </Alert>
       )}
@@ -2767,11 +2781,17 @@ function Projects({
       {projectsFull && acl.isAdmin && (
         <Alert>
           <AlertDescription>
-            This workspace has {seed.projects.length} of the {projectCap} projects in the {plan} plan. To add another,{" "}
-            <a className="ls-link" href="#/upgrade">
-              see the plans
-            </a>
-            .
+            This workspace has {seed.projects.length} of the {projectCap} projects in the {plan} plan.
+            {offersUpgrade() && (
+              <>
+                {" "}
+                To add another,{" "}
+                <a className="ls-link" href="#/upgrade">
+                  see the plans
+                </a>
+                .
+              </>
+            )}
           </AlertDescription>
         </Alert>
       )}

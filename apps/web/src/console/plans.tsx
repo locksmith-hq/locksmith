@@ -6,6 +6,20 @@ import { Button } from "@locksmith-hq/ui/button";
 import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
 import { UpgradeNotice } from "@locksmith-hq/ui/upgrade-notice";
 import { paid } from "./paid";
+import { selfHosted } from "./runtimeSettings";
+
+/**
+ * Where "Talk to us" goes: `VITE_SALES_URL` (a `mailto:` or `https:` address) of a cloud build. None on a self-hosted
+ * install, whose plan does not change from the console, nor on a build that does not set it.
+ */
+export function salesLink(env: Record<string, unknown> = import.meta.env): string | undefined {
+  if (selfHosted(env)) return undefined;
+  const v = env["VITE_SALES_URL"];
+  return typeof v === "string" && /^(mailto:|https:\/\/)\S+$/.test(v) ? v : undefined;
+}
+
+/** Whether the console offers to change the workspace's plan: never on a self-hosted install (it has no billing). */
+export const offersUpgrade = (env: Record<string, unknown> = import.meta.env) => !selfHosted(env);
 
 export type PlanId = "Free" | "Team" | "Enterprise";
 
@@ -167,22 +181,23 @@ export function GateBadge({ feature }: { feature: Feature }) {
 export function Locked({ feature, size }: { feature: Feature; size?: "default" | "compact" }) {
   const f = FEATURES[feature];
   // The plan may have the feature while this build lacks its page: then there is nothing to upgrade to.
-  const upgrade = useLocked(feature) && f.plan !== "Enterprise";
+  const upgrade = useLocked(feature) && f.plan !== "Enterprise" && offersUpgrade();
+  const sales = salesLink();
   return (
     <UpgradeNotice
       size={size}
       plan={f.plan}
       title={f.title}
       action={
-        !upgrade ? (
-          <Button asChild variant="outline">
-            <a href="mailto:sales@locksmith.example">Talk to us</a>
-          </Button>
-        ) : (
+        upgrade ? (
           <Button asChild>
             <a href="#/upgrade">Upgrade</a>
           </Button>
-        )
+        ) : sales ? (
+          <Button asChild variant="outline">
+            <a href={sales}>Talk to us</a>
+          </Button>
+        ) : undefined
       }
     >
       {f.about}

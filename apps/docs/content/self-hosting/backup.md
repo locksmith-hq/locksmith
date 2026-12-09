@@ -14,7 +14,28 @@ The volume names start with the compose project's name, `locksmith`; `docker vol
   other than the machine Locksmith runs on.
 - Keep `.env` with the backup: the restored database expects the same `POSTGRES_PASSWORD`.
 
-<!-- TODO(keys-export): document `locksmith keys export` / `locksmith keys import` once they ship. -->
+## Keys backup
+
+The keys can also be saved on their own, as one file, so they can be kept apart from the database backups (for
+example in a password manager or a safe):
+
+```sh
+docker compose exec locksmith locksmith keys export /data/keys-backup.json
+docker compose cp locksmith:/data/keys-backup.json .
+```
+
+The file is written with owner-only permissions and is never printed. Copy it off the machine, then delete it from
+the `data` volume. Until the keys are exported once, Locksmith prints a reminder each time it starts.
+
+To restore the keys into a new, empty `data` volume, copy the file in and import it before the first start:
+
+```sh
+docker compose create
+docker compose cp keys-backup.json locksmith:/data/keys-backup.json
+docker compose run --rm locksmith keys import /data/keys-backup.json
+```
+
+`keys import` refuses to replace keys that are already there.
 
 ## Back up
 

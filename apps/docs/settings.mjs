@@ -20,7 +20,7 @@ export const groups = [
     id: "mail",
     title: "Email (optional)",
     where:
-      "Read by the `locksmith` service. Without them nothing is emailed, and setup and invite links still work: you send them yourself. Set them in `compose.override.yaml`.",
+      "Read by the `locksmith` service. Set them in `.env`: the compose file passes them through, empty unless set. Without them nothing is emailed, and setup and invite links still work: you send them yourself.",
   },
   {
     id: "keys",

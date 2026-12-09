@@ -69,7 +69,7 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 
 ## Email (optional)
 
-Read by the `locksmith` service. Without them nothing is emailed, and setup and invite links still work: you send them yourself. Set them in `compose.override.yaml`.
+Read by the `locksmith` service. Set them in `.env`: the compose file passes them through, empty unless set. Without them nothing is emailed, and setup and invite links still work: you send them yourself.
 
 | Setting | Default | Meaning |
 |---|---|---|

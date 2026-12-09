@@ -85,7 +85,8 @@ export function check({ rows = settings, excluded = notForSelfHosting } = {}) {
     if (excluded[row.name]) problems.push(`${row.name} is both documented and in notForSelfHosting`);
   }
   const documented = new Set(rows.filter((r) => r.group !== "compose").map((r) => r.name));
-  const composeRows = new Set(rows.filter((r) => r.group === "compose").map((r) => r.name));
+  // The compose file passes the mail settings through from `.env` too, empty unless set.
+  const composeRows = new Set(rows.filter((r) => r.group === "compose" || r.group === "mail").map((r) => r.name));
   for (const name of code) {
     if (!documented.has(name) && !excluded[name]) {
       problems.push(

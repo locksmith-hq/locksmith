@@ -5,26 +5,12 @@ ci: fmt lint test-rust test-web tree-check diagram-check docs-check public-check
 # Fast local check: fmt + lint only for files committed on this branch since `base`.
 # The full `just ci` runs in GitHub Actions on every PR.
 quick base="origin/main":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    files=$(git diff --name-only --diff-filter=ACMR "$1"...HEAD)
-    [ -n "$files" ] || { echo "quick: no committed changes vs $1"; exit 0; }
-    rs=$(grep '\.rs$' <<<"$files" || true)
-    if [ -n "$rs" ]; then
-      rustfmt --check $rs
-      # Clippy only the crates that own a changed file (nearest Cargo.toml), in one run so deps build once.
-      dirs=$(for f in $rs; do d=$(dirname "$f"); until [ -f "$d/Cargo.toml" ] || [ "$d" = . ]; do d=$(dirname "$d"); done; echo "$d"; done | sort -u)
-      pkgs=""
-      for d in $dirs; do
-        case "$d" in
-          apps/desktop/*) cargo clippy --manifest-path "$d/Cargo.toml" --all-targets -- -D warnings ;; # not in the workspace
-          .) pkgs="--workspace" ;;
-          *) pkgs="$pkgs -p $(sed -n 's/^name *= *"\(.*\)"/\1/p' "$d/Cargo.toml" | head -1)" ;;
-        esac
-      done
-      if [ -n "$pkgs" ]; then cargo clippy $pkgs --all-targets -- -D warnings; fi
-    fi
-    if grep -qE '\.(tsx?|mjs|js)$|^knip\.json$|^\.oxfmtrc\.json$|^\.oxlintrc\.json$' <<<"$files"; then npx turbo run lint format:check knip typecheck; fi
+    scripts/quick.sh "$1"
+
+# Turn on the git hooks (pre-commit: format, lint, typecheck of staged files; pre-push: quick + guards).
+# `npm install` does this too.
+hooks:
+    git config core.hooksPath .githooks
 
 fmt:
     cargo fmt --all --check
@@ -38,6 +24,18 @@ lint:
 test-rust:
     cargo nextest run --workspace --exclude ls-e2e -E 'not (package(a0-spikes) & binary(rls))'
     cargo test --workspace --exclude ls-e2e --doc
+
+# Pull requests: test only the crates the branch changes and the crates that depend on them (CI rust job).
+test-rust-affected base="origin/main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pkgs=$(python3 -I scripts/affected-crates.py "$1")
+    echo "test-rust-affected: $pkgs"
+    if [ "$pkgs" = --workspace ]; then exec just test-rust; fi
+    [ -n "$pkgs" ] || { echo "test-rust-affected: no workspace crate changed"; exit 0; }
+    cargo nextest run $pkgs -E 'not (package(a0-spikes) & binary(rls))'
+    libs=$(python3 -I scripts/affected-crates.py --libs "$1")
+    if [ -n "$libs" ]; then cargo test $libs --doc; fi
 
 # Rust tests without Docker or the `just up` stack (macOS ci-platforms); filter in .config/nextest.toml.
 test-rust-portable:

@@ -5,6 +5,7 @@ Locksmith is an open-source secrets platform and credential gateway for AI codin
 ## Build and test
 - `just ci` runs fmt, lint, test-rust, test-web, tree-check, diagram-check, docs-check, public-check and migration-guard. Never run it locally: the PR's required checks run it.
 - Before every push run `just quick` (fmt and lint of your branch's committed changes) plus the tests you touched (`cargo test -p <crate>`).
+- Local checks catch errors before CI. `npm install` turns on the git hooks (`.githooks`; or `just hooks`): pre-commit checks the staged files (rustfmt, oxfmt, oxlint, typecheck of the owning npm workspaces and their dependents, file names that differ only in case); pre-push runs `just quick`, tree-check and the migration guard. Claude Code also formats and lints each file it edits and typechecks or `cargo check`s uncommitted changes before ending a turn (`.claude/settings.json`, `scripts/hooks/`). Never skip them with `--no-verify`: fix what they report.
 - Other recipes: `just up` / `just down` (local stack), `just dev <app>`, and `cargo test -p <crate>` for a single crate.
 - npm workspaces only. Never use pnpm or yarn. After changing a `package.json`, run `npm i` in that package's directory. `turbo.json` runs the JavaScript tasks (`npm run lint|build|test` call `turbo run`); TypeScript is checked with oxlint, oxfmt and knip.
 
@@ -30,7 +31,7 @@ Services, the core and the API are written in Rust (owner decision AR-7, 2026-12
 - The console, the design system and the other web apps stay TypeScript.
 
 ## CI policy (GitHub Actions)
-The repo is public, so Actions minutes are free. A PR runs only the jobs its files can affect (`.github/affected.yml`: a web-only change skips the Rust jobs, a docs-only change skips nearly all); main runs them all:
+The repo is public, so Actions minutes are free. A PR runs only the jobs its files can affect (`.github/affected.yml`: a web-only change skips the Rust jobs, a docs-only change skips nearly all), the Rust tests of only the crates it changes and their dependents (`scripts/affected-crates.py`), and the slow macOS and image jobs only when it touches platform code or the image. Main and the nightly run (01:30 UTC) run everything:
 - `ci`: hygiene (tree-check, diagram-check, docs-check, task guard, public-check, gitleaks), Rust (fmt, clippy, cargo-deny, tests), web (lint, build, tests) and desktop (fmt, clippy, tests, api-types);
 - `ci-platforms`: macOS tests and a Windows check;
 - `adversarial`: the scripted adversarial cases (live cases run nightly and on main).

@@ -524,6 +524,62 @@ pub fn auth_sign_out(user: Uuid, org_id: Uuid, issuer: &str) -> Event {
     auth(kind::AUTH_SIGN_OUT, user, org_id, outcome::OK, issuer, None)
 }
 
+/// `auth.email_code.sent|passed|failed`: the second step of a sign-in, in the user's personal org.
+/// Never records the code.
+pub fn auth_email_code(kind: Code, user: Uuid, org_id: Uuid, issuer: &str) -> Event {
+    let outcome = if kind == kind::AUTH_EMAIL_CODE_FAILED {
+        outcome::DENIED
+    } else {
+        outcome::OK
+    };
+    auth(kind, user, org_id, outcome, issuer, None)
+}
+
+fn on_off(on: bool) -> Code {
+    if on {
+        Code::new("on")
+    } else {
+        Code::new("off")
+    }
+}
+
+/// `auth.email_code.switched`: the user turned asking for a code at every sign-in on or off.
+pub fn auth_email_code_switched(user: Uuid, org_id: Uuid, on: bool) -> Event {
+    Event {
+        kind: kind::AUTH_EMAIL_CODE_SWITCHED,
+        actor: Actor::User(user),
+        target: Some(Target::Org(org_id)),
+        outcome: outcome::OK,
+        attrs: Attrs::new().code(attr::ENABLED, on_off(on)),
+    }
+}
+
+/// `org.sign_in_rules_changed`: the methods the org now accepts and whether it requires a code.
+pub fn org_sign_in_rules_changed(
+    user: Uuid,
+    org_id: Uuid,
+    rules: &crate::users::SignInRules,
+) -> Event {
+    let allow = match (rules.allow_github, rules.allow_google, rules.allow_password) {
+        (true, true, true) => Code::new("github.google.password"),
+        (true, true, false) => Code::new("github.google"),
+        (true, false, true) => Code::new("github.password"),
+        (false, true, true) => Code::new("google.password"),
+        (true, false, false) => Code::new("github"),
+        (false, true, false) => Code::new("google"),
+        (false, false, true) => Code::new("password"),
+        (false, false, false) => Code::new("none"),
+    };
+    admin(
+        kind::ORG_SIGN_IN_RULES_CHANGED,
+        Actor::User(user),
+        Target::Org(org_id),
+        Attrs::new()
+            .code(attr::ALLOW, allow)
+            .code(attr::ENABLED, on_off(rules.require_email_code)),
+    )
+}
+
 /// `auth.verify_failed`: a known user's identity was refused; `reason` is a static code.
 pub fn auth_verify_failed(user: Uuid, org_id: Uuid, issuer: &str, reason: Code) -> Event {
     auth(

@@ -115,6 +115,14 @@ pub mod kind {
     pub const AUTH_SIGN_OUT: Code = Code::new("auth.sign_out");
     /// A verified identity was refused (e.g. unverified email); `reason` says why.
     pub const AUTH_VERIFY_FAILED: Code = Code::new("auth.verify_failed");
+    /// A code to finish signing in was emailed to the user. Never records the code.
+    pub const AUTH_EMAIL_CODE_SENT: Code = Code::new("auth.email_code.sent");
+    /// The user entered the right code: this sign-in is proven.
+    pub const AUTH_EMAIL_CODE_PASSED: Code = Code::new("auth.email_code.passed");
+    /// The last allowed wrong code was entered: the code is used up.
+    pub const AUTH_EMAIL_CODE_FAILED: Code = Code::new("auth.email_code.failed");
+    /// The user turned asking for a code at every sign-in on or off (`enabled`).
+    pub const AUTH_EMAIL_CODE_SWITCHED: Code = Code::new("auth.email_code.switched");
     /// A first sign-in created the user's personal org.
     pub const ORG_PERSONAL_CREATED: Code = Code::new("org.personal_created");
     /// A signed-in user created a team org and became its owner (T6).
@@ -123,6 +131,9 @@ pub mod kind {
     pub const ORG_RENAMED: Code = Code::new("org.renamed");
     /// An owner deleted the org (T6).
     pub const ORG_DELETED: Code = Code::new("org.deleted");
+    /// An owner or admin changed how people sign in to the org: `allow` (the methods it accepts)
+    /// and `enabled` (whether an email code is required).
+    pub const ORG_SIGN_IN_RULES_CHANGED: Code = Code::new("org.sign_in_rules_changed");
     /// An owner or admin invited an email address (T6). Records the invite id and role, never
     /// the token, the link or the address.
     pub const MEMBER_INVITED: Code = Code::new("member.invited");
@@ -255,10 +266,15 @@ pub mod kind {
         AUTH_SIGN_IN,
         AUTH_SIGN_OUT,
         AUTH_VERIFY_FAILED,
+        AUTH_EMAIL_CODE_SENT,
+        AUTH_EMAIL_CODE_PASSED,
+        AUTH_EMAIL_CODE_FAILED,
+        AUTH_EMAIL_CODE_SWITCHED,
         ORG_PERSONAL_CREATED,
         ORG_CREATED,
         ORG_RENAMED,
         ORG_DELETED,
+        ORG_SIGN_IN_RULES_CHANGED,
         MEMBER_INVITED,
         INVITE_ACCEPTED,
         INVITE_REVOKED,
@@ -402,6 +418,8 @@ pub mod attr {
     pub const ENVIRONMENT_ID: Code = Code::new("environment_id");
     /// A share link (secret sharing).
     pub const SHARE_ID: Code = Code::new("share_id");
+    /// The sign-in methods a workspace accepts, joined with `.` (`google.password`).
+    pub const ALLOW: Code = Code::new("allow");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -443,6 +461,7 @@ pub mod attr {
         ENABLED,
         ENVIRONMENT_ID,
         SHARE_ID,
+        ALLOW,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

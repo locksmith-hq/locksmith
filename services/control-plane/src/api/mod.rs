@@ -39,6 +39,7 @@ pub(crate) mod secrets;
 mod session;
 mod setup;
 mod shares;
+mod sign_in_code;
 pub(crate) mod versions;
 mod workload_identities;
 mod workload_tokens;
@@ -185,6 +186,10 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(session::sign_out))
         .routes(routes!(me::get, me::patch))
         .routes(routes!(me::set_avatar, me::delete_avatar))
+        .routes(routes!(sign_in_code::get, sign_in_code::send))
+        .routes(routes!(sign_in_code::verify))
+        .routes(routes!(sign_in_code::set))
+        .routes(routes!(sign_in_code::get_rules, sign_in_code::set_rules))
         .routes(routes!(audit::list_events))
         .routes(routes!(audit::status))
         .routes(routes!(bindings::list))

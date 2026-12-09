@@ -114,15 +114,26 @@ impl World {
 
     /// A bearer token for `subject`.
     pub fn token(&self, subject: &str) -> String {
+        self.token_with(subject, json!({}))
+    }
+
+    /// A bearer token for `subject` with `extra` claims added or replaced (such as `sid`, or
+    /// `identity_provider` for a brokered sign-in).
+    pub fn token_with(&self, subject: &str, extra: Value) -> String {
         let exp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs()
             + 600;
-        let claims = json!({
+        let mut claims = json!({
             "iss": ISSUER, "aud": AUDIENCE, "sub": subject, "exp": exp,
             "email": format!("{subject}@acme.test"), "email_verified": !subject.starts_with('x'),
         });
+        if let (Some(c), Some(e)) = (claims.as_object_mut(), extra.as_object()) {
+            for (k, v) in e {
+                c.insert(k.clone(), v.clone());
+            }
+        }
         let mut header = Header::new(Algorithm::ES256);
         header.kid = Some(KID.to_owned());
         let der = self.signing.to_pkcs8_der().unwrap();
@@ -133,6 +144,14 @@ impl World {
     pub fn as_(&self, subject: &str) -> Call<'_> {
         self.anonymous()
             .header("authorization", &format!("Bearer {}", self.token(subject)))
+    }
+
+    /// A request as the person `subject`, with `extra` claims in the token.
+    pub fn as_with(&self, subject: &str, extra: Value) -> Call<'_> {
+        self.anonymous().header(
+            "authorization",
+            &format!("Bearer {}", self.token_with(subject, extra)),
+        )
     }
 
     /// A request with no credential (add the dev header with [`Call::dev`]).

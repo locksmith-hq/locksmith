@@ -193,7 +193,7 @@ export const auditOutcomeMatches = (e: AuditEvent, f: AuditOutcomeFilter): boole
 
 /** True when a condition value is a trailing-`*` prefix match (broader than an exact match). */
 export const isPrefixPattern = (c: WorkloadCondition): boolean => c.pattern.endsWith("*");
-export const hasPrefixCondition = (conditions: readonly WorkloadCondition[]): boolean =>
+export const hasPrefixCondition = (conditions: readonly WorkloadCondition[] = []): boolean =>
   conditions.some(isPrefixPattern);
 
 export type WorkloadPreset = "github" | "kubernetes";

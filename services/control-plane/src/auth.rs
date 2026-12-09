@@ -156,7 +156,7 @@ impl FromRequestParts<AppState> for OrgBinding {
         // A bearer token is a human credential: it is verified, and a bad one is never
         // downgraded to the dev header. Without human auth configured it is refused too.
         if let Some(value) = parts.headers.get(header::AUTHORIZATION) {
-            let (_, user) = human_login(state, value.as_bytes()).await?;
+            let (identity, user) = human_login(state, value.as_bytes()).await?;
             // The header is only a request: the membership row decides, read on every request so
             // a removed member is refused next time. A miss is `404` and never another org.
             let org_id = match selected_org(parts)? {
@@ -167,13 +167,12 @@ impl FromRequestParts<AppState> for OrgBinding {
                 }
                 None => user.org_id,
             };
-            let role = users::role_in(state.db(), user.user_id, org_id)
-                .await?
-                .as_deref()
-                .and_then(OrgRole::parse);
+            let (role, rules) = users::access_in(state.db(), user.user_id, org_id).await?;
+            let role = role.as_deref().and_then(OrgRole::parse);
             if role.is_none() && org_id != user.org_id {
                 return Err(ApiError::not_found());
             }
+            sign_in_gate(state, &identity, &user, rules).await?;
             tracing::Span::current().record("org.id", tracing::field::display(org_id));
             // This first check answers early and reads the role; each tenant transaction of
             // the request repeats it, so a removal in between cannot slip through.
@@ -224,6 +223,78 @@ impl FromRequestParts<AppState> for OrgBinding {
             user: None,
         })
     }
+}
+
+/// The way a user signed in, as a workspace's sign-in rules name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInMethod {
+    Password,
+    Google,
+    Github,
+    /// Any other provider the issuer brokers (a company's own, Apple, Microsoft): not one the
+    /// workspace rules switch, so always allowed.
+    Other,
+}
+
+impl SignInMethod {
+    pub fn of(provider: &human::LoginProvider) -> Self {
+        match provider {
+            human::LoginProvider::Password => Self::Password,
+            human::LoginProvider::Federated(p) => match p.to_ascii_lowercase().as_str() {
+                "google" => Self::Google,
+                "github" => Self::Github,
+                _ => Self::Other,
+            },
+        }
+    }
+
+    /// Whether `rules` let this method in.
+    pub fn allowed_by(self, rules: &users::SignInRules) -> bool {
+        match self {
+            Self::Password => rules.allow_password,
+            Self::Google => rules.allow_google,
+            Self::Github => rules.allow_github,
+            Self::Other => true,
+        }
+    }
+
+    /// The methods `rules` allow, by the names people know them by.
+    pub fn allowed_names(rules: &users::SignInRules) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        if rules.allow_google {
+            names.push("Google");
+        }
+        if rules.allow_github {
+            names.push("GitHub");
+        }
+        if rules.allow_password {
+            names.push("email and password");
+        }
+        names
+    }
+}
+
+/// A workspace's sign-in rules, applied to one request (email-codes-and-sign-in-rules.md): `403`
+/// when the workspace does not accept how the user signed in, and `403` (second step) when the
+/// workspace or the user asks for an email code this sign-in has not entered yet.
+async fn sign_in_gate(
+    state: &AppState,
+    identity: &human::HumanIdentity,
+    user: &users::ResolvedUser,
+    rules: users::SignInRules,
+) -> Result<(), ApiError> {
+    if !SignInMethod::of(&identity.login_provider).allowed_by(&rules) {
+        return Err(ApiError::sign_in_method_not_allowed(
+            &SignInMethod::allowed_names(&rules),
+        ));
+    }
+    if rules.require_email_code || user.email_code_on {
+        let key = crate::second_step::SignInKey::of(identity);
+        if !crate::second_step::is_proven(state.db(), user.org_id, user.user_id, key).await? {
+            return Err(ApiError::second_step_required());
+        }
+    }
+    Ok(())
 }
 
 /// Verify the bearer token in an `Authorization` value and resolve its user (T1): `401` for any
@@ -287,6 +358,12 @@ pub struct HumanSession {
     pub subject: String,
     /// How the person signed in this time (for display on their own settings page).
     pub login_provider: human::LoginProvider,
+    /// The email the issuer gave (verified unless a self-hosted link proved it).
+    pub email: Option<String>,
+    /// This sign-in at the issuer, for the email code (second step).
+    pub sign_in: crate::second_step::SignInKey,
+    /// The user asks for an email code on every sign-in.
+    pub email_code_on: bool,
 }
 
 impl FromRequestParts<AppState> for HumanSession {
@@ -302,12 +379,16 @@ impl FromRequestParts<AppState> for HumanSession {
             .ok_or_else(ApiError::unauthenticated)?;
         let (identity, user) = human_login(state, value.as_bytes()).await?;
         tracing::Span::current().record("org.id", tracing::field::display(user.org_id));
+        let sign_in = crate::second_step::SignInKey::of(&identity);
         Ok(Self {
             user_id: user.user_id,
             org_id: user.org_id,
             issuer: identity.issuer,
             subject: identity.subject,
             login_provider: identity.login_provider,
+            email: identity.email,
+            sign_in,
+            email_code_on: user.email_code_on,
         })
     }
 }

@@ -126,6 +126,15 @@ test("every page has a Markdown copy, and the site has a sitemap and llms.txt", 
   expect(llms).toContain("/self-hosting/upgrade.md");
 });
 
+test("links inside the Markdown copies reach other copies", async ({ request }) => {
+  for (const copy of ["/self-hosting.md", "/get-started/introduction.md"]) {
+    const text = await (await request.get(copy)).text();
+    const links = [...text.matchAll(/\]\((https?:\/\/[^)\s]+\.md)(?:#[^)]*)?\)/g)].map((m) => new URL(m[1]!).pathname);
+    expect(links.length, copy).toBeGreaterThan(0);
+    for (const path of links) expect((await request.get(path)).ok(), `${copy} -> ${path}`).toBe(true);
+  }
+});
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 

@@ -12,7 +12,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { SETTINGS_PAGE, settingsMarkdown, settingsPage } from "./lib/settings-page.mjs";
-import { slug } from "./lib/core.mjs";
+import { resolveLink, slug } from "./lib/core.mjs";
 import { readPages } from "./lib/pages.mjs";
 import { check } from "./settings-check.mjs";
 
@@ -141,6 +141,7 @@ async function build() {
       .replace("<!--route-->", escapeAttr(route))
       .replace("<!--app-->", html);
 
+  const copyBody = (page) => absoluteLinks(page.body.replace(/^# .+\n+/m, ""), page.file, pageUrl);
   const rendered = [];
   for (const page of pages) {
     const out = await server.render(page.route);
@@ -149,9 +150,9 @@ async function build() {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, fill(page.route, out, pageUrl(page.route)));
     // The page as Markdown, for agents and "View as Markdown".
-    const md = page.route === "/" ? join(dist, "index.md") : join(dist, `${page.route.replace(/\/$/, "")}.md`);
+    const md = join(dist, mdPath(page.route));
     mkdirSync(dirname(md), { recursive: true });
-    writeFileSync(md, `# ${page.title}\n\n${page.description}\n\n${page.body.replace(/^# .+\n+/m, "")}`);
+    writeFileSync(md, `# ${page.title}\n\n${page.description}\n\n${copyBody(page)}`);
   }
   writeFileSync(join(dist, "404.html"), fill("/404/", await server.render("/404/"), null));
 
@@ -177,7 +178,7 @@ async function build() {
   const ordered = [pages.find((p) => p.route === "/"), ...order.map((r) => pages.find((p) => p.route === r))].filter(
     Boolean,
   );
-  const mdUrl = (p) => pageUrl(p.route === "/" ? "/index.md" : `${p.route.replace(/\/$/, "")}.md`);
+  const mdUrl = (p) => pageUrl(mdPath(p.route));
   writeFileSync(
     join(dist, "llms.txt"),
     [
@@ -197,12 +198,35 @@ async function build() {
   );
   writeFileSync(
     join(dist, "llms-full.txt"),
-    ordered
-      .map((p) => `# ${p.title}\n\nSource: ${pageUrl(p.route)}\n\n${p.body.replace(/^# .+\n+/m, "")}`)
-      .join("\n\n---\n\n"),
+    ordered.map((p) => `# ${p.title}\n\nSource: ${pageUrl(p.route)}\n\n${copyBody(p)}`).join("\n\n---\n\n"),
   );
   rmSync(ssrOut, { recursive: true, force: true });
   console.log(`docs: ${pages.length} pages in ${relative(process.cwd(), dist) || "."}`);
+}
+
+/** Where the Markdown copy of the page at `route` is served: `/x/y/` -> `/x/y.md`, `/` -> `/index.md`. */
+export const mdPath = (route) => (route === "/" ? "/index.md" : `${route.replace(/\/$/, "")}.md`);
+
+/**
+ * A page body for its Markdown copy and llms-full.txt: those are served from other folders than the source, so a
+ * relative `.md` link becomes the absolute URL of the linked page's copy. `url` turns a site path into a full URL.
+ * @param {string} body @param {string} file @param {(path: string) => string} url
+ */
+export function absoluteLinks(body, file, url) {
+  let fence = false;
+  return body
+    .split("\n")
+    .map((line) => {
+      if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+      if (fence) return line;
+      return line.replace(/(\]\()([^)\s]+)(\))/g, (all, open, href, close) => {
+        const to = resolveLink(href, file);
+        if (to === href || !to.startsWith("/")) return all;
+        const [route, hash] = to.split("#");
+        return `${open}${url(mdPath(route))}${hash ? `#${hash}` : ""}${close}`;
+      });
+    })
+    .join("\n");
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await build();

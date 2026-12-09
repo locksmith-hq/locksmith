@@ -388,6 +388,8 @@ where
         .with(env_filter)
         .with(
             tracing_subscriber::fmt::layer()
+                // Colour codes only on a terminal: `docker compose logs` and log files get plain text.
+                .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
                 .with_writer(writer)
                 .event_format(RedactInternal(format::Format::default()))
                 .with_filter(InternalLogLimiter(RateLimiter::new(INTERNAL_LOG_INTERVAL))),

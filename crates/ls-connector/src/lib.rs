@@ -308,7 +308,12 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
         403 if error_slug(body) == AGENTS_PAUSED => {
             " (an admin paused this organization's agents; ask them to resume agents)"
         }
-        403 => " (not granted)",
+        403 if error_slug(body) == "no_grant" => " (not granted)",
+        // The gateway answers every other refusal the same way: a missing grant, or a URL whose
+        // host is not the one bound to the key.
+        403 => {
+            " (refused: check that this key is granted and that the URL's host is the one bound to it)"
+        }
         _ => "",
     };
     Error {

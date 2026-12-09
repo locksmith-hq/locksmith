@@ -1016,7 +1016,11 @@ export function write<T>(
 function failure(e: unknown): string {
   const problem = (e as { problem?: { type?: string } } | null)?.problem;
   const message = e instanceof Error ? e.message : String(e);
-  return problem?.type === PLAN_LIMIT ? `${message}. Upgrade to add more (Plan and billing).` : message;
+  if (problem?.type === PLAN_LIMIT) return `${message}. Upgrade to add more (Plan and billing).`;
+  // The workspace started asking for a code by email after this sign-in: the code page comes with a reload.
+  if (problem?.type === "urn:locksmith:problem:second-step-required")
+    return "This workspace now asks for a code by email. Reload the page to get one.";
+  return message;
 }
 
 /**
@@ -1222,6 +1226,13 @@ export async function load(
   seed.account.login = me?.login ?? { kind: "", name: "" };
   seed.account.issuer = me?.issuer;
   seed.account.displayName = me?.display_name ?? undefined;
+  // The API knows a user's name only once it is saved: until then other users see this one by email. Save the name
+  // from the sign-in (the one given at sign-up) the first time, once; it can be changed under User settings.
+  const signedInName = viewer?.name?.trim();
+  if (me && !me.display_name && signedInName && signedInName !== viewer?.email && signedInName.length <= 100)
+    void Promise.resolve()
+      .then(() => api.setDisplayName(signedInName))
+      .catch(() => undefined);
   seed.account.askEverySignIn = me?.ask_every_sign_in ?? false;
   const rules = await Promise.resolve()
     .then(() => api.send<SignInRulesView>("GET", "/v1/orgs/current/sign-in-rules"))

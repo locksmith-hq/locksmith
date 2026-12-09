@@ -2139,7 +2139,8 @@ function ScopeSwitch({
   );
   if (!all && projects.length <= 1 && !canCreate)
     return (
-      <span className="scope inline-flex items-center gap-2" title="Your project">
+      // Laid out like the switcher's button (`.org`: the name over its small label), without the chevron or menu.
+      <span className="org scope inline-flex items-center gap-2 px-2.5" title="Your project">
         {face}
       </span>
     );

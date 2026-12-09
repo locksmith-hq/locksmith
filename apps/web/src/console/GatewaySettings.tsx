@@ -32,8 +32,8 @@ const POLICY_TEXT: Record<PolicyState["policy"], { title: string; on: string; of
   },
   service_grants_expire: {
     title: "Service agent grants expire",
-    on: "A grant to a service agent that names no end lasts 6 months, then is renewed in one click on the Grants page.",
-    off: "Off: a grant to a service agent with no end lasts until it is revoked.",
+    on: "A grant lasts as long as chosen when it is given (7 days unless you pick another time). A grant to a service agent given with no end (Until removed) lasts 6 months instead, then is renewed in one click on the Grants page.",
+    off: "Off: a grant to a service agent given with no end (Until removed) lasts until it is revoked.",
   },
 };
 

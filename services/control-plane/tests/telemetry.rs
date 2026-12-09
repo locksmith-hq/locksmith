@@ -35,10 +35,11 @@ async fn unreachable_otlp_endpoint_never_fails_requests_and_logs_once_without_cr
     for _ in 0..30 {
         let res = app
             .clone()
-            .oneshot(Request::get("/healthz").body(Body::empty()).unwrap())
+            // Not a health probe: those finish at debug level.
+            .oneshot(Request::get("/nope").body(Body::empty()).unwrap())
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 

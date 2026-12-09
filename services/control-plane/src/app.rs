@@ -531,20 +531,26 @@ async fn fallback() -> ApiError {
 /// Liveness: `200` whenever the process serves requests.
 #[utoipa::path(get, path = "/healthz", operation_id = "get_healthz", tag = "health", summary = "Liveness probe",
     responses((status = 200, description = "The process is up")))]
-async fn healthz() -> StatusCode {
-    StatusCode::OK
+async fn healthz() -> (axum::Extension<Probe>, StatusCode) {
+    (axum::Extension(Probe), StatusCode::OK)
 }
 
 /// Readiness: `200` once migrations are applied and Postgres answers.
 #[utoipa::path(get, path = "/readyz", operation_id = "get_readyz", tag = "health", summary = "Readiness probe",
     responses((status = 200, description = "Ready"), (status = 503, description = "Not ready")))]
-async fn readyz(State(state): State<AppState>) -> StatusCode {
-    if state.readiness.is_ready() {
+async fn readyz(State(state): State<AppState>) -> (axum::Extension<Probe>, StatusCode) {
+    let status = if state.readiness.is_ready() {
         StatusCode::OK
     } else {
         StatusCode::SERVICE_UNAVAILABLE
-    }
+    };
+    (axum::Extension(Probe), status)
 }
+
+/// Marks a health probe's response: its "request finished" line is logged at debug, since a
+/// container runtime asks every few seconds.
+#[derive(Clone, Copy)]
+struct Probe;
 
 /// Server span named by route template (`GET /v1/projects/{id}`), never by the raw path.
 /// Records only method and route; status and org id are filled in later. No headers, no bodies.
@@ -569,9 +575,10 @@ fn record_response<B>(res: &Response<B>, latency: Duration, span: &tracing::Span
     let status = res.status().as_u16();
     // As i64: tracing-opentelemetry exports u64 fields as strings, OTel wants an int.
     span.record("http.response.status_code", i64::from(status));
-    tracing::info!(
-        status,
-        latency_ms = latency.as_millis() as u64,
-        "request finished"
-    );
+    let latency_ms = latency.as_millis() as u64;
+    if res.extensions().get::<Probe>().is_some() {
+        tracing::debug!(status, latency_ms, "request finished");
+    } else {
+        tracing::info!(status, latency_ms, "request finished");
+    }
 }

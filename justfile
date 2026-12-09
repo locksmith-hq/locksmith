@@ -1,6 +1,6 @@
 set positional-arguments
 
-ci: fmt lint test-rust test-web tree-check diagram-check public-check migration-guard
+ci: fmt lint test-rust test-web tree-check diagram-check docs-check public-check migration-guard
 
 # Fast local check: fmt + lint only for files committed on this branch since `base`.
 # The full `just ci` runs in GitHub Actions on every PR.
@@ -74,6 +74,10 @@ tree-check:
 diagram-check:
     scripts/diagram-check.sh
 
+# The self-hosting Settings reference (apps/docs/settings.mjs) names every variable the services read, and no other.
+docs-check:
+    node apps/docs/settings-check.mjs
+
 
 # Public-readiness hygiene: licences, root docs, links, denylist, secret canary.
 public-check:
@@ -84,6 +88,13 @@ public-check:
 migration-guard:
     scripts/check-migrations.test.sh
     scripts/check-migrations.sh
+
+# Release scripts (release.yml): make-manifest, gen-formula and verify-release against a stub dist/ with a throwaway
+# minisign key and a stub cosign. Needs minisign and jq; says SKIP, never PASS, when they are missing.
+release-verify:
+    scripts/make-manifest.test.sh
+    scripts/gen-formula.test.sh
+    scripts/verify-release.test.sh
 
 # Install a git pre-push hook that runs the denylist check (see docs/public-private-boundary.md).
 install-hooks:

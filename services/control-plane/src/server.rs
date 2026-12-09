@@ -462,23 +462,29 @@ where
     let companion_abort = companion
         .as_ref()
         .map(tokio::task::JoinHandle::abort_handle);
+    // A database newer than this binary stops the server: it never serves an unknown schema.
+    let refused = Arc::new(AtomicBool::new(false));
+    let migrations_abort = migrations
+        .as_ref()
+        .map(tokio::task::JoinHandle::abort_handle);
+    let newer_schema = {
+        let refused = refused.clone();
+        async move {
+            if let Some(task) = migrations
+                && let Ok(Err(_)) = task.await
+            {
+                refused.store(true, Ordering::SeqCst);
+                return;
+            }
+            std::future::pending::<()>().await;
+        }
+    };
     let shutdown = {
         let ended = companion_ended.clone();
         async move {
-            match companion {
-                Some(task) => tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    result = task => {
-                        ended.store(true, Ordering::SeqCst);
-                        match result {
-                            Ok(Err(e)) => tracing::error!(error = %e, "the companion server failed"),
-                            _ => tracing::error!("the companion server stopped"),
-                        }
-                    }
-                },
-                None => {
-                    let _ = tokio::signal::ctrl_c().await;
-                }
+            tokio::select! {
+                () = newer_schema => {}
+                () = companion_or_signal(companion, ended) => {}
             }
         }
     };
@@ -491,7 +497,7 @@ where
     if let Some(c) = companion_abort {
         c.abort();
     }
-    if let Some(m) = migrations {
+    if let Some(m) = migrations_abort {
         m.abort();
     }
     probe.abort();
@@ -505,11 +511,35 @@ where
     database.close().await;
     let _ = tokio::task::spawn_blocking(move || telemetry.shutdown()).await;
     match served {
-        Ok(()) if companion_ended.load(Ordering::SeqCst) => ExitCode::FAILURE,
+        Ok(()) if companion_ended.load(Ordering::SeqCst) || refused.load(Ordering::SeqCst) => {
+            ExitCode::FAILURE
+        }
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "server error");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// Until Ctrl-C, or until the companion ends (then `ended` is set).
+async fn companion_or_signal(
+    companion: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
+    ended: Arc<AtomicBool>,
+) {
+    match companion {
+        Some(task) => tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            result = task => {
+                ended.store(true, Ordering::SeqCst);
+                match result {
+                    Ok(Err(e)) => tracing::error!(error = %e, "the companion server failed"),
+                    _ => tracing::error!("the companion server stopped"),
+                }
+            }
+        },
+        None => {
+            let _ = tokio::signal::ctrl_c().await;
         }
     }
 }

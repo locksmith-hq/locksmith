@@ -1,0 +1,22 @@
+{{- if not .Values.persistence.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "locksmith.fullname" . }}-data
+  labels:
+    {{- include "locksmith.labels" . | nindent 4 }}
+  {{- if .Values.persistence.keep }}
+  annotations:
+    # The keys made on first start live here: uninstalling the release must not delete them.
+    helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  accessModes:
+    {{- toYaml .Values.persistence.accessModes | nindent 4 }}
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+{{- end }}

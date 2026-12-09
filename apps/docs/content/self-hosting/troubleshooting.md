@@ -1,0 +1,69 @@
+# Troubleshooting
+
+Start with the state of the services and the server's log:
+
+```sh
+docker compose ps
+docker compose logs locksmith
+```
+
+## The setup link is lost
+
+While nobody has signed in, every start of the server prints a new setup link, and the old one stops working.
+Restart the server and read the log again:
+
+```sh
+docker compose restart locksmith
+docker compose logs locksmith | grep setup
+```
+
+Once someone has signed up through a setup link, no new link is printed: that user owns the install. To start over
+on a new install, remove it with `docker compose down -v`, which deletes all its data.
+
+## "This Locksmith lets in invited users only"
+
+The install lets in only its owner and the users they invite. You see this when you sign up or sign in with an email
+address that has no open invite, or when nobody has used the setup link yet.
+
+- Before the install has an owner: open the setup link from the log (see above).
+- After: ask an admin to invite your email address, and open the invite link they send you. Sign up with the same
+  email address the invite names.
+
+## Sign-in does not load at first start
+
+The sign-in service needs 30 to 60 seconds after its first start, longer on a small machine, before it answers.
+Wait until `docker compose ps` shows `keycloak` as `healthy`, then reload the page. To follow it:
+
+```sh
+docker compose logs -f keycloak
+```
+
+## A port is already in use
+
+`docker compose up` fails with an error such as `port is already allocated` or `address already in use` when another
+program listens on 8080, 8081 or 8180. Choose other host ports in `.env`, and change the matching address with each:
+
+```sh
+LOCKSMITH_PORT=9080
+LOCKSMITH_URL=http://localhost:9080
+LOCKSMITH_AUTH_PORT=9180
+LOCKSMITH_AUTH_URL=http://localhost:9180
+LOCKSMITH_GATEWAY_PORT=9081
+LOCKSMITH_GATEWAY_URL=http://localhost:9081
+```
+
+Set the addresses before the first start: the sign-in service keeps the console address it first started with.
+
+## The console cannot save a secret value, or sign-in fails, on a server
+
+You opened Locksmith over plain `http://` on an address other than `localhost`. Browsers seal secret values and
+sign in only on a secure origin. Serve Locksmith over https: see [Reverse proxy and TLS](reverse-proxy.md).
+
+## The server does not start
+
+- `set POSTGRES_PASSWORD in .env`: `.env` is missing, or has no password. See [Quick start](quick-start.md).
+- `cannot start: the key file ... does not hold a valid key`: a file in `/data/keys` was edited or cut short. Restore
+  the `data` volume from your backup; the keys cannot be made again.
+- The log repeats `waiting for the database (...)`: the reason is in the brackets. Check
+  `docker compose logs postgres`. If you changed
+  `POSTGRES_PASSWORD` after the first start, set it back: the database keeps the password it was made with.

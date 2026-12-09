@@ -1,0 +1,130 @@
+/* The docs site's layout. Colours, sizes and fonts come from the design system's tokens (assets/tokens.css). */
+body {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  min-height: 100vh;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+nav {
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+  padding: 24px 16px;
+}
+
+nav .home {
+  display: block;
+  margin-bottom: 16px;
+  color: var(--foreground);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+nav li a {
+  display: block;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  text-decoration: none;
+}
+
+nav li a:hover,
+nav li a[aria-current="page"] {
+  background: var(--sidebar-accent);
+  color: var(--foreground);
+}
+
+main {
+  max-width: 860px;
+  padding: 32px 48px 64px;
+}
+
+a {
+  color: var(--brand-text);
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.25;
+}
+
+h2 {
+  margin-top: 2em;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+
+code {
+  background: var(--muted);
+  border-radius: var(--radius-sm);
+  padding: 1px 4px;
+}
+
+pre {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 12px 16px;
+  overflow-x: auto;
+}
+
+pre code {
+  background: none;
+  padding: 0;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1em 0;
+  font-size: var(--font-size-md);
+}
+
+th,
+td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  background: var(--secondary);
+}
+
+td:first-child code {
+  white-space: nowrap;
+}
+
+@media (max-width: 800px) {
+  body {
+    grid-template-columns: 1fr;
+  }
+
+  nav {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  main {
+    padding: 24px 16px 48px;
+  }
+}

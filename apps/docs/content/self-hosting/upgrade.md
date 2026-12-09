@@ -1,0 +1,32 @@
+# Upgrade
+
+Each release publishes both images and a `compose.yaml` pinned to them. The server applies database migrations when
+it starts, so an upgrade is a pull and a restart.
+
+1. [Back up](backup.md) the database and the `data` volume.
+2. Read the release notes of every release between yours and the new one.
+3. Point the install at the new release, in one of two ways:
+   - set `LOCKSMITH_VERSION` in `.env` to the new version (for example `LOCKSMITH_VERSION=1.4.0`), or
+   - download `compose.yaml` from the new release over the old one, and leave `LOCKSMITH_VERSION` unset.
+4. Pull and restart:
+
+   ```sh
+   docker compose pull
+   docker compose up -d
+   ```
+
+5. Check that the services are healthy and see the version:
+
+   ```sh
+   docker compose ps
+   docker compose exec locksmith locksmith version
+   ```
+
+The server migrates the database before it serves requests, and the gateway waits until the server is healthy. If a
+migration fails, the server does not become healthy and its log repeats why (`docker compose logs locksmith` shows
+`waiting for the database (migrations failed: ...)`). Restore your backup to go back to the old release.
+
+## Never downgrade
+
+A newer release may change the database in ways an older one cannot read. To go back, restore the backup you took
+before the upgrade, with the `compose.yaml` and `.env` of the old release.

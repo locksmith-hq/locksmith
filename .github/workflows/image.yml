@@ -1,8 +1,8 @@
 name: image
 
 # Builds the self-hosted images (infra/docker) and smoke-tests them: one container next to a Postgres
-# (scripts/image-smoke.sh), then the compose bundle as a user starts it (scripts/bundle-smoke.sh). Nothing is pushed;
-# release.yml publishes the images and the bundle.
+# (scripts/image-smoke.sh), then the compose bundle as a user starts it (scripts/bundle-smoke.sh), and lints and renders
+# the Helm chart (infra/helm/locksmith). Nothing is pushed; release.yml publishes the images and the bundle.
 on:
   pull_request:
   push:
@@ -37,6 +37,29 @@ jobs:
         with:
           filters: .github/affected.yml
           predicate-quantifier: every
+
+  # The Helm chart: lint it and render it with the bundled database and with an external one, Ingress and SMTP.
+  chart:
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint and render the chart
+        run: |
+          chart=infra/helm/locksmith
+          helm lint "$chart" --strict --set postgresql.auth.password=ci0only
+          helm template ls "$chart" --set postgresql.auth.password=ci0only > /dev/null
+          helm template ls "$chart" --set postgresql.bundled=false --set postgresql.external.host=db.example.test \
+            --set postgresql.auth.existingSecret=db --set ingress.enabled=true \
+            --set ingress.hosts.console=locksmith.example.test --set ingress.hosts.auth=auth.example.test \
+            --set ingress.hosts.gateway=gateway.example.test --set smtp.host=mail.example.test --set smtp.port=587 \
+            --set smtp.from=alerts@example.test > /dev/null
+          if helm template ls "$chart" > /dev/null 2>&1; then
+            echo "the chart rendered without a database password" >&2; exit 1
+          fi
 
   image:
     needs: changes

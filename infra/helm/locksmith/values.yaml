@@ -1,0 +1,130 @@
+# Locksmith on Kubernetes. This chart mirrors the compose bundle (infra/docker/compose.yaml): read its comments too.
+#
+# Minimum install:
+#   helm install locksmith infra/helm/locksmith --set postgresql.auth.password=$(openssl rand -hex 24)
+# then follow the notes helm prints (the setup link is in the server's logs).
+
+image:
+  # The server: `locksmith serve api` (console and API, port 8080) and `locksmith serve gateway` (port 8081).
+  repository: ghcr.io/locksmith-hq/locksmith
+  # Empty: the chart's appVersion. Pin a release (for example 1.4.0) in production.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+keycloakImage:
+  # Sign-in: Keycloak with the Locksmith theme and realm.
+  repository: ghcr.io/locksmith-hq/locksmith-keycloak
+  # Empty: the same tag as image.tag. Always run the two images at the same version.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Where people open Locksmith, its sign-in and its gateway, as a browser sees them. On anything but localhost use
+# https:// addresses (an Ingress with TLS): browsers seal secrets only on a secure address. The defaults suit
+# `kubectl port-forward` (see the notes helm prints).
+urls:
+  console: http://localhost:8080
+  auth: http://localhost:8180
+  gateway: http://localhost:8081
+
+# The workspace's name when the owner sets the install up (it can be renamed later).
+workspaceName: Locksmith
+
+# The server's data volume (/data): keys made on first start. Back it up together with the database: without it no
+# secret can be opened. The API and the gateway run as two containers of one pod and share it, so ReadWriteOnce works.
+persistence:
+  # Use a claim you made yourself instead of one the chart makes.
+  existingClaim: ""
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  size: 1Gi
+  # Keep the claim when the release is uninstalled (it holds the keys).
+  keep: true
+
+# `locksmith serve api`: the console and the API. One replica, replaced with Recreate (the data volume is
+# ReadWriteOnce and the server migrates the database at start).
+api:
+  resources: {}
+  # Extra environment variables, as a list of Kubernetes EnvVar.
+  extraEnv: []
+
+# `locksmith serve gateway`: the gateway agents call, the only part that decrypts. It runs as a second container in
+# the API's pod and reads the keys (the local key-encryption key and the gateway service token) from the same data
+# volume, as the compose bundle's two services do.
+gateway:
+  resources: {}
+  extraEnv: []
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+service:
+  type: ClusterIP
+  # Port of the console and API Service.
+  apiPort: 8080
+  # Port of the gateway Service.
+  gatewayPort: 8081
+  # Port of the sign-in Service.
+  authPort: 8080
+
+# Sign-in (Keycloak 26). It keeps its own database, `keycloak`, next to Locksmith's.
+keycloak:
+  resources: {}
+  extraEnv: []
+
+postgresql:
+  # true: run Postgres in the release (a StatefulSet with its own volume). false: use external below.
+  bundled: true
+  auth:
+    username: locksmith
+    database: locksmith
+    # The sign-in database. Bundled: made on first start. External: create it before installing.
+    keycloakDatabase: keycloak
+    # The password (letters and digits only: it goes into a URL). Set it, or name existingSecret instead.
+    password: ""
+    # A Secret you made, holding the password under existingSecretKey. Wins over password.
+    existingSecret: ""
+    existingSecretKey: password
+  image:
+    repository: postgres
+    tag: "18.7"
+    pullPolicy: IfNotPresent
+  persistence:
+    storageClass: ""
+    size: 8Gi
+  resources: {}
+  # Used when bundled is false. The user above must own both databases.
+  external:
+    host: ""
+    port: 5432
+
+# Notification email through an SMTP relay. Off unless host, port and from are all set.
+smtp:
+  host: ""
+  port: ""
+  # The sender, for example "Locksmith <alerts@example.com>".
+  from: ""
+  # "1": TLS from the first byte (port 465). Otherwise STARTTLS is required when user is set, and plain SMTP is used
+  # when it is not (a relay inside your network).
+  secure: ""
+  user: ""
+  # A Secret holding the relay's password under existingSecretKey (never put the password in values).
+  existingSecret: ""
+  existingSecretKey: password
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # One host each. Set urls.* to the matching https:// addresses.
+  hosts:
+    console: ""
+    auth: ""
+    gateway: ""
+  # For example: [{secretName: locksmith-tls, hosts: [locksmith.example.com, auth.example.com, gateway.example.com]}]
+  tls: []

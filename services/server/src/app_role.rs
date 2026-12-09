@@ -52,7 +52,11 @@ pub async fn prepare(lookup: Lookup) -> Result<Lookup, CannotStart> {
     loop {
         match run_and_set_app_password(options.clone(), &password).await {
             Ok(()) => break,
-            Err(e @ (AppPasswordError::BadPassword | AppPasswordError::Alter(_))) => {
+            Err(
+                e @ (AppPasswordError::BadPassword
+                | AppPasswordError::Alter(_)
+                | AppPasswordError::NewerSchema(_)),
+            ) => {
                 eprintln!("cannot start: {e}");
                 return Err(CannotStart);
             }

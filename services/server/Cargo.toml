@@ -47,6 +47,8 @@ uuid = { workspace = true, features = ["v4"] }
 tempfile = "3.27"
 # The Postgres test (`tests/sealed_pg.rs`): the API stores what the core in this process made.
 ls-pg-test = { path = "../../crates/ls-pg-test" }
+# The upgrade test (`tests/upgrades_pg.rs`) holds sqlx's migration lock and writes a newer migration row.
+sqlx-core = { version = "0.9.0", default-features = false, features = ["migrate"] }
 ls-envelope = { path = "../../crates/ls-envelope" }
 ls-crypto = { path = "../../crates/ls-crypto" }
 http = "1"

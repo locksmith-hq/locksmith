@@ -39,7 +39,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 | `services/gateway` | Rust service (axum) | `just test gateway` | yes (`audit_pg`) | `just relay-smoke`, `just connector-smoke` | Package `ls-gateway` |
 | `services/server` | Rust service (axum) | `cargo test -p ls-server` | yes (`sealed_pg`) | none | Package `ls-server`; binary `locksmith-server` (API and core in one process) |
 | `apps/desktop` | Tauri app (npm + Rust) | `just test desktop` | no | `just apps-build` | Runs `just desktop-test` (fmt, clippy, cargo test) plus `npm test`; not in the root Cargo workspace |
-| `apps/docs` | npm static site | `just test docs` | no | `just test-web` | No tests of its own; `npm run build` in `just test-web` builds it |
+| `apps/docs` | npm static site | `just test docs` | no | `just test-web` | `node --test`: the self-hosting Settings reference matches the code and is regenerated (`npm run gen`); the build fails otherwise. `just docs-check` (hygiene) runs the code check alone |
 | `apps/keycloak-theme` | npm Keycloak login theme (Keycloakify) | `just test keycloak-theme` | no | `just test-web` | No tests of its own; `npm run build` in `just test-web` builds it, and the `e2e-web` Playwright suite signs in through it |
 | `apps/site` | npm landing page (static) | `just test site` | no | `just test-web` | Runs `npm test --workspace apps/site` (the waiting list form's logic); `npm run build` in `just test-web` builds it. Hosting and the waiting list endpoint are not in this repository |
 | `apps/web` | npm web console | `just test web` | no | `just test-web` | Runs `npm test --workspace apps/web` |

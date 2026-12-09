@@ -1,0 +1,455 @@
+// The settings a self-hosted install may set, for the Settings reference page (content/self-hosting/settings.md).
+// settings-check.mjs compares this file with the code: every name here must exist there, and every variable the
+// self-hosted services read must be here or in `notForSelfHosting` with a reason.
+
+/** Groups, in page order. `where` says how a value reaches the containers. */
+export const groups = [
+  {
+    id: "compose",
+    title: "Compose file (.env)",
+    where:
+      "Set these in `.env` next to `compose.yaml`. The compose file passes them to the right containers, so this is where most installs change anything.",
+  },
+  {
+    id: "server",
+    title: "Server",
+    where:
+      "Read by `locksmith serve api` (the `locksmith` service). The compose file already sets the ones marked *compose*; set others in `compose.override.yaml` under `services.locksmith.environment`.",
+  },
+  {
+    id: "mail",
+    title: "Email (optional)",
+    where:
+      "Read by the `locksmith` service. Set them in `.env`: the compose file passes them through, empty unless set. Without them nothing is emailed, and setup and invite links still work: you send them yourself.",
+  },
+  {
+    id: "keys",
+    title: "Keys made on first start",
+    where:
+      "The server makes each of these once, in `/data/keys` on the `data` volume, and reads them on every start. Set one only to bring a key from elsewhere; a value set in the environment wins over its file. Never change one on a running install: data sealed with the old key can no longer be opened.",
+  },
+  {
+    id: "gateway",
+    title: "Gateway",
+    where:
+      "Read by `locksmith serve gateway` (the `gateway` service). Set them in `compose.override.yaml` under `services.gateway.environment`.",
+  },
+];
+
+/**
+ * One row per variable. `default` is what applies when it is unset: `compose` and `image` name where a default comes
+ * from when it is not the program's own. `secret: true` marks values to keep out of shell history and tickets.
+ */
+export const settings = [
+  // Compose file
+  {
+    name: "POSTGRES_PASSWORD",
+    group: "compose",
+    default: "none: required",
+    meaning:
+      "The database password. Letters and digits only, because it goes into a URL. Make one with `openssl rand -hex 24`. Keep it with your backups: a restored database expects it.",
+    secret: true,
+  },
+  {
+    name: "LOCKSMITH_VERSION",
+    group: "compose",
+    default: "the release the compose file came from",
+    meaning: "The image tag of `locksmith` and `locksmith-keycloak`. Set it to move to another release (see Upgrade).",
+  },
+  {
+    name: "LOCKSMITH_URL",
+    group: "compose",
+    default: "`http://localhost:8080`",
+    meaning:
+      "The address users open: the web console and the API, on one origin. Becomes the server's `LOCKSMITH_CONSOLE_URL`, starts the setup link, and is written into the sign-in realm on the first start.",
+  },
+  {
+    name: "LOCKSMITH_AUTH_URL",
+    group: "compose",
+    default: "`http://localhost:8180`",
+    meaning:
+      "The address of the sign-in service as the browser reaches it. Becomes Keycloak's hostname and the issuer the server checks tokens against.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_URL",
+    group: "compose",
+    default: "`http://localhost:8081`",
+    meaning:
+      "The gateway's address. The server calls it to share a saved secret by link, so it must be reachable from the `locksmith` container too.",
+  },
+  {
+    name: "LOCKSMITH_WORKSPACE_NAME",
+    group: "compose",
+    default: "`Locksmith`",
+    meaning: "The workspace's name when the owner sets the install up. It can be renamed later in the console.",
+  },
+  {
+    name: "LOCKSMITH_PORT",
+    group: "compose",
+    default: "`8080`",
+    meaning:
+      "Host port of the console and API, or `127.0.0.1:8080` to publish it on this machine only. Change `LOCKSMITH_URL` with the port.",
+  },
+  {
+    name: "LOCKSMITH_AUTH_PORT",
+    group: "compose",
+    default: "`8180`",
+    meaning:
+      "Host port of the sign-in service, optionally with an address as above. Change `LOCKSMITH_AUTH_URL` with the port.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_PORT",
+    group: "compose",
+    default: "`8081`",
+    meaning:
+      "Host port of the gateway, optionally with an address as above. Change `LOCKSMITH_GATEWAY_URL` with the port.",
+  },
+
+  // Server
+  {
+    name: "DATABASE_OWNER_URL",
+    group: "server",
+    default: "*compose*: the `postgres` service",
+    meaning:
+      "Postgres URL of the database's owner. The server applies migrations with it at start and gives the request role (`locksmith_app`) a password of its own.",
+    secret: true,
+  },
+  {
+    name: "DATABASE_URL",
+    group: "server",
+    default: "built from `DATABASE_OWNER_URL` and `LOCKSMITH_APP_DB_PASSWORD`",
+    meaning:
+      "Postgres URL the server uses for requests, as `locksmith_app`. Set it only when you manage that role's password yourself; the server then leaves the password alone.",
+    secret: true,
+  },
+  {
+    name: "LOCKSMITH_MIGRATE_ON_START",
+    group: "server",
+    default: "`1`",
+    meaning:
+      "`1` applies pending migrations at start. `0` skips them and needs no owner URL; then run `locksmith migrate` yourself before starting a new version.",
+  },
+  {
+    name: "LOCKSMITH_BIND",
+    group: "server",
+    default: "*image*: `0.0.0.0:8080`",
+    meaning: "Address and port the console and API listen on inside the container.",
+  },
+  {
+    name: "LOCKSMITH_DATA_DIR",
+    group: "server",
+    default: "*image*: `/data`",
+    meaning: "Where the install keeps the keys it makes (`<dir>/keys`). Mount a volume here and back it up.",
+  },
+  {
+    name: "LOCKSMITH_INSTALL",
+    group: "server",
+    default: "`single` (with `locksmith serve`)",
+    meaning:
+      "`single`: one workspace, a setup link while nobody has signed in, and invite-only sign-up after that. Leave it unset.",
+  },
+  {
+    name: "LOCKSMITH_WORKSPACE_NAME",
+    group: "server",
+    default: "*compose*: from `.env`",
+    meaning: "See the compose setting of the same name.",
+  },
+  {
+    name: "LOCKSMITH_CONSOLE_URL",
+    group: "server",
+    default: "*compose*: `LOCKSMITH_URL`",
+    meaning:
+      "The console's public address. The setup link starts with it, and agents that sign in through MCP are sent to it.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_URL",
+    group: "server",
+    default: "*compose*: from `.env`",
+    meaning:
+      "See the compose setting of the same name. Needs `LOCKSMITH_GATEWAY_SERVICE_TOKEN`, which is made on first start.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_ISSUER",
+    group: "server",
+    default: "*compose*: `LOCKSMITH_AUTH_URL/realms/locksmith`",
+    meaning:
+      "The sign-in issuer (`iss`) user tokens must carry. Set together with the audience and the JWKS URL, or not at all.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_AUDIENCE",
+    group: "server",
+    default: "*compose*: `locksmith-api`",
+    meaning: "The audience (`aud`) user tokens must include.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_JWKS_URL",
+    group: "server",
+    default: "*compose*: Keycloak inside the compose network",
+    meaning: "Where the server fetches the issuer's signing keys. An `http` or `https` URL the container can reach.",
+  },
+  {
+    name: "LOCKSMITH_CONSOLE_OIDC_ISSUER",
+    group: "server",
+    default: "`LOCKSMITH_OIDC_ISSUER`",
+    meaning: "The issuer as the browser reaches it, when that differs from the one the server checks.",
+  },
+  {
+    name: "LOCKSMITH_CONSOLE_OIDC_CLIENT_ID",
+    group: "server",
+    default: "*compose*: `locksmith-web`",
+    meaning: "The console's client id at the issuer.",
+  },
+  {
+    name: "LOCKSMITH_CONSOLE_OIDC_RESOURCE",
+    group: "server",
+    default: "unset",
+    meaning:
+      "The `resource` the console asks the issuer for, when the issuer needs one to put the API in the audience.",
+  },
+  {
+    name: "LOCKSMITH_CONSOLE_OIDC_SIGNUP",
+    group: "server",
+    default: "unset",
+    meaning: "`1` or `0` to show or hide the sign-up link on the sign-in page.",
+  },
+  {
+    name: "LOCKSMITH_CONSOLE_DIR",
+    group: "server",
+    default: "*image*: `/usr/share/locksmith/console`",
+    meaning: "Where the built web console is. Unset and missing: only the API is served.",
+  },
+  {
+    name: "LOCKSMITH_OAUTH_ISSUER",
+    group: "server",
+    default: "`LOCKSMITH_CONSOLE_URL/v1/oauth`",
+    meaning:
+      "The issuer of agent sign-in for MCP clients, when they reach it through another address than the console.",
+  },
+  {
+    name: "LOCKSMITH_MCP_RESOURCE_URL",
+    group: "server",
+    default: "unset: `/mcp` answers 401",
+    meaning:
+      "The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. Needs the `LOCKSMITH_OIDC_*` settings.",
+  },
+  {
+    name: "LOCKSMITH_WEB_ORIGINS",
+    group: "server",
+    default: "unset",
+    meaning:
+      "Other origins, comma-separated, whose pages may call the API from a browser. Not needed for the console, which is served on the API's own origin.",
+  },
+  {
+    name: "LOCKSMITH_WORKLOAD_RATE_PER_POLICY",
+    group: "server",
+    default: "`60`",
+    meaning: "Workload token exchanges allowed per policy per minute. `0` turns the limit off.",
+  },
+  {
+    name: "LOCKSMITH_WORKLOAD_RATE_PER_SOURCE",
+    group: "server",
+    default: "`30`",
+    meaning: "Workload token exchanges allowed per source address per minute. `0` turns the limit off.",
+  },
+  {
+    name: "LOCKSMITH_WORKLOAD_JTI_CACHE_ENTRIES",
+    group: "server",
+    default: "`100000`",
+    meaning: "How many external token ids the replay check remembers.",
+  },
+  {
+    name: "OTEL_EXPORTER_OTLP_ENDPOINT",
+    group: "server",
+    default: "unset: no export",
+    meaning: "An OpenTelemetry collector to send traces to. The gateway reads it too.",
+  },
+  {
+    name: "RUST_LOG",
+    group: "server",
+    default: "`info`",
+    meaning:
+      "Log filter, for example `debug` or `info,ls_control_plane=debug`. The gateway reads it too. No level logs a secret value.",
+  },
+
+  // Mail
+  {
+    name: "SMTP_HOST",
+    group: "mail",
+    default: "unset: no email",
+    meaning: "The SMTP relay. Email is sent only when `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM` are all set.",
+  },
+  { name: "SMTP_PORT", group: "mail", default: "none", meaning: "The relay's port, for example `587` or `465`." },
+  {
+    name: "SMTP_FROM",
+    group: "mail",
+    default: "none",
+    meaning: "The sender, for example `Locksmith <locksmith@example.com>`.",
+  },
+  {
+    name: "SMTP_SECURE",
+    group: "mail",
+    default: "`0`",
+    meaning:
+      "`1`: TLS from the first byte (port 465). `0`: STARTTLS when a user is set; a plain connection without a user, for a local relay only.",
+  },
+  { name: "SMTP_USER", group: "mail", default: "unset", meaning: "User name at the relay." },
+  { name: "SMTP_PASSWORD", group: "mail", default: "unset", meaning: "Password at the relay.", secret: true },
+
+  // Keys
+  {
+    name: "LOCKSMITH_LOCAL_KEK",
+    group: "keys",
+    default: "file `local-kek`",
+    meaning:
+      "The key that wraps every secret's data key. Without it no secret can be opened. The gateway reads it too.",
+    secret: true,
+  },
+  {
+    name: "LOCKSMITH_AGENT_SIGNING_KEY",
+    group: "keys",
+    default: "file `agent-signing-key`",
+    meaning: "Signs agent tokens.",
+    secret: true,
+  },
+  {
+    name: "LOCKSMITH_CORE_SEAL_SIGNING_KEY",
+    group: "keys",
+    default: "file `seal-signing-key`",
+    meaning:
+      "Signs each environment's seal key. The console checks seal keys against its public half before sealing a value.",
+    secret: true,
+  },
+  {
+    name: "LOCKSMITH_LOCAL_CHECKPOINT_KEY",
+    group: "keys",
+    default: "file `checkpoint-ed25519`",
+    meaning: "Signs audit log checkpoints (Ed25519).",
+    secret: true,
+  },
+  {
+    name: "LOCKSMITH_AUDIT_CHECKPOINT_ML_DSA_SEED",
+    group: "keys",
+    default: "file `checkpoint-ml-dsa`",
+    meaning: "Signs audit log checkpoints with the post-quantum ML-DSA-65 key, next to the Ed25519 signature.",
+    secret: true,
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_SERVICE_TOKEN",
+    group: "keys",
+    default: "file `gateway-service-token`",
+    meaning: "The token the gateway presents to the server. Both read the same file. At least 32 characters.",
+    secret: true,
+  },
+  {
+    name: "LOCKSMITH_APP_DB_PASSWORD",
+    group: "keys",
+    default: "file `db-app-password`",
+    meaning:
+      "The request role's database password, set on the role at each start. Not used when `DATABASE_URL` is set.",
+    secret: true,
+  },
+
+  // Gateway
+  {
+    name: "LOCKSMITH_GATEWAY_BIND",
+    group: "gateway",
+    default: "*image*: `0.0.0.0:8081`",
+    meaning: "Address and port the gateway listens on inside the container.",
+  },
+  {
+    name: "LOCKSMITH_CONTROL_PLANE_URL",
+    group: "gateway",
+    default: "*compose*: `http://locksmith:8080`",
+    meaning: "Where the gateway reaches the server.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_ORG_MODE",
+    group: "gateway",
+    default: "*image*: `token`",
+    meaning: "`token`: each request acts in the workspace of the agent token it carries. Leave it as it is.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_PUBLIC_URL",
+    group: "gateway",
+    default: "unset",
+    meaning:
+      "The gateway's public `https` URL. Set, MCP clients that call the gateway's `/mcp` are told where to sign in.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER",
+    group: "gateway",
+    default: "the gateway forwards `/v1/oauth` to the server",
+    meaning:
+      "The agent sign-in issuer MCP clients should use, when they reach the server's `/v1/oauth` directly. Needs `LOCKSMITH_GATEWAY_PUBLIC_URL`.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS",
+    group: "gateway",
+    default: "loopback only",
+    meaning:
+      "Public host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header. Add the gateway's public host name when agents use its MCP endpoint.",
+  },
+];
+
+/**
+ * Variables the self-hosted services read that this reference leaves out on purpose, with the reason. The check
+ * fails on a variable that is in neither list, so a new one is either documented or explained here.
+ */
+export const notForSelfHosting = {
+  // Development only.
+  LOCKSMITH_DEV_AUTH: "development sign-in without an issuer; refused by release builds",
+  LOCKSMITH_ALLOW_DEV_AUTH: "development sign-in without an issuer; refused by release builds",
+  LOCKSMITH_WORKLOAD_ALLOW_PRIVATE_ISSUERS: "local development with a stub workload issuer",
+  LOCKSMITH_CORE_WORKLOAD_ALLOW_PRIVATE_ISSUERS: "local development with a stub workload issuer",
+  LOCKSMITH_GATEWAY_AWS_STS_ENDPOINT: "tests against a local AWS emulator",
+  LOCKSMITH_GATEWAY_SSM_ENDPOINT: "tests against a local AWS emulator",
+  // Other key stores: a self-hosted install keeps its keys in the data volume.
+  OPENBAO_ADDR: "OpenBao key store, used by the development stack",
+  OPENBAO_CONTROL_PLANE_TOKEN: "OpenBao key store, used by the development stack",
+  OPENBAO_GATEWAY_TOKEN: "OpenBao key store, used by the development stack",
+  OPENBAO_TRANSIT_KEY: "OpenBao key store, used by the development stack",
+  OPENBAO_TRANSIT_KEY_VERSION: "OpenBao key store, used by the development stack",
+  OPENBAO_AUDIT_CHECKPOINT_TOKEN: "OpenBao key store, used by the development stack",
+  OPENBAO_AUDIT_CHECKPOINT_KEY: "OpenBao key store, used by the development stack",
+  LOCKSMITH_CORE_OPENBAO_ADDR: "OpenBao key store, used by the development stack",
+  LOCKSMITH_CORE_OPENBAO_TOKEN: "OpenBao key store, used by the development stack",
+  LOCKSMITH_CORE_OPENBAO_DEK_TOKEN: "OpenBao key store, used by the development stack",
+  LOCKSMITH_CORE_DEK_KEY: "OpenBao key store, used by the development stack",
+  LOCKSMITH_CORE_DEK_KEY_VERSION: "OpenBao key store, used by the development stack",
+  LOCKSMITH_CORE_CHECKPOINT_KEY: "OpenBao key store, used by the development stack",
+  LOCKSMITH_AWS_KMS_KEY_ARN: "AWS KMS key store of the hosted service",
+  LOCKSMITH_AWS_KMS_KEY_NAME: "AWS KMS key store of the hosted service",
+  LOCKSMITH_AWS_KMS_KEY_VERSION: "AWS KMS key store of the hosted service",
+  LOCKSMITH_CORE_AWS_KMS_KEY_ARN: "AWS KMS key store of the hosted service",
+  LOCKSMITH_CORE_AWS_KMS_KEY_NAME: "AWS KMS key store of the hosted service",
+  LOCKSMITH_CORE_AWS_KMS_KEY_VERSION: "AWS KMS key store of the hosted service",
+  LOCKSMITH_GATEWAY_AWS_KMS_KEY_ARN: "AWS KMS key store of the hosted service",
+  LOCKSMITH_GATEWAY_AWS_KMS_KEY_NAME: "AWS KMS key store of the hosted service",
+  // Hosted service plumbing.
+  AWS_REGION: "AWS KMS and mail queue of the hosted service",
+  AWS_ACCESS_KEY_ID: "AWS KMS and mail queue of the hosted service",
+  AWS_SECRET_ACCESS_KEY: "AWS KMS and mail queue of the hosted service",
+  AWS_SESSION_TOKEN: "AWS KMS and mail queue of the hosted service",
+  LOCKSMITH_MAIL_QUEUE_URL: "mail queue of the hosted service; a self-hosted install uses SMTP",
+  LOCKSMITH_GATEWAY_SSM_ENV: "the hosted gateway reads its settings from AWS SSM",
+  LOCKSMITH_GATEWAY_CONTROL_PLANE_SIGV4: "the hosted server sits behind an AWS-signed endpoint",
+  LOCKSMITH_GATEWAY_UPKEEP: "`request` is for hosts that freeze the process between requests",
+  LOCKSMITH_GATEWAY_MCP_STATELESS: "for several gateway instances behind one address",
+  LOCKSMITH_ISSUER_ADMIN_URL: "a Keycloak admin client, not set up by the compose bundle",
+  LOCKSMITH_ISSUER_ADMIN_REALM: "a Keycloak admin client, not set up by the compose bundle",
+  LOCKSMITH_ISSUER_ADMIN_CLIENT_ID: "a Keycloak admin client, not set up by the compose bundle",
+  LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET: "a Keycloak admin client, not set up by the compose bundle",
+  // The core runs inside the server process and takes the server's settings.
+  LOCKSMITH_CORE_BIND: "the core runs inside the server and needs no listener",
+  LOCKSMITH_CORE_SERVICE_TOKEN: "the core runs inside the server and needs no listener",
+  LOCKSMITH_CORE_DATABASE_URL: "the core in the server uses `DATABASE_URL`",
+  LOCKSMITH_CORE_AGENT_SIGNING_KEY: "the core in the server uses `LOCKSMITH_AGENT_SIGNING_KEY`",
+  LOCKSMITH_CORE_CHECKPOINT_ML_DSA_SEED: "only with the OpenBao key store",
+  LOCKSMITH_CORE_URL: "for a core in its own process; the server runs it inside",
+  // The gateway's fixed-workspace mode; the image runs it in token mode.
+  LOCKSMITH_GATEWAY_BINDINGS: "only with `LOCKSMITH_GATEWAY_ORG_MODE=fixed`, which the image does not use",
+  LOCKSMITH_GATEWAY_BINDINGS_TOML: "only with `LOCKSMITH_GATEWAY_ORG_MODE=fixed`, which the image does not use",
+  LOCKSMITH_GATEWAY_PG_LISTEN: "only with `LOCKSMITH_GATEWAY_ORG_MODE=fixed`, which the image does not use",
+  LOCKSMITH_GATEWAY_PG_TLS_CERT: "only with `LOCKSMITH_GATEWAY_ORG_MODE=fixed`, which the image does not use",
+  LOCKSMITH_GATEWAY_PG_TLS_KEY: "only with `LOCKSMITH_GATEWAY_ORG_MODE=fixed`, which the image does not use",
+};

@@ -1,0 +1,97 @@
+# Quick start
+
+Run Locksmith on one machine with Docker Compose. You need Docker with the Compose plugin (`docker compose version`
+works) and about 2 GB of free memory.
+
+The install has four containers:
+
+| Service | Image | Port | What it does |
+|---|---|---|---|
+| `locksmith` | `ghcr.io/locksmith-hq/locksmith` | 8080 | The web console and the API (`locksmith serve api`) |
+| `gateway` | `ghcr.io/locksmith-hq/locksmith` | 8081 | The gateway agents call, the only part that decrypts (`locksmith serve gateway`) |
+| `keycloak` | `ghcr.io/locksmith-hq/locksmith-keycloak` | 8180 | Sign-in |
+| `postgres` | `postgres` | none | The database, for Locksmith and for sign-in |
+
+## Start Locksmith
+
+1. Make an empty folder and download `compose.yaml` and `env.example` from a
+   [release](https://github.com/locksmith-hq/locksmith/releases). The release's `compose.yaml` is pinned to that
+   release's images.
+
+   ```sh
+   mkdir locksmith && cd locksmith
+   VERSION=x.y.z   # the release you want
+   curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/compose.yaml"
+   curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/env.example"
+   ```
+
+2. Copy `env.example` to `.env` and set `POSTGRES_PASSWORD` in it. Use letters and digits only: it goes into a URL.
+
+   ```sh
+   cp env.example .env
+   sed -i.bak "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env && rm .env.bak
+   ```
+
+   On a machine other than your own, decide its addresses now and set them in `.env` before the first start: see
+   [Reverse proxy and TLS](reverse-proxy.md).
+
+3. Start it.
+
+   ```sh
+   docker compose up -d
+   ```
+
+   The first start takes a minute or two: sign-in needs 30 to 60 seconds to get ready, and the gateway waits until
+   the server is healthy. `docker compose ps` shows every service as `healthy` or `running` when it is done.
+
+4. Find the setup link in the server's log.
+
+   ```sh
+   docker compose logs locksmith | grep setup
+   ```
+
+   It looks like `http://localhost:8080/#/setup/<token>`.
+
+5. Open the link and sign up. Whoever uses the link first becomes the owner of the install's one workspace, so open
+   it yourself, straight away. The link works once.
+
+## Invite your team
+
+After the owner has signed up, Locksmith lets in invited users only. Invite a user from the console with their
+email address, and send them the invite link it shows. The link proves the address, so Locksmith needs no mail
+server. To have Locksmith email invites and notifications, set the `SMTP_*` settings (see
+[Settings reference](settings.md#email-optional)).
+
+## Keys
+
+On the first start the server makes the install's keys in the `data` volume (`/data/keys`). The log says so once:
+
+```text
+made new keys in /data/keys (...). Back this directory up with the database: without it no secret can be opened.
+```
+
+Without these keys no secret can be opened, and they cannot be made again. Back up the `data` volume together with
+the database: see [Backup and restore](backup.md).
+
+## Change a setting
+
+Most settings go in `.env`; then run `docker compose up -d` again. Settings the compose file does not pass on go in
+a `compose.override.yaml` next to it, which Docker Compose reads by itself:
+
+```yaml
+services:
+  locksmith:
+    environment:
+      SMTP_HOST: smtp.example.com
+      SMTP_PORT: "587"
+      SMTP_FROM: Locksmith <locksmith@example.com>
+```
+
+Every setting is in the [Settings reference](settings.md).
+
+## Stop or remove it
+
+- `docker compose stop` stops the containers and keeps everything.
+- `docker compose down` removes the containers and keeps the volumes, so `docker compose up -d` brings the same
+  install back.
+- `docker compose down -v` also deletes the volumes: the database and the keys. Everything stored is gone for good.

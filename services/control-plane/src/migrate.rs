@@ -3,7 +3,13 @@
 //!
 //! The owner pool (`DATABASE_OWNER_URL`) exists only for the duration of [`run`] and is closed
 //! before it returns; the request path never sees it. Migrations are embedded in the binary.
-//! sqlx's migrator takes a Postgres advisory lock, so replicas starting together do not race.
+//! sqlx's migrator takes a Postgres advisory lock (`pg_advisory_lock`, keyed on the database name) around the whole
+//! run, so replicas starting together do not race: the second waits, then finds nothing to apply. A test
+//! (`services/server/tests/upgrades_pg.rs`) holds that lock and shows a run waits for it.
+//!
+//! An upgrade only ever moves the schema forward. When the database has a migration this binary does not know (a
+//! newer version ran against it), [`run`] refuses with [`NewerSchema`] before applying anything: nothing is ever
+//! rolled back, and the operator runs the newer image or restores the backup taken before the upgrade.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -293,6 +299,90 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
 ];
 
+/// The newest migration this binary carries.
+pub fn latest_version() -> i64 {
+    MIGRATIONS.last().map_or(0, |&(v, _, _)| v)
+}
+
+/// The database was migrated by a newer version than this binary: it holds migrations this binary does not know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewerSchema {
+    /// The newest migration applied to the database.
+    pub database: i64,
+    /// The newest migration this binary carries.
+    pub binary: i64,
+}
+
+impl std::fmt::Display for NewerSchema {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the database schema is at migration {}, but this binary (version {}) knows migrations up to {}: \
+             a newer Locksmith ran against this database. Run that newer image (or a later one), or restore the \
+             database backup taken before the upgrade. Locksmith never downgrades a schema.",
+            self.database,
+            env!("CARGO_PKG_VERSION"),
+            self.binary
+        )
+    }
+}
+
+/// Why [`run`] failed. Holds no connection detail.
+#[derive(Debug)]
+pub enum RunError {
+    /// The database could not be reached or a migration failed (worth retrying while Postgres starts).
+    Migrate(MigrateError),
+    /// The database is newer than this binary. Never retried: the start is refused.
+    NewerSchema(NewerSchema),
+}
+
+impl std::fmt::Display for RunError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Migrate(e) => e.fmt(f),
+            Self::NewerSchema(n) => n.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for RunError {}
+
+impl From<MigrateError> for RunError {
+    fn from(e: MigrateError) -> Self {
+        Self::Migrate(e)
+    }
+}
+
+impl From<sqlx_core::Error> for RunError {
+    fn from(e: sqlx_core::Error) -> Self {
+        Self::Migrate(MigrateError::from(e))
+    }
+}
+
+/// Run the migrator on `pool` (one connection, so the advisory lock and the check below share a session). sqlx
+/// refuses with `VersionMissing` when the database has a migration it does not carry; that is read back as
+/// [`NewerSchema`] when the database's newest migration is past this binary's.
+async fn apply(pool: &sqlx_postgres::PgPool) -> Result<(), RunError> {
+    match migrator().run(pool).await {
+        Ok(()) => Ok(()),
+        Err(MigrateError::VersionMissing(missing)) => {
+            let newest: Option<i64> = sqlx_core::query_scalar::query_scalar(
+                "SELECT max(version) FROM _sqlx_migrations WHERE success",
+            )
+            .fetch_one(pool)
+            .await?;
+            let binary = latest_version();
+            match newest {
+                Some(database) if database > binary => {
+                    Err(RunError::NewerSchema(NewerSchema { database, binary }))
+                }
+                _ => Err(RunError::Migrate(MigrateError::VersionMissing(missing))),
+            }
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// The migrator over the embedded migrations.
 pub fn migrator() -> Migrator {
     Migrator::with_migrations(
@@ -311,14 +401,15 @@ pub fn migrator() -> Migrator {
     )
 }
 
-/// Apply every pending migration as the owner role, then close the owner pool.
-pub async fn run(owner: PgConnectOptions) -> Result<(), MigrateError> {
+/// Apply every pending migration as the owner role, then close the owner pool. Refuses ([`RunError::NewerSchema`])
+/// when the database is newer than this binary.
+pub async fn run(owner: PgConnectOptions) -> Result<(), RunError> {
     let pool = PgPoolOptions::new()
         .max_connections(1)
         .acquire_timeout(Duration::from_secs(10))
         .connect_with(owner)
         .await?;
-    let result = migrator().run(&pool).await;
+    let result = apply(&pool).await;
     pool.close().await;
     result
 }
@@ -327,6 +418,8 @@ pub async fn run(owner: PgConnectOptions) -> Result<(), MigrateError> {
 #[derive(Debug)]
 pub enum AppPasswordError {
     Migrate(MigrateError),
+    /// The database is newer than this binary ([`NewerSchema`]): never retried.
+    NewerSchema(NewerSchema),
     /// The password is not URL-safe base64 text (it is inlined in `ALTER ROLE`, which takes no parameters).
     BadPassword,
     /// The owner URL's role may not change `locksmith_app` (it needs `CREATEROLE`, as the database's bootstrap user has).
@@ -337,6 +430,7 @@ impl std::fmt::Display for AppPasswordError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Migrate(e) => write!(f, "migrations failed: {e}"),
+            Self::NewerSchema(n) => n.fmt(f),
             Self::BadPassword => f.write_str("the app role password is not URL-safe base64"),
             Self::Alter(_) => f.write_str(
                 "could not set the locksmith_app password: the owner URL's role needs CREATEROLE (use the database's bootstrap user)",
@@ -369,10 +463,10 @@ pub async fn run_and_set_app_password(
         .await
         .map_err(|e| AppPasswordError::Migrate(MigrateError::from(e)))?;
     let result = async {
-        migrator()
-            .run(&pool)
-            .await
-            .map_err(AppPasswordError::Migrate)?;
+        apply(&pool).await.map_err(|e| match e {
+            RunError::Migrate(e) => AppPasswordError::Migrate(e),
+            RunError::NewerSchema(n) => AppPasswordError::NewerSchema(n),
+        })?;
         let alter = sqlx_core::sql_str::AssertSqlSafe(format!(
             "ALTER ROLE locksmith_app WITH PASSWORD '{pw}'"
         ));
@@ -388,15 +482,27 @@ pub async fn run_and_set_app_password(
 }
 
 /// Retry [`run`] with backoff (1 s doubling to 30 s) until it succeeds, then mark `readiness`
-/// migrated. Errors are logged without connection details.
-pub async fn run_until_done(owner: PgConnectOptions, readiness: Arc<DbReadiness>) {
+/// migrated. Errors are logged without connection details. A database newer than this binary is
+/// not retried: it is logged and returned, and the server stops.
+pub async fn run_until_done(
+    owner: PgConnectOptions,
+    readiness: Arc<DbReadiness>,
+) -> Result<(), NewerSchema> {
     let mut delay = Duration::from_secs(1);
     loop {
         match run(owner.clone()).await {
             Ok(()) => {
                 readiness.set_migrated();
                 tracing::info!("database migrations applied; owner pool closed");
-                return;
+                return Ok(());
+            }
+            Err(RunError::NewerSchema(n)) => {
+                tracing::error!(
+                    database_migration = n.database,
+                    binary_migration = n.binary,
+                    "cannot start: {n}"
+                );
+                return Err(n);
             }
             Err(e) => {
                 tracing::warn!(error = %e, retry_in_s = delay.as_secs(), "database migrations failed");

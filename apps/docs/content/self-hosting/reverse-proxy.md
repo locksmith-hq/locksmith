@@ -1,0 +1,106 @@
+# Reverse proxy and TLS
+
+On `localhost` the compose bundle works as it is. On any other address, put Locksmith behind a reverse proxy that
+serves https.
+
+## Why https
+
+The console seals each secret value in the browser before it leaves the page, and sign-in uses the browser's
+cryptography too. Browsers allow both only on a secure origin: an `https://` address, or `localhost`. On a plain
+`http://` address other than `localhost` the console cannot save a secret value and sign-in fails. The sign-in service
+also refuses plain http from addresses outside private networks.
+
+## Addresses
+
+Locksmith has three public addresses. Users open one of them, the console; the browser reaches sign-in on its own, and
+agents call the gateway. Give each its own host name, for example:
+
+| Address | Example | Container port | Setting in `.env` |
+|---|---|---|---|
+| Console and API | `https://locksmith.example.com` | 8080 | `LOCKSMITH_URL` |
+| Sign-in | `https://auth.example.com` | 8180 | `LOCKSMITH_AUTH_URL` |
+| Gateway | `https://gateway.example.com` | 8081 | `LOCKSMITH_GATEWAY_URL` |
+
+Set them in `.env` before the first start:
+
+```sh
+LOCKSMITH_URL=https://locksmith.example.com
+LOCKSMITH_AUTH_URL=https://auth.example.com
+LOCKSMITH_GATEWAY_URL=https://gateway.example.com
+
+# Publish the plain ports on this machine only, so they are reached through the proxy alone.
+LOCKSMITH_PORT=127.0.0.1:8080
+LOCKSMITH_AUTH_PORT=127.0.0.1:8180
+LOCKSMITH_GATEWAY_PORT=127.0.0.1:8081
+```
+
+Then run `docker compose up -d`.
+
+- The sign-in service is set up for `LOCKSMITH_URL` on its first start and keeps that address afterwards. Choose the
+  console's final address before the first start.
+- The server calls the gateway at `LOCKSMITH_GATEWAY_URL` to share a saved secret by link, so that address must also
+  resolve and be reachable from inside the `locksmith` container.
+- Agents that use the gateway's MCP endpoint need its host name allowed: add
+  `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS: gateway.example.com` to the `gateway` service in `compose.override.yaml`.
+
+The proxy must pass the original host and send `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`: the
+sign-in service builds its links from them.
+
+## Caddy
+
+Caddy gets and renews certificates by itself and sends the forwarded headers by default. A `Caddyfile`:
+
+```caddy
+locksmith.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+
+auth.example.com {
+	reverse_proxy 127.0.0.1:8180
+}
+
+gateway.example.com {
+	reverse_proxy 127.0.0.1:8081
+}
+```
+
+## nginx
+
+Bring your own certificates (for example from your ACME client). One `server` block per address; the other two are the
+same with their host name, certificate and port.
+
+```nginx
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name auth.example.com;
+
+    ssl_certificate     /etc/ssl/auth.example.com/fullchain.pem;
+    ssl_certificate_key /etc/ssl/auth.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8180;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+        # Sign-in responses carry large headers.
+        proxy_buffer_size 128k;
+        proxy_buffers 4 256k;
+    }
+}
+
+server {
+    listen 80;
+    server_name locksmith.example.com auth.example.com gateway.example.com;
+    return 301 https://$host$request_uri;
+}
+```
+
+For the gateway, also add `proxy_buffering off;` and `proxy_read_timeout 1h;` so streamed MCP responses reach agents
+as they are sent.
+
+## Other proxies and load balancers
+
+Any proxy works when it terminates TLS, passes the `Host` header and sends the three `X-Forwarded-*` headers. Do not
+cache responses from any of the three addresses.

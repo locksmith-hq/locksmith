@@ -615,7 +615,9 @@ async fn readyz_follows_migrations_and_database() {
     // Not migrated: the app role does not even exist yet.
     assert_eq!(readyz(&state).await, StatusCode::SERVICE_UNAVAILABLE);
 
-    migrate::run_until_done(pg.bootstrap(), readiness.clone()).await;
+    migrate::run_until_done(pg.bootstrap(), readiness.clone())
+        .await
+        .expect("migrations apply");
     let r = readiness.clone();
     assert!(wait_for(move || r.is_ready(), Duration::from_secs(10)).await);
     assert_eq!(readyz(&state).await, StatusCode::OK);

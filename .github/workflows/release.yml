@@ -183,7 +183,7 @@ jobs:
 
       - name: Install minisign and syft
         run: |
-          sudo apt-get install -y minisign
+          sudo apt-get update -q && sudo apt-get install -y -q minisign
           curl -fsSL -o syft.tgz https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz
           echo "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  syft.tgz" | sha256sum -c -
           tar xzf syft.tgz syft && sudo install -m 755 syft /usr/local/bin/syft && rm syft syft.tgz
@@ -292,7 +292,7 @@ jobs:
           path: dist
 
       - name: Install minisign
-        run: sudo apt-get install -y minisign
+        run: sudo apt-get update -q && sudo apt-get install -y -q minisign
 
       - uses: sigstore/cosign-installer@v4
         with:
@@ -301,7 +301,8 @@ jobs:
       - name: Verify release (required)
         run: |
           if [ "$DRY_RUN" = true ]; then
-            scripts/verify-release.sh dist --pubkey dist/dry-run-pubkey.txt \
+            # A dry run pushes no images, so there is no images.txt to check.
+            scripts/verify-release.sh dist --pubkey dist/dry-run-pubkey.txt --no-images \
               --identity-regexp "^https://github.com/locksmith-hq/locksmith/\.github/workflows/release\.yml@${GITHUB_REF}\$"
           else
             scripts/verify-release.sh dist

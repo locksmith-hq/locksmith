@@ -919,6 +919,21 @@ mod tests {
             Some(MailConfig::Smtp(_))
         ));
         assert!(mail(&smtp[..2]).ok().unwrap().is_none());
+        // The compose bundle passes every SMTP variable through, empty unless set: empty is unset.
+        let empty = [
+            (ENV_SMTP_HOST, ""),
+            (ENV_SMTP_PORT, ""),
+            (ENV_SMTP_FROM, ""),
+            (ENV_SMTP_SECURE, ""),
+            (ENV_SMTP_USER, ""),
+            (ENV_SMTP_PASSWORD, ""),
+        ];
+        assert!(mail(&empty).ok().unwrap().is_none());
+        let with_empty_options: Vec<_> = smtp.iter().chain(&empty[3..]).copied().collect();
+        match mail(&with_empty_options).ok().unwrap() {
+            Some(MailConfig::Smtp(c)) => assert!(!c.secure && c.user.is_none()),
+            _ => panic!("expected SMTP"),
+        }
         for (extra, err) in [
             (
                 vec![smtp[0], (ENV_SMTP_PORT, "smtp"), smtp[2]],

@@ -41,7 +41,7 @@ jobs:
           filters: .github/affected.yml
           predicate-quantifier: every
 
-  # Repo layout, diagrams match the code, OpenSpec task-edit guard, public-readiness check, secret scan.
+  # Repo layout, diagrams match the code, the self-hosting settings reference matches the code, OpenSpec task-edit guard, public-readiness check, secret scan.
   hygiene:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -52,10 +52,12 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just
-      - name: tree-check, diagram-check, task guard, public-check
+      - name: tree-check, diagram-check, docs-check, task guard, public-check
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
-        run: just tree-check diagram-check public-check migration-guard
+        run: just tree-check diagram-check docs-check public-check migration-guard
+      - name: release scripts (manifest, formula, verify-release)
+        run: sudo apt-get update -q && sudo apt-get install -y -q minisign && just release-verify
       - name: gitleaks
         env:
           GITLEAKS_VERSION: 8.30.1

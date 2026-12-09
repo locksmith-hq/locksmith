@@ -453,17 +453,20 @@ pub async fn give_pass(
     .await
 }
 
-const FOOTER: &str = "Locksmith sent this because someone signed in with your account. If it was not you, \
-                      change your password and tell your workspace admin.";
+const FOOTER: &str = "Locksmith sent this because someone signed in with your account or changed a setting \
+                      that needs a code. If it was not you, change your password and tell your workspace admin.";
 
 /// The email with the code, in the branded template.
 fn mail(to: &str, code: &str, id: Uuid) -> OutboundMail {
     let minutes = CODE_LIFE.whole_minutes();
-    let title = "Your sign-in code".to_owned();
-    let body = format!("Enter {code} to finish signing in. It works for {minutes} minutes.");
+    // The same code finishes a sign-in and confirms a change that needs one (turning codes on): the
+    // words fit both.
+    let title = "Your Locksmith code".to_owned();
+    let body =
+        format!("Enter {code} in Locksmith to confirm it is you. It works for {minutes} minutes.");
     let html = email::html(&Content {
         workspace: "Locksmith".to_owned(),
-        product: "Sign-in".to_owned(),
+        product: "Security code".to_owned(),
         tone: Tone::Brand,
         title: title.clone(),
         body: body.clone(),
@@ -471,10 +474,10 @@ fn mail(to: &str, code: &str, id: Uuid) -> OutboundMail {
         href: None,
         footer: FOOTER.to_owned(),
     });
-    let text = format!("Locksmith · Sign-in\n\n{title}\n\n{body}\n\n--\n{FOOTER}\n");
+    let text = format!("Locksmith · Security code\n\n{title}\n\n{body}\n\n--\n{FOOTER}\n");
     OutboundMail {
         to: to.to_owned(),
-        subject: format!("{code} is your Locksmith sign-in code"),
+        subject: format!("{code} is your Locksmith code"),
         html,
         text,
         idempotency_key: format!("email-code-{id}"),

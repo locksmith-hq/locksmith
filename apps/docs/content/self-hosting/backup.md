@@ -25,7 +25,14 @@ docker compose cp locksmith:/data/keys-backup.json .
 ```
 
 The file is written with owner-only permissions and is never printed. Copy it off the machine, then delete it from
-the `data` volume. Until the keys are exported once, Locksmith prints a reminder each time it starts.
+the `data` volume, so it does not end up in the volume backups below. The Locksmith image has no shell, so use a small
+helper image:
+
+```sh
+docker run --rm -v locksmith_data:/data alpine rm /data/keys-backup.json
+```
+
+Until the keys are exported once, Locksmith prints a reminder each time it starts.
 
 To restore the keys into a new, empty `data` volume, copy the file in and import it before the first start:
 

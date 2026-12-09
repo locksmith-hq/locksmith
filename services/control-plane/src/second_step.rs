@@ -28,7 +28,8 @@ pub const CODE_DIGITS: usize = 6;
 pub const CODE_LIFE: Duration = Duration::minutes(10);
 /// Wrong tries before a code is used up (MF-2).
 pub const MAX_TRIES: i16 = 5;
-/// The shortest wait between two codes for one user (MF-2).
+/// The shortest wait between two codes for one sign-in (MF-2). A new sign-in gets its code at once (signing
+/// out and back in right after turning the code on, say); the hourly cap below still holds per user.
 pub const RESEND_AFTER: Duration = Duration::seconds(30);
 /// The most codes one user is sent in an hour (MF-2).
 pub const MAX_PER_HOUR: i64 = 5;
@@ -172,10 +173,12 @@ async fn state_in(c: &mut PgConnection, user_id: Uuid, key: SignInKey) -> sql::R
     .fetch_optional(&mut *c)
     .await?;
     let (last, in_hour): (Option<OffsetDateTime>, i64) = sql::query_as(
-        "SELECT max(sent_at), count(*) FILTER (WHERE sent_at > now() - interval '1 hour') \
+        "SELECT max(sent_at) FILTER (WHERE sign_in = $2), \
+                count(*) FILTER (WHERE sent_at > now() - interval '1 hour') \
          FROM email_codes WHERE user_id = $1",
     )
     .bind(user_id)
+    .bind(key.bytes())
     .fetch_one(&mut *c)
     .await?;
     let now = OffsetDateTime::now_utc();

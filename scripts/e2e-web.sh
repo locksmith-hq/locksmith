@@ -108,8 +108,10 @@ if [ "$prepare" = 1 ]; then
   echo "e2e-web: ready; runs need no network until an image's inputs or a dependency change" >&2
   exit 0
 fi
+# The API's own email (sign-in codes, notifications) goes to mailpit too, where tests read it.
 LOCKSMITH_BIND=127.0.0.1:8080 LOCKSMITH_MCP_RESOURCE_URL=http://127.0.0.1:8080/mcp \
   LOCKSMITH_CORE_URL="http://127.0.0.1:${LOCKSMITH_CORE_PORT}" \
+  SMTP_HOST=127.0.0.1 SMTP_PORT=1025 SMTP_FROM=locksmith@locksmith.test \
   target/debug/locksmith-api >"$logs/control-plane.log" 2>&1 &
 pids+=($!)
 wait_for http://127.0.0.1:8080/readyz "the Rust API" "$logs/control-plane.log"

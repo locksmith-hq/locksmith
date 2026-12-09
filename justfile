@@ -25,6 +25,18 @@ test-rust:
     cargo nextest run --workspace --exclude ls-e2e -E 'not (package(a0-spikes) & binary(rls))'
     cargo test --workspace --exclude ls-e2e --doc
 
+# Pull requests: test only the crates the branch changes and the crates that depend on them (CI rust job).
+test-rust-affected base="origin/main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pkgs=$(python3 -I scripts/affected-crates.py "$1")
+    echo "test-rust-affected: $pkgs"
+    if [ "$pkgs" = --workspace ]; then exec just test-rust; fi
+    [ -n "$pkgs" ] || { echo "test-rust-affected: no workspace crate changed"; exit 0; }
+    cargo nextest run $pkgs -E 'not (package(a0-spikes) & binary(rls))'
+    libs=$(python3 -I scripts/affected-crates.py --libs "$1")
+    if [ -n "$libs" ]; then cargo test $libs --doc; fi
+
 # Rust tests without Docker or the `just up` stack (macOS ci-platforms); filter in .config/nextest.toml.
 test-rust-portable:
     cargo nextest run --workspace --profile portable

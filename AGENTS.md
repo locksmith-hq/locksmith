@@ -31,7 +31,7 @@ Services, the core and the API are written in Rust (owner decision AR-7, 2026-12
 - The console, the design system and the other web apps stay TypeScript.
 
 ## CI policy (GitHub Actions)
-The repo is public, so Actions minutes are free. A PR runs only the jobs its files can affect (`.github/affected.yml`: a web-only change skips the Rust jobs, a docs-only change skips nearly all); main runs them all:
+The repo is public, so Actions minutes are free. A PR runs only the jobs its files can affect (`.github/affected.yml`: a web-only change skips the Rust jobs, a docs-only change skips nearly all), the Rust tests of only the crates it changes and their dependents (`scripts/affected-crates.py`), and the slow macOS and image jobs only when it touches platform code or the image. Main and the nightly run (01:30 UTC) run everything:
 - `ci`: hygiene (tree-check, diagram-check, docs-check, task guard, public-check, gitleaks), Rust (fmt, clippy, cargo-deny, tests), web (lint, build, tests) and desktop (fmt, clippy, tests, api-types);
 - `ci-platforms`: macOS tests and a Windows check;
 - `adversarial`: the scripted adversarial cases (live cases run nightly and on main).

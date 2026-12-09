@@ -41,6 +41,18 @@ while IFS= read -r p; do
   fail=1
 done < <(git ls-files | sort -f | uniq -di)
 
+# Integration tests that start Postgres (ls-pg-test) cannot run on the macOS runner (no Docker). The portable nextest
+# profile skips the integration tests of the packages listed there; a package outside that list must not use it.
+pg_pkgs=$(sed -n 's/.*package(\/^(\([^)]*\))\$\/) & kind(test).*/\1/p' .config/nextest.toml)
+while IFS= read -r f; do
+  d=${f%%/tests/*}
+  name=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$d/Cargo.toml" | head -1)
+  if ! grep -qxF "$name" <<<"$(tr '|' '\n' <<<"$pg_pkgs")"; then
+    echo "tree-check: $f uses ls-pg-test; add $name to the kind(test) package list in .config/nextest.toml (portable)" >&2
+    fail=1
+  fi
+done < <(git grep -l 'ls_pg_test' -- 'crates/*/tests/*.rs' 'services/*/tests/*.rs' 'crates/*/tests/**/*.rs' 'services/*/tests/**/*.rs' | sort -u)
+
 # docs/testing.md must have a row per component directory.
 bash scripts/test-recipes-check.sh || fail=1
 

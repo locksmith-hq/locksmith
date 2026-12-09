@@ -9,19 +9,17 @@ retries = 1
 path = "junit.xml"
 
 # No Docker and no `just up` stack (the macOS ci-platforms runner). Skips the stack e2e tests, the
-# a0 RLS spike, and the tests that start Postgres through ls-pg-test (testcontainers). A new
-# Postgres-backed test binary must be added here. Run: `just test-rust-portable`.
+# a0 RLS spike, and the tests that start Postgres through ls-pg-test (testcontainers): every integration
+# test binary (kind(test)) of the server crates below, so a new one needs no entry here. Linux CI runs
+# them all. scripts/tree-check.sh fails when another package's integration tests use ls-pg-test.
+# Run: `just test-rust-portable`.
 [profile.portable]
 fail-fast = false
 default-filter = """
 not (
   package(ls-e2e)
   | (package(a0-spikes) & binary(rls))
-  | (package(ls-audit) & binary(pg))
-  | (package(locksmith-audit) & binary(/^(db|export|tamper)$/))
-  | (package(ls-control-plane) & binary(/^(access_grants|agent_control|announcements|agents|api|audit|bindings|checkpoint|checkpoint_span|gateway_bindings|human_auth|internal|mcp|mcp_store|mailer|mcp_tools|me|members|notifications|oauth|orgs|plans|policies|projects|roles|sealed|shares|tenancy|users|versions|workload_identities|workload_exchange)$/))
-  | (package(ls-core-service) & binary(/^(audit_events|workload_verify)$/))
-  | (package(ls-server) & binary(/^(sealed_pg|upgrades_pg)$/))
+  | (package(/^(ls-control-plane|ls-core-service|ls-server|ls-audit|locksmith-audit)$/) & kind(test))
   | (package(ls-gateway) & test(/^relay::tests::(relay_events_land_in_the_ledger|outcome_resend_is_idempotent|mcp_short_lived::mcp_short_lived_issue_lands_in_the_ledger_without_value_or_credential)$/))
   | (package(ls-gateway) & test(/^mcp_upstream::audit::tests::upstream_calls_land_in_the_ledger_as_pairs_and_denials$/))
   | (package(ls-gateway) & test(/^pg::upstream::pg_relay::pg_relay_(cancel_|md5_|options_|raise_|scram_|wrong_password)/))

@@ -11,11 +11,19 @@ import "../app.css";
 import "./kit-compat.css";
 import "./console.css";
 import { Loader } from "@locksmith-hq/ui/loader";
-import { createAuth } from "./auth";
+import { createAuth, parseProviders } from "./auth";
 import { SignIn } from "./SignIn";
 import { chooseOrg, load, rememberOrg, visibleOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
-import { codeApi, EmailCodePage, METHOD_NOT_ALLOWED, NotAllowedPage, problemType, SECOND_STEP } from "./EmailCode";
+import {
+  codeApi,
+  EmailCodePage,
+  InviteRefusedPage,
+  METHOD_NOT_ALLOWED,
+  NotAllowedPage,
+  problemType,
+  SECOND_STEP,
+} from "./EmailCode";
 import { loadSettings, setting } from "./runtimeSettings";
 
 const root = createRoot(document.getElementById("root")!);
@@ -49,6 +57,7 @@ async function open(): Promise<boolean> {
     // The API's audience, requested as the access token's `aud` (Cognito sets none otherwise).
     resource: setting("VITE_OIDC_RESOURCE") || undefined,
     apiBase: base,
+    providers: parseProviders(setting("VITE_OIDC_PROVIDERS")),
   });
   const page = (notice?: string) => root.render(<SignIn auth={auth} notice={notice} />);
   root.render(<Loader fill label="Signing in" />);
@@ -76,7 +85,14 @@ async function open(): Promise<boolean> {
     try {
       rememberOrg((await personal.acceptInvite(invite)).org_id); // open the organization just joined
     } catch {
-      throw new Error("This invite link does not work any more. Ask whoever invited you for a new one.");
+      const who = auth.getState();
+      root.render(
+        <InviteRefusedPage
+          email={who.status === "signed-in" ? who.user.email : undefined}
+          signOut={() => void auth.signOut()}
+        />,
+      );
+      return false;
     }
   }
   // A one-time setup link (#/setup/<token>, printed in a new self-hosted install's logs) makes this person its owner.

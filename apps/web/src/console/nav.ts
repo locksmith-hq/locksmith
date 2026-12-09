@@ -43,6 +43,8 @@ export interface NavInput {
   project?: string;
   projectAdmin: boolean;
   isAdmin: boolean;
+  /** Whether Administration has a Plan and billing page (not on a self-hosted install, which has no bill). */
+  billing?: boolean;
 }
 
 /** How a product's sections group into pages: page id, label, and its section ids in tab order. */
@@ -86,7 +88,7 @@ const pagesOf = (space: string, spaces: Spaces, href: (t: string) => string, kee
     .filter((p) => p.sections.length > 0);
 };
 
-export function navModel({ spaces, products, project, projectAdmin, isAdmin }: NavInput): Nav {
+export function navModel({ spaces, products, project, projectAdmin, isAdmin, billing = true }: NavInput): Nav {
   const product = (p: NavInput["products"][number]): NavProduct => {
     const pages =
       p.id === "access"
@@ -132,7 +134,7 @@ export function navModel({ spaces, products, project, projectAdmin, isAdmin }: N
           ws("members", "User Management", "sessions"),
           ws("projects", "Projects", "s_folder"),
           ws("environments", "Environments", "s_layers"),
-          ws("billing", "Plan and billing", "clock"),
+          ...(billing ? [ws("billing", "Plan and billing", "clock")] : []),
           ws("activity", "Activity", "doc"),
           ws("settings", "Settings", "s_window"),
         ]

@@ -645,6 +645,26 @@ pub async fn invite(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                // One open invite per address, and none for a member: a second one would only
+                // be a second seat and a second row for the same person.
+                let taken = sql::query(
+                    "SELECT EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
+                       WHERE m.org_id = $1 AND lower(u.email) = $2) AS member, \
+                     EXISTS (SELECT 1 FROM invites WHERE org_id = $1 AND lower(email) = $2 \
+                       AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()) AS invited",
+                )
+                .bind(org_id)
+                .bind(&email)
+                .fetch_one(&mut *c)
+                .await?;
+                if taken.try_get::<bool, _>("member")? {
+                    return Err(ApiError::conflict("this address is already a member"));
+                }
+                if taken.try_get::<bool, _>("invited")? {
+                    return Err(ApiError::conflict(
+                        "this address already has an open invite",
+                    ));
+                }
                 // An open invite holds a place: accepting it later is never refused.
                 plans::room(c, org_id, Counted::Users).await?;
                 let row = sql::query(concat!(

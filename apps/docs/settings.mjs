@@ -75,7 +75,7 @@ export const settings = [
     group: "compose",
     default: "`http://localhost:8081`",
     meaning:
-      "The gateway's address. The server calls it to share a saved secret by link, so it must be reachable from the `locksmith` container too.",
+      "The gateway's address as agents and MCP clients reach it. The console shows it in the command that connects an agent. The server calls the gateway at `LOCKSMITH_GATEWAY_INTERNAL_URL` instead when that is set (compose sets it to `http://gateway:8081`).",
   },
   {
     name: "LOCKSMITH_WORKSPACE_NAME",
@@ -169,6 +169,13 @@ export const settings = [
       "See the compose setting of the same name. Needs `LOCKSMITH_GATEWAY_SERVICE_TOKEN`, which is made on first start.",
   },
   {
+    name: "LOCKSMITH_GATEWAY_INTERNAL_URL",
+    group: "server",
+    default: "*compose*: `http://gateway:8081`; otherwise `LOCKSMITH_GATEWAY_URL`",
+    meaning:
+      "Where the server calls the gateway to share a saved secret by link, when that is not the public address: on a container network, `localhost` inside the server's container is the server itself.",
+  },
+  {
     name: "LOCKSMITH_OIDC_ISSUER",
     group: "server",
     default: "*compose*: `LOCKSMITH_AUTH_URL/realms/locksmith`",
@@ -211,6 +218,13 @@ export const settings = [
     group: "server",
     default: "unset",
     meaning: "`1` or `0` to show or hide the sign-up link on the sign-in page.",
+  },
+  {
+    name: "LOCKSMITH_CONSOLE_OIDC_PROVIDERS",
+    group: "server",
+    default: "`email`",
+    meaning:
+      "The ways to sign in the console offers, comma-separated from `email`, `github` and `google`. Add `github` or `google` only after setting that provider up in the sign-in service.",
   },
   {
     name: "LOCKSMITH_CONSOLE_DIR",

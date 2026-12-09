@@ -284,6 +284,64 @@ async fn relay_sends_request_and_redacts_output() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn relay_uses_the_current_version_unless_one_is_named() {
+    let (home, cp, gw) = (
+        Home::new(),
+        token_server(900).await,
+        MockServer::start().await,
+    );
+    Mock::given(method("GET"))
+        .and(path("/v1/grants"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "agent_id": "0191a3b2-0000-7000-8000-000000000001",
+            "grants": [{
+                "secret_id": SECRET_ID, "secret_name": "langfuse", "mode": "relay",
+                "expires_at": null, "allowed_origin": "https://api.example.com",
+                "current_version": 3
+            }]
+        })))
+        .mount(&gw)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/relay"))
+        .and(body_json(serde_json::json!({
+            "secret_id": SECRET_ID, "version": 3, "method": "GET",
+            "url": "https://api.example.com/", "headers": []
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": 200, "headers": [], "body": "v3"
+        })))
+        .mount(&gw)
+        .await;
+    assert!(login(&home, &cp, &gw, false).await.status.success());
+    let o = smith(
+        &home,
+        &[
+            "relay",
+            "--secret-id",
+            SECRET_ID,
+            "https://api.example.com/",
+        ],
+        "",
+        &[],
+    )
+    .await;
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("v3"), "{}", text(&o));
+    // A key the gateway reports no version for needs one named.
+    let other = "0191a3b2-7c1e-7a3f-8b2d-000000000000";
+    let o = smith(
+        &home,
+        &["relay", "--secret-id", other, "https://api.example.com/"],
+        "",
+        &[],
+    )
+    .await;
+    assert!(!o.status.success());
+    assert!(text(&o).contains("--version"), "{}", text(&o));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn relay_denied_shows_slug_only() {
     let (home, cp, gw) = (
         Home::new(),
@@ -305,6 +363,8 @@ async fn relay_denied_shows_slug_only() {
             "relay",
             "--secret-id",
             SECRET_ID,
+            "--version",
+            "1",
             "https://api.example.com/",
         ],
         "",

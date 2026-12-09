@@ -38,6 +38,11 @@ pub const ENV_CONSOLE_OIDC_RESOURCE: &str = "LOCKSMITH_CONSOLE_OIDC_RESOURCE";
 pub const ENV_CONSOLE_OIDC_SIGNUP: &str = "LOCKSMITH_CONSOLE_OIDC_SIGNUP";
 /// The API's issuer, the fallback for [`ENV_CONSOLE_OIDC_ISSUER`].
 const ENV_API_OIDC_ISSUER: &str = "LOCKSMITH_OIDC_ISSUER";
+/// The ways to sign in the console offers, comma-separated from `github`, `google` and `email`. Unset: only email on
+/// a one-workspace install, whose bundled sign-in has no GitHub or Google set up; all three otherwise.
+pub const ENV_CONSOLE_OIDC_PROVIDERS: &str = "LOCKSMITH_CONSOLE_OIDC_PROVIDERS";
+/// The gateway's address as agents reach it, shown in the console's `smith login --agent` command.
+const ENV_GATEWAY_URL: &str = "LOCKSMITH_GATEWAY_URL";
 
 /// Largest console file kept in memory; a bigger one means the directory is not a console build.
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
@@ -65,6 +70,12 @@ pub struct PublicSettings {
     /// workspace and opens setup links.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub single_workspace: Option<String>,
+    /// The ways to sign in, comma-separated (`email`, `github`, `google`). `None`: the console's own default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oidc_providers: Option<String>,
+    /// The gateway's public address ([`ENV_GATEWAY_URL`]), for the agent sign-in command.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway_url: Option<String>,
 }
 
 impl PublicSettings {
@@ -78,6 +89,20 @@ impl PublicSettings {
                 .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty())
         };
+        let single_workspace = get(ls_control_plane::install::ENV_INSTALL)
+            .filter(|v| v.eq_ignore_ascii_case("single"))
+            .map(|_| "1".to_owned());
+        let oidc_providers = match get(ENV_CONSOLE_OIDC_PROVIDERS) {
+            Some(v) => {
+                let known: Vec<&str> = v
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|p| matches!(*p, "email" | "github" | "google"))
+                    .collect();
+                (!known.is_empty()).then(|| known.join(","))
+            }
+            None => single_workspace.as_ref().map(|_| "email".to_owned()),
+        };
         Self {
             api_url: "/".to_owned(),
             oidc_issuer: get(ENV_CONSOLE_OIDC_ISSUER).or_else(|| get(ENV_API_OIDC_ISSUER)),
@@ -85,9 +110,9 @@ impl PublicSettings {
             oidc_resource: get(ENV_CONSOLE_OIDC_RESOURCE),
             oidc_signup: get(ENV_CONSOLE_OIDC_SIGNUP).filter(|v| v == "0" || v == "1"),
             seal_verifying_key: seal_verifying_key.map(|k| B64.encode(k)),
-            single_workspace: get(ls_control_plane::install::ENV_INSTALL)
-                .filter(|v| v.eq_ignore_ascii_case("single"))
-                .map(|_| "1".to_owned()),
+            single_workspace,
+            oidc_providers,
+            gateway_url: get(ENV_GATEWAY_URL),
         }
     }
 }
@@ -344,6 +369,31 @@ mod tests {
         let json = serde_json::to_value(&browser).unwrap();
         assert!(json.get("sealVerifyingKey").is_none());
         assert_eq!(json["apiUrl"], "/");
+        assert!(
+            json.get("oidcProviders").is_none(),
+            "a shared install offers every way"
+        );
+    }
+
+    #[test]
+    fn a_one_workspace_install_offers_email_and_names_the_gateway() {
+        let s = PublicSettings::from_lookup(
+            lookup(&[
+                (ls_control_plane::install::ENV_INSTALL, "single"),
+                (ENV_GATEWAY_URL, "http://localhost:8081"),
+            ]),
+            None,
+        );
+        assert_eq!(s.oidc_providers.as_deref(), Some("email"));
+        assert_eq!(s.gateway_url.as_deref(), Some("http://localhost:8081"));
+        let chosen = PublicSettings::from_lookup(
+            lookup(&[
+                (ls_control_plane::install::ENV_INSTALL, "single"),
+                (ENV_CONSOLE_OIDC_PROVIDERS, "google, bogus,email"),
+            ]),
+            None,
+        );
+        assert_eq!(chosen.oidc_providers.as_deref(), Some("google,email"));
     }
 
     #[tokio::test]

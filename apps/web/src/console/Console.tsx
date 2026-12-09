@@ -39,6 +39,10 @@ import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Tra
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
+import { CopyButton } from "@locksmith-hq/ui/copy-button";
+import { agentAddresses, agentLoginCommand } from "./agentLogin";
+import { selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
 import { Spinner } from "@locksmith-hq/ui/spinner";
@@ -105,7 +109,7 @@ import {
   DropdownMenuTrigger,
 } from "@locksmith-hq/ui/dropdown-menu";
 import type { AgentProfile } from "@locksmith/control-plane-client";
-import { liveReady, pageFor } from "./pages";
+import { liveReady, pageFor, withoutSampleOnly } from "./pages";
 import { useSecrets } from "./pages/gateway-data";
 import { useNotices } from "./pages/platform-store";
 import { AnnouncementMenu } from "./Announcements";
@@ -783,19 +787,25 @@ export function Console() {
       location.replace(`#/projects/${route[1]}/settings`);
   }, [page, route[1], route[2]]);
   // Members and Settings of a project are for its admins only.
-  const items = (product ? seed.spaces[product]! : []).filter(
+  // On a real workspace a project's menu leaves out its sample-only pages (History, Syncs).
+  const spaces = seed.live.on
+    ? { ...seed.spaces, secrets: withoutSampleOnly("secrets", seed.spaces.secrets ?? []) }
+    : seed.spaces;
+  const items = (product ? spaces[product]! : []).filter(
     ([t]) =>
       !proj || !["members", "machines", "environments", "settings"].includes(t) || acl.roleIn(proj.id) === "Admin",
   );
   const tab = (product === "access" ? route[1] : route[2]) ?? items[0]?.[0] ?? "";
   // One sidebar for the whole console (change u1-console-navigation): products with their pages, a page's sections as tabs.
   const nav = navModel({
-    spaces: seed.spaces,
+    spaces,
     products: seed.products.map((p) => ({ ...p, planned: !built(p) })),
     // The all-projects pages (Secrets, Overview, Activity, Secret sharing) show their own menu whatever the scope.
     project: scope === "all" || lobby ? undefined : scope,
     projectAdmin: scope !== "all" && acl.roleIn(scope) === "Admin",
     isAdmin,
+    // A self-hosted install has no bill: its billing page is the licence page, when the build has one.
+    billing: !selfHosted() || !!paid.billing,
   });
   const here = current(nav, route);
   // The project the pages that are not addressed by project (Home, Sessions, Grants, Activity) show, if not all.
@@ -810,7 +820,7 @@ export function Console() {
     setSaved(s);
     const to = scopeHref(route, s, {
       admin: s !== "all" && acl.roleIn(s) === "Admin",
-      tabs: (seed.spaces.secrets ?? [])
+      tabs: (spaces.secrets ?? [])
         .map(([t]) => t)
         .filter((t) => acl.roleIn(s) === "Admin" || !["members", "machines"].includes(t)),
     });
@@ -972,7 +982,8 @@ export function Console() {
               // Administration is live, so it sits with the products under its own heading; Coming holds only what is not built yet.
               ["Products", nav.products],
               ["Workspace", [nav.workspace]],
-              ["Coming", nav.planned],
+              // A self-hosted install shows what it has, not what the hosted product plans.
+              ["Coming", selfHosted() ? [] : nav.planned],
             ] as const
           ).map(([group, list]) => (
             <Fragment key={group}>
@@ -1031,7 +1042,8 @@ export function Console() {
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate">{viewerRow().name.split(" ")[0]}</span>
-                  <Badge className="tier shrink-0">{planOf[at]}</Badge>
+                  {/* A self-hosted install has no plan to buy here: its plan comes with a licence, if any. */}
+                  {(!selfHosted() || planOf[at] !== "Free") && <Badge className="tier shrink-0">{planOf[at]}</Badge>}
                 </span>
                 <small>{viewerRow().email}</small>
               </span>
@@ -1633,12 +1645,28 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
           .filter((p) => acl.pm[p.id]?.[u.email])
           .map((p) => p.id)
           .join(", ") || "None yet";
+  // What the viewer may do here, as the API enforces it: owners and admins invite and manage users, only an owner
+  // makes or manages another owner, and nobody changes their own role from this table.
+  const manager = acl.isAdmin;
+  const owner = acl.viewer.role === "Owner";
+  const grantable = roles.filter((r) => owner || r.name !== "Owner");
+  const mayManage = (u: (typeof users)[number]) => manager && u.i !== 0 && (owner || u.role !== "Owner");
+  const joined = users.filter((u) => !u.invited).length;
   const invite = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const email = String(f.get("email")).trim().toLowerCase(),
       role = String(f.get("role")),
       team = String(f.get("group") ?? "");
+    const known = users.find((u) => u.email.toLowerCase() === email);
+    if (known) {
+      warn(
+        known.invited
+          ? `${email} already has an open invite. Cancel it first to send a new one.`
+          : `${email} is already a user of this workspace.`,
+      );
+      return;
+    }
     write(
       (r) => r.invite(email, role),
       (token) => {
@@ -1655,7 +1683,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
         title="User Management"
         sub="Who is in this organization, what their role lets them do, and which projects they can open."
       >
-        {at === "users" && (
+        {at === "users" && manager && (
           <Button
             type="button"
             onClick={() => setInviting(true)}
@@ -1671,7 +1699,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
         <TabsList variant="line" aria-label="User Management">
           <TabsTrigger value="users" asChild>
             <a href="#/members">
-              Users <span className="n">{users.length}</span>
+              Users <span className="n">{joined}</span>
             </a>
           </TabsTrigger>
           <TabsTrigger value="groups" asChild>
@@ -1737,7 +1765,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                   <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
                     Role
                     <Dropdown name="role" defaultValue="Member">
-                      {roles.map((r) => (
+                      {grantable.map((r) => (
                         <Option key={r.name}>{r.name}</Option>
                       ))}
                     </Dropdown>
@@ -1806,8 +1834,8 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                       </span>
                     </TableCell>
                     <TableCell>
-                      {u.i === 0 ? (
-                        "Owner"
+                      {!mayManage(u) ? (
+                        u.role
                       ) : (
                         <Dropdown
                           aria-label={`Role of ${u.name}`}
@@ -1823,7 +1851,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                             )
                           }
                         >
-                          {roles.map((r) => (
+                          {grantable.map((r) => (
                             <Option key={r.name}>{r.name}</Option>
                           ))}
                         </Dropdown>
@@ -1858,7 +1886,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                       )}
                     </TableCell>
                     <TableCell className="num nowrap">
-                      {u.i !== 0 && (
+                      {mayManage(u) && (
                         <MemberActions
                           u={u}
                           preview={
@@ -2810,6 +2838,28 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   const [sharing, setSharing] = useState<Secret | null>(null);
   const role = acl.roleIn(id);
   const canEdit = role !== "Viewer";
+  // Production on a real workspace (protect_production): its managers and the users given production access write
+  // there; anyone else is refused by the API, so the console says so before they type a value. Null while unknown.
+  const [prodOk, setProdOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!seed.live.on || acl.isAdmin || !p) return;
+    let on = true;
+    const me = [acl.viewer.email, acl.viewer.name];
+    send((r) => r.productionAccess(id)).then(
+      (a) => {
+        const now = Date.now() / 1000;
+        if (on && a)
+          setProdOk(
+            a.canManage ||
+              a.items.some((g) => !g.group && me.includes(g.who) && (g.expires === null || g.expires > now)),
+          );
+      },
+      () => on && setProdOk(null),
+    );
+    return () => {
+      on = false;
+    };
+  }, [id, acl.isAdmin, acl.viewer.email]);
   if (!p || !role)
     return (
       <EmptyState
@@ -2856,6 +2906,8 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     );
   // With none named, the project opens on its first environment.
   const env = envParam && p.envs.includes(envParam) ? envParam : p.envs[0]!;
+  const protecting = seed.policies.items.find((x) => x.policy === "protect_production")?.enabled ?? true;
+  const prodLocked = seed.live.on && protecting && p.prod.includes(env) && prodOk === false;
   const rows = db.secrets.filter(
     (s) => s.project === id && s.env === env && s.name.toLowerCase().includes(q.toLowerCase()),
   );
@@ -2980,8 +3032,14 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
             setAdding(true);
             warmSeal(id, env);
           }}
-          disabled={adding || !canEdit}
-          title={role === "Viewer" ? "Viewers cannot add secrets" : undefined}
+          disabled={adding || !canEdit || prodLocked}
+          title={
+            role === "Viewer"
+              ? "Viewers cannot add secrets"
+              : prodLocked
+                ? `${env} is a production environment. The workspace owner or the project's admin can give you production access.`
+                : undefined
+          }
         >
           <Icon name="plus" />
           Add secret
@@ -3762,11 +3820,29 @@ function Agents({ db }: { db: Db }) {
       )}
       {once && (
         <Card variant="panel" className="panel once block" role="status">
-          <h2>Enroll {once} now</h2>
-          <p>Run this on the agent's machine. The access key is shown once and cannot be retrieved again.</p>
-          <code className="block">
-            smith agent enroll --name {once} --secret {enroll ?? "lse_sample_not_a_real_secret"}
-          </code>
+          <h2>Connect {once} now</h2>
+          <p>
+            Run this on the agent's machine and paste the access key when smith asks for it. The key is shown once and
+            cannot be retrieved again. In CI, put it in <code>LOCKSMITH_ENROLLMENT_SECRET</code> from your secret store
+            instead.
+          </p>
+          <CodeBlock size="sm" className="mb-3">
+            <CodeBlockContent language="bash">{agentLoginCommand(agentAddresses())}</CodeBlockContent>
+            <CodeBlockActions>
+              <CodeBlockCopyButton value={agentLoginCommand(agentAddresses())} />
+            </CodeBlockActions>
+          </CodeBlock>
+          <InputGroup>
+            <InputGroupInput
+              readOnly
+              aria-label={`Access key for ${once}`}
+              className="font-mono text-xs"
+              value={enroll ?? "lse_sample_not_a_real_secret"}
+            />
+            <InputGroupAddon align="inline-end">
+              <CopyButton value={enroll ?? ""} label="access key" disabled={!enroll} />
+            </InputGroupAddon>
+          </InputGroup>
           <Button
             variant="outline"
             size="sm"

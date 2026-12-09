@@ -93,9 +93,14 @@ pub const ENV_CONSOLE_URL: &str = "LOCKSMITH_CONSOLE_URL";
 pub const ENV_OAUTH_ISSUER: &str = "LOCKSMITH_OAUTH_ISSUER";
 /// The core's base URL (seal keys, t7). Unset: an environment without a seal key cannot get one.
 pub const ENV_CORE_URL: &str = "LOCKSMITH_CORE_URL";
-/// The gateway's base URL, for sharing a saved secret by link: the gateway seals the version's data key to the
-/// link (`/internal/v1/shares/{id}/rewrap`, with [`ENV_GATEWAY_SERVICE_TOKEN`]). Optional.
+/// The gateway's public base URL, as agents and MCP clients reach it (the workload authorization resource). Also
+/// where this API calls the gateway to share a saved secret by link, unless [`ENV_GATEWAY_INTERNAL_URL`] is set: the
+/// gateway seals the version's data key to the link (`/internal/v1/shares/{id}/rewrap`, with
+/// [`ENV_GATEWAY_SERVICE_TOKEN`]). Optional.
 pub const ENV_GATEWAY_URL: &str = "LOCKSMITH_GATEWAY_URL";
+/// The gateway's base URL as this API reaches it, when that differs from the public one (`http://gateway:8081` in
+/// the compose bundle, where `localhost` inside the server's container is the server itself). Optional.
+pub const ENV_GATEWAY_INTERNAL_URL: &str = "LOCKSMITH_GATEWAY_INTERNAL_URL";
 /// The service token this API presents to the core. Required with [`ENV_CORE_URL`].
 pub const ENV_CORE_SERVICE_TOKEN: &str = "LOCKSMITH_CORE_SERVICE_TOKEN";
 /// The SMTP relay for notification email (N1): Mailpit locally, any relay in a self-hosted
@@ -199,6 +204,8 @@ pub struct Config {
     /// The gateway's base URL (`LOCKSMITH_GATEWAY_URL`), which seals a saved secret's data key to a share link.
     /// `None` when unset: sharing a saved secret then answers `503`. Needs the gateway service token.
     pub gateway_url: Option<String>,
+    /// [`ENV_GATEWAY_INTERNAL_URL`]: where this API calls the gateway, when not at [`Self::gateway_url`].
+    pub gateway_internal_url: Option<String>,
     /// The agent-token signing seed (S4 design decision 1), validated. `None` when unset: with
     /// dev auth an ephemeral key is generated at startup, otherwise token requests answer `503`.
     pub agent_signing_key: Option<SecretString>,
@@ -427,6 +434,18 @@ impl Config {
             }
             Some(v) => Some(v),
         };
+        let gateway_internal_url = match get(ENV_GATEWAY_INTERNAL_URL).map(|v| v.trim().to_owned())
+        {
+            None => None,
+            Some(v) if v.is_empty() => None,
+            Some(v) if !is_http_url(&v) => {
+                return Err(ConfigError::Invalid(ENV_GATEWAY_INTERNAL_URL));
+            }
+            Some(_) if gateway_service_token.is_none() => {
+                return Err(ConfigError::Missing(ENV_GATEWAY_SERVICE_TOKEN));
+            }
+            Some(v) => Some(v),
+        };
         let agent_oauth = agent_oauth_from(&get)?;
         let mail = mail_from(&get)?;
 
@@ -501,6 +520,7 @@ impl Config {
             local_checkpoint,
             gateway_service_token,
             gateway_url,
+            gateway_internal_url,
             agent_signing_key,
             human_auth,
             workload_issuers,
@@ -1264,6 +1284,32 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(err, ConfigError::Invalid(ENV_GATEWAY_URL));
+    }
+
+    #[test]
+    fn the_internal_gateway_url_is_separate_from_the_public_one() {
+        let token = (
+            ENV_GATEWAY_SERVICE_TOKEN,
+            "0123456789abcdef0123456789abcdef",
+        );
+        let public = (ENV_GATEWAY_URL, "http://localhost:8081");
+        let internal = (ENV_GATEWAY_INTERNAL_URL, "http://gateway:8081");
+        let c = Config::from_lookup(lookup(&with(&[token, public, internal])))
+            .ok()
+            .unwrap();
+        assert_eq!(c.gateway_url.as_deref(), Some("http://localhost:8081"));
+        assert_eq!(
+            c.gateway_internal_url.as_deref(),
+            Some("http://gateway:8081")
+        );
+        let err = Config::from_lookup(lookup(&with(&[internal])))
+            .err()
+            .unwrap();
+        assert_eq!(err, ConfigError::Missing(ENV_GATEWAY_SERVICE_TOKEN));
+        let err = Config::from_lookup(lookup(&with(&[token, (ENV_GATEWAY_INTERNAL_URL, "gw")])))
+            .err()
+            .unwrap();
+        assert_eq!(err, ConfigError::Invalid(ENV_GATEWAY_INTERNAL_URL));
     }
 
     #[test]

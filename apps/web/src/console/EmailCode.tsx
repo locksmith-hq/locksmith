@@ -241,6 +241,32 @@ export function NotAllowedPage({
   );
 }
 
+/**
+ * An invite link that did not let this sign-in in. The API answers every refusal the same way (another address, used,
+ * expired or revoked), so the page names the address signed in with and lets the person try another account.
+ */
+export function InviteRefusedPage({ email, signOut }: { email?: string; signOut: () => void }) {
+  return (
+    <CardPage
+      title="This invite is not for this account"
+      lede={
+        email
+          ? `You are signed in as ${email}. The invite was sent to another address, or it was used, cancelled or has expired.`
+          : "The invite was sent to another address, or it was used, cancelled or has expired."
+      }
+    >
+      <div className="flex w-full flex-col gap-2.5">
+        <Button size="lg" className="w-full" onClick={signOut}>
+          Sign out and use another account
+        </Button>
+        <p className="m-0 text-sm text-muted-foreground">
+          Then open the invite link again. If it still does not work, ask whoever invited you for a new one.
+        </p>
+      </div>
+    </CardPage>
+  );
+}
+
 /** The form in a dialog, for a change that needs this sign-in proven first. */
 export function EmailCodeDialog({
   api,

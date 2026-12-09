@@ -760,6 +760,8 @@ async fn an_invite_is_accepted_once_by_the_invited_verified_address_and_by_nobod
 #[tokio::test]
 async fn an_expired_a_revoked_and_an_already_a_member_invite_are_the_same_404() {
     let c = cast().await;
+    // Bob is invited, then made a member some other way before he accepts.
+    let (_, again_token) = c.invite("alice", "bob@acme.test", "owner").await;
     c.w.plant(c.alice.org, c.bob.id, "admin").await;
     let (expired, expired_token) = c.invite("alice", "carol@acme.test", "member").await;
     c.w.exec(
@@ -782,8 +784,15 @@ async fn an_expired_a_revoked_and_an_already_a_member_invite_are_the_same_404() 
             &json!({ "invite_id": revoked })
         )
     );
-    // Bob is a member already: a second invite cannot make him one twice or change his role.
-    let (_, again_token) = c.invite("alice", "bob@acme.test", "owner").await;
+    // Bob is a member already: a new invite is refused, and the old one cannot make him one twice or change his
+    // role.
+    c.w.as_("alice")
+        .post(
+            INVITES,
+            json!({ "email": "bob@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CONFLICT);
 
     let unknown = c.accept("carol", &unknown_token()).await;
     for r in [
@@ -810,6 +819,20 @@ async fn an_expired_a_revoked_and_an_already_a_member_invite_are_the_same_404() 
     }
     assert!(c.invite_row(revoked).await.get::<bool, _>("revoked"));
     assert!(!c.invite_row(expired).await.get::<bool, _>("accepted"));
+}
+
+#[tokio::test]
+async fn an_address_gets_one_open_invite_and_a_member_none() {
+    let c = cast().await;
+    c.invite("alice", "Frank@acme.test", "member").await;
+    for email in ["frank@acme.test", " FRANK@acme.test ", "alice@acme.test"] {
+        c.w.as_("alice")
+            .post(INVITES, json!({ "email": email, "role": "member" }))
+            .await
+            .expect(StatusCode::CONFLICT);
+    }
+    let filter = "lower(email) = 'frank@acme.test'";
+    assert_eq!(c.w.count("invites", c.alice.org, filter).await, 1);
 }
 
 #[tokio::test]

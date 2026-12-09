@@ -237,8 +237,13 @@ where
             None
         }
     };
-    // Sharing a saved secret by link: the gateway seals the version's data key to the link.
-    if let (Some(url), Some(token)) = (&config.gateway_url, &config.gateway_service_token) {
+    // Sharing a saved secret by link: the gateway seals the version's data key to the link. The API calls it at its
+    // internal address when it has one (a container network), otherwise at its public one.
+    let gateway_for_api = config
+        .gateway_internal_url
+        .as_ref()
+        .or(config.gateway_url.as_ref());
+    if let (Some(url), Some(token)) = (gateway_for_api, &config.gateway_service_token) {
         match crate::share_rewrap::GatewayRewrap::new(url, token) {
             Ok(g) => state = state.with_share_rewrap(Arc::new(g)),
             Err(e) => {

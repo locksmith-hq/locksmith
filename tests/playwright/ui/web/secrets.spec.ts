@@ -37,9 +37,11 @@ test("a project, its environment and an agent are saved and still there after a 
     .click();
   await page.getByPlaceholder("claude-laptop").fill(agent);
   await page.getByRole("button", { name: "Create agent" }).click();
-  // The enrollment secret is the API's, shown once: never the sample placeholder.
-  await expect(page.getByRole("heading", { name: `Enroll ${agent} now` })).toBeVisible();
-  await expect(page.getByText(/smith agent enroll/)).not.toContainText("sample");
+  // The enrollment secret is the API's, shown once: never the sample placeholder, and never on the command line.
+  await expect(page.getByRole("heading", { name: `Connect ${agent} now` })).toBeVisible();
+  await expect(page.getByText(/smith login --agent/)).toBeVisible();
+  await expect(page.getByText(/smith login --agent/)).not.toContainText("lse_");
+  await expect(page.getByRole("textbox", { name: `Access key for ${agent}` })).toHaveValue(/^lse_(?!sample)/);
 
   await reload(page);
   await open(page, "#/projects");

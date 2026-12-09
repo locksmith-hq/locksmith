@@ -87,12 +87,13 @@ migration-guard:
     scripts/check-migrations.test.sh
     scripts/check-migrations.sh
 
-# Release scripts (release.yml): make-manifest, gen-formula and verify-release against a stub dist/ with a throwaway
-# minisign key and a stub cosign. Needs minisign and jq; says SKIP, never PASS, when they are missing.
+# Release scripts (release.yml, cut-release.yml): make-manifest, gen-formula and verify-release against a stub dist/
+# with a throwaway minisign key and a stub cosign; next-version's bumps. Needs minisign and jq; says SKIP, never PASS, when they are missing.
 release-verify:
     scripts/make-manifest.test.sh
     scripts/gen-formula.test.sh
     scripts/verify-release.test.sh
+    scripts/next-version.test.sh
 
 # Install a git pre-push hook that runs the denylist check (see docs/public-private-boundary.md).
 install-hooks:

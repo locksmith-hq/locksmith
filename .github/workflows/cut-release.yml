@@ -1,0 +1,116 @@
+name: Cut release
+# One button for a release. Pick how far to move the version; everything else follows:
+#   1. the next version from the newest v* tag (scripts/next-version.sh: beta, patch, minor or major);
+#   2. the changelog: GitHub's notes for the PRs merged since the last release (categories in .github/release.yml),
+#      added to the top of CHANGELOG.md;
+#   3. the version written everywhere (scripts/set-version.sh), committed with the changelog to main, and tagged;
+#   4. the tag starts release.yml (build, sign, images, GitHub release), which then asks locksmith-cloud to pin that
+#      commit and release the Enterprise image with the same version.
+# Pushing to main and creating a v* tag pass the rulesets only as the locksmith-release GitHub App (variable
+# RELEASE_APP_ID, secret RELEASE_APP_KEY); a tag pushed with the default token would start no workflow either.
+# dry_run (the default) shows the version, the changelog and the diff, and pushes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "beta: next beta (0.1.0-beta.3 -> beta.4). patch: finish the beta (-> 0.1.0) or x.y.z+1. minor / major."
+        type: choice
+        options: [beta, patch, minor, major]
+        default: beta
+      dry_run:
+        description: "Show the version, changelog and diff; push nothing"
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+jobs:
+  cut:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Only from main
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "run Cut release from main, not $GITHUB_REF" >&2; exit 1; }
+
+      - name: Release App token
+        id: app
+        if: ${{ !inputs.dry_run }}
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          token: ${{ steps.app.outputs.token || github.token }}
+
+      - name: Version
+        id: v
+        env:
+          BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(scripts/next-version.sh "$BUMP")
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then echo "tag v$version already exists" >&2; exit 1; fi
+          # Notes start after the newest published release (a tag whose run failed has none).
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.draft | not)][0].tag_name // empty')
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "prev=$prev" >>"$GITHUB_OUTPUT"
+          echo "Next version: **v$version** (bump: $BUMP, changes since ${prev:-the first commit})" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Changelog
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          PREV: ${{ steps.v.outputs.prev }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=(-f tag_name="v$VERSION" -f target_commitish="$GITHUB_SHA")
+          [ -z "$PREV" ] || args+=(-f previous_tag_name="$PREV")
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${args[@]}" --jq .body >/tmp/notes.md
+          {
+            echo "## v$VERSION ($(date -u +%Y-%m-%d))"
+            echo
+            # GitHub's notes open with "## What's Changed"; the version heading replaces it.
+            sed -E 's/^## /### /; /^### What.s Changed$/d' /tmp/notes.md
+            echo
+          } >/tmp/entry.md
+          # The entry goes above the newest one, below the file's heading and intro.
+          awk 'FNR == NR {e = e $0 "\n"; next} !done && /^## v/ {printf "%s", e; done = 1} {print} END {if (!done) printf "\n%s", e}' \
+            /tmp/entry.md CHANGELOG.md >/tmp/CHANGELOG.md
+          mv /tmp/CHANGELOG.md CHANGELOG.md
+          { echo; echo "<details><summary>Changelog entry</summary>"; echo; cat /tmp/entry.md; echo "</details>"; } >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            apps/desktop/src-tauri
+
+      - name: Write the version everywhere
+        run: scripts/set-version.sh "${{ steps.v.outputs.version }}"
+
+      - name: Diff
+        run: git diff --stat | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit, push to main and tag
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id=$(gh api "users/$SLUG%5Bbot%5D" --jq .id)
+          git config user.name "$SLUG[bot]"
+          git config user.email "$id+$SLUG[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "release: v$VERSION"
+          git tag -a "v$VERSION" -m "Locksmith v$VERSION"
+          # Fails if main moved since this run started: run it again.
+          git push origin "HEAD:refs/heads/main"
+          git push origin "refs/tags/v$VERSION"
+          echo "Pushed v$VERSION ($(git rev-parse HEAD)); release.yml builds it now." >>"$GITHUB_STEP_SUMMARY"

@@ -24,6 +24,10 @@ const MAX_VALUE_LEN: usize = 512;
 pub enum IssuerKind {
     Github,
     Oidc,
+    /// An agent platform that signs Workload Authorization Grants (`typ: oauth-wag+jwt`,
+    /// draft-carleton-workload-authz-grant), presented at the OAuth token endpoint as a JWT
+    /// bearer grant. Its audience is always the authorization server's issuer.
+    Wag,
 }
 
 impl IssuerKind {
@@ -31,6 +35,7 @@ impl IssuerKind {
         match self {
             Self::Github => "github",
             Self::Oidc => "oidc",
+            Self::Wag => "wag",
         }
     }
 
@@ -38,6 +43,7 @@ impl IssuerKind {
         match s {
             "github" => Some(Self::Github),
             "oidc" => Some(Self::Oidc),
+            "wag" => Some(Self::Wag),
             _ => None,
         }
     }
@@ -46,7 +52,7 @@ impl IssuerKind {
     fn subject_claims(self) -> &'static [&'static str] {
         match self {
             Self::Github => &["repository", "sub"],
-            Self::Oidc => &["sub"],
+            Self::Oidc | Self::Wag => &["sub"],
         }
     }
 }
@@ -135,10 +141,21 @@ pub fn validate(
             Some(i) if i.trim_end_matches('/') == GITHUB_ISSUER => GITHUB_ISSUER.to_owned(),
             Some(_) => return Err(PolicyError::IssuerNotAllowed),
         },
-        IssuerKind::Oidc => normalise_issuer(issuer.unwrap_or(""))?,
+        IssuerKind::Oidc | IssuerKind::Wag => normalise_issuer(issuer.unwrap_or(""))?,
     };
     if audience.trim().is_empty() {
         return Err(PolicyError::Audience);
+    }
+    // A WAG issuer names one platform account (one customer), so conditions only narrow it:
+    // which of that account's agents (`agent_id`, `workspace`, `sub`) map to this agent. None
+    // means every agent of that account.
+    if kind == IssuerKind::Wag && inputs.is_empty() {
+        return Ok(ValidatedPolicy {
+            issuer_kind: kind,
+            issuer,
+            audience: audience.trim().to_owned(),
+            conditions: Vec::new(),
+        });
     }
     if inputs.is_empty() {
         return Err(PolicyError::NoConditions);
@@ -152,9 +169,10 @@ pub fn validate(
     for i in inputs {
         conditions.push(parse_condition(i)?);
     }
-    let pinned = conditions
-        .iter()
-        .any(|c| kind.subject_claims().contains(&c.claim.as_str()) && pins_subject(shared, c));
+    let pinned = kind == IssuerKind::Wag
+        || conditions
+            .iter()
+            .any(|c| kind.subject_claims().contains(&c.claim.as_str()) && pins_subject(shared, c));
     if !pinned {
         return Err(PolicyError::NoSubjectPin);
     }
@@ -272,6 +290,47 @@ mod tests {
             claim: claim.into(),
             value: value.into(),
         }
+    }
+
+    #[test]
+    fn workload_policy_wag_conditions_are_optional_narrowing() {
+        let iss = "https://identity.platform.example/issuers/iss_abc";
+        let p = validate(
+            "claude",
+            IssuerKind::Wag,
+            Some(iss),
+            "https://as.example/v1/oauth",
+            &[],
+        )
+        .unwrap();
+        assert_eq!(p.issuer, iss);
+        assert!(p.conditions.is_empty());
+        let p = validate(
+            "triage",
+            IssuerKind::Wag,
+            Some(iss),
+            "https://as.example/v1/oauth",
+            &[ci("agent_id", "agent_011")],
+        )
+        .unwrap();
+        assert_eq!(p.conditions.len(), 1);
+        assert_eq!(
+            validate("x", IssuerKind::Wag, Some("http://a"), "aud", &[]).unwrap_err(),
+            PolicyError::IssuerNotHttps
+        );
+        assert_eq!(
+            validate(
+                "x",
+                IssuerKind::Wag,
+                Some(iss),
+                "aud",
+                &[ci("agent_id", "*")]
+            )
+            .unwrap_err(),
+            PolicyError::BareWildcard
+        );
+        assert_eq!(IssuerKind::parse("wag"), Some(IssuerKind::Wag));
+        assert_eq!(IssuerKind::Wag.as_str(), "wag");
     }
 
     fn gh(inputs: &[ConditionInput]) -> Result<ValidatedPolicy, PolicyError> {

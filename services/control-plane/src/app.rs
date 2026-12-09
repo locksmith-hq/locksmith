@@ -102,6 +102,10 @@ pub struct AgentOAuth {
     /// The issuer: `<console>/v1/oauth`, or another front door when MCP clients reach these
     /// routes through one (Locksmith Cloud: the gateway, because the API is not public there).
     pub issuer: String,
+    /// The gateway's base URL (`LOCKSMITH_GATEWAY_URL`), whose `/mcp` a workload authorization
+    /// grant may ask for as its `resource`. Unset: the issuer's origin when the issuer is
+    /// `<gateway>/v1/oauth`.
+    pub gateway_url: Option<String>,
 }
 
 impl AgentOAuth {
@@ -115,6 +119,7 @@ impl AgentOAuth {
         Self {
             console_url,
             issuer,
+            gateway_url: None,
         }
     }
 }

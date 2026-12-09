@@ -36,6 +36,7 @@ use uuid::Uuid;
 
 use super::agents::{self, GrantMode, no_store};
 use super::extract::ApiJson;
+use super::oauth_wag;
 use crate::agent_token::{JwkSet, MintedToken};
 use crate::app::{AgentOAuth, AppState};
 use crate::audit;
@@ -66,7 +67,12 @@ pub struct OAuthMetadata {
     pub jwks_uri: String,
     pub response_types_supported: [&'static str; 1],
     pub response_modes_supported: [&'static str; 1],
-    pub grant_types_supported: [&'static str; 2],
+    /// `authorization_code`, `refresh_token`, and the JWT bearer grant when workload
+    /// authorization grants are accepted.
+    pub grant_types_supported: Vec<&'static str>,
+    /// `urn:ietf:params:oauth:grant-profile:wag` when workload authorization grants are accepted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub authorization_grant_profiles_supported: Vec<&'static str>,
     pub code_challenge_methods_supported: [&'static str; 1],
     pub token_endpoint_auth_methods_supported: [&'static str; 1],
     pub authorization_response_iss_parameter_supported: bool,
@@ -78,6 +84,13 @@ pub struct OAuthMetadata {
 fn metadata(state: &AppState) -> Result<Response, ApiError> {
     let oauth = configured(state)?;
     let iss = &oauth.issuer;
+    let wag = oauth_wag::enabled(state);
+    let mut grant_types_supported = vec!["authorization_code", "refresh_token"];
+    let mut authorization_grant_profiles_supported = Vec::new();
+    if wag {
+        grant_types_supported.push(oauth_wag::GRANT_TYPE);
+        authorization_grant_profiles_supported.push(oauth_wag::PROFILE);
+    }
     let mut response = Json(OAuthMetadata {
         issuer: iss.clone(),
         authorization_endpoint: format!("{}/connect", oauth.console_url),
@@ -86,7 +99,8 @@ fn metadata(state: &AppState) -> Result<Response, ApiError> {
         jwks_uri: format!("{iss}/jwks.json"),
         response_types_supported: ["code"],
         response_modes_supported: ["query"],
-        grant_types_supported: ["authorization_code", "refresh_token"],
+        grant_types_supported,
+        authorization_grant_profiles_supported,
         code_challenge_methods_supported: ["S256"],
         token_endpoint_auth_methods_supported: ["none"],
         authorization_response_iss_parameter_supported: true,
@@ -528,13 +542,20 @@ fn agents_blocked(until: Option<OffsetDateTime>) -> ApiError {
 #[derive(Debug, Deserialize, ToSchema)]
 #[allow(dead_code)] // OpenAPI description only: the handler reads either encoding itself.
 pub struct OAuthTokenRequest {
-    /// `authorization_code` or `refresh_token`.
+    /// `authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:jwt-bearer`
+    /// (a workload authorization grant).
     pub grant_type: String,
     pub code: Option<String>,
     pub code_verifier: Option<String>,
     pub redirect_uri: Option<String>,
     pub client_id: Option<String>,
     pub refresh_token: Option<String>,
+    /// The workload authorization grant (`typ: oauth-wag+jwt`), for the JWT bearer grant.
+    pub assertion: Option<String>,
+    /// RFC 8707: the gateway's MCP URL, required with the JWT bearer grant.
+    pub resource: Option<String>,
+    /// Optional; the one scope is `agent`.
+    pub scope: Option<String>,
 }
 
 /// A presented refresh token, echoed back by the refresh grant. No `Debug` or `Clone`.
@@ -723,7 +744,8 @@ async fn refresh(
     path = "/v1/oauth/token",
     operation_id = "create_oauth_token",
     tag = "oauth",
-    summary = "Exchange a code or a refresh token for an agent token",
+    summary = "Exchange a code, a refresh token or a workload authorization grant for an agent token",
+    description = "A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered with `access_token`, `token_type`, `expires_in` and no refresh token.",
     request_body(content = OAuthTokenRequest, content_type = "application/x-www-form-urlencoded"),
     responses(
         (status = 200, description = "Tokens", body = OAuthToken,
@@ -738,12 +760,15 @@ pub async fn token(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    configured(&state)?;
+    let oauth = configured(&state)?.clone();
     let f = fields(&headers, &body);
     let grant = f.get("grant_type").map(|g| g.expose_secret().to_owned());
     let outcome = match grant.as_deref() {
         Some("authorization_code") => exchange(&state, &f).await,
         Some("refresh_token") => refresh(&state, f).await,
+        Some(oauth_wag::GRANT_TYPE) if oauth_wag::enabled(&state) => {
+            return oauth_wag::token(&state, &oauth, f).await;
+        }
         _ => {
             return Ok(oauth_error(
                 "unsupported_grant_type",

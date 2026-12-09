@@ -3430,25 +3430,25 @@
             "type": "string"
           },
           "audience": {
-            "description": "The `aud` the external token must carry.",
+            "description": "The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is\nalways the authorization server's issuer, so omit it.",
             "type": "string"
           },
           "conditions": {
-            "description": "ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must\npin the subject: `repository` or `sub` for `github`, `sub` for `oidc`.",
+            "description": "ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must\npin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. Optional for\n`wag`, where they narrow which platform agents map to this agent (`agent_id`,\n`workspace`, `sub`).",
             "items": {
               "$ref": "#/components/schemas/ConditionView"
             },
             "type": "array"
           },
           "issuer": {
-            "description": "Required for `oidc`; for `github` omit it or give the GitHub Actions issuer.",
+            "description": "Required for `oidc` and `wag`; for `github` omit it or give the GitHub Actions issuer.",
             "type": [
               "string",
               "null"
             ]
           },
           "issuer_kind": {
-            "description": "`github` (the GitHub Actions issuer) or `oidc` (an explicit https issuer, e.g. a\nKubernetes cluster).",
+            "description": "`github` (the GitHub Actions issuer), `oidc` (an explicit https issuer, e.g. a\nKubernetes cluster) or `wag` (an agent platform that signs Workload Authorization Grants,\npresented at `/v1/oauth/token`).",
             "type": "string"
           },
           "name": {
@@ -3458,9 +3458,7 @@
         "required": [
           "name",
           "issuer_kind",
-          "audience",
-          "agent_id",
-          "conditions"
+          "agent_id"
         ],
         "type": "object"
       },
@@ -3622,6 +3620,13 @@
           "authorization_endpoint": {
             "type": "string"
           },
+          "authorization_grant_profiles_supported": {
+            "description": "`urn:ietf:params:oauth:grant-profile:wag` when workload authorization grants are accepted.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "authorization_response_iss_parameter_supported": {
             "type": "boolean"
           },
@@ -3632,6 +3637,7 @@
             "type": "array"
           },
           "grant_types_supported": {
+            "description": "`authorization_code`, `refresh_token`, and the JWT bearer grant when workload\nauthorization grants are accepted.",
             "items": {
               "type": "string"
             },
@@ -3735,6 +3741,13 @@
       "OAuthTokenRequest": {
         "description": "The token request, sent as a form (RFC 6749) or as JSON (the gateway's proxy).",
         "properties": {
+          "assertion": {
+            "description": "The workload authorization grant (`typ: oauth-wag+jwt`), for the JWT bearer grant.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "client_id": {
             "type": [
               "string",
@@ -3754,7 +3767,7 @@
             ]
           },
           "grant_type": {
-            "description": "`authorization_code` or `refresh_token`.",
+            "description": "`authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:jwt-bearer`\n(a workload authorization grant).",
             "type": "string"
           },
           "redirect_uri": {
@@ -3764,6 +3777,20 @@
             ]
           },
           "refresh_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource": {
+            "description": "RFC 8707: the gateway's MCP URL, required with the JWT bearer grant.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "description": "Optional; the one scope is `agent`.",
             "type": [
               "string",
               "null"
@@ -4587,7 +4614,7 @@
                   "type": "string"
                 },
                 "issuer_kind": {
-                  "description": "`github` or `oidc`.",
+                  "description": "`github`, `oidc` or `wag` (an agent platform that signs Workload Authorization Grants).",
                   "type": "string"
                 },
                 "last_used_at": {
@@ -6333,7 +6360,7 @@
             "type": "string"
           },
           "issuer_kind": {
-            "description": "`github` or `oidc`.",
+            "description": "`github`, `oidc` or `wag` (an agent platform that signs Workload Authorization Grants).",
             "type": "string"
           },
           "last_used_at": {
@@ -13069,6 +13096,7 @@
     },
     "/v1/oauth/token": {
       "post": {
+        "description": "A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered with `access_token`, `token_type`, `expires_in` and no refresh token.",
         "operationId": "create_oauth_token",
         "requestBody": {
           "content": {
@@ -13130,7 +13158,7 @@
             "description": "Service unavailable"
           }
         },
-        "summary": "Exchange a code or a refresh token for an agent token",
+        "summary": "Exchange a code, a refresh token or a workload authorization grant for an agent token",
         "tags": [
           "oauth"
         ]

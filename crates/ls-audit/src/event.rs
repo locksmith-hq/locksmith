@@ -191,6 +191,9 @@ pub mod kind {
     /// A person saved a secret's value from the console: a new version sealed in their browser (T7). Targets the
     /// secret and records the version number; never the value or its ciphertext.
     pub const SECRET_VERSION_CREATED: Code = Code::new("secret.version_created");
+    /// A secret was deleted (with all its versions). Targets the secret and records `project_id` and
+    /// `environment_id`; never its name or value.
+    pub const SECRET_DELETED: Code = Code::new("secret.deleted");
     /// The gateway refused an agent's request because the org's agents are paused (T8). Targets the agent;
     /// `reason` names the refusal. Never the token or anything of the request.
     pub const AGENT_REFUSED: Code = Code::new("agent.refused");
@@ -214,6 +217,12 @@ pub mod kind {
     /// A project admin renamed a project. Targets the org and records `project_id`; never the
     /// old or the new name.
     pub const PROJECT_RENAMED: Code = Code::new("project.renamed");
+    /// An environment was created, changed (renamed, or tagged or untagged production) or deleted. Targets the org
+    /// and records `project_id` and `environment_id`, and `production` (`on` or `off`) when the tag is set or
+    /// changed; never the environment's name.
+    pub const ENVIRONMENT_CREATED: Code = Code::new("environment.created");
+    pub const ENVIRONMENT_CHANGED: Code = Code::new("environment.changed");
+    pub const ENVIRONMENT_DELETED: Code = Code::new("environment.deleted");
     /// A member created, changed or deleted one of the org's gateway bindings (GW-1): which secret may go to
     /// which upstream. Targets the org and records `binding_id`, `binding_kind` and `secret_id`; never the
     /// binding's origin, header template or rules.
@@ -302,6 +311,7 @@ pub mod kind {
         MEMBER_AGENTS_BLOCKED,
         MEMBER_AGENTS_UNBLOCKED,
         SECRET_VERSION_CREATED,
+        SECRET_DELETED,
         AGENT_REFUSED,
         NOTIFICATION_RULES_CHANGED,
         NOTIFICATION_DELIVERY_FAILED,
@@ -313,6 +323,9 @@ pub mod kind {
         PROJECT_ROLE_SET,
         PROJECT_ROLE_REMOVED,
         PROJECT_RENAMED,
+        ENVIRONMENT_CREATED,
+        ENVIRONMENT_CHANGED,
+        ENVIRONMENT_DELETED,
         BINDING_CREATED,
         BINDING_UPDATED,
         BINDING_DELETED,
@@ -426,6 +439,8 @@ pub mod attr {
     pub const ENVIRONMENT_ID: Code = Code::new("environment_id");
     /// A share link (secret sharing).
     pub const SHARE_ID: Code = Code::new("share_id");
+    /// Whether an environment is tagged production (`on`) or not (`off`).
+    pub const PRODUCTION: Code = Code::new("production");
     /// The sign-in methods a workspace accepts, joined with `.` (`google.password`).
     pub const ALLOW: Code = Code::new("allow");
 
@@ -469,6 +484,7 @@ pub mod attr {
         ENABLED,
         ENVIRONMENT_ID,
         SHARE_ID,
+        PRODUCTION,
         ALLOW,
     ];
 

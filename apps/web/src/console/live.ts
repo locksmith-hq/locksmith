@@ -141,7 +141,7 @@ const id = (kind: keyof typeof ids, key: string) => {
 const toEvent = (e: AuditEvent): seed.Event => ({
   seq: e.seq,
   at: secs(e.at),
-  label: e.kind,
+  label: labelOf(e),
   target: e.target ?? "",
   actor: e.actor,
   // Anything that is not a plain success, or a call still under way, reads as a denial, never as a success.
@@ -149,6 +149,12 @@ const toEvent = (e: AuditEvent): seed.Event => ({
   digest: e.digest.slice(0, 8),
   ...hostOf(e.attrs),
 });
+/** An environment change that set or took off the production tag reads as that, not as a plain change. */
+function labelOf(e: AuditEvent): string {
+  if (e.kind !== "environment.changed") return e.kind;
+  const tag = (e.attrs as { production?: { code?: unknown } } | null)?.production?.code;
+  return tag === "on" ? "environment.tagged_production" : tag === "off" ? "environment.untagged_production" : e.kind;
+}
 /** The `host` attribute of a gateway event: `{"host": {"host": "api.example.com"}}` or a plain string. */
 function hostOf(attrs: unknown): { host?: string } {
   const h = (attrs as { host?: unknown } | null)?.host;

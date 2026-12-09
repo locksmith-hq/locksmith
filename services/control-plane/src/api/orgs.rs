@@ -164,6 +164,8 @@ pub async fn list(
     let page = page.resolve()?;
     let org_id = org.org_id;
     let user = org.user;
+    // A self-hosted install lists its workspace alone (the request is always bound to it).
+    let only = state.single_workspace().map(|_| org_id);
     let rows = state
         .db()
         .with_org(org, move |c| {
@@ -190,11 +192,13 @@ pub async fn list(
                      JOIN users u ON u.id = m.user_id \
                      WHERE m.user_id = $1 AND o.deleted_at IS NULL \
                        AND ($2::uuid IS NULL OR o.id > $2) \
+                       AND ($4::uuid IS NULL OR o.id = $4) \
                      ORDER BY o.id LIMIT $3",
                 )
                 .bind(user)
                 .bind(page.after)
                 .bind(page.fetch())
+                .bind(only)
                 .fetch_all(c)
                 .await?;
                 Ok(rows)

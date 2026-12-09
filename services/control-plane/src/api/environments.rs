@@ -1,6 +1,9 @@
 //! Environments under a project: create, get, list, patch, delete.
 //!
-//! Reading needs the project role `viewer`, changing an environment needs `admin`.
+//! Reading needs the project role `viewer`, changing an environment needs `admin`. Setting or removing the production
+//! tag, and deleting a production environment, need the right to manage production on the project (a workspace
+//! owner or admin, or the project's own admin: [`policy::manages_production`]), because the tag is what protects
+//! production secrets. Every change is in the workspace's Activity (`environment.*`).
 
 use axum::Json;
 use axum::extract::State;
@@ -18,11 +21,14 @@ use super::{
     validate_description, validate_name,
 };
 use crate::app::AppState;
+use crate::audit;
 use crate::auth::OrgBinding;
 use crate::db::sql::{self, Row};
 use crate::plans::{self, Counted};
+use crate::policy;
 use crate::problem::ApiError;
-use crate::project_access::ProjectRole;
+use crate::project_access::{Access, ProjectRole};
+use ls_audit::kind;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Environment {
@@ -136,9 +142,19 @@ pub async fn create(
                 .bind(input.name)
                 .bind(input.description)
                 .bind(input.production)
-                .fetch_one(c)
+                .fetch_one(&mut *c)
                 .await?;
-                Ok::<_, ApiError>(from_row(&row)?)
+                let env = from_row(&row)?;
+                let event = audit::environment_event(
+                    kind::ENVIRONMENT_CREATED,
+                    org.actor(),
+                    org.org_id,
+                    project_id,
+                    env.id,
+                    Some(env.production),
+                );
+                audit::append(c, org.org_id, &event).await?;
+                Ok::<_, ApiError>(env)
             })
         })
         .await?;
@@ -275,6 +291,18 @@ pub async fn patch(
         .with_org(org, move |c| {
             Box::pin(async move {
                 access.require(c, project_id, ProjectRole::Admin).await?;
+                let before: Option<bool> = sql::query_scalar(
+                    "SELECT production FROM environments WHERE id = $1 AND project_id = $2 FOR UPDATE",
+                )
+                .bind(environment_id)
+                .bind(project_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                let before = before.ok_or_else(ApiError::not_found)?;
+                let tag = input.production.filter(|p| *p != before);
+                if tag.is_some() {
+                    manages_production(&access, c, project_id).await?;
+                }
                 let row = sql::query(concat!(
                     "UPDATE environments SET name = COALESCE($3, name), \
                      description = COALESCE($4, description), production = COALESCE($5, production), \
@@ -286,9 +314,19 @@ pub async fn patch(
                 .bind(input.name)
                 .bind(input.description)
                 .bind(input.production)
-                .fetch_optional(c)
+                .fetch_optional(&mut *c)
                 .await?;
-                one(row, from_row)
+                let env = one(row, from_row)?;
+                let event = audit::environment_event(
+                    kind::ENVIRONMENT_CHANGED,
+                    org.actor(),
+                    org.org_id,
+                    project_id,
+                    environment_id,
+                    tag,
+                );
+                audit::append(c, org.org_id, &event).await?;
+                Ok::<_, ApiError>(env)
             })
         })
         .await?;
@@ -320,15 +358,49 @@ pub async fn delete(
         .with_org(org, move |c| {
             Box::pin(async move {
                 access.require(c, project_id, ProjectRole::Admin).await?;
+                let production: Option<bool> = sql::query_scalar(
+                    "SELECT production FROM environments WHERE id = $1 AND project_id = $2 FOR UPDATE",
+                )
+                .bind(environment_id)
+                .bind(project_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                if production == Some(true) {
+                    manages_production(&access, c, project_id).await?;
+                }
                 let n = sql::query("DELETE FROM environments WHERE id = $1 AND project_id = $2")
                     .bind(environment_id)
                     .bind(project_id)
-                    .execute(c)
+                    .execute(&mut *c)
                     .await?
                     .rows_affected();
-                deleted_or_404(n)
+                let status = deleted_or_404(n)?;
+                let event = audit::environment_event(
+                    kind::ENVIRONMENT_DELETED,
+                    org.actor(),
+                    org.org_id,
+                    project_id,
+                    environment_id,
+                    None,
+                );
+                audit::append(c, org.org_id, &event).await?;
+                Ok::<_, ApiError>(status)
             })
         })
         .await?;
     Ok(status)
+}
+
+/// `403` unless the caller manages production on the project ([`policy::manages_production`]).
+async fn manages_production(
+    access: &Access,
+    c: &mut sql::PgConnection,
+    project_id: Uuid,
+) -> Result<(), ApiError> {
+    let scope = access.scope(c).await?;
+    if policy::manages_production(&access.caller(), &scope, project_id) {
+        Ok(())
+    } else {
+        Err(policy::production_tag_managers_only())
+    }
 }

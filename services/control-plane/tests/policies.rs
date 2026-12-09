@@ -375,3 +375,121 @@ async fn service_grants_need_the_givers_reach_and_expire_after_six_months() {
     // A service agent keeps its explicit grants: the policy sync leaves it alone.
     assert_eq!(t.grants(agent).await, sorted(vec![t.dev_key, t.prod_key]));
 }
+
+#[tokio::test]
+async fn only_production_managers_tag_or_untag_production_and_every_change_is_in_activity() {
+    let t = Team::new().await;
+    let env = |e: Uuid| format!("/v1/projects/{}/environments/{e}", t.project);
+    let as_ = |who: &'static str| t.w.as_(who).org(t.org);
+
+    // The trial's path: a member removes the tag, then writes production. Refused, and the tag stays.
+    let r = as_("bob")
+        .patch(&env(t.prod_env), json!({ "production": false }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], "urn:locksmith:problem:policy-denied");
+    as_("bob")
+        .patch(&env(t.dev_env), json!({ "production": true }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let still = as_("bob")
+        .get(&env(t.prod_env))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(still.body["production"], json!(true));
+    t.secret("bob", t.prod_env, "BOB_PROD")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    // Nor can a member delete the production environment.
+    as_("bob")
+        .delete(&env(t.prod_env))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    // Nor a production secret: deleting is writing.
+    let r = as_("bob")
+        .delete(&format!("{}/secrets/{}", env(t.prod_env), t.prod_key))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], "urn:locksmith:problem:policy-denied");
+    // A development secret a member may delete, and the delete is recorded.
+    as_("bob")
+        .delete(&format!("{}/secrets/{}", env(t.dev_env), t.dev_key))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert!(
+        t.w.ledger(t.org)
+            .await
+            .iter()
+            .any(|e| e.0 == "secret.deleted"),
+        "a deleted secret is in Activity"
+    );
+
+    // Other changes stay open to a member, and are recorded; sending the tag unchanged is no tag change.
+    as_("bob")
+        .patch(
+            &env(t.prod_env),
+            json!({ "description": "live", "production": true }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let created = as_("bob")
+        .post(
+            &format!("/v1/projects/{}/environments", t.project),
+            json!({ "name": "preview" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let preview = id(&created.body);
+
+    // The owner may untag and tag again.
+    as_("olga")
+        .patch(&env(t.prod_env), json!({ "production": false }))
+        .await
+        .expect(StatusCode::OK);
+    as_("olga")
+        .patch(&env(t.prod_env), json!({ "production": true }))
+        .await
+        .expect(StatusCode::OK);
+    as_("olga")
+        .delete(&env(preview))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+
+    let ledger = t.w.ledger(t.org).await;
+    let kinds: Vec<&str> = ledger
+        .iter()
+        .map(|e| e.0.as_str())
+        .filter(|k| k.starts_with("environment."))
+        .collect();
+    assert!(
+        kinds
+            .iter()
+            .filter(|k| **k == "environment.changed")
+            .count()
+            >= 3,
+        "{ledger:?}"
+    );
+    assert!(kinds.contains(&"environment.created"), "{ledger:?}");
+    assert!(kinds.contains(&"environment.deleted"), "{ledger:?}");
+    let tags: Vec<_> = ledger
+        .iter()
+        .filter(|e| e.0 == "environment.changed")
+        .map(|e| e.3.replace(' ', ""))
+        .collect();
+    assert!(
+        tags.iter()
+            .any(|a| a.contains("\"production\":{\"code\":\"off\"}")),
+        "{ledger:?}"
+    );
+
+    // The owner's workspace Activity shows the untag.
+    let activity = as_("olga")
+        .get("/v1/audit/events?kind=environment.changed")
+        .await
+        .expect(StatusCode::OK);
+    assert!(
+        activity.body["items"].as_array().unwrap().len() >= 3,
+        "{}",
+        activity.body
+    );
+}

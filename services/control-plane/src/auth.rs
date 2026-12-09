@@ -2,7 +2,8 @@
 //! OIDC issuer's JWKS ([`human`], [`jwks`]); the dev-only `X-Locksmith-Dev-Org` header is
 //! honoured only when dev auth is enabled and no bearer token is sent. A signed-in person acts in
 //! their personal org, or in the org named by [`ORG_HEADER`] when they have a membership in it
-//! (T6 design decision 2). Handlers depend only on [`OrgBinding`].
+//! (T6 design decision 2). On a self-hosted single-workspace install every request acts in the install's
+//! workspace, and a person who is not its member is refused (`not-invited`). Handlers depend only on [`OrgBinding`].
 //!
 //! The `/internal/v1` routes use [`ServiceOrgBinding`] instead: the caller is the gateway
 //! service, authenticated by a static bearer token compared in constant time (S3 design
@@ -157,18 +158,38 @@ impl FromRequestParts<AppState> for OrgBinding {
         // downgraded to the dev header. Without human auth configured it is refused too.
         if let Some(value) = parts.headers.get(header::AUTHORIZATION) {
             let (identity, user) = human_login(state, value.as_bytes()).await?;
+            let selected = selected_org(parts)?;
+            // A self-hosted install has one workspace, and every request acts in it: the hidden personal org
+            // can never be chosen, by the header or by leaving it out, so it can admit nobody and hold nothing.
+            let install = match state.single_workspace() {
+                Some(_) => Some(
+                    crate::install::workspace(state.db())
+                        .await?
+                        .ok_or_else(ApiError::not_invited)?,
+                ),
+                None => None,
+            };
             // The header is only a request: the membership row decides, read on every request so
             // a removed member is refused next time. A miss is `404` and never another org.
-            let org_id = match selected_org(parts)? {
+            let org_id = match selected {
                 Some(public) => {
-                    users::org_by_public_id(state.db(), user.user_id, user.org_id, public)
-                        .await?
-                        .ok_or_else(ApiError::not_found)?
+                    let chosen =
+                        users::org_by_public_id(state.db(), user.user_id, user.org_id, public)
+                            .await?
+                            .ok_or_else(ApiError::not_found)?;
+                    if install.is_some_and(|w| w != chosen) {
+                        return Err(ApiError::not_found());
+                    }
+                    chosen
                 }
-                None => user.org_id,
+                None => install.unwrap_or(user.org_id),
             };
             let (role, rules) = users::access_in(state.db(), user.user_id, org_id).await?;
             let role = role.as_deref().and_then(OrgRole::parse);
+            if role.is_none() && install.is_some() {
+                // Signed up once but not (or no longer) a member of the install's workspace.
+                return Err(ApiError::not_invited());
+            }
             if role.is_none() && org_id != user.org_id {
                 return Err(ApiError::not_found());
             }
@@ -444,6 +465,13 @@ impl FromRequestParts<AppState> for ServiceOrgBinding {
             .and_then(|v| v.to_str().ok())
             .and_then(|s| Uuid::parse_str(s.trim()).ok())
             .ok_or(Unauthenticated)?;
+        // A self-hosted install serves its one workspace only: an agent enrolled in someone's hidden personal org
+        // (before that was closed) gets nothing through the gateway.
+        if state.single_workspace().is_some()
+            && crate::install::workspace(state.db()).await.ok().flatten() != Some(org_id)
+        {
+            return Err(Unauthenticated);
+        }
         tracing::Span::current().record("org.id", tracing::field::display(org_id));
         Ok(Self { org_id })
     }

@@ -80,6 +80,28 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   await expect(member.getByRole("button", { name: "Invite user" })).toHaveCount(0);
   await expect(member.getByRole("combobox", { name: /^Role of / })).toHaveCount(0);
 
+  // Nor through the API: a request without the workspace header acts in the install's workspace, where a member may
+  // not invite (an older release put it in the member's hidden personal workspace, which let outsiders in).
+  const sent = member.waitForRequest((r) => r.url().includes("/v1/") && !!r.headers()["authorization"]);
+  await member.reload();
+  const seen = await sent;
+  const api = seen.url().slice(0, seen.url().indexOf("/v1/"));
+  const authorization = seen.headers()["authorization"] ?? "";
+  const outsider = await member.request.post(`${api}/v1/orgs/current/invites`, {
+    headers: { authorization },
+    data: { email: `outsider-${stamp}@example.test`, role: "owner" },
+  });
+  expect(outsider.status()).toBe(403);
+  const listed = await member.request.get(`${api}/v1/orgs`, { headers: { authorization } });
+  expect(((await listed.json()) as { items: unknown[] }).items).toHaveLength(1);
+
+  // A member does not get to take the production tag off (only the owner, admins and the project's admins do).
+  await open(member, `#/projects/${project}/settings`);
+  await member.getByRole("button", { name: "Actions for production" }).click();
+  await expect(member.getByRole("menuitem", { name: "Open secrets" })).toBeVisible();
+  await expect(member.getByRole("menuitem", { name: "Remove production tag" })).toHaveCount(0);
+  await member.keyboard.press("Escape");
+
   // Someone with no invite creates an account and is told to ask for one.
   const stranger = await freshPage(browser);
   await stranger.goto("/");

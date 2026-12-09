@@ -27,6 +27,7 @@ const KIND_LABEL: Record<string, string> = {
   "mcp.upstream_call": "Upstream MCP tool called",
   "mcp.upstream_outcome": "Upstream MCP tool answered",
   "secret.version_created": "Secret value saved",
+  "secret.deleted": "Secret deleted",
   "grant.created": "Access granted",
   "grant.revoked": "Access revoked",
   "agent.created": "Agent created",
@@ -60,6 +61,11 @@ const KIND_LABEL: Record<string, string> = {
   "org.sign_in_rules_reset": "Sign-in rules reset on the server",
   "org.deleted": "Workspace deleted",
   "project.renamed": "Project renamed",
+  "environment.created": "Environment added",
+  "environment.changed": "Environment changed",
+  "environment.tagged_production": "Environment tagged production",
+  "environment.untagged_production": "Production tag removed",
+  "environment.deleted": "Environment removed",
   "binding.created": "Binding added",
   "binding.updated": "Binding changed",
   "binding.deleted": "Binding removed",
@@ -105,7 +111,7 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
     "workspace",
   ],
   ["Groups and roles", ["group.*", "project_role.*"], "workspace"],
-  ["Workspace", ["org.*", "project.*", "notification.*"], "workspace"],
+  ["Workspace", ["org.*", "project.*", "environment.*", "notification.*"], "workspace"],
 ];
 
 const OUTCOMES: [label: string, result: "ok" | "failed" | "pending"][] = [

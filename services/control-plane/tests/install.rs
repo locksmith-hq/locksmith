@@ -232,3 +232,156 @@ async fn install_a_shared_install_still_needs_a_verified_email() {
         .await
         .expect(StatusCode::FORBIDDEN);
 }
+
+/// An install with Ada as owner and Mia as a member of its workspace.
+async fn with_member() -> (World, uuid::Uuid, String) {
+    let (w, token) = install().await;
+    let done = w
+        .as_("ada")
+        .post(SETUP, json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    let public = done.body["org_id"].as_str().unwrap().to_owned();
+    let workspace = w.internal_id(&public).await;
+    w.as_("ada")
+        .org(workspace)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "mia@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    w.as_("mia").get("/v1/orgs").await.expect(StatusCode::OK);
+    (w, workspace, public)
+}
+
+#[tokio::test]
+async fn install_every_request_acts_in_the_workspace_never_a_personal_org() {
+    let (w, workspace, public) = with_member().await;
+
+    // Without the header Mia acts in the workspace, as the member she is.
+    let current = w
+        .as_("mia")
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(current.body["id"], json!(public));
+    let items = orgs(&w, "mia").await;
+    assert_eq!(items.len(), 1, "only the workspace is listed: {items:?}");
+    assert_eq!(items[0]["role"], json!("member"));
+
+    // Naming her hidden personal org is the same as naming an org that does not exist.
+    let mia: uuid::Uuid = w
+        .row(
+            "SELECT personal_org_id FROM users WHERE subject = $1",
+            "mia",
+        )
+        .await
+        .get("personal_org_id");
+    assert_ne!(mia, workspace);
+    w.as_("mia")
+        .org(mia)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    w.as_("mia")
+        .org(mia)
+        .post("/v1/projects", json!({ "name": "hidden" }))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn install_a_member_cannot_invite_anyone_with_or_without_the_header() {
+    let (w, workspace, _) = with_member().await;
+    let mia: uuid::Uuid = w
+        .row(
+            "SELECT personal_org_id FROM users WHERE subject = $1",
+            "mia",
+        )
+        .await
+        .get("personal_org_id");
+    let outsider = json!({ "email": "outsider@evil.test", "role": "owner" });
+
+    // The trial's path: no header, so it used to land in her personal org, which she owns.
+    w.as_("mia")
+        .post("/v1/orgs/current/invites", outsider.clone())
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    w.as_("mia")
+        .org(workspace)
+        .post("/v1/orgs/current/invites", outsider.clone())
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    w.as_("mia")
+        .org(mia)
+        .post("/v1/orgs/current/invites", outsider)
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    let invites: i64 = w
+        .row(
+            "SELECT count(*) AS n FROM invites WHERE email = $1",
+            "outsider@evil.test",
+        )
+        .await
+        .get("n");
+    assert_eq!(invites, 0);
+    w.as_("outsider")
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn install_an_invite_to_a_personal_org_admits_nobody() {
+    let (w, _, _) = with_member().await;
+    // An invite made into Mia's personal org before this was closed (an older release let a member do it).
+    let link = "L".repeat(43);
+    w.row(
+        "INSERT INTO invites (org_id, email, role, token_hash, invited_by, expires_at) \
+         SELECT personal_org_id, 'outsider@acme.test', 'owner', sha256(convert_to($1, 'UTF8')), id, \
+                now() + interval '1 day' \
+         FROM users WHERE subject = 'mia' RETURNING id",
+        &link,
+    )
+    .await;
+
+    // The outsider follows the link: refused, and no user is left behind.
+    w.as_("outsider")
+        .post("/v1/invites/accept", json!({ "token": link }))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    w.as_("outsider")
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let users: i64 = w
+        .row(
+            "SELECT count(*) AS n FROM users WHERE subject = $1",
+            "outsider",
+        )
+        .await
+        .get("n");
+    assert_eq!(users, 0);
+}
+
+#[tokio::test]
+async fn install_someone_let_in_through_a_personal_org_is_refused_everywhere() {
+    let (w, _, _) = with_member().await;
+    // Carol got a user and a membership in Mia's personal org through an older release's hole.
+    w.as_("ada").get("/v1/orgs").await.expect(StatusCode::OK);
+    w.exec(
+        "INSERT INTO users (issuer, subject, email, email_verified, personal_org_id) \
+         SELECT issuer, 'carol', 'carol@acme.test', true, personal_org_id FROM users WHERE subject = 'mia'",
+        &[],
+    )
+    .await;
+    w.as_("carol")
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    w.as_("carol")
+        .get("/v1/projects")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+}

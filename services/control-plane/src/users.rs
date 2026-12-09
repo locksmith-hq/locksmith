@@ -450,6 +450,10 @@ async fn accept_invite_link(
     if invited != email.to_lowercase() {
         return Ok(false);
     }
+    // Only an invite to the install's workspace admits anyone: never one to someone's hidden personal org.
+    if crate::install::workspace_in(c).await? != Some(org_id) {
+        return Ok(false);
+    }
     bind_org(c, org_id).await?;
     sql::query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)")
         .bind(org_id)

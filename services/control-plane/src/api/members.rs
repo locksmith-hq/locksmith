@@ -890,7 +890,10 @@ pub async fn accept(
                     .fetch_optional(&mut *c)
                     .await?
                     .ok_or_else(ApiError::not_found)?;
-                    if !matches(&accepted.try_get::<String, _>("email")?)? {
+                    if !matches(&accepted.try_get::<String, _>("email")?)?
+                        || crate::install::workspace_in(c).await?
+                            != Some(accepted.try_get("org_id")?)
+                    {
                         return Err(ApiError::not_found());
                     }
                     let role = role_col(&accepted, "role")?;
@@ -906,6 +909,10 @@ pub async fn accept(
                 }
                 let invite_id: Uuid = invite.try_get("id")?;
                 let invite_org: Uuid = invite.try_get("org_id")?;
+                // A self-hosted install: only an invite to its workspace means anything.
+                if single_workspace && crate::install::workspace_in(c).await? != Some(invite_org) {
+                    return Err(ApiError::not_found());
+                }
                 let role = role_col(&invite, "role")?;
                 // The membership goes in while the invite is still open: that is what its
                 // insert policy checks.

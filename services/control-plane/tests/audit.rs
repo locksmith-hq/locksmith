@@ -1143,7 +1143,8 @@ async fn admin_events_are_chained_and_hold_no_canary() {
         .iter()
         .map(|r| (&*r.kind, &*r.actor, r.target.as_deref(), &*r.outcome))
         .collect();
-    let (ag, g1, g2) = (
+    let (ws, ag, g1, g2) = (
+        format!("org:{org}"),
         format!("agent:{agent}"),
         format!("grant:{grant1}"),
         format!("grant:{grant2}"),
@@ -1151,6 +1152,7 @@ async fn admin_events_are_chained_and_hold_no_canary() {
     assert_eq!(
         summary,
         [
+            ("environment.created", actor, Some(&*ws), "ok"),
             ("agent.created", actor, Some(&*ag), "ok"),
             ("grant.created", actor, Some(&*g1), "ok"),
             ("agent.rotated", actor, Some(&*ag), "ok"),
@@ -1161,20 +1163,20 @@ async fn admin_events_are_chained_and_hold_no_canary() {
     );
     let attrs = |i: usize| rows[i].attrs.as_ref().unwrap().to_json();
     // A service agent's grant that names no expiry gets the six-month default (GP-7).
-    let mut first = attrs(1);
+    let mut first = attrs(2);
     assert!(first["expires_at"]["int"].is_i64(), "{first}");
     first.as_object_mut().unwrap().remove("expires_at");
     assert_eq!(
         first,
         json!({"agent_id": {"id": agent}, "mode": {"code": "relay"}, "secret_id": {"id": secret}})
     );
-    assert_eq!(attrs(3), json!({"agent_id": {"id": agent}}));
-    assert_eq!(attrs(4)["expires_at"], json!({"int": 4_070_908_800_i64}));
-    assert_eq!(attrs(5), json!({"grants_revoked": {"int": 1}}));
+    assert_eq!(attrs(4), json!({"agent_id": {"id": agent}}));
+    assert_eq!(attrs(5)["expires_at"], json!({"int": 4_070_908_800_i64}));
+    assert_eq!(attrs(6), json!({"grants_revoked": {"int": 1}}));
 
     // Canary and enrollment secrets appear in no stored event, of any org.
     let text = f.ledger_text().await;
-    assert_eq!(text.lines().count(), 6, "{text}");
+    assert_eq!(text.lines().count(), 7, "{text}");
     assert!(!text.contains(CANARY));
     for s in &enrollment {
         assert!(!text.contains(s.as_str()));

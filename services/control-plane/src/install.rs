@@ -9,7 +9,9 @@
 //!   the workspace, which its first sign-in accepts ([`crate::users::resolve_with`]). Anyone else is refused with
 //!   `not-invited` before any row is written.
 //! * No other org can be created (`POST /v1/orgs` answers `409`). Every user still has a personal org under the
-//!   hood, as everywhere; the console shows only the workspace.
+//!   hood, as everywhere, but no request can act in it: every request is bound to the workspace and needs a
+//!   membership there ([`crate::auth::OrgBinding`]), the gateway serves only the workspace, and only an invite to
+//!   the workspace admits anyone. The console shows only the workspace.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -108,6 +110,12 @@ pub async fn has_users(db: &Database) -> Result<bool, ApiError> {
 }
 
 /// The install's workspace (migration 0058), once the owner has set it up.
+pub async fn workspace(db: &Database) -> Result<Option<uuid::Uuid>, ApiError> {
+    db.without_org(|c| Box::pin(async move { Ok(workspace_in(c).await?) }))
+        .await
+}
+
+/// [`workspace`], in a transaction that is already open.
 pub async fn workspace_in(c: &mut sql::PgConnection) -> sql::Result<Option<uuid::Uuid>> {
     sql::query_scalar("SELECT install_workspace()")
         .fetch_one(c)

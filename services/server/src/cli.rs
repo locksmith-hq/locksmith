@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use crate::keys;
 use crate::self_hosted::{Lookup, Mode};
+use ls_control_plane::app::AppState;
 
 /// The default readiness URL of `locksmith serve api`.
 pub const DEFAULT_HEALTH_URL: &str = "http://127.0.0.1:8080/readyz";
@@ -122,26 +123,28 @@ fn settings() -> Result<Lookup, ExitCode> {
     }
 }
 
-async fn serve(part: Part) -> ExitCode {
+async fn serve(part: Part, build: impl FnOnce(AppState) -> axum::Router) -> ExitCode {
     let lookup = match settings() {
         Ok(l) => l,
         Err(code) => return code,
     };
     match part {
-        Part::Api => {
-            crate::self_hosted::serve(Mode::Api, lookup, ls_control_plane::app::build).await
-        }
-        Part::All => {
-            crate::self_hosted::serve(Mode::All, lookup, ls_control_plane::app::build).await
-        }
+        Part::Api => crate::self_hosted::serve(Mode::Api, lookup, build).await,
+        Part::All => crate::self_hosted::serve(Mode::All, lookup, build).await,
         Part::Gateway => ls_gateway::server::run_with_lookup(move |k| lookup(k)).await,
     }
 }
 
-/// Run a command to its end.
+/// Run a command to its end, with the open build of the API ([`ls_control_plane::app::build`]).
 pub async fn run(command: Command) -> ExitCode {
+    run_with(command, ls_control_plane::app::build).await
+}
+
+/// [`run`], with `build` turning the API's state into its router: the seam a private build of the same
+/// `locksmith` command uses to pass its own implementation (AGENTS.md, "Open and paid").
+pub async fn run_with(command: Command, build: impl FnOnce(AppState) -> axum::Router) -> ExitCode {
     match command {
-        Command::Serve(part) => serve(part).await,
+        Command::Serve(part) => serve(part, build).await,
         Command::Migrate => migrate().await,
         Command::KeysExport(file) => keys_command(&file, true),
         Command::KeysImport(file) => keys_command(&file, false),

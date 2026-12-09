@@ -1477,7 +1477,7 @@ export function WorkloadIdentities(_: ScreenProps) {
                 />
               </>
             )}
-            {hasPrefixCondition(body.conditions) && (
+            {hasPrefixCondition(body.conditions ?? []) && (
               <Alert className="mb-0 basis-full" data-testid="prefix-warning">
                 A condition ends in * and matches every value with that prefix. Prefer exact values.
               </Alert>

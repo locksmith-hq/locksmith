@@ -31,6 +31,22 @@ pub use crate::jwt::{LEEWAY_SECS, MAX_TOKEN_BYTES};
 /// Default maximum `exp - iat` (D4 decision 6): GitHub issues about 10 minutes, projected
 /// Kubernetes tokens at least 10 minutes.
 pub const DEFAULT_MAX_LIFETIME: Duration = Duration::from_secs(3600);
+/// The JWT `typ` of a Workload Authorization Grant (draft-carleton-workload-authz-grant).
+pub const WAG_TYP: &str = "oauth-wag+jwt";
+/// Longest `exp - iat` accepted on a WAG. Grants are meant to be short-lived: one platform
+/// issues 45 seconds, the draft's example 300.
+pub const WAG_MAX_LIFETIME: Duration = Duration::from_secs(300);
+
+/// Which profile a token is checked against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    /// A CI or cluster OIDC token: `aud` contains the policy audience.
+    Oidc,
+    /// A Workload Authorization Grant: `typ` is [`WAG_TYP`], `aud` is exactly the
+    /// authorization server's issuer (a string or the only array item), `jti` is present and
+    /// the lifetime is at most [`WAG_MAX_LIFETIME`].
+    Wag,
+}
 
 /// A presented external JWT. Deliberately has no `Debug`, `Display`, `Clone` or `Serialize`:
 /// it is read once, verified and dropped (zeroized by `SecretString`).
@@ -113,7 +129,34 @@ impl ExternalVerifier {
             reason = tracing::field::Empty,
         );
         let result = self
-            .verify_inner(token.expose(), anchor)
+            .verify_inner(token.expose(), anchor, Profile::Oidc)
+            .instrument(span.clone())
+            .await;
+        match &result {
+            Ok(_) => span.record("outcome", "ok"),
+            Err(Refused(reason)) => span.record("outcome", "rejected").record("reason", *reason),
+        };
+        result
+    }
+
+    /// Verify a Workload Authorization Grant for the registration anchored at `anchor`, whose
+    /// `audience` is the authorization server's issuer. Same key rules as
+    /// [`Self::verify_external`], plus the WAG profile (draft section 6.1): `typ` is
+    /// `oauth-wag+jwt`, `aud` is that one issuer, `jti` is present and the grant lives at most
+    /// [`WAG_MAX_LIFETIME`]. Runs in a `verify_wag` span.
+    pub async fn verify_wag(
+        &self,
+        token: &ExternalToken,
+        anchor: TrustAnchor<'_>,
+    ) -> Result<ExternalClaims, Refused> {
+        let span = tracing::info_span!(
+            "verify_wag",
+            issuer = %anchor.issuer,
+            outcome = tracing::field::Empty,
+            reason = tracing::field::Empty,
+        );
+        let result = self
+            .verify_inner(token.expose(), anchor, Profile::Wag)
             .instrument(span.clone())
             .await;
         match &result {
@@ -127,8 +170,12 @@ impl ExternalVerifier {
         &self,
         token: &str,
         anchor: TrustAnchor<'_>,
+        profile: Profile,
     ) -> Result<ExternalClaims, Refused> {
         let (header_alg, kid) = jwt::pre_check(token)?;
+        if profile == Profile::Wag && !has_wag_typ(token) {
+            return Err(Refused("typ"));
+        }
         // A token naming another issuer is refused before any outbound request. The signed `iss`
         // is checked again below; this only spares the issuer a fetch for an obvious mismatch.
         if unverified_issuer(token).as_deref() != Some(anchor.issuer) {
@@ -141,17 +188,22 @@ impl ExternalVerifier {
             .map_err(|e| Refused(e.label()))?
             .ok_or(Refused("unknown_key"))?;
         jwt::pin_alg(key.alg, header_alg)?;
-        let validation = jwt::validation(
-            key.alg,
-            anchor.issuer,
-            anchor.audience,
-            &["exp", "iat", "iss", "aud", "sub"],
-        );
+        let required: &[&str] = match profile {
+            Profile::Oidc => &["exp", "iat", "iss", "aud", "sub"],
+            Profile::Wag => &["exp", "iat", "iss", "aud", "sub", "jti"],
+        };
+        let validation = jwt::validation(key.alg, anchor.issuer, anchor.audience, required);
 
         let data = jsonwebtoken::decode::<Map<String, Value>>(token, &key.key, &validation)
             .map_err(|_| Refused("invalid"))?;
         let claims = data.claims;
-        check_lifetime(&claims, self.max_lifetime)?;
+        match profile {
+            Profile::Oidc => check_lifetime(&claims, self.max_lifetime)?,
+            Profile::Wag => {
+                check_lifetime(&claims, WAG_MAX_LIFETIME.min(self.max_lifetime))?;
+                check_wag_claims(&claims, anchor.audience)?;
+            }
+        }
         if claims
             .get("sub")
             .and_then(Value::as_str)
@@ -183,6 +235,43 @@ fn check_lifetime(claims: &Map<String, Value>, max: Duration) -> Result<(), Refu
         return Err(Refused("lifetime"));
     }
     Ok(())
+}
+
+/// The header's `typ` is exactly [`WAG_TYP`] (compared case-insensitively, as media types are,
+/// RFC 7515 section 4.1.9).
+fn has_wag_typ(token: &str) -> bool {
+    jsonwebtoken::decode_header(token)
+        .ok()
+        .and_then(|h| h.typ)
+        .is_some_and(|t| t.eq_ignore_ascii_case(WAG_TYP))
+}
+
+/// The WAG claim rules the generic validation does not cover: `aud` names only the
+/// authorization server (one string, or an array holding just it), and `jti` is a non-empty
+/// string.
+fn check_wag_claims(claims: &Map<String, Value>, audience: &str) -> Result<(), Refused> {
+    let single = match claims.get("aud") {
+        Some(Value::String(a)) => a == audience,
+        Some(Value::Array(a)) => a.len() == 1 && a[0].as_str() == Some(audience),
+        _ => false,
+    };
+    if !single {
+        return Err(Refused("audience"));
+    }
+    if claims
+        .get("jti")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        return Err(Refused("invalid"));
+    }
+    Ok(())
+}
+
+/// The `iss` of an unverified token, to find the registrations that may verify it. Never
+/// trusted: the signed `iss` is checked against the registration afterwards.
+pub fn peek_issuer(token: &ExternalToken) -> Option<String> {
+    unverified_issuer(token.expose())
 }
 
 /// The `iss` of an unverified token, for routing checks only.
@@ -231,6 +320,44 @@ mod tests {
             .err()
             .unwrap();
         assert!(!err.to_string().contains("canary-value"));
+    }
+
+    #[test]
+    fn workload_verify_wag_audience_must_be_the_one_issuer() {
+        let aud = "https://as.example/v1/oauth";
+        let c = |v: Value| v.as_object().unwrap().clone();
+        assert!(check_wag_claims(&c(json!({"aud": aud, "jti": "j"})), aud).is_ok());
+        assert!(check_wag_claims(&c(json!({"aud": [aud], "jti": "j"})), aud).is_ok());
+        assert_eq!(
+            check_wag_claims(&c(json!({"aud": [aud, "https://other"], "jti": "j"})), aud),
+            Err(Refused("audience"))
+        );
+        assert_eq!(
+            check_wag_claims(&c(json!({"aud": "https://other", "jti": "j"})), aud),
+            Err(Refused("audience"))
+        );
+        assert_eq!(
+            check_wag_claims(&c(json!({"aud": aud, "jti": ""})), aud),
+            Err(Refused("invalid"))
+        );
+        assert_eq!(
+            check_wag_claims(&c(json!({"aud": aud})), aud),
+            Err(Refused("invalid"))
+        );
+    }
+
+    #[test]
+    fn workload_verify_wag_typ_is_checked_on_the_header() {
+        let enc = |v: &Value| URL_SAFE_NO_PAD.encode(serde_json::to_vec(v).unwrap());
+        let t = |h: Value| format!("{}.{}.sig", enc(&h), enc(&json!({})));
+        assert!(has_wag_typ(&t(
+            json!({"alg": "ES256", "typ": "oauth-wag+jwt"})
+        )));
+        assert!(has_wag_typ(&t(
+            json!({"alg": "ES256", "typ": "OAUTH-WAG+JWT"})
+        )));
+        assert!(!has_wag_typ(&t(json!({"alg": "ES256", "typ": "JWT"}))));
+        assert!(!has_wag_typ(&t(json!({"alg": "ES256"}))));
     }
 
     #[test]

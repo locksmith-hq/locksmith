@@ -1279,7 +1279,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Exchange a code or a refresh token for an agent token */
+        /**
+         * Exchange a code, a refresh token or a workload authorization grant for an agent token
+         * @description A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered with `access_token`, `token_type`, `expires_in` and no refresh token.
+         */
         post: operations["create_oauth_token"];
         delete?: never;
         options?: never;
@@ -3259,18 +3262,24 @@ export interface components {
         NewWorkloadIdentity: {
             /** @description The existing agent whose token the workload receives (same org). */
             agent_id: string;
-            /** @description The `aud` the external token must carry. */
-            audience: string;
+            /**
+             * @description The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is
+             *     always the authorization server's issuer, so omit it.
+             */
+            audience?: string;
             /**
              * @description ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must
-             *     pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`.
+             *     pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. Optional for
+             *     `wag`, where they narrow which platform agents map to this agent (`agent_id`,
+             *     `workspace`, `sub`).
              */
-            conditions: components["schemas"]["ConditionView"][];
-            /** @description Required for `oidc`; for `github` omit it or give the GitHub Actions issuer. */
+            conditions?: components["schemas"]["ConditionView"][];
+            /** @description Required for `oidc` and `wag`; for `github` omit it or give the GitHub Actions issuer. */
             issuer?: string | null;
             /**
-             * @description `github` (the GitHub Actions issuer) or `oidc` (an explicit https issuer, e.g. a
-             *     Kubernetes cluster).
+             * @description `github` (the GitHub Actions issuer), `oidc` (an explicit https issuer, e.g. a
+             *     Kubernetes cluster) or `wag` (an agent platform that signs Workload Authorization Grants,
+             *     presented at `/v1/oauth/token`).
              */
             issuer_kind: string;
             name: string;
@@ -3332,8 +3341,14 @@ export interface components {
          */
         OAuthMetadata: {
             authorization_endpoint: string;
+            /** @description `urn:ietf:params:oauth:grant-profile:wag` when workload authorization grants are accepted. */
+            authorization_grant_profiles_supported?: string[];
             authorization_response_iss_parameter_supported: boolean;
             code_challenge_methods_supported: string[];
+            /**
+             * @description `authorization_code`, `refresh_token`, and the JWT bearer grant when workload
+             *     authorization grants are accepted.
+             */
             grant_types_supported: string[];
             id_token_signing_alg_values_supported: string[];
             issuer: string;
@@ -3360,13 +3375,22 @@ export interface components {
         };
         /** @description The token request, sent as a form (RFC 6749) or as JSON (the gateway's proxy). */
         OAuthTokenRequest: {
+            /** @description The workload authorization grant (`typ: oauth-wag+jwt`), for the JWT bearer grant. */
+            assertion?: string | null;
             client_id?: string | null;
             code?: string | null;
             code_verifier?: string | null;
-            /** @description `authorization_code` or `refresh_token`. */
+            /**
+             * @description `authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:jwt-bearer`
+             *     (a workload authorization grant).
+             */
             grant_type: string;
             redirect_uri?: string | null;
             refresh_token?: string | null;
+            /** @description RFC 8707: the gateway's MCP URL, required with the JWT bearer grant. */
+            resource?: string | null;
+            /** @description Optional; the one scope is `agent`. */
+            scope?: string | null;
         };
         OpenShare: {
             /** @description The lookup the link's page derived from the link key: base64url (no padding) of 32 bytes. */
@@ -3636,7 +3660,7 @@ export interface components {
                 handle: string;
                 id: string;
                 issuer: string;
-                /** @description `github` or `oidc`. */
+                /** @description `github`, `oidc` or `wag` (an agent platform that signs Workload Authorization Grants). */
                 issuer_kind: string;
                 /** Format: date-time */
                 last_used_at?: string | null;
@@ -4245,7 +4269,7 @@ export interface components {
             handle: string;
             id: string;
             issuer: string;
-            /** @description `github` or `oidc`. */
+            /** @description `github`, `oidc` or `wag` (an agent platform that signs Workload Authorization Grants). */
             issuer_kind: string;
             /** Format: date-time */
             last_used_at?: string | null;

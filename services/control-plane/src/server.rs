@@ -351,7 +351,8 @@ where
         ),
     }
     match config.agent_oauth.clone() {
-        Some(oauth) => {
+        Some(mut oauth) => {
+            oauth.gateway_url.clone_from(&config.gateway_url);
             tracing::info!(issuer = %oauth.issuer, "agent sign-in for MCP clients configured");
             state = state.with_agent_oauth(oauth);
         }

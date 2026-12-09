@@ -271,7 +271,7 @@ async fn load_policy(state: &AppState, org_id: Uuid, policy_id: Uuid) -> Result<
             Box::pin(async move {
                 sql::query(
                     "SELECT issuer, audience, agent_id, conditions::text AS conditions \
-                     FROM workload_identities WHERE id = $1",
+                     FROM workload_identities WHERE id = $1 AND issuer_kind <> 'wag'",
                 )
                 .bind(policy_id)
                 .fetch_optional(c)

@@ -41,7 +41,7 @@ pub struct ConditionView {
 pub struct WorkloadIdentity {
     pub id: Uuid,
     pub name: String,
-    /// `github` or `oidc`.
+    /// `github`, `oidc` or `wag` (an agent platform that signs Workload Authorization Grants).
     pub issuer_kind: String,
     pub issuer: String,
     pub audience: String,
@@ -61,18 +61,24 @@ pub struct WorkloadIdentity {
 #[serde(deny_unknown_fields)]
 pub struct NewWorkloadIdentity {
     pub name: String,
-    /// `github` (the GitHub Actions issuer) or `oidc` (an explicit https issuer, e.g. a
-    /// Kubernetes cluster).
+    /// `github` (the GitHub Actions issuer), `oidc` (an explicit https issuer, e.g. a
+    /// Kubernetes cluster) or `wag` (an agent platform that signs Workload Authorization Grants,
+    /// presented at `/v1/oauth/token`).
     pub issuer_kind: String,
-    /// Required for `oidc`; for `github` omit it or give the GitHub Actions issuer.
+    /// Required for `oidc` and `wag`; for `github` omit it or give the GitHub Actions issuer.
     #[serde(default)]
     pub issuer: Option<String>,
-    /// The `aud` the external token must carry.
+    /// The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is
+    /// always the authorization server's issuer, so omit it.
+    #[serde(default)]
     pub audience: String,
     /// The existing agent whose token the workload receives (same org).
     pub agent_id: Uuid,
     /// ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must
-    /// pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`.
+    /// pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. Optional for
+    /// `wag`, where they narrow which platform agents map to this agent (`agent_id`,
+    /// `workspace`, `sub`).
+    #[serde(default)]
     pub conditions: Vec<ConditionView>,
 }
 
@@ -149,7 +155,16 @@ pub async fn create(
     agent_rights::require_manager(&org)?;
     super::validate_name(&input.name)?;
     let kind = IssuerKind::parse(&input.issuer_kind)
-        .ok_or_else(|| ApiError::validation("issuer_kind must be `github` or `oidc`"))?;
+        .ok_or_else(|| ApiError::validation("issuer_kind must be `github`, `oidc` or `wag`"))?;
+    // A grant's audience is this authorization server, whatever the caller sent.
+    let audience = if kind == IssuerKind::Wag {
+        let oauth = state.agent_oauth().ok_or_else(|| {
+            ApiError::unprocessable("the agent sign-in (LOCKSMITH_CONSOLE_URL) is not configured")
+        })?;
+        oauth.issuer.clone()
+    } else {
+        input.audience
+    };
     let inputs: Vec<ConditionInput> = input
         .conditions
         .into_iter()
@@ -162,7 +177,7 @@ pub async fn create(
         &input.name,
         kind,
         input.issuer.as_deref(),
-        &input.audience,
+        &audience,
         &inputs,
     )
     .map_err(|e| ApiError::unprocessable(e.detail()))?;

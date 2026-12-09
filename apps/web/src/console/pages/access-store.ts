@@ -5,7 +5,7 @@ import { live, projectMembers } from "../data";
 import { agentNameOf, workloadIdentities } from "../live";
 
 const ME = "Tomer Levy"; // organization owner
-export type Kind = "GitHub Actions" | "Kubernetes" | "Token";
+export type Kind = "GitHub Actions" | "Kubernetes" | "Agent platform" | "Token";
 export interface Mach {
   name: string;
   kind: Kind;
@@ -57,6 +57,13 @@ function perProject<T>(seed: (p: string) => T) {
   };
 }
 
+/** What the Workload identities list calls each issuer kind. */
+const KIND_LABEL: Record<string, Kind> = {
+  github: "GitHub Actions",
+  oidc: "Kubernetes",
+  wag: "Agent platform",
+};
+
 /** Names a condition the way the Add machine form asks for it. */
 const condition = (claim: string, pattern: string): [string, string] => {
   const sa = /^system:serviceaccount:([^:]+):([^:]+)$/.exec(pattern);
@@ -82,7 +89,7 @@ export const toMachine = (w: WorkloadIdentity, project: string): Mach => {
   );
   return {
     name: w.name,
-    kind: w.issuer_kind === "github" ? "GitHub Actions" : "Kubernetes",
+    kind: KIND_LABEL[w.issuer_kind] ?? "Kubernetes",
     cond: w.conditions.map((c) => condition(c.claim, c.pattern)),
     envs: order.filter((e) => envs.has(e)),
     last: w.last_used_at ? Math.floor(Date.parse(w.last_used_at) / 1000) : null,

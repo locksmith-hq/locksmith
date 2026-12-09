@@ -28,6 +28,7 @@ mod me;
 mod members;
 mod notifications;
 mod oauth;
+mod oauth_wag;
 mod orgs;
 pub(crate) mod policies;
 pub(crate) mod projects;

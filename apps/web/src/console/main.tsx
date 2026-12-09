@@ -15,6 +15,7 @@ import { createAuth } from "./auth";
 import { SignIn } from "./SignIn";
 import { chooseOrg, load, rememberOrg, visibleOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
+import { codeApi, EmailCodePage, METHOD_NOT_ALLOWED, NotAllowedPage, problemType, SECOND_STEP } from "./EmailCode";
 import { loadSettings, setting } from "./runtimeSettings";
 
 const root = createRoot(document.getElementById("root")!);
@@ -110,6 +111,44 @@ async function open(): Promise<boolean> {
     }
   };
   const chosen = chooseOrg(mine);
+  // The workspace's sign-in rules: a code by email first when it (or the user) asks for one, and a page saying how to
+  // sign in when it does not accept this sign-in's method.
+  const gate = chosen && !chosen.personal ? createClient(chosen.id, base, token) : personal;
+  const codes = codeApi((method, path, body) => personal.send(method, path, body));
+  for (;;) {
+    try {
+      await gate.send("GET", "/v1/orgs/current");
+      break;
+    } catch (e) {
+      if (problemType(e) === SECOND_STEP) {
+        await new Promise<void>((done) =>
+          root.render(<EmailCodePage api={codes} done={done} signOut={() => void auth.signOut()} />),
+        );
+        root.render(<Loader fill label="Signing in" />);
+        continue;
+      }
+      if (problemType(e) === METHOD_NOT_ALLOWED) {
+        const own = mine.find((o) => o.personal);
+        root.render(
+          <NotAllowedPage
+            detail={(e as Error).message}
+            signOut={() => void auth.signOut()}
+            openPersonal={
+              own && !chosen?.personal
+                ? () => {
+                    rememberOrg(own.id);
+                    location.reload();
+                  }
+                : undefined
+            }
+          />,
+        );
+        return false;
+      }
+      // Anything else surfaces where it did before: in the load below.
+      break;
+    }
+  }
   // An MCP client signing its agent in (c1-connect-agent): the Connect page instead of the console.
   if (location.pathname === "/connect") {
     const { Connect, readRequest } = await import("./Connect");

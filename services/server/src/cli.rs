@@ -3,6 +3,8 @@
 //! ```text
 //! locksmith serve [api|gateway|all]   run a part (default: api)
 //! locksmith migrate                   apply the schema migrations and exit
+//! locksmith keys export <file>        write a backup of the key directory to a new file (0600)
+//! locksmith keys import <file>        restore a backup into an empty key directory
 //! locksmith healthcheck [URL]         exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
 //! locksmith version
 //! ```
@@ -28,6 +30,10 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
 pub enum Command {
     Serve(Part),
     Migrate,
+    /// `keys export <file>`: back the key directory up to a new file.
+    KeysExport(std::path::PathBuf),
+    /// `keys import <file>`: restore a backup into an empty key directory.
+    KeysImport(std::path::PathBuf),
     Healthcheck(String),
     Version,
     Help,
@@ -52,6 +58,9 @@ pub const USAGE: &str = "usage: locksmith <command>
                            gateway  the gateway agents call (the part that decrypts)
                            all      both in one process, for trying Locksmith on one machine
   migrate                  apply the database migrations and exit
+  keys export <file>       write a backup of every key in $LOCKSMITH_DATA_DIR/keys to a new file
+                           (never to the terminal); copy it off the host
+  keys import <file>       restore a backup into an empty $LOCKSMITH_DATA_DIR/keys
   healthcheck [URL]        exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
   version                  print the version
 
@@ -67,6 +76,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, Usage> {
         ["serve", "all"] => Ok(Command::Serve(Part::All)),
         ["serve", other] => Err(Usage(format!("unknown part: {other}"))),
         ["migrate"] => Ok(Command::Migrate),
+        ["keys", "export" | "import", "-"] => Err(Usage(
+            "a key backup is written to and read from a file, never the terminal".to_owned(),
+        )),
+        ["keys", "export", file] => Ok(Command::KeysExport((*file).into())),
+        ["keys", "import", file] => Ok(Command::KeysImport((*file).into())),
+        ["keys", ..] => Err(Usage(
+            "usage: locksmith keys export|import <file>".to_owned(),
+        )),
         ["healthcheck"] => Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned())),
         ["healthcheck", url] => Ok(Command::Healthcheck((*url).to_owned())),
         ["version" | "--version" | "-V"] => Ok(Command::Version),
@@ -88,6 +105,12 @@ fn settings() -> Result<Lookup, ExitCode> {
                 eprintln!(
                     "made new keys in {dir}/keys ({}). Back this directory up with the database: without it no secret can be opened.",
                     store.made().join(", ")
+                );
+            }
+            if keys::never_exported(std::path::Path::new(&dir)) {
+                eprintln!(
+                    "warning: {}",
+                    keys::never_exported_warning(std::path::Path::new(&dir))
                 );
             }
             Ok(Arc::new(keys::overlay(env, store)))
@@ -120,6 +143,8 @@ pub async fn run(command: Command) -> ExitCode {
     match command {
         Command::Serve(part) => serve(part).await,
         Command::Migrate => migrate().await,
+        Command::KeysExport(file) => keys_command(&file, true),
+        Command::KeysImport(file) => keys_command(&file, false),
         Command::Healthcheck(url) => match healthcheck(&url).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(why) => {
@@ -134,6 +159,51 @@ pub async fn run(command: Command) -> ExitCode {
         Command::Help => {
             println!("{USAGE}");
             ExitCode::SUCCESS
+        }
+    }
+}
+
+/// `keys export` (`export` true) or `keys import`, in `LOCKSMITH_DATA_DIR`. Prints file names only.
+fn keys_command(file: &std::path::Path, export: bool) -> ExitCode {
+    let Some(dir) = std::env::var(keys::ENV_DATA_DIR)
+        .ok()
+        .filter(|d| !d.trim().is_empty())
+    else {
+        eprintln!(
+            "environment variable {} is not set: there is no key directory",
+            keys::ENV_DATA_DIR
+        );
+        return ExitCode::FAILURE;
+    };
+    let dir = std::path::Path::new(&dir);
+    let done = if export {
+        keys::export(dir, file)
+    } else {
+        keys::import(dir, file)
+    };
+    match done {
+        Ok(names) if export => {
+            println!(
+                "wrote {} keys ({}) to {}. Copy this file off the host to a safe place, then delete it here: \
+                 with the database backup it opens every secret.",
+                names.len(),
+                names.join(", "),
+                file.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(names) => {
+            println!(
+                "restored {} keys ({}) into {}",
+                names.len(),
+                names.join(", "),
+                dir.join("keys").display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -241,6 +311,18 @@ mod tests {
         assert_eq!(p(&["serve", "gateway"]), Ok(Command::Serve(Part::Gateway)));
         assert_eq!(p(&["serve", "all"]), Ok(Command::Serve(Part::All)));
         assert_eq!(p(&["migrate"]), Ok(Command::Migrate));
+        assert_eq!(
+            p(&["keys", "export", "/data/keys-backup.json"]),
+            Ok(Command::KeysExport("/data/keys-backup.json".into()))
+        );
+        assert_eq!(
+            p(&["keys", "import", "b.json"]),
+            Ok(Command::KeysImport("b.json".into()))
+        );
+        assert!(p(&["keys", "export"]).is_err(), "a file is required");
+        assert!(p(&["keys", "export", "-"]).is_err(), "never the terminal");
+        assert!(p(&["keys", "import", "-"]).is_err());
+        assert!(p(&["keys", "show", "x"]).is_err());
         assert_eq!(
             p(&["healthcheck"]),
             Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned()))

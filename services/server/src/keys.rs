@@ -10,6 +10,10 @@
 //! database can open every secret. Back the directory up with the database; a lost key file cannot be recovered.
 //!
 //! No value is ever logged; errors name the file, never its content.
+//!
+//! `locksmith keys export <file>` writes every key file to one JSON backup (`0600`, never to standard output) and
+//! records when in `keys/exported-at`; `locksmith keys import <file>` restores a backup into a key directory that has
+//! no keys yet. Until a first export, every `serve` start warns ([`never_exported`]).
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -83,6 +87,13 @@ const KEYS: &[Key] = &[
     },
 ];
 
+/// The file under `keys/` that records the last export (Unix seconds). Holds no key material.
+pub const EXPORTED_AT: &str = "exported-at";
+
+/// What a backup file says it is.
+const BACKUP_FORMAT: &str = "locksmith-keys";
+const BACKUP_VERSION: u64 = 1;
+
 /// Why the key store could not be prepared. Names only.
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeyError {
@@ -94,6 +105,14 @@ pub enum KeyError {
     Invalid(PathBuf),
     /// No random bytes.
     Random,
+    /// `keys export` has no key file to back up.
+    NothingToExport(PathBuf),
+    /// `keys export` would replace a file that exists.
+    BackupExists(PathBuf),
+    /// `keys import` was given a file that is not a key backup (or holds an unknown or invalid key).
+    NotABackup(PathBuf),
+    /// `keys import` found keys already in place: it never overwrites them.
+    KeysExist(PathBuf),
 }
 
 impl std::fmt::Display for KeyError {
@@ -111,6 +130,24 @@ impl std::fmt::Display for KeyError {
             ),
             Self::Invalid(p) => write!(f, "the key file {} does not hold a valid key", p.display()),
             Self::Random => f.write_str("no random bytes for a new key"),
+            Self::NothingToExport(p) => {
+                write!(f, "there is no key file in {} to export", p.display())
+            }
+            Self::BackupExists(p) => write!(
+                f,
+                "{} already exists: choose a new file name (an export never replaces a file)",
+                p.display()
+            ),
+            Self::NotABackup(p) => write!(
+                f,
+                "{} is not a Locksmith key backup, or holds an unknown or damaged key",
+                p.display()
+            ),
+            Self::KeysExist(p) => write!(
+                f,
+                "{} already holds keys: an import only fills an empty key directory and never replaces a key",
+                p.display()
+            ),
         }
     }
 }
@@ -262,6 +299,149 @@ fn create_once(dir: &Path, name: &str, value: &str) -> Result<bool, KeyError> {
     }
 }
 
+/// True when `<dir>/keys` holds a key file and no export was ever recorded: `serve` then warns.
+pub fn never_exported(dir: &Path) -> bool {
+    let keys = dir.join("keys");
+    !keys.join(EXPORTED_AT).exists() && KEYS.iter().any(|k| keys.join(k.file).is_file())
+}
+
+/// The one warning `serve` prints while the keys were never exported: the command to run. No key material.
+pub fn never_exported_warning(dir: &Path) -> String {
+    let backup = dir.join("keys-backup.json");
+    format!(
+        "the keys in {keys} have never been exported. Without them no secret can be opened after a lost volume. Run \
+         `locksmith keys export {backup}` (with Docker Compose: `docker compose exec locksmith locksmith keys export \
+         /data/keys-backup.json`), copy the file off this host to a safe place, then delete it here.",
+        keys = dir.join("keys").display(),
+        backup = backup.display(),
+    )
+}
+
+/// Write every key file under `<dir>/keys` to a new file `to` (`0600`; an existing file is never replaced), and
+/// record the time in `keys/exported-at`. Returns the names of the files exported.
+pub fn export(dir: &Path, to: &Path) -> Result<Vec<&'static str>, KeyError> {
+    let keys = dir.join("keys");
+    let mut names = Vec::new();
+    // Values are base64 (checked by `read`), so they go into the JSON text without escaping.
+    let mut body = Zeroizing::new(String::new());
+    for key in KEYS {
+        let Some(value) = read(&keys.join(key.file), key.kind)? else {
+            continue;
+        };
+        body.push_str(if names.is_empty() { "\n" } else { ",\n" });
+        body.push_str("    \"");
+        body.push_str(key.file);
+        body.push_str("\": \"");
+        body.push_str(&value);
+        body.push('"');
+        names.push(key.file);
+    }
+    if names.is_empty() {
+        return Err(KeyError::NothingToExport(keys));
+    }
+    let now = unix_now();
+    let mut text = Zeroizing::new(format!(
+        "{{\n  \"format\": \"{BACKUP_FORMAT}\",\n  \"version\": {BACKUP_VERSION},\n  \"exported_at\": {now},\n  \"keys\": {{"
+    ));
+    text.push_str(&body);
+    text.push_str("\n  }\n}\n");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(to).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            KeyError::BackupExists(to.to_owned())
+        } else {
+            KeyError::File(to.to_owned())
+        }
+    })?;
+    if file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .is_err()
+    {
+        drop(file);
+        let _ = std::fs::remove_file(to);
+        return Err(KeyError::File(to.to_owned()));
+    }
+    record_export(&keys, now)?;
+    Ok(names)
+}
+
+/// Restore a backup made by [`export`] into `<dir>/keys`, which must hold no key yet. Every key is checked before
+/// any is written. Records the import as an export (the backup exists). Returns the names of the files restored.
+pub fn import(dir: &Path, from: &Path) -> Result<Vec<&'static str>, KeyError> {
+    #[derive(serde::Deserialize)]
+    struct Backup {
+        format: String,
+        version: u64,
+        keys: std::collections::BTreeMap<String, Value>,
+    }
+    /// A key value, held only in a zeroizing string.
+    struct Value(Zeroizing<String>);
+    impl<'de> serde::Deserialize<'de> for Value {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            String::deserialize(d).map(|s| Self(Zeroizing::new(s)))
+        }
+    }
+
+    let not_a_backup = || KeyError::NotABackup(from.to_owned());
+    let raw = Zeroizing::new(std::fs::read(from).map_err(|_| KeyError::File(from.to_owned()))?);
+    let backup: Backup = serde_json::from_slice(&raw).map_err(|_| not_a_backup())?;
+    if backup.format != BACKUP_FORMAT || backup.version != BACKUP_VERSION || backup.keys.is_empty()
+    {
+        return Err(not_a_backup());
+    }
+    let mut restore = Vec::new();
+    for (name, value) in &backup.keys {
+        let key = KEYS
+            .iter()
+            .find(|k| k.file == name)
+            .ok_or_else(not_a_backup)?;
+        if !valid(value.0.trim(), key.kind) {
+            return Err(not_a_backup());
+        }
+        restore.push((key.file, value.0.trim()));
+    }
+    let keys = dir.join("keys");
+    make_private_dir(dir)?;
+    make_private_dir(&keys)?;
+    if KEYS.iter().any(|k| keys.join(k.file).exists()) {
+        return Err(KeyError::KeysExist(keys));
+    }
+    let mut names = Vec::new();
+    for (file, value) in restore {
+        if !create_once(&keys, file, value)? {
+            return Err(KeyError::KeysExist(keys));
+        }
+        names.push(file);
+    }
+    record_export(&keys, unix_now())?;
+    Ok(names)
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Replace `keys/exported-at` with `secs` (written aside, then renamed into place).
+fn record_export(keys: &Path, secs: u64) -> Result<(), KeyError> {
+    let target = keys.join(EXPORTED_AT);
+    let tmp = keys.join(format!(".{EXPORTED_AT}.tmp"));
+    std::fs::write(&tmp, format!("{secs}\n"))
+        .and_then(|()| std::fs::rename(&tmp, &target))
+        .map_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+            KeyError::File(target)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,5 +541,122 @@ mod tests {
             std::fs::read_to_string(dir.path().join("k")).unwrap(),
             "first\n"
         );
+    }
+
+    #[test]
+    fn export_then_import_restores_every_key_into_a_new_volume() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = prepare(dir.path(), no_env).unwrap();
+        assert!(never_exported(dir.path()));
+        let backup = dir.path().join("backup.json");
+        let names = export(dir.path(), &backup).unwrap();
+        assert_eq!(names.len(), KEYS.len());
+        assert!(!never_exported(dir.path()));
+        assert!(dir.path().join("keys").join(EXPORTED_AT).is_file());
+
+        let other = tempfile::tempdir().unwrap();
+        assert_eq!(import(other.path(), &backup).unwrap().len(), KEYS.len());
+        assert!(!never_exported(other.path()), "an import is a backup");
+        let restored = prepare(other.path(), no_env).unwrap();
+        assert!(
+            restored.made().is_empty(),
+            "nothing new is made after an import"
+        );
+        for key in KEYS {
+            assert_eq!(
+                first.get(key.vars[0]),
+                restored.get(key.vars[0]),
+                "{}",
+                key.file
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_backup_is_private_and_never_replaced() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        prepare(dir.path(), no_env).unwrap();
+        let backup = dir.path().join("backup.json");
+        export(dir.path(), &backup).unwrap();
+        let mode = std::fs::metadata(&backup).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let before = std::fs::read(&backup).unwrap();
+        assert_eq!(
+            export(dir.path(), &backup),
+            Err(KeyError::BackupExists(backup.clone()))
+        );
+        assert_eq!(std::fs::read(&backup).unwrap(), before);
+    }
+
+    #[test]
+    fn import_never_overwrites_keys_and_rejects_what_is_not_a_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        prepare(dir.path(), no_env).unwrap();
+        let backup = dir.path().join("backup.json");
+        export(dir.path(), &backup).unwrap();
+
+        // A volume that already has keys keeps them.
+        let busy = tempfile::tempdir().unwrap();
+        let mine = prepare(busy.path(), no_env).unwrap();
+        assert_eq!(
+            import(busy.path(), &backup),
+            Err(KeyError::KeysExist(busy.path().join("keys")))
+        );
+        let after = prepare(busy.path(), no_env).unwrap();
+        assert_eq!(
+            mine.get("LOCKSMITH_LOCAL_KEK"),
+            after.get("LOCKSMITH_LOCAL_KEK")
+        );
+
+        // Not a backup, an unknown key, or a damaged key: nothing is written.
+        let empty = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("bad.json");
+        for text in [
+            "not json",
+            r#"{"format":"other","version":1,"keys":{}}"#,
+            r#"{"format":"locksmith-keys","version":1,"keys":{"unknown":"AAAA"}}"#,
+            r#"{"format":"locksmith-keys","version":1,"keys":{"local-kek":"short"}}"#,
+        ] {
+            std::fs::write(&bad, text).unwrap();
+            assert_eq!(
+                import(empty.path(), &bad),
+                Err(KeyError::NotABackup(bad.clone()))
+            );
+        }
+        assert!(!empty.path().join("keys/local-kek").exists());
+    }
+
+    #[test]
+    fn errors_and_the_warning_hold_no_key_material() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = prepare(dir.path(), no_env).unwrap();
+        let kek = store.get("LOCKSMITH_LOCAL_KEK").unwrap();
+        let warning = never_exported_warning(dir.path());
+        assert!(warning.contains("locksmith keys export"));
+        assert!(warning.contains("off this host"));
+        assert!(!warning.contains(&kek));
+        let backup = dir.path().join("backup.json");
+        export(dir.path(), &backup).unwrap();
+        let err = export(dir.path(), &backup).unwrap_err().to_string();
+        assert!(!err.contains(&kek));
+        // The record of the export holds a time, not a key.
+        let at = std::fs::read_to_string(dir.path().join("keys").join(EXPORTED_AT)).unwrap();
+        assert!(at.trim().parse::<u64>().is_ok());
+    }
+
+    #[test]
+    fn nothing_to_export_without_key_files() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            !never_exported(dir.path()),
+            "no keys, nothing to warn about"
+        );
+        assert_eq!(
+            export(dir.path(), &dir.path().join("b.json")),
+            Err(KeyError::NothingToExport(dir.path().join("keys")))
+        );
+        assert!(!dir.path().join("b.json").exists());
     }
 }

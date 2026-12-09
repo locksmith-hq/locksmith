@@ -1,6 +1,6 @@
 // Workspace settings. Kept to what an owner actually changes: the name and icon, how people sign in, getting data
-// out, and deleting the workspace. On a control plane the name, the icon and the audit export are real; sign-in
-// methods and the second step are set on the sign-in service for every workspace, so they are shown, not switched.
+// out, and deleting the workspace. On a control plane the name, the icon, the sign-in rules (methods and a code by
+// email, locksmith-roadmap docs/design/email-codes-and-sign-in-rules.md) and the audit export are real.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Card } from "@locksmith-hq/ui/card";
 import { Switch, warn } from "./kit";
@@ -10,12 +10,13 @@ import { Input } from "@locksmith-hq/ui/input";
 import { useState } from "react";
 import * as seed from "./data";
 import { saveFile } from "./audit-export";
-import { write } from "./live";
+import { send, signInCodes, write } from "./live";
+import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { FEATURES, GateBadge, useLocked, type Feature } from "./plans";
 import "./settings.css";
 
-const START = { name: "", password: true, google: true, github: true, twoStep: true };
+const START = { name: "", password: true, google: true, github: true, emailCode: false };
 type S = typeof START;
 type Flag = { [K in keyof S]: S[K] extends boolean ? K : never }[keyof S];
 
@@ -51,9 +52,26 @@ const REGIONS: Record<string, string> = {
 };
 const regionLabel = (code: string) => (REGIONS[code] ? `${REGIONS[code]} (${code})` : code);
 
-export function Settings({ ws, say }: { ws: seed.Workspace; say: (note: string) => void }) {
+export function Settings({
+  ws,
+  say,
+  canManage = true,
+}: {
+  ws: seed.Workspace;
+  say: (note: string) => void;
+  canManage?: boolean;
+}) {
   const { name, org } = ws;
-  const first: S = { ...START, name };
+  const r = seed.signInRules;
+  const first: S = {
+    name,
+    password: r.allow_password,
+    google: r.allow_google,
+    github: r.allow_github,
+    emailCode: r.require_email_code,
+  };
+  // Saving that needs this sign-in proven by a code first: the dialog asks, then the save runs again.
+  const [needsCode, setNeedsCode] = useState<null | (() => void)>(null);
   const [saved, setSaved] = useState(first);
   const [s, setS] = useState(first);
   const [confirm, setConfirm] = useState("");
@@ -108,32 +126,47 @@ export function Settings({ ws, say }: { ws: seed.Workspace; say: (note: string) 
       },
     );
   };
-  // Sign-in methods live on the sign-in service, the same for every workspace: shown as they are, not switched.
-  const fixed = seed.live.on;
+  // A personal workspace has no rules of its own (User settings has the code switch), and members only read them.
+  const fixed = seed.live.on && (r.personal || !canManage);
   const dirty = JSON.stringify(s) !== JSON.stringify(saved);
   const set = <K extends keyof S>(k: K, v: S[K]) => setS((x) => ({ ...x, [k]: v }));
-  const toggle = (k: Flag, label: string) => (
-    <Switch label={label} checked={s[k]} disabled={fixed} onChange={(on) => set(k, on)} />
+  const toggle = (k: Flag, label: string, off = false) => (
+    <Switch label={label} checked={s[k]} disabled={fixed || off} onChange={(on) => set(k, on)} />
   );
   const noSignIn = !s.password && !s.google && !s.github;
+  const rulesChanged = (["password", "google", "github", "emailCode"] as const).some((k) => s[k] !== saved[k]);
+  const save = () => {
+    const rules = {
+      allow_password: s.password,
+      allow_google: s.google,
+      allow_github: s.github,
+      require_email_code: s.emailCode,
+    };
+    const steps = async () => {
+      if (s.name.trim() !== saved.name) await send((x) => x.renameOrg(s.name.trim()));
+      if (rulesChanged) await send((x) => x.setSignInRules(rules));
+    };
+    steps().then(
+      () => {
+        setSaved(s);
+        ws.name = s.name.trim() || ws.name;
+        Object.assign(seed.signInRules, rules);
+        say("Settings saved");
+      },
+      (e: unknown) => {
+        if (problemType(e) === SECOND_STEP) return setNeedsCode(() => save);
+        warn(e instanceof Error ? e.message : String(e));
+      },
+    );
+  };
 
   return (
     <form
       className="settings"
       onSubmit={(e) => {
         e.preventDefault();
-        if (noSignIn) return;
-        // The control plane keeps the name only: with it, any other change here is refused, not half-saved.
-        const beyondName = JSON.stringify({ ...s, name: saved.name }) !== JSON.stringify(saved);
-        write(
-          (r) => (beyondName ? r.unsupported("Saving these settings") : r.renameOrg(s.name.trim())),
-          () => {
-            setSaved(s);
-            ws.name = s.name.trim() || ws.name;
-            say("Settings saved");
-          },
-          warn,
-        );
+        if (noSignIn || !dirty) return;
+        save();
       }}
     >
       <div className="screen-head">
@@ -197,17 +230,23 @@ export function Settings({ ws, say }: { ws: seed.Workspace; say: (note: string) 
         <h2 id="set-signin">Sign-in</h2>
         {fixed && (
           <p className="text-muted-foreground">
-            These are set on the sign-in service for every workspace for now, so they cannot be changed here yet.
+            {r.personal
+              ? "Your personal workspace follows your own sign-in settings, under User settings."
+              : "Only owners and admins change how people sign in."}
           </p>
         )}
         <SettingRow title="Email and password">{toggle("password", "Allow email and password")}</SettingRow>
         <SettingRow title="Google">{toggle("google", "Allow Google sign-in")}</SettingRow>
         <SettingRow title="GitHub">{toggle("github", "Allow GitHub sign-in")}</SettingRow>
         <SettingRow
-          title="Require a second step"
-          about="A code from an authenticator app after the password. Google and GitHub sign-ins use their own second step."
+          title="Require a code by email"
+          about={
+            r.canSend
+              ? "After signing in, everyone enters a 6-digit code we email them, whichever way they signed in."
+              : "This Locksmith cannot send email, so it cannot require a code. Set up email first."
+          }
         >
-          {toggle("twoStep", "Require a second step")}
+          {toggle("emailCode", "Require a code by email", !r.canSend && !s.emailCode)}
         </SettingRow>
         <SettingRow title="Single sign-on" about={FEATURES.sso.about} badge={<GateBadge feature="sso" />}>
           <Paid feature="sso" action="Set up" />
@@ -221,6 +260,17 @@ export function Settings({ ws, say }: { ws: seed.Workspace; say: (note: string) 
           </Alert>
         )}
       </Card>
+
+      <EmailCodeDialog
+        api={signInCodes()}
+        open={needsCode !== null}
+        done={() => {
+          const retry = needsCode;
+          setNeedsCode(null);
+          retry?.();
+        }}
+        cancel={() => setNeedsCode(null)}
+      />
 
       <Card variant="panel" className="panel block" role="region" aria-labelledby="set-audit">
         <h2 id="set-audit">Audit</h2>

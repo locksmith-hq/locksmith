@@ -1,0 +1,251 @@
+// The second step of a sign-in: a 6-digit code sent by email (locksmith-roadmap
+// docs/design/email-codes-and-sign-in-rules.md). The API asks for it when a workspace requires it or the user turned
+// it on for themselves. Shown as a page between sign-in and the console, and as a dialog when a change in the console
+// needs this sign-in proven first. Also the page for a workspace that does not accept how the user signed in.
+import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
+import { Button } from "@locksmith-hq/ui/button";
+import { Card } from "@locksmith-hq/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@locksmith-hq/ui/dialog";
+import { Input } from "@locksmith-hq/ui/input";
+import { Mark } from "@locksmith-hq/ui/mark";
+import { Spinner } from "@locksmith-hq/ui/spinner";
+import { useEffect, useRef, useState } from "react";
+
+export const SECOND_STEP = "urn:locksmith:problem:second-step-required";
+export const METHOD_NOT_ALLOWED = "urn:locksmith:problem:sign-in-method-not-allowed";
+
+/** The problem type of an API error, if it has one. */
+export const problemType = (e: unknown) => (e as { problem?: { type?: string } } | null)?.problem?.type;
+
+/** Where this sign-in's code stands (`GET /v1/me/sign-in-code`). */
+export interface CodeStatus {
+  proven: boolean;
+  ask_every_sign_in: boolean;
+  email_hint?: string | null;
+  can_send: boolean;
+  code_expires_at?: string | null;
+  send_after?: string | null;
+}
+
+/** The three calls the form makes. */
+export interface CodeApi {
+  status(): Promise<CodeStatus>;
+  send(): Promise<CodeStatus>;
+  verify(code: string): Promise<CodeStatus>;
+}
+
+type Send = (method: "GET" | "POST", path: `/v1/${string}`, body?: unknown) => Promise<unknown>;
+
+/** The calls, made with any client's `send` (the routes need no workspace). */
+export const codeApi = (send: Send): CodeApi => ({
+  status: () => send("GET", "/v1/me/sign-in-code") as Promise<CodeStatus>,
+  send: () => send("POST", "/v1/me/sign-in-code", {}) as Promise<CodeStatus>,
+  verify: (code) => send("POST", "/v1/me/sign-in-code/verify", { code }) as Promise<CodeStatus>,
+});
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Seconds until `at`, at least 0. */
+const secondsTo = (at?: string | null) => (at ? Math.max(0, Math.ceil((Date.parse(at) - Date.now()) / 1000)) : 0);
+
+/**
+ * The form: sends a code when it opens (unless one is still live), then takes the 6 digits. Calls `done` once this
+ * sign-in is proven.
+ */
+export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void }) {
+  const [status, setStatus] = useState<CodeStatus>();
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const [wait, setWait] = useState(0);
+  const started = useRef(false);
+
+  const sendCode = () => {
+    setProblem(undefined);
+    setBusy(true);
+    api
+      .send()
+      .then((s) => {
+        setStatus(s);
+        setWait(secondsTo(s.send_after));
+        if (s.proven) done();
+      })
+      .catch((e: unknown) => setProblem(message(e)))
+      .finally(() => setBusy(false));
+  };
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    api
+      .status()
+      .then((s) => {
+        setStatus(s);
+        if (s.proven) return done();
+        if (!s.can_send) return;
+        // A code sent a moment ago (a reload) still works: no second email.
+        if (s.code_expires_at && secondsTo(s.code_expires_at) > 60) return setWait(secondsTo(s.send_after));
+        sendCode();
+      })
+      .catch((e: unknown) => setProblem(message(e)));
+  }, []);
+
+  useEffect(() => {
+    if (wait <= 0) return;
+    const t = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    // The dialog sits in the portal of another form (workspace Settings): its submit must not reach that one.
+    e.stopPropagation();
+    const digits = code.replace(/\D/g, "");
+    if (digits.length !== 6) return setProblem("Enter the 6 digits from the email.");
+    setProblem(undefined);
+    setBusy(true);
+    api
+      .verify(digits)
+      .then((s) => {
+        setStatus(s);
+        if (s.proven) done();
+      })
+      .catch((e: unknown) => {
+        setCode("");
+        setProblem(message(e));
+      })
+      .finally(() => setBusy(false));
+  };
+
+  if (status && !status.can_send)
+    return (
+      <Alert variant="destructive">
+        <AlertDescription>
+          This Locksmith cannot send email, so it cannot send you a code. Ask its admin to set up email.
+        </AlertDescription>
+      </Alert>
+    );
+
+  return (
+    <form className="flex w-full flex-col gap-3 text-left" onSubmit={submit}>
+      <p className="m-0 text-sm text-muted-foreground" data-testid="email-hint">
+        {status?.email_hint ? (
+          <>
+            We sent a 6-digit code to <strong className="text-foreground">{status.email_hint}</strong>. It works for 10
+            minutes.
+          </>
+        ) : (
+          "Sending a code to your email address…"
+        )}
+      </p>
+      <Input
+        aria-label="Code"
+        name="code"
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        pattern="[0-9 ]*"
+        maxLength={7}
+        placeholder="6-digit code"
+        autoFocus
+        className="text-center font-mono text-lg tracking-[0.4em] placeholder:font-sans placeholder:text-base placeholder:tracking-normal"
+        value={code}
+        onChange={(e) => setCode(e.target.value)}
+      />
+      {problem && (
+        <Alert variant="destructive">
+          <AlertDescription>{problem}</AlertDescription>
+        </Alert>
+      )}
+      <Button type="submit" size="lg" className="w-full" disabled={busy}>
+        {busy ? <Spinner /> : null}
+        Continue
+      </Button>
+      <Button
+        type="button"
+        variant="link"
+        className="h-auto self-center p-0"
+        disabled={busy || wait > 0}
+        onClick={sendCode}
+      >
+        {wait > 0 ? `Send a new code in ${wait} s` : "Send a new code"}
+      </Button>
+    </form>
+  );
+}
+
+/** A page around the sign-in card: the mark, a title, a line and the content. */
+function CardPage({ title, lede, children }: { title: string; lede: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <main className="relative grid min-h-screen place-items-center bg-[radial-gradient(60%_50%_at_50%_0%,color-mix(in_oklab,var(--brand)_14%,transparent),transparent_70%)] p-6">
+      <Card className="animate-in fade-in-0 duration-300 motion-reduce:animate-none w-full max-w-[400px] items-center gap-3.5 rounded-[18px] px-7 pt-9 pb-6 text-center shadow-md">
+        <Mark size={56} />
+        <h1 className="m-0 mt-1 text-xl font-semibold">{title}</h1>
+        <p className="m-0 mb-1.5 text-[15px] leading-[22px] text-muted-foreground">{lede}</p>
+        {children}
+      </Card>
+    </main>
+  );
+}
+
+/** Between sign-in and the console: the workspace (or the user) asks for a code. */
+export function EmailCodePage({ api, done, signOut }: { api: CodeApi; done: () => void; signOut: () => void }) {
+  return (
+    <CardPage title="Check your email" lede="Enter the code we sent you to finish signing in.">
+      <EmailCodeForm api={api} done={done} />
+      <Button variant="ghost" size="sm" className="mt-1" onClick={signOut}>
+        Use another account
+      </Button>
+    </CardPage>
+  );
+}
+
+/** The workspace does not accept how the user signed in. */
+export function NotAllowedPage({
+  detail,
+  signOut,
+  openPersonal,
+}: {
+  detail: string;
+  signOut: () => void;
+  openPersonal?: () => void;
+}) {
+  return (
+    <CardPage title="Sign in another way" lede={detail}>
+      <div className="flex w-full flex-col gap-2.5">
+        <Button size="lg" className="w-full" onClick={signOut}>
+          Sign out
+        </Button>
+        {openPersonal && (
+          <Button size="lg" variant="outline" className="w-full" onClick={openPersonal}>
+            Open your personal workspace
+          </Button>
+        )}
+      </div>
+    </CardPage>
+  );
+}
+
+/** The form in a dialog, for a change that needs this sign-in proven first. */
+export function EmailCodeDialog({
+  api,
+  open,
+  done,
+  cancel,
+}: {
+  api: CodeApi;
+  open: boolean;
+  done: () => void;
+  cancel: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && cancel()}>
+      <DialogContent className="sm:max-w-[420px]">
+        <DialogHeader>
+          <DialogTitle>Check your email</DialogTitle>
+          <DialogDescription>Enter the code we sent you to confirm this change.</DialogDescription>
+        </DialogHeader>
+        {open && <EmailCodeForm api={api} done={done} />}
+      </DialogContent>
+    </Dialog>
+  );
+}

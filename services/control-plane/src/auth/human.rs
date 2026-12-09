@@ -47,6 +47,11 @@ pub struct HumanIdentity {
     /// or OIDC provider the issuer brokers) or with the issuer's own email and password. Read from
     /// the claims the issuer sets for a brokered sign-in; see [`login_provider`].
     pub login_provider: LoginProvider,
+    /// What tells this sign-in from the user's other sign-ins at the issuer, kept across token
+    /// refreshes and silent sign-ins through the issuer's session: Keycloak's `sid`, else
+    /// `auth_time` (Cognito), else Cognito's `origin_jti`. `None` when the
+    /// issuer sets none of them. Not a secret; an email code proves this sign-in.
+    pub session: Option<String>,
 }
 
 /// The way a person signed in. Not a credential and not trusted for anything but display.
@@ -70,6 +75,10 @@ struct Claims {
     client_id: Option<String>,
     azp: Option<String>,
     auth_time: Option<i64>,
+    /// Keycloak: the issuer session the token belongs to.
+    sid: Option<String>,
+    /// Cognito access tokens: the id of the sign-in the token was first issued for.
+    origin_jti: Option<String>,
     /// Keycloak: the alias of the identity provider a brokered sign-in went through (a
     /// user-session-note mapper puts it in the access token, see the dev realm).
     identity_provider: Option<String>,
@@ -118,6 +127,23 @@ fn login_provider(c: &Claims) -> LoginProvider {
         return LoginProvider::Federated("google".to_owned());
     }
     LoginProvider::Password
+}
+
+/// What tells this sign-in apart from the user's others: `sid`, else `auth_time`, else
+/// `origin_jti`. `auth_time` comes before `origin_jti` because a console reload signs in again
+/// silently through the issuer's own session, which keeps `auth_time` (when the user really
+/// authenticated) but can start a new `origin_jti`.
+fn session_marker(c: &Claims) -> Option<String> {
+    let marker = |v: &Option<String>| {
+        v.as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    marker(&c.sid)
+        .map(|s| format!("sid:{s}"))
+        .or_else(|| c.auth_time.map(|t| format!("auth_time:{t}")))
+        .or_else(|| marker(&c.origin_jti).map(|s| format!("origin_jti:{s}")))
 }
 
 /// Verifier for one issuer.
@@ -179,6 +205,7 @@ impl HumanAuth {
             return Err(Refused("invalid"));
         }
         let login_provider = login_provider(&c);
+        let session = session_marker(&c);
         Ok(HumanIdentity {
             issuer: c.iss,
             subject: c.sub,
@@ -191,6 +218,7 @@ impl HumanAuth {
                 .filter(|id| !id.is_empty()),
             auth_time: c.auth_time,
             login_provider,
+            session,
         })
     }
 }
@@ -198,6 +226,32 @@ impl HumanAuth {
 #[cfg(test)]
 mod tests {
     use super::{Claims, LoginProvider, login_provider};
+
+    #[test]
+    fn the_session_marker_prefers_sid_then_auth_time() {
+        use super::session_marker;
+        let base = serde_json::json!({ "iss": "https://kc.test/realms/a", "sub": "s" });
+        let with = |extra: serde_json::Value| {
+            let mut v = base.clone();
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            session_marker(&claims(v))
+        };
+        assert_eq!(
+            with(serde_json::json!({ "sid": "k1", "auth_time": 5, "origin_jti": "o" })).as_deref(),
+            Some("sid:k1")
+        );
+        assert_eq!(
+            with(serde_json::json!({ "auth_time": 5, "origin_jti": "o" })).as_deref(),
+            Some("auth_time:5")
+        );
+        assert_eq!(
+            with(serde_json::json!({ "origin_jti": "o" })).as_deref(),
+            Some("origin_jti:o")
+        );
+        assert_eq!(with(serde_json::json!({ "sid": " " })), None);
+    }
 
     fn claims(json: serde_json::Value) -> Claims {
         let mut base = serde_json::json!({ "iss": "https://idp.example/realms/acme", "sub": "s" });

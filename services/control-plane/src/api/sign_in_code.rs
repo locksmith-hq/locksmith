@@ -1,0 +1,382 @@
+//! Email sign-in codes and workspace sign-in rules (locksmith-roadmap
+//! `docs/design/email-codes-and-sign-in-rules.md`).
+//!
+//! * `GET /v1/me/sign-in-code`: where this sign-in stands.
+//! * `POST /v1/me/sign-in-code`: email a code for this sign-in.
+//! * `POST /v1/me/sign-in-code/verify`: enter it.
+//! * `PUT /v1/me/sign-in-code/setting`: ask for a code at every sign-in, or stop asking.
+//! * `GET` and `PUT /v1/orgs/current/sign-in-rules`: the methods a workspace accepts and whether
+//!   it requires a code. Everyone in it reads them; owners and admins change them.
+//!
+//! The code routes need a verified human bearer token and no workspace, so a user whose workspace
+//! refuses every request until the code is entered can still get one. The code is never in a
+//! response, a log or the ledger.
+
+use axum::Json;
+use axum::extract::State;
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+
+use super::audit_append;
+use super::extract::ApiJson;
+use super::responses::{ReadErrors, WriteErrors};
+use crate::app::AppState;
+use crate::audit;
+use crate::auth::{HumanSession, OrgBinding, SignInMethod};
+use crate::problem::{ApiError, Kind};
+use crate::second_step::{self, Checked, CodeState, Sent};
+use crate::users::SignInRules;
+
+/// Where this sign-in stands.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SignInCode {
+    /// This sign-in entered a right code.
+    pub proven: bool,
+    /// The user asks for a code at every sign-in, in every workspace.
+    pub ask_every_sign_in: bool,
+    /// Where the code goes, partly hidden (`t•••@example.com`). Null when the issuer gave no email.
+    pub email_hint: Option<String>,
+    /// This Locksmith can send email. Without it no code can be sent.
+    pub can_send: bool,
+    /// When the code sent last stops working, while it still can be entered.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub code_expires_at: Option<OffsetDateTime>,
+    /// When another code can be sent. Null: now.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub send_after: Option<OffsetDateTime>,
+}
+
+fn view(state: &AppState, s: &HumanSession, code: CodeState, ask: bool) -> SignInCode {
+    SignInCode {
+        proven: code.proven,
+        ask_every_sign_in: ask,
+        email_hint: s.email.as_deref().map(second_step::email_hint),
+        can_send: state.mailer().is_some(),
+        code_expires_at: code.code_expires_at,
+        send_after: code.send_after,
+    }
+}
+
+/// `GET /v1/me/sign-in-code`: whether this sign-in entered a code, and when one can be sent.
+#[utoipa::path(
+    get,
+    path = "/v1/me/sign-in-code",
+    operation_id = "get_sign_in_code",
+    tag = "me",
+    summary = "Get where this sign-in's email code stands",
+    responses((status = 200, description = "OK", body = SignInCode), ReadErrors),
+)]
+pub async fn get(
+    State(state): State<AppState>,
+    s: HumanSession,
+) -> Result<Json<SignInCode>, ApiError> {
+    let code = second_step::state(state.db(), s.org_id, s.user_id, s.sign_in).await?;
+    Ok(Json(view(&state, &s, code, s.email_code_on)))
+}
+
+/// `POST /v1/me/sign-in-code`: email a 6-digit code for this sign-in, valid for 10 minutes.
+#[utoipa::path(
+    post,
+    path = "/v1/me/sign-in-code",
+    operation_id = "send_sign_in_code",
+    tag = "me",
+    summary = "Email a code to finish signing in",
+    description = "Sends a new code unless this sign-in is proven already. A new code makes the one before it stop working. One code every 30 seconds and 5 an hour at most (`429`); `503` when this Locksmith cannot send email.",
+    responses(
+        (status = 200, description = "Sent, or the sign-in is proven already", body = SignInCode),
+        (status = 429, description = "Too soon after the last code", body = crate::problem::Problem),
+        WriteErrors,
+    ),
+)]
+pub async fn send(
+    State(state): State<AppState>,
+    s: HumanSession,
+) -> Result<Json<SignInCode>, ApiError> {
+    let mailer = state.mailer().cloned().ok_or_else(|| {
+        ApiError::new(
+            Kind::Unavailable,
+            "This Locksmith cannot send email, so it cannot send a sign-in code. Ask its admin to set up email.",
+        )
+    })?;
+    let to = s.email.clone().ok_or_else(|| {
+        ApiError::unprocessable("Your account has no email address to send a code to.")
+    })?;
+    match second_step::issue(state.db(), s.org_id, s.user_id, to, s.sign_in).await? {
+        Sent::Proven(code) => Ok(Json(view(&state, &s, code, s.email_code_on))),
+        Sent::TooSoon(code) => {
+            let wait = code
+                .send_after
+                .map(|t| (t - OffsetDateTime::now_utc()).whole_seconds().max(1))
+                .unwrap_or(1);
+            Err(ApiError::new(
+                Kind::TooManyRequests,
+                format!("Wait {wait} seconds before asking for another code."),
+            ))
+        }
+        Sent::Mail(mail, code) => {
+            if let Err(e) = mailer.send(&mail).await {
+                tracing::warn!(code = e.code.as_str(), "sign-in code email not sent");
+                return Err(ApiError::new(
+                    Kind::Unavailable,
+                    "The code could not be sent. Try again in a minute.",
+                ));
+            }
+            let event = audit::auth_email_code(
+                ls_audit::kind::AUTH_EMAIL_CODE_SENT,
+                s.user_id,
+                s.org_id,
+                &s.issuer,
+            );
+            audit_append(&state, s.org_id, event).await?;
+            Ok(Json(view(&state, &s, code, s.email_code_on)))
+        }
+    }
+}
+
+/// The code a user typed. No `Debug`: it is a credential while it is live.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnteredCode {
+    /// The 6 digits from the email. Spaces and dashes are ignored.
+    #[schema(example = "042917")]
+    pub code: String,
+}
+
+/// `POST /v1/me/sign-in-code/verify`: enter the code. Right: this sign-in is proven.
+#[utoipa::path(
+    post,
+    path = "/v1/me/sign-in-code/verify",
+    operation_id = "verify_sign_in_code",
+    tag = "me",
+    summary = "Enter the code sent by email",
+    description = "`400` for a wrong code, with the tries left; after 5 wrong tries, or once it expires, the code stops working and a new one must be sent.",
+    request_body = EnteredCode,
+    responses((status = 200, description = "Proven", body = SignInCode), WriteErrors),
+)]
+pub async fn verify(
+    State(state): State<AppState>,
+    s: HumanSession,
+    ApiJson(body): ApiJson<EnteredCode>,
+) -> Result<Json<SignInCode>, ApiError> {
+    let Some(code) = second_step::normalise(&body.code) else {
+        return Err(ApiError::validation("Enter the 6 digits from the email."));
+    };
+    drop(body);
+    match second_step::check(state.db(), s.org_id, s.user_id, s.sign_in, code).await? {
+        Checked::Proven => {
+            let event = audit::auth_email_code(
+                ls_audit::kind::AUTH_EMAIL_CODE_PASSED,
+                s.user_id,
+                s.org_id,
+                &s.issuer,
+            );
+            audit_append(&state, s.org_id, event).await?;
+            let code = second_step::state(state.db(), s.org_id, s.user_id, s.sign_in).await?;
+            Ok(Json(view(&state, &s, code, s.email_code_on)))
+        }
+        Checked::Wrong { tries_left } => Err(ApiError::validation(format!(
+            "That code is not right. {tries_left} {} left.",
+            if tries_left == 1 { "try" } else { "tries" }
+        ))),
+        Checked::UsedUp => {
+            let event = audit::auth_email_code(
+                ls_audit::kind::AUTH_EMAIL_CODE_FAILED,
+                s.user_id,
+                s.org_id,
+                &s.issuer,
+            );
+            audit_append(&state, s.org_id, event).await?;
+            Err(ApiError::validation(
+                "That code is not right, and it no longer works. Send a new one.",
+            ))
+        }
+        Checked::NoLiveCode => Err(ApiError::validation(
+            "This code no longer works. Send a new one.",
+        )),
+    }
+}
+
+/// Ask for a code at every sign-in, or stop asking.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AskEverySignIn {
+    pub ask_every_sign_in: bool,
+}
+
+/// `PUT /v1/me/sign-in-code/setting`: ask for a code at every sign-in, in every workspace.
+#[utoipa::path(
+    put,
+    path = "/v1/me/sign-in-code/setting",
+    operation_id = "set_sign_in_code_setting",
+    tag = "me",
+    summary = "Ask for an email code at every sign-in",
+    description = "Turning it on or off needs this sign-in to have entered a code first (`403` second-step-required), so a stolen password alone cannot turn it off, and a user cannot turn it on with an address that gets no mail.",
+    request_body = AskEverySignIn,
+    responses((status = 200, description = "Saved", body = SignInCode), WriteErrors),
+)]
+pub async fn set(
+    State(state): State<AppState>,
+    s: HumanSession,
+    ApiJson(body): ApiJson<AskEverySignIn>,
+) -> Result<Json<SignInCode>, ApiError> {
+    let code = second_step::state(state.db(), s.org_id, s.user_id, s.sign_in).await?;
+    if !code.proven {
+        return Err(ApiError::second_step_required());
+    }
+    let on = body.ask_every_sign_in;
+    if on != s.email_code_on {
+        crate::users::set_email_code_on(state.db(), &s, on).await?;
+        let event = audit::auth_email_code_switched(s.user_id, s.org_id, on);
+        audit_append(&state, s.org_id, event).await?;
+    }
+    Ok(Json(view(&state, &s, code, on)))
+}
+
+/// How people sign in to a workspace.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SignInRulesBody {
+    /// Email and password at the sign-in service.
+    pub allow_password: bool,
+    pub allow_google: bool,
+    pub allow_github: bool,
+    /// Every request needs a sign-in that entered a code sent by email.
+    pub require_email_code: bool,
+}
+
+/// A workspace's sign-in rules, with what this Locksmith can do.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SignInRulesView {
+    #[serde(flatten)]
+    pub rules: SignInRulesBody,
+    /// This Locksmith can send email; without it a code cannot be required.
+    pub can_send: bool,
+    /// The workspace is the caller's personal one, which has no rules of its own: the caller's
+    /// own "ask every sign-in" setting applies there.
+    pub personal: bool,
+}
+
+impl From<SignInRules> for SignInRulesBody {
+    fn from(r: SignInRules) -> Self {
+        Self {
+            allow_password: r.allow_password,
+            allow_google: r.allow_google,
+            allow_github: r.allow_github,
+            require_email_code: r.require_email_code,
+        }
+    }
+}
+
+impl From<SignInRulesBody> for SignInRules {
+    fn from(r: SignInRulesBody) -> Self {
+        Self {
+            allow_password: r.allow_password,
+            allow_google: r.allow_google,
+            allow_github: r.allow_github,
+            require_email_code: r.require_email_code,
+        }
+    }
+}
+
+/// `GET /v1/orgs/current/sign-in-rules`: how people sign in to the bound workspace.
+#[utoipa::path(
+    get,
+    path = "/v1/orgs/current/sign-in-rules",
+    operation_id = "get_sign_in_rules",
+    tag = "orgs",
+    summary = "Get the workspace's sign-in rules",
+    responses((status = 200, description = "OK", body = SignInRulesView), ReadErrors),
+)]
+pub async fn get_rules(
+    State(state): State<AppState>,
+    org: OrgBinding,
+) -> Result<Json<SignInRulesView>, ApiError> {
+    let user = org.user.ok_or_else(ApiError::unauthenticated)?;
+    let (_, rules) = crate::users::access_in(state.db(), user, org.org_id).await?;
+    let personal = org.member.is_none();
+    Ok(Json(SignInRulesView {
+        rules: rules.into(),
+        can_send: state.mailer().is_some(),
+        personal,
+    }))
+}
+
+/// `PUT /v1/orgs/current/sign-in-rules`: change how people sign in to the bound workspace.
+#[utoipa::path(
+    put,
+    path = "/v1/orgs/current/sign-in-rules",
+    operation_id = "set_sign_in_rules",
+    tag = "orgs",
+    summary = "Change the workspace's sign-in rules",
+    description = "Owners and admins. At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required). Not for a personal workspace (`409`).",
+    request_body = SignInRulesBody,
+    responses((status = 200, description = "Saved", body = SignInRulesView), WriteErrors),
+)]
+pub async fn set_rules(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    s: HumanSession,
+    ApiJson(body): ApiJson<SignInRulesBody>,
+) -> Result<Json<SignInRulesView>, ApiError> {
+    let me = org.manager(true)?;
+    if org.member.is_none() {
+        return Err(ApiError::conflict(
+            "Your personal workspace has no sign-in rules. Turn on asking for a code in your own settings.",
+        ));
+    }
+    let rules: SignInRules = body.into();
+    if !(rules.allow_password || rules.allow_google || rules.allow_github) {
+        return Err(ApiError::validation(
+            "Keep at least one sign-in method on, or nobody can sign in.",
+        ));
+    }
+    let mine = SignInMethod::of(&s.login_provider);
+    if !mine.allowed_by(&rules) {
+        return Err(ApiError::conflict(
+            "You signed in this way, so you cannot turn it off. Sign in another way first.",
+        ));
+    }
+    let (_, before) = crate::users::access_in(state.db(), me, org.org_id).await?;
+    if rules.require_email_code && !before.require_email_code {
+        if state.mailer().is_none() {
+            return Err(ApiError::conflict(
+                "This Locksmith cannot send email, so it cannot require a code. Set up email first.",
+            ));
+        }
+        if !second_step::is_proven(state.db(), s.org_id, s.user_id, s.sign_in).await? {
+            return Err(ApiError::second_step_required());
+        }
+    }
+    if rules != before {
+        let org_id = org.org_id;
+        state
+            .db()
+            .with_org(org, move |c| {
+                Box::pin(async move {
+                    crate::db::sql::query(
+                        "UPDATE orgs SET allow_password = $2, allow_google = $3, allow_github = $4, \
+                         require_email_code = $5 WHERE id = $1",
+                    )
+                    .bind(org_id)
+                    .bind(rules.allow_password)
+                    .bind(rules.allow_google)
+                    .bind(rules.allow_github)
+                    .bind(rules.require_email_code)
+                    .execute(&mut *c)
+                    .await?;
+                    audit::append(c, org_id, &audit::org_sign_in_rules_changed(me, org_id, &rules))
+                        .await?;
+                    Ok::<_, ApiError>(())
+                })
+            })
+            .await?;
+    }
+    Ok(Json(SignInRulesView {
+        rules: rules.into(),
+        can_send: state.mailer().is_some(),
+        personal: false,
+    }))
+}

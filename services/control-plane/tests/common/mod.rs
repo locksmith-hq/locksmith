@@ -45,6 +45,10 @@ impl Pg {
     /// they need the uuid the API no longer shows: the dev org header, a superuser query.
     pub async fn internal_id(&self, public: &str) -> uuid::Uuid {
         use sqlx_core::sql_str::AssertSqlSafe;
+        // With `test-uuid-responses` some routes answer with the uuid itself.
+        if let Ok(id) = uuid::Uuid::parse_str(public) {
+            return id;
+        }
         let kind = ls_control_plane::public_id::Kind::of_public(public)
             .unwrap_or_else(|| panic!("not a public id: {public}"));
         let mut c = self.admin().await;

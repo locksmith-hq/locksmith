@@ -299,8 +299,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         59,
-        "workload authorization grants",
+        "workload authz grants",
         include_str!("../migrations/0059_workload_authz_grants.sql"),
+    ),
+    (
+        60,
+        "email codes",
+        include_str!("../migrations/0060_email_codes.sql"),
     ),
 ];
 

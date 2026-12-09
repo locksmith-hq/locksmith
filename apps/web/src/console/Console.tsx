@@ -47,11 +47,12 @@ import { pageKey } from "./page-key";
 import { Dashboard } from "./Dashboard";
 import { current, navModel, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
-import { Head, Icon, Logo, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
+import { Head, Icon, Logo, Switch, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
 import { Loader as KitLoader } from "@locksmith-hq/ui/loader";
 import * as seed from "./data";
 import { signOut } from "./auth";
-import { isLive, pollingAllowed, send, startWorkspace, switchOrg, warmSeal, write } from "./live";
+import { isLive, pollingAllowed, send, signInCodes, startWorkspace, switchOrg, warmSeal, write } from "./live";
+import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { paid, type AccessPick } from "./paid";
 import { ProjectEnvironments } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
@@ -124,6 +125,7 @@ import {
 import { PRODUCT_ICON } from "./pages/platformNotify";
 import "./settings.css";
 import { NOW } from "./kit";
+import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { type Agent, type Secret, type Session } from "./data";
 
 const plural = (n: number, w: string) => `${n} ${n === 1 ? w : `${w}s`}`;
@@ -337,6 +339,26 @@ function Account({
   const [uploading, setUploading] = useState(false);
   const [problem, setProblem] = useState<string>();
   const login = seed.account.login;
+  const [askCode, setAskCode] = useState(seed.account.askEverySignIn ?? false);
+  const [savingCode, setSavingCode] = useState(false);
+  const [codeRetry, setCodeRetry] = useState<null | (() => void)>(null);
+  // Turning it on or off needs this sign-in proven by a code first: the dialog asks, then the change runs again.
+  const setAskEverySignIn = (on: boolean) => {
+    setSavingCode(true);
+    send((r) => r.setAskEverySignIn(on)).then(
+      () => {
+        setSavingCode(false);
+        setAskCode(on);
+        seed.account.askEverySignIn = on;
+        say(on ? "You'll get a code by email at each sign-in" : "Sign-in code turned off");
+      },
+      (e: unknown) => {
+        setSavingCode(false);
+        if (problemType(e) === SECOND_STEP) return setCodeRetry(() => () => setAskEverySignIn(on));
+        warn(e instanceof Error ? e.message : String(e));
+      },
+    );
+  };
   const saveName = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const next = name.trim();
@@ -440,6 +462,30 @@ function Account({
           </div>
         </form>
       </Card>
+      <Card variant="panel" className="panel form mb-4" role="region" aria-labelledby="account-security">
+        <h2 id="account-security">Sign-in code</h2>
+        <SettingRow
+          title="Ask for a code by email when I sign in"
+          about="After signing in, enter a 6-digit code we email you, in every workspace. Workspaces can also require it."
+        >
+          <Switch
+            label="Ask for a code by email when I sign in"
+            checked={askCode}
+            disabled={savingCode}
+            onChange={(on) => setAskEverySignIn(on)}
+          />
+        </SettingRow>
+      </Card>
+      <EmailCodeDialog
+        api={signInCodes()}
+        open={codeRetry !== null}
+        done={() => {
+          const retry = codeRetry;
+          setCodeRetry(null);
+          retry?.();
+        }}
+        cancel={() => setCodeRetry(null)}
+      />
       <Card variant="panel" className="panel form mb-4">
         <h2>Appearance</h2>
         <p className="text-muted-foreground">System follows your computer's light or dark setting.</p>
@@ -1219,7 +1265,7 @@ export function Console() {
                 ) : page === "environments" ? (
                   <Environments env={route[1]} secrets={db.secrets} />
                 ) : page === "settings" ? (
-                  <Settings key={ws.name} ws={ws} say={say} />
+                  <Settings key={ws.name} ws={ws} say={say} canManage={isAdmin} />
                 ) : page === "integrations" ? (
                   <Integrations say={say} />
                 ) : page === "sharing" ? (

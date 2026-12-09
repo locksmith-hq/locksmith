@@ -84,6 +84,8 @@ pub struct Me {
     pub avatar: Option<String>,
     /// How the user signed in for this request's token.
     pub login: LoginMethod,
+    /// The user asks for a code by email at every sign-in (`PUT /v1/me/sign-in-code/setting`).
+    pub ask_every_sign_in: bool,
     /// The issuer that vouched for the user (its URL).
     pub issuer: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -204,6 +206,8 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         issuer,
         subject,
         login_provider,
+        email_code_on,
+        ..
     } = s;
     let (public_id, email, email_verified, display_name, avatar, created_at) = state
         .db()
@@ -239,6 +243,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         display_name,
         avatar,
         login: LoginMethod::from(&login_provider),
+        ask_every_sign_in: email_code_on,
         issuer,
         created_at,
     }))

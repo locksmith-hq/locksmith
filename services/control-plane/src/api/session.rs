@@ -48,6 +48,8 @@ pub async fn sign_out(
     State(state): State<AppState>,
     session: HumanSession,
 ) -> Result<StatusCode, ApiError> {
+    // A sign-in that entered an email code stops counting as proven.
+    crate::second_step::end(state.db(), session.org_id, session.user_id, session.sign_in).await?;
     let event = audit::auth_sign_out(session.user_id, session.org_id, &session.issuer);
     audit_append(&state, session.org_id, event).await?;
     Ok(StatusCode::NO_CONTENT)

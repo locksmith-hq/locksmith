@@ -18,16 +18,15 @@ export const ago = (ts: number | null) => {
         ? `${Math.floor(s / HOUR)}h ago`
         : `${Math.floor(s / DAY)}d ago`;
 };
-/** "in 5h", "in 12d"; `null` reads "never". */
+/** "in 5h", "in 12d"; `null` reads "never". Rounded, not up, to the largest unit it reaches: a 1-day link seen a
+ * moment after it was made still says 1d. */
 export const inTime = (ts: number | null) => {
   if (ts === null) return "never";
   const s = ts - NOW;
-  return s <= 0
-    ? "now"
-    : s < HOUR
-      ? `in ${Math.ceil(s / 60)}m`
-      : s < DAY
-        ? `in ${Math.round(s / HOUR) || 1}h`
-        : // Rounded, not up: a 1-day link seen a moment after it was made still says 1d.
-          `in ${Math.round(s / DAY)}d`;
+  if (s <= 0) return "now";
+  const m = Math.max(1, Math.round(s / MIN));
+  if (m < 60) return `in ${m}m`;
+  const h = Math.round(s / HOUR);
+  if (h < 24) return `in ${h}h`;
+  return `in ${Math.round(s / DAY)}d`;
 };

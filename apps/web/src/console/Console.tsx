@@ -1944,19 +1944,30 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                                   write(
                                     // The link is kept only as a hash, so it cannot be shown again: the invite is
                                     // made again with the same role, and the old link stops working.
+                                    // Only invites the viewer may make again are offered (mayManage). If the
+                                    // new invite still fails, the old one is gone: the row goes and the
+                                    // message says so.
                                     async (r) => {
                                       await r.cancelInvite(u.email);
-                                      return r.invite(u.email, u.role);
+                                      try {
+                                        return await r.invite(u.email, u.role);
+                                      } catch (e) {
+                                        setUsers((us) => us.filter((x) => x !== u));
+                                        const why = e instanceof Error ? e.message : String(e);
+                                        throw new Error(
+                                          `The old invite for ${u.email} was cancelled, but a new one could not be made: ${why} Invite them again.`,
+                                        );
+                                      }
                                     },
                                     (token) => {
-                                      setLink(
-                                        token
-                                          ? {
-                                              email: u.email,
-                                              url: `${location.origin}${location.pathname}#/invite/${token}`,
-                                            }
-                                          : null,
-                                      );
+                                      if (!token) {
+                                        toast.info("Sample data makes no invite link.");
+                                        return;
+                                      }
+                                      setLink({
+                                        email: u.email,
+                                        url: `${location.origin}${location.pathname}#/invite/${token}`,
+                                      });
                                       toast.success(`New invite link for ${u.email}`, {
                                         description: "The old link no longer works.",
                                       });

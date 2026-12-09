@@ -97,7 +97,9 @@ test("a secret's value is sealed in the browser: add, new version, still there a
 
   await reload(page);
   await open(page, `#/secrets/${project}/secrets/prod`);
-  await expect(page.getByRole("row", { name: new RegExp(name) }).getByText("v2")).toBeVisible();
+  await expect(
+    page.getByRole("row", { name: new RegExp(name) }).getByRole("cell", { name: "v2", exact: true }),
+  ).toBeVisible();
 
   // The value never left the browser in the clear; no call read a value back.
   expect(sent.filter((b) => b.includes(value))).toEqual([]);

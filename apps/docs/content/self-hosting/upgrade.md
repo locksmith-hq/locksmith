@@ -26,6 +26,14 @@ The server migrates the database before it serves requests, and the gateway wait
 migration fails, the server does not become healthy and its log repeats why (`docker compose logs locksmith` shows
 `waiting for the database (migrations failed: ...)`). Restore your backup to go back to the old release.
 
+## How upgrades are tested
+
+Each release after the first is tested before it ships: an install made with the previous release is upgraded to the
+new images with the steps above. The install keeps its database and `data` volume, the new server migrates the
+database, the key files are unchanged, the owner signs in again, a secret saved before the upgrade opens with the same
+value, and an invite sent before the upgrade still works. The test then starts the previous release again on the
+upgraded database and checks that it refuses to start (when the new release changed the database).
+
 ## Never downgrade
 
 A newer release may change the database in ways an older one cannot read. To go back, restore the backup you took

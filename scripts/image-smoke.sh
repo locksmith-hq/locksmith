@@ -60,18 +60,21 @@ check() {
   docker exec "$APP" /usr/local/bin/locksmith version >/dev/null || fail "locksmith version"
 }
 
+# The whole log first: `docker logs | grep -q` fails under pipefail when grep stops early (SIGPIPE).
+logs_have() { local l; l="$(docker logs "$APP" 2>&1)"; grep -qF -- "$1" <<<"$l"; }
+
 start
 check
 first_key="$(curl -fsS "$API/config.json" | sed -n 's/.*"sealVerifyingKey":"\([^"]*\)".*/\1/p')"
 [ -n "$first_key" ] || fail "no seal verifying key in /config.json"
-docker logs "$APP" 2>&1 | grep -q 'local-kek' || fail "the first start did not report the keys it made"
-docker logs "$APP" 2>&1 | grep -q '/#/setup/' || fail "the first start printed no setup link"
+logs_have 'local-kek' || fail "the first start did not report the keys it made"
+logs_have '/#/setup/' || fail "the first start printed no setup link"
 
 docker rm -f "$APP" >/dev/null
 start
 check
 second_key="$(curl -fsS "$API/config.json" | sed -n 's/.*"sealVerifyingKey":"\([^"]*\)".*/\1/p')"
 [ "$first_key" = "$second_key" ] || fail "the restart made new keys instead of reusing /data"
-if docker logs "$APP" 2>&1 | grep -q 'local-kek'; then fail "the restart made keys again"; fi
+if logs_have 'local-kek'; then fail "the restart made keys again"; fi
 
 echo "image smoke test passed"

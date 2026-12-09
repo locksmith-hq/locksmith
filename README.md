@@ -68,6 +68,25 @@ flowchart LR
 
 ## Quick start
 
+### Run it with Docker
+
+Each [release](https://github.com/locksmith-hq/locksmith/releases) ships a `compose.yaml` and an `env.example` for the images `ghcr.io/locksmith-hq/locksmith` and `ghcr.io/locksmith-hq/locksmith-keycloak`.
+
+```sh
+VERSION=x.y.z   # the release you want
+curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/compose.yaml"
+curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/env.example"
+cp env.example .env               # then set POSTGRES_PASSWORD in .env
+docker compose up -d
+docker compose logs locksmith | grep setup
+```
+
+Open the setup link the last command prints (`http://localhost:8080/#/setup/<token>`) and sign up: you become the owner, and everyone else joins by invite. The keys are made on first start in the `data` volume; back it up with the database, because without it no secret can be opened.
+
+Next: [quick start](apps/docs/content/self-hosting/quick-start.md), [settings](apps/docs/content/self-hosting/settings.md), [reverse proxy and TLS](apps/docs/content/self-hosting/reverse-proxy.md), [backup and restore](apps/docs/content/self-hosting/backup.md), [upgrade](apps/docs/content/self-hosting/upgrade.md) and [troubleshooting](apps/docs/content/self-hosting/troubleshooting.md).
+
+### Build from source
+
 You need Rust (see `rust-toolchain.toml`), Node 22, [just](https://github.com/casey/just) and Docker. macOS and Linux are supported today.
 
 ```sh

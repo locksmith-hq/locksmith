@@ -1,0 +1,113 @@
+# Settings reference
+
+Locksmith reads its settings from environment variables. With the compose bundle you set only `POSTGRES_PASSWORD`;
+everything else has a default that works on `localhost`.
+
+- Put compose settings in `.env` next to `compose.yaml`.
+- Put any other setting in `compose.override.yaml`, under the service that reads it, then run `docker compose up -d`:
+
+  ```yaml
+  services:
+    locksmith:
+      environment:
+        RUST_LOG: debug
+  ```
+
+- Keep values marked *secret* out of shell history, tickets and chat.
+
+A default marked *compose* is set by `compose.yaml`, and one marked *image* by the image itself.
+
+<!-- settings-reference:start (generated from apps/docs/settings.mjs: npm run gen -w @locksmith/docs) -->
+
+## Compose file (.env)
+
+Set these in `.env` next to `compose.yaml`. The compose file passes them to the right containers, so this is where most installs change anything.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `POSTGRES_PASSWORD` *secret* | none: required | The database password. Letters and digits only, because it goes into a URL. Make one with `openssl rand -hex 24`. Keep it with your backups: a restored database expects it. |
+| `LOCKSMITH_VERSION` | the release the compose file came from | The image tag of `locksmith` and `locksmith-keycloak`. Set it to move to another release (see Upgrade). |
+| `LOCKSMITH_URL` | `http://localhost:8080` | The address users open: the web console and the API, on one origin. Becomes the server's `LOCKSMITH_CONSOLE_URL`, starts the setup link, and is written into the sign-in realm on the first start. |
+| `LOCKSMITH_AUTH_URL` | `http://localhost:8180` | The address of the sign-in service as the browser reaches it. Becomes Keycloak's hostname and the issuer the server checks tokens against. |
+| `LOCKSMITH_GATEWAY_URL` | `http://localhost:8081` | The gateway's address. The server calls it to share a saved secret by link, so it must be reachable from the `locksmith` container too. |
+| `LOCKSMITH_WORKSPACE_NAME` | `Locksmith` | The workspace's name when the owner sets the install up. It can be renamed later in the console. |
+| `LOCKSMITH_PORT` | `8080` | Host port of the console and API, or `127.0.0.1:8080` to publish it on this machine only. Change `LOCKSMITH_URL` with the port. |
+| `LOCKSMITH_AUTH_PORT` | `8180` | Host port of the sign-in service, optionally with an address as above. Change `LOCKSMITH_AUTH_URL` with the port. |
+| `LOCKSMITH_GATEWAY_PORT` | `8081` | Host port of the gateway, optionally with an address as above. Change `LOCKSMITH_GATEWAY_URL` with the port. |
+
+## Server
+
+Read by `locksmith serve api` (the `locksmith` service). The compose file already sets the ones marked *compose*; set others in `compose.override.yaml` under `services.locksmith.environment`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `DATABASE_OWNER_URL` *secret* | *compose*: the `postgres` service | Postgres URL of the database's owner. The server applies migrations with it at start and gives the request role (`locksmith_app`) a password of its own. |
+| `DATABASE_URL` *secret* | built from `DATABASE_OWNER_URL` and `LOCKSMITH_APP_DB_PASSWORD` | Postgres URL the server uses for requests, as `locksmith_app`. Set it only when you manage that role's password yourself; the server then leaves the password alone. |
+| `LOCKSMITH_MIGRATE_ON_START` | `1` | `1` applies pending migrations at start. `0` skips them and needs no owner URL; then run `locksmith migrate` yourself before starting a new version. |
+| `LOCKSMITH_BIND` | *image*: `0.0.0.0:8080` | Address and port the console and API listen on inside the container. |
+| `LOCKSMITH_DATA_DIR` | *image*: `/data` | Where the install keeps the keys it makes (`<dir>/keys`). Mount a volume here and back it up. |
+| `LOCKSMITH_INSTALL` | `single` (with `locksmith serve`) | `single`: one workspace, a setup link while nobody has signed in, and invite-only sign-up after that. Leave it unset. |
+| `LOCKSMITH_WORKSPACE_NAME` | *compose*: from `.env` | See the compose setting of the same name. |
+| `LOCKSMITH_CONSOLE_URL` | *compose*: `LOCKSMITH_URL` | The console's public address. The setup link starts with it, and agents that sign in through MCP are sent to it. |
+| `LOCKSMITH_GATEWAY_URL` | *compose*: from `.env` | See the compose setting of the same name. Needs `LOCKSMITH_GATEWAY_SERVICE_TOKEN`, which is made on first start. |
+| `LOCKSMITH_OIDC_ISSUER` | *compose*: `LOCKSMITH_AUTH_URL/realms/locksmith` | The sign-in issuer (`iss`) user tokens must carry. Set together with the audience and the JWKS URL, or not at all. |
+| `LOCKSMITH_OIDC_AUDIENCE` | *compose*: `locksmith-api` | The audience (`aud`) user tokens must include. |
+| `LOCKSMITH_OIDC_JWKS_URL` | *compose*: Keycloak inside the compose network | Where the server fetches the issuer's signing keys. An `http` or `https` URL the container can reach. |
+| `LOCKSMITH_CONSOLE_OIDC_ISSUER` | `LOCKSMITH_OIDC_ISSUER` | The issuer as the browser reaches it, when that differs from the one the server checks. |
+| `LOCKSMITH_CONSOLE_OIDC_CLIENT_ID` | *compose*: `locksmith-web` | The console's client id at the issuer. |
+| `LOCKSMITH_CONSOLE_OIDC_RESOURCE` | unset | The `resource` the console asks the issuer for, when the issuer needs one to put the API in the audience. |
+| `LOCKSMITH_CONSOLE_OIDC_SIGNUP` | unset | `1` or `0` to show or hide the sign-up link on the sign-in page. |
+| `LOCKSMITH_CONSOLE_DIR` | *image*: `/usr/share/locksmith/console` | Where the built web console is. Unset and missing: only the API is served. |
+| `LOCKSMITH_OAUTH_ISSUER` | `LOCKSMITH_CONSOLE_URL/v1/oauth` | The issuer of agent sign-in for MCP clients, when they reach it through another address than the console. |
+| `LOCKSMITH_MCP_RESOURCE_URL` | unset: `/mcp` answers 401 | The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. Needs the `LOCKSMITH_OIDC_*` settings. |
+| `LOCKSMITH_WEB_ORIGINS` | unset | Other origins, comma-separated, whose pages may call the API from a browser. Not needed for the console, which is served on the API's own origin. |
+| `LOCKSMITH_WORKLOAD_RATE_PER_POLICY` | `60` | Workload token exchanges allowed per policy per minute. `0` turns the limit off. |
+| `LOCKSMITH_WORKLOAD_RATE_PER_SOURCE` | `30` | Workload token exchanges allowed per source address per minute. `0` turns the limit off. |
+| `LOCKSMITH_WORKLOAD_JTI_CACHE_ENTRIES` | `100000` | How many external token ids the replay check remembers. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset: no export | An OpenTelemetry collector to send traces to. The gateway reads it too. |
+| `RUST_LOG` | `info` | Log filter, for example `debug` or `info,ls_control_plane=debug`. The gateway reads it too. No level logs a secret value. |
+
+## Email (optional)
+
+Read by the `locksmith` service. Without them nothing is emailed, and setup and invite links still work: you send them yourself. Set them in `compose.override.yaml`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SMTP_HOST` | unset: no email | The SMTP relay. Email is sent only when `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM` are all set. |
+| `SMTP_PORT` | none | The relay's port, for example `587` or `465`. |
+| `SMTP_FROM` | none | The sender, for example `Locksmith <locksmith@example.com>`. |
+| `SMTP_SECURE` | `0` | `1`: TLS from the first byte (port 465). `0`: STARTTLS when a user is set; a plain connection without a user, for a local relay only. |
+| `SMTP_USER` | unset | User name at the relay. |
+| `SMTP_PASSWORD` *secret* | unset | Password at the relay. |
+
+## Keys made on first start
+
+The server makes each of these once, in `/data/keys` on the `data` volume, and reads them on every start. Set one only to bring a key from elsewhere; a value set in the environment wins over its file. Never change one on a running install: data sealed with the old key can no longer be opened.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `LOCKSMITH_LOCAL_KEK` *secret* | file `local-kek` | The key that wraps every secret's data key. Without it no secret can be opened. The gateway reads it too. |
+| `LOCKSMITH_AGENT_SIGNING_KEY` *secret* | file `agent-signing-key` | Signs agent tokens. |
+| `LOCKSMITH_CORE_SEAL_SIGNING_KEY` *secret* | file `seal-signing-key` | Signs each environment's seal key. The console checks seal keys against its public half before sealing a value. |
+| `LOCKSMITH_LOCAL_CHECKPOINT_KEY` *secret* | file `checkpoint-ed25519` | Signs audit log checkpoints (Ed25519). |
+| `LOCKSMITH_AUDIT_CHECKPOINT_ML_DSA_SEED` *secret* | file `checkpoint-ml-dsa` | Signs audit log checkpoints with the post-quantum ML-DSA-65 key, next to the Ed25519 signature. |
+| `LOCKSMITH_GATEWAY_SERVICE_TOKEN` *secret* | file `gateway-service-token` | The token the gateway presents to the server. Both read the same file. At least 32 characters. |
+| `LOCKSMITH_APP_DB_PASSWORD` *secret* | file `db-app-password` | The request role's database password, set on the role at each start. Not used when `DATABASE_URL` is set. |
+
+## Gateway
+
+Read by `locksmith serve gateway` (the `gateway` service). Set them in `compose.override.yaml` under `services.gateway.environment`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `LOCKSMITH_GATEWAY_BIND` | *image*: `0.0.0.0:8081` | Address and port the gateway listens on inside the container. |
+| `LOCKSMITH_CONTROL_PLANE_URL` | *compose*: `http://locksmith:8080` | Where the gateway reaches the server. |
+| `LOCKSMITH_GATEWAY_ORG_MODE` | *image*: `token` | `token`: each request acts in the workspace of the agent token it carries. Leave it as it is. |
+| `LOCKSMITH_GATEWAY_PUBLIC_URL` | unset | The gateway's public `https` URL. Set, MCP clients that call the gateway's `/mcp` are told where to sign in. |
+| `LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER` | the gateway forwards `/v1/oauth` to the server | The agent sign-in issuer MCP clients should use, when they reach the server's `/v1/oauth` directly. Needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. |
+| `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS` | loopback only | Public host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header. Add the gateway's public host name when agents use its MCP endpoint. |
+
+<!-- settings-reference:end -->
+
+The tables on this page are generated from `apps/docs/settings.mjs`, which the docs build checks against the code: a
+variable the services read that is neither documented nor explained there fails the build.

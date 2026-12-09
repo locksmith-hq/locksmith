@@ -65,7 +65,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 | `integrations/windsurf` | agent plugin (files) | `just test windsurf` | no | `crates/smith-cli` | Generated legacy hook file, not protected until the Devin Desktop format is recorded; drift test `agents`, gating test in `smith-cli --test integrations` |
 | `tests/adversarial` | shell harness | `just test adversarial` | no | self | `run.sh selftest`; agent cases need `--agent`; `just adversarial-gate` runs the gateway cases against `just up` |
 | `tests/e2e` | Rust e2e (package `ls-e2e`) | `just test e2e` | yes | self | Needs `just up` and `just api`; `just relay-smoke`, `just connector-smoke`, `just audit-smoke` |
-| `tests/playwright` | Playwright e2e (npm `@locksmith/e2e-playwright`) | `just test playwright` | yes (`just e2e-web` brings up the dev stack) | `just e2e-web`, `just e2e-selfhost` | One project per platform (`ui/web`, `ui/mobile`, `ui/desktop`, `ui/selfhost`) and per backend service (`backend/api`, `backend/gateway`); `just test playwright` typechecks and lists the tests without a stack. See [its README](../tests/playwright/README.md) for where a new test goes |
+| `tests/playwright` | Playwright e2e (npm `@locksmith/e2e-playwright`) | `just test playwright` | yes (`just e2e-web` brings up the dev stack) | `just e2e-web`, `just e2e-selfhost`, `just e2e-upgrade <release>` | One project per platform (`ui/web`, `ui/mobile`, `ui/desktop`, `ui/selfhost`, `ui/upgrade`) and per backend service (`backend/api`, `backend/gateway`); `just test playwright` typechecks and lists the tests without a stack. See [its README](../tests/playwright/README.md) for where a new test goes |
 | `tests/kit` | shell + python | `just test kit` | no | self | `leak_scan_test.sh` |
 
 ## Dev environment
@@ -78,7 +78,7 @@ The local stack (Postgres, Grafana LGTM, OpenBao, WireMock) is described in [dev
 - `just psql` opens a database shell.
 - `just api` and `just gateway` run the services against the stack.
 - `just relay-smoke`, `just connector-smoke` and `just audit-smoke` are the smoke tests that need `just up` and `just api`. `just audit-smoke` also runs `oha` at 200 relays/s when it is installed (`AUDIT_SMOKE_LOAD=0` skips that).
-- `just test-e2e` runs every Rust e2e test; `just e2e-web` and `just e2e-selfhost` run the Playwright projects (see [tests/playwright](../tests/playwright/README.md)).
+- `just test-e2e` runs every Rust e2e test; `just e2e-web`, `just e2e-selfhost` and `just e2e-upgrade <release>` run the Playwright projects (see [tests/playwright](../tests/playwright/README.md)).
 - `just test-floci` runs the Floci-backed AWS tests (`floci_assume_role`, `floci_end_to_end`; needs Docker and the AWS CLI v2), then stops Floci. It fails with a Docker message when the daemon is down.
 - `just audit-export`, `just audit-verify` and `just audit-tamper-test` export, verify and tamper-test the audit ledger.
 - `just leak-scan` checks for leaked canary secrets after a run.

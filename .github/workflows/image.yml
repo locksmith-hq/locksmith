@@ -1,8 +1,9 @@
 name: image
 
 # Builds the self-hosted images (infra/docker) and smoke-tests them: one container next to a Postgres
-# (scripts/image-smoke.sh), then the compose bundle as a user starts it (scripts/bundle-smoke.sh), and lints and renders
-# the Helm chart (infra/helm/locksmith). Nothing is pushed; release.yml publishes the images and the bundle.
+# (scripts/image-smoke.sh), then the compose bundle as a user starts it (scripts/bundle-smoke.sh) and as a user of the
+# latest release upgrades it (scripts/upgrade-smoke.sh), and lints and renders the Helm chart (infra/helm/locksmith).
+# Nothing is pushed; release.yml publishes the images and the bundle.
 on:
   pull_request:
   push:
@@ -105,6 +106,28 @@ jobs:
       - name: Compose bundle, smoke test and browser test
         run: scripts/bundle-smoke.sh --e2e smoke
 
+      # An install made with the latest published release, switched to these images: its secret still opens, and
+      # the old release then refuses the newer database. Skipped until there is a release.
+      - name: Upgrade from the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if ! tag="$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>"$RUNNER_TEMP/latest.err")"; then
+            if grep -q 'Not Found' "$RUNNER_TEMP/latest.err"; then
+              echo "::notice title=Upgrade test skipped::no published release to upgrade from yet"
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/latest.err" >&2
+            exit 1
+          fi
+          # The compose.yaml published with that release, as its users have it.
+          from_compose=()
+          if gh release download "$tag" -R "$REPO" -p compose.yaml -D "$RUNNER_TEMP/from"; then
+            from_compose=(--from-compose "$RUNNER_TEMP/from/compose.yaml")
+          fi
+          scripts/upgrade-smoke.sh --from "$tag" --to smoke "${from_compose[@]}"
+
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -112,4 +135,5 @@ jobs:
           path: |
             tests/playwright/playwright-report/selfhost
             tests/playwright/test-results/selfhost
+            tests/playwright/test-results/upgrade
           if-no-files-found: ignore

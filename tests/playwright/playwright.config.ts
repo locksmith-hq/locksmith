@@ -17,6 +17,22 @@ const projects: E2EProject[] = [
     testDir: "ui/selfhost",
     use: { ...devices["Desktop Chrome"], baseURL: SELFHOST.url },
   },
+  // The bundle upgraded from the previous release: `upgrade-before` runs on the old images, `upgrade-after` on the
+  // new ones (scripts/upgrade-smoke.sh runs each with --project). No traces: they would hold the secret's value.
+  {
+    name: "upgrade-before",
+    stack: "upgrade",
+    testDir: "ui/upgrade",
+    testMatch: "before.spec.ts",
+    use: { ...devices["Desktop Chrome"], baseURL: SELFHOST.url, trace: "off" },
+  },
+  {
+    name: "upgrade-after",
+    stack: "upgrade",
+    testDir: "ui/upgrade",
+    testMatch: "after.spec.ts",
+    use: { ...devices["Desktop Chrome"], baseURL: SELFHOST.url, trace: "off", screenshot: "off" },
+  },
   // Backend: requests across the services, no browser.
   { name: "api", stack: "dev", testDir: "backend/api", use: { baseURL: DEV.api } },
   { name: "gateway", stack: "dev", testDir: "backend/gateway", use: { baseURL: DEV.gateway } },
@@ -48,6 +64,7 @@ const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
   },
   // One install, start to finish: one worker.
   selfhost: { workers: 1, timeout: 120_000, expect: { timeout: 15_000 } },
+  upgrade: { workers: 1, timeout: 120_000, expect: { timeout: 15_000 } },
   desktop: { workers: 1, timeout: 60_000, expect: { timeout: 10_000 } },
 };
 

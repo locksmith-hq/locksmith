@@ -281,6 +281,11 @@ e2e-web-prepare:
 e2e-selfhost version="smoke":
     bash scripts/bundle-smoke.sh --e2e {{version}}
 
+# Upgrade test of the self-hosted bundle (tests/playwright, projects upgrade-before and upgrade-after): install the
+# published release <from>, upgrade it to the local images <to>, check its secret and invites, then refuse a downgrade.
+e2e-upgrade from to="smoke":
+    bash scripts/upgrade-smoke.sh --from {{from}} --to {{to}}
+
 # M1 hub MCP sign-in: a scripted MCP client signs in on Keycloak (consent, PKCE, resource) and lists tools (needs `just up` and `just api`).
 mcp-e2e:
     python3 -I scripts/mcp-e2e.py

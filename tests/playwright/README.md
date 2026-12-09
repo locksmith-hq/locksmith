@@ -14,11 +14,14 @@ tests/playwright/
     console.ts           web console: sign in, reload, open a page, the guard every console test runs
     mail.ts              emails from the dev stack (mailpit)
     api.ts               request clients for the API and the gateway
+    selfhost.ts          the self-hosted bundle: sign-up and sign-in, projects, secrets, invites
   ui/                    what a user sees, one folder per platform
     web/                 project `web`: the console in desktop Chromium            (dev stack)
     mobile/              project `mobile`: the console on a phone screen           (dev stack)
     desktop/             project `desktop`: the Tauri app's screens                (desktop stack, not started)
     selfhost/            project `selfhost`: a new self-hosted install             (selfhost stack)
+    upgrade/             projects `upgrade-before`, `upgrade-after`: an install    (upgrade stack)
+                         made on the previous release, upgraded
   backend/               requests across the services, no browser, one folder per service
     api/                 project `api`: the Rust API                               (dev stack)
     gateway/             project `gateway`: the agent gateway                      (dev stack)
@@ -35,6 +38,7 @@ projects that need it.
 |---|---|---|---|
 | `dev` (default) | `scripts/e2e-web.sh`: compose (Postgres, OpenBao, core, Keycloak, mailpit) and the Rust API on `:8080`; Playwright starts the console's dev server on `localhost:5173` | `web`, `mobile`, `api`, `gateway` | `just e2e-web` |
 | `selfhost` | `scripts/bundle-smoke.sh --e2e`: the self-hosted bundle (`infra/docker/compose.yaml`) | `selfhost` | `just e2e-selfhost` |
+| `upgrade` | `scripts/upgrade-smoke.sh --from <release>`: the bundle on the published `<release>` images (`upgrade-before`), then the same volumes on the local images (`upgrade-after`) | `upgrade-before`, `upgrade-after` | `just e2e-upgrade <release>` |
 | `desktop` | not yet (see `ui/desktop/README.md`) | `desktop` | |
 
 ```sh
@@ -88,4 +92,5 @@ Logs of the services land in `target/e2e-web/`. A failed test keeps its trace an
 ## CI
 
 The `e2e-web` workflow runs the dev stack on pull requests that can affect it (`.github/affected.yml`, filter `e2e`).
-The `image` workflow runs the selfhost stack when it builds the self-hosted image.
+The `image` workflow runs the selfhost stack when it builds the self-hosted image, then the upgrade stack from the
+latest published release (skipped while there is none).

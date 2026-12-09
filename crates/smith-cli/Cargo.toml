@@ -32,7 +32,7 @@ toml = "1.2.1"
 # `smith init --mcp-gateway`: edit a Codex config.toml in place (comments and order kept).
 toml_edit = "0.25.19"
 serde = { workspace = true }
-ls-redact = { version = "0.0.1-alpha.4", path = "../ls-redact" }
+ls-redact = { version = "0.1.0-beta.1", path = "../ls-redact" }
 # S4 task 3.1: remote mode against the gateway (state file, requests and redaction shared with
 # locksmith-mcp in ls-connector).
 ls-connector = { path = "../ls-connector" }
@@ -42,8 +42,8 @@ url = "2"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8"
 webpki-roots = "1"
-ls-hooks = { version = "0.0.1-alpha.4", path = "../ls-hooks" }
-ls-proxy = { version = "0.0.1-alpha.4", path = "../ls-proxy" }
+ls-hooks = { version = "0.1.0-beta.1", path = "../ls-hooks" }
+ls-proxy = { version = "0.1.0-beta.1", path = "../ls-proxy" }
 # Human sign-in (T1 6.3): RFC 8628 device grant (`oauth2`) and OS keystore (`keyring`), same
 # pins as apps/desktop (task 6.2).
 # No `oauth2` HTTP backend feature: its `reqwest` one pins reqwest 0.12, a second stack. The

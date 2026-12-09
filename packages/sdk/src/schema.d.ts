@@ -1093,7 +1093,7 @@ export interface paths {
         put?: never;
         /**
          * Email a code to finish signing in
-         * @description Sends a new code unless this sign-in is proven already. A new code makes the one before it stop working. One code every 30 seconds and 5 an hour at most (`429`); `503` when this Locksmith cannot send email.
+         * @description Sends a new code unless this sign-in is proven already. A new code makes the one before it stop working. One code every 30 seconds per sign-in and 5 an hour per user at most (`429`); `503` when this Locksmith cannot send email.
          */
         post: operations["send_sign_in_code"];
         delete?: never;

@@ -79,7 +79,7 @@ async fn prove(w: &World, outbox: &Outbox, subject: &str, n: u32) {
         .await
         .expect(StatusCode::OK);
     assert_eq!(r.body["proven"], json!(true));
-    // One code every 30 seconds per user: let the next test step send another at once.
+    // One code every 30 seconds per sign-in, 5 an hour per user: keep the next step under both.
     let mut c = w.pg.admin().await;
     ls_control_plane::db::sql::query(
         "UPDATE email_codes SET sent_at = sent_at - interval '1 minute', expires_at = expires_at - interval '1 minute'",
@@ -126,6 +126,13 @@ async fn a_code_is_emailed_and_proves_one_sign_in() {
         .await
         .expect(StatusCode::TOO_MANY_REQUESTS);
     assert!(r.body["detail"].as_str().unwrap().contains("Wait"));
+    // The wait is per sign-in: a new one (signed out and back in at once) gets its code now.
+    let before = outbox.sent().len();
+    w.as_with("alice", sid(3))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(outbox.sent().len(), before + 1);
 
     // A wrong code counts a try; the right one proves this sign-in only.
     let wrong = if code == "000000" { "111111" } else { "000000" };
@@ -165,7 +172,7 @@ async fn a_code_is_emailed_and_proves_one_sign_in() {
     assert_eq!(
         w.count("email_codes", alice.org, "code_hash LIKE '$argon2id$%'")
             .await,
-        1
+        2
     );
     let mut c = w.pg.admin().await;
     let kinds: Vec<String> = ls_control_plane::db::sql::query_scalar(
@@ -175,7 +182,14 @@ async fn a_code_is_emailed_and_proves_one_sign_in() {
     .fetch_all(&mut c)
     .await
     .unwrap();
-    assert_eq!(kinds, ["auth.email_code.sent", "auth.email_code.passed"]);
+    assert_eq!(
+        kinds,
+        [
+            "auth.email_code.sent",
+            "auth.email_code.sent",
+            "auth.email_code.passed"
+        ]
+    );
 }
 
 #[tokio::test]

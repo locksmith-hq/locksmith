@@ -91,9 +91,26 @@ async function open(): Promise<boolean> {
   }
   // Back from a setup or invite link, the sign-in is recorded now that the link has let this user in.
   if (invite || setup) await personal.send("POST", "/v1/auth/sign-in").catch(() => undefined);
+  // A code by email, when the user's own setting or the workspace asks for one: the page, then the call again.
+  const codes = codeApi((method, path, body) => personal.send(method, path, body));
+  const askCode = async () => {
+    await new Promise<void>((done) =>
+      root.render(<EmailCodePage api={codes} done={done} signOut={() => void auth.signOut()} />),
+    );
+    root.render(<Loader fill label="Signing in" />);
+  };
   let listed;
   try {
-    listed = await personal.listOrgs();
+    // The user's own setting gates their personal workspace, which the list is read through.
+    for (;;) {
+      try {
+        listed = await personal.listOrgs();
+        break;
+      } catch (e) {
+        if (problemType(e) !== SECOND_STEP) throw e;
+        await askCode();
+      }
+    }
   } catch (e) {
     // A self-hosted install lets in invited users only.
     if ((e as { problem?: { type?: string } }).problem?.type === "urn:locksmith:problem:not-invited") {
@@ -114,17 +131,13 @@ async function open(): Promise<boolean> {
   // The workspace's sign-in rules: a code by email first when it (or the user) asks for one, and a page saying how to
   // sign in when it does not accept this sign-in's method.
   const gate = chosen && !chosen.personal ? createClient(chosen.id, base, token) : personal;
-  const codes = codeApi((method, path, body) => personal.send(method, path, body));
   for (;;) {
     try {
       await gate.send("GET", "/v1/orgs/current");
       break;
     } catch (e) {
       if (problemType(e) === SECOND_STEP) {
-        await new Promise<void>((done) =>
-          root.render(<EmailCodePage api={codes} done={done} signOut={() => void auth.signOut()} />),
-        );
-        root.render(<Loader fill label="Signing in" />);
+        await askCode();
         continue;
       }
       if (problemType(e) === METHOD_NOT_ALLOWED) {

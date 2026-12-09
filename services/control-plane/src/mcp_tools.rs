@@ -182,9 +182,22 @@ pub async fn call(
 }
 
 /// The person behind the token, resolved as a console sign-in does (`403` for an unverified
-/// email, which has no user or org to attribute anything to).
+/// email, which has no user or org to attribute anything to), under the same sign-in rules: a user who asks for an
+/// email code is refused (`403` second-step-required) until this sign-in has entered one in the console. The MCP
+/// token comes from the same sign-in at the issuer, so the console's proof covers it.
 pub async fn caller(state: &AppState, principal: &McpPrincipal) -> Result<ResolvedUser, ApiError> {
-    users::resolve_with(state.db(), &principal.0, state.admission()).await
+    let user = users::resolve_with(state.db(), &principal.0, state.admission()).await?;
+    let (_, rules) = users::access_in(state.db(), user.user_id, user.org_id).await?;
+    crate::auth::sign_in_gate(state, &principal.0, &user, user.org_id, rules)
+        .await
+        .map_err(|e| {
+            if e.kind == crate::problem::Kind::SecondStepRequired {
+                ApiError::second_step_required_in_console()
+            } else {
+                e
+            }
+        })?;
+    Ok(user)
 }
 
 /// The person's org, resolved as a console sign-in does (`403` for an unverified email).

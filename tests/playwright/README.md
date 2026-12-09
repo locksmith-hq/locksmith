@@ -12,7 +12,8 @@ tests/playwright/
   fixtures/              shared helpers, imported by any project
     users.ts             the users tests sign in as
     console.ts           web console: sign in, reload, open a page, the guard every console test runs
-    mail.ts              emails from the dev stack (mailpit)
+    mail.ts              emails from the dev stack (mailpit): Keycloak's links, the API's sign-in codes
+    keycloak.ts          makes users in the local realm (global setup, `freshUser`)
     api.ts               request clients for the API and the gateway
     selfhost.ts          the self-hosted bundle: sign-up and sign-in, projects, secrets, invites
   ui/                    what a user sees, one folder per platform
@@ -73,7 +74,8 @@ With a stack already up, run Playwright directly: `cd tests/playwright && E2E_ST
   test's title says what happens, in plain words.
 - Tests run in parallel. On the dev stack each worker signs in as its own user (worker 0 is the realm's alice, the
   others are `alice-<n>@locksmith.test`, made by `stacks/dev.global-setup.ts` through Keycloak's admin API), so no
-  two tests share a workspace.
+  two tests share a workspace. A test that changes how its user signs in (a sign-in code, say) signs in as a user
+  of its own instead: `freshUser` in `fixtures/console.ts`.
 - Tests name everything they create with a run stamp (`stamp` in `fixtures/console.ts`), so they can run again on
   the same database.
 - Every console test checks that the browser never calls an `/internal` route or a secret's material, and that the

@@ -190,6 +190,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(sign_in_code::verify))
         .routes(routes!(sign_in_code::set))
         .routes(routes!(sign_in_code::get_rules, sign_in_code::set_rules))
+        .routes(routes!(sign_in_code::give_pass))
         .routes(routes!(audit::list_events))
         .routes(routes!(audit::status))
         .routes(routes!(bindings::list))

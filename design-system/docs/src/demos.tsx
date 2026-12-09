@@ -110,6 +110,7 @@ import { FileUpload } from "@locksmith-hq/ui/file-upload";
 import { AvatarUpload, PictureAvatar } from "@locksmith-hq/ui/avatar-upload";
 import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { Input } from "@locksmith-hq/ui/input";
+import { InputOTP, InputOTPGroup, InputOTPSeparator, InputOTPSlot } from "@locksmith-hq/ui/input-otp";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Kbd, KbdGroup } from "@locksmith-hq/ui/kbd";
 import { Label } from "@locksmith-hq/ui/label";
@@ -800,6 +801,31 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
       <Input className="w-64" placeholder="api.example.com" />
       <Input className="w-64 font-mono" aria-label="Key name" defaultValue="STRIPE_SECRET_KEY" />
       <Input className="w-64" disabled placeholder="Disabled" />
+    </Row>,
+  ],
+  "input-otp": [
+    "One well per digit for a sign-in code. Typing moves along by itself, and a pasted code fills every box.",
+    <Row>
+      <InputOTP maxLength={6} aria-label="Sign-in code">
+        <InputOTPGroup>
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <InputOTPSlot key={i} index={i} />
+          ))}
+        </InputOTPGroup>
+      </InputOTP>
+      <InputOTP maxLength={6} aria-label="Recovery code">
+        <InputOTPGroup>
+          {[0, 1, 2].map((i) => (
+            <InputOTPSlot key={i} index={i} />
+          ))}
+        </InputOTPGroup>
+        <InputOTPSeparator />
+        <InputOTPGroup>
+          {[3, 4, 5].map((i) => (
+            <InputOTPSlot key={i} index={i} />
+          ))}
+        </InputOTPGroup>
+      </InputOTP>
     </Row>,
   ],
   "input-group": [

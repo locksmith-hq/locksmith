@@ -196,6 +196,14 @@ impl ApiError {
         )
     }
 
+    /// `403` second-step-required for a client that cannot ask for the code itself (an MCP client).
+    pub fn second_step_required_in_console() -> Self {
+        Self::new(
+            Kind::SecondStepRequired,
+            "Open Locksmith in your browser and enter the code we email you, then try again.",
+        )
+    }
+
     /// `403`: the workspace accepts only `allowed` (names as people know them).
     pub fn sign_in_method_not_allowed(allowed: &[&str]) -> Self {
         let list = match allowed {

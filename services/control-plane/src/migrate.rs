@@ -307,6 +307,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "email codes",
         include_str!("../migrations/0060_email_codes.sql"),
     ),
+    (
+        61,
+        "sign-in passes",
+        include_str!("../migrations/0061_sign_in_passes.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

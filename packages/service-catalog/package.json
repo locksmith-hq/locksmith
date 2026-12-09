@@ -12,7 +12,8 @@
   "scripts": {
     "build": "tsc --noEmit -p .",
     "lint": "tsc --noEmit -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

@@ -2,7 +2,8 @@
 # ci.yml, ci-platforms.yml, e2e-web.yml and adversarial.yml). The step runs with `predicate-quantifier: every`, so a
 # file counts for a job only when it matches every line: each filter is "everything except" the parts that cannot
 # affect that job. A file nobody listed (a new folder, a workflow, the justfile) therefore runs every job.
-# Pushes to main, the nightly run and manual runs never read this file: they run everything.
+# Pushes to main, the nightly run (01:30 UTC) and manual runs never read this file: they run everything.
+# Two filters (image, platform) list what they need instead, because their jobs are slow and rarely affected.
 #
 # Pages and pictures under docs/ and the Markdown files at the root affect no job. docs/schemas/*.json and Markdown
 # elsewhere (apps/docs content, plugin skills, adversarial prompts) are inputs, so they are not excluded by type.
@@ -53,12 +54,12 @@ adversarial:
   - '!tests/playwright/**/*.{ts,md,json}'
   - '!*.md'
 
-# The self-hosted image (infra/docker/locksmith.Dockerfile): the Rust server and the console it serves.
+# The self-hosted image (infra/docker/locksmith.Dockerfile), 11 minutes: on a pull request only when the image, the
+# server crate, its smoke tests or the lockfiles change. The code inside it is tested by the rust and web jobs; main,
+# the nightly run and manual runs build and smoke-test the image every time.
 image:
-  - '**'
-  - '!apps/{site,docs,desktop,keycloak-theme}/**'
-  - '!integrations/**'
-  - '!tests/{e2e,adversarial,kit}/**'
-  - '!tests/playwright/{ui/web,ui/mobile,ui/desktop,backend}/**'
-  - '!docs/**'
-  - '!*.md'
+  - '{infra/docker/**,infra/helm/**,services/server/**,scripts/{bundle-smoke,image-smoke}.sh,tests/playwright/ui/selfhost/**,.github/workflows/image.yml,Cargo.lock,package-lock.json}'
+
+# The macOS job (15 minutes): crates with platform-specific code, the desktop app, the toolchain and the test profile.
+platform:
+  - '{apps/desktop/**,crates/{locksmith-audit,locksmith-mcp,locksmithd,ls-broker,ls-core,ls-diag,ls-ipc,ls-platform,ls-redact,ls-update,ls-vault,smith-cli}/**,services/{gateway,server}/**,Cargo.lock,rust-toolchain*,.config/nextest.toml,.github/workflows/ci-platforms.yml}'

@@ -19,10 +19,13 @@ test("sends a code when it opens, then a right code finishes", async () => {
   render(<EmailCodeForm api={api} done={done} />);
   await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
   expect(await screen.findByText("t•••@acme.test")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "123 456" } });
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  const input = screen.getByLabelText("Code");
+  input.focus();
+  // Pasted straight from the email, with its space: every box fills and the code goes off by itself.
+  fireEvent.paste(input, { clipboardData: { getData: () => "123 456" } });
   await waitFor(() => expect(done).toHaveBeenCalled());
   expect(api.verify).toHaveBeenCalledWith("123456");
+  expect(api.verify).toHaveBeenCalledTimes(1);
 });
 
 test("a code still live after a reload is not sent again", async () => {
@@ -39,7 +42,6 @@ test("a wrong code shows the reason and clears the field", async () => {
   await waitFor(() => expect(api.send).toHaveBeenCalled());
   const input = screen.getByLabelText("Code") as HTMLInputElement;
   fireEvent.change(input, { target: { value: "000000" } });
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByText("That code is not right. 4 tries left.")).toBeTruthy();
   expect(input.value).toBe("");
 });
@@ -55,4 +57,17 @@ test("an already proven sign-in goes straight on", async () => {
   const done = vi.fn();
   render(<EmailCodeForm api={fake({ status: vi.fn(async () => ({ ...base, proven: true })) })} done={done} />);
   await waitFor(() => expect(done).toHaveBeenCalled());
+});
+
+test("letters are not taken, and Continue with fewer than 6 digits says what is missing", async () => {
+  const api = fake();
+  render(<EmailCodeForm api={api} done={vi.fn()} />);
+  await waitFor(() => expect(api.send).toHaveBeenCalled());
+  const input = screen.getByLabelText("Code") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "12a" } });
+  expect(input.value).toBe("");
+  fireEvent.change(input, { target: { value: "123" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByText("Enter the 6 digits from the email.")).toBeTruthy();
+  expect(api.verify).not.toHaveBeenCalled();
 });

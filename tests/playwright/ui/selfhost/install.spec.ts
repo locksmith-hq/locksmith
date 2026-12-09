@@ -53,7 +53,8 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   // same workspace.
   const link = await invite(page, MEMBER);
 
-  // A second invite to the same address, or one to a user already in, is refused.
+  // The console refuses a second invite to the same address, or one to a user already in, before asking the API (the
+  // API's own 409 is covered by services/control-plane/tests/members.rs).
   for (const again of [MEMBER, OWNER]) {
     await page.getByRole("button", { name: "Invite user" }).click();
     await page.getByPlaceholder("name@acme.example").fill(again);

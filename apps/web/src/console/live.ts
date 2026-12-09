@@ -831,6 +831,14 @@ export const remote = {
   async setSignInRules(rules: SignInRules) {
     return api!.send<SignInRulesView>("PUT", "/v1/orgs/current/sign-in-rules", rules);
   },
+  /** Owners and admins: let a member who cannot reach their email in without a code for 24 hours. */
+  async giveSignInPass(userId: string) {
+    return api!.send<{ expires_at: string }>(
+      "POST",
+      `/v1/orgs/current/members/${encodeURIComponent(userId)}/sign-in-pass`,
+      {},
+    );
+  },
   /** Ask for a code by email at every sign-in, or stop. Needs this sign-in proven first. */
   async setAskEverySignIn(on: boolean) {
     return api!.send<CodeStatus>("PUT", "/v1/me/sign-in-code/setting", { ask_every_sign_in: on });

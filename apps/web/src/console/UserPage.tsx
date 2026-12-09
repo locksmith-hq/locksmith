@@ -8,9 +8,12 @@ import type { ReactNode } from "react";
 import { Search } from "lucide-react";
 import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { PictureAvatar } from "@locksmith-hq/ui/avatar-upload";
+import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
+import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { CopyableId } from "@locksmith-hq/ui/copyable-id";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Facts } from "@locksmith-hq/ui/facts";
@@ -44,6 +47,10 @@ export interface UserPageProps {
   pm: Record<string, Record<string, ProjectRole>>;
   agents: Agent[];
   sessions: Session[];
+  /** The signed-in user is an owner or admin of this workspace. */
+  canManage?: boolean;
+  /** The signed-in user's email: nobody gives themselves a sign-in pass. */
+  viewerEmail?: string;
 }
 
 /** What the API says about the user: undefined while it is asked, null when it refused (another user, as a member). */
@@ -54,6 +61,73 @@ function date(ts: number) {
 }
 
 /** A card of the page: a title, one line under it, and its content. */
+/** When a pass given now ends, as the console shows it. */
+function until(iso: string) {
+  return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
+/**
+ * For a member who cannot reach their email: an owner or admin lets them into this workspace without the emailed
+ * code for 24 hours. The API audits it and tells the owners.
+ */
+function SignInPass({ name, userId }: { name: string; userId?: string }) {
+  const [open, setOpen] = useState(false);
+  const [ends, setEnds] = useState<string>();
+  const [problem, setProblem] = useState<string>();
+  const give = async () => {
+    setProblem(undefined);
+    try {
+      const r =
+        isLive() && userId
+          ? await remote.giveSignInPass(userId)
+          : { expires_at: new Date(Date.now() + 24 * 3600_000).toISOString() };
+      setEnds(r.expires_at);
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+      throw e;
+    }
+  };
+  return (
+    <div className="mt-4 border-t pt-4" role="group" aria-label="Sign-in pass">
+      <h3 className="m-0 text-sm font-semibold">Sign-in pass</h3>
+      {ends ? (
+        <p className="mt-1 mb-0 text-sm text-muted-foreground" role="status">
+          {name} can sign in without a code until {until(ends)}.
+        </p>
+      ) : (
+        <>
+          <p className="mt-1 mb-3 text-sm text-muted-foreground">
+            If they cannot get the code we email, let them sign in to this workspace without it for 24 hours.
+          </p>
+          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+            Give a sign-in pass
+          </Button>
+        </>
+      )}
+      {problem && !open && (
+        <Alert variant="destructive" className="mt-3">
+          <AlertDescription>{problem}</AlertDescription>
+        </Alert>
+      )}
+      <ConfirmDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        onConfirm={give}
+        title={`Let ${name} sign in without a code?`}
+        confirmLabel="Give pass"
+      >
+        For the next 24 hours they get into this workspace without the code we email. Their password or sign-in account
+        is still needed. The owners are told, and it is in Activity.
+        {problem && (
+          <Alert variant="destructive" className="mt-3">
+            <AlertDescription>{problem}</AlertDescription>
+          </Alert>
+        )}
+      </ConfirmDialog>
+    </div>
+  );
+}
+
 function Panel({ title, sub, label, children }: { title: string; sub: string; label?: string; children: ReactNode }) {
   return (
     <Card variant="panel" className="min-w-0 p-5" role="region" aria-label={label ?? title}>
@@ -249,7 +323,7 @@ function Agents({ agents, sessions }: { agents: Agent[]; sessions: Session[] }) 
   );
 }
 
-export function UserPage({ email, pm, agents, sessions }: UserPageProps) {
+export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }: UserPageProps) {
   const u = seed.members.find((m) => m.email === email);
   const live = isLive();
   const userId = u?.id;
@@ -322,6 +396,9 @@ export function UserPage({ email, pm, agents, sessions }: UserPageProps) {
             <span className="min-w-0 font-semibold wrap-anywhere">{u.name}</span>
           </div>
           <Facts items={facts} />
+          {canManage && !u.invited && u.email !== viewerEmail && !seed.signInRules.personal && (
+            <SignInPass name={u.name} userId={u.id} />
+          )}
         </Panel>
         <div className="grid min-w-0 gap-5">
           <Panel title="Projects" sub="The projects this user can open, and their role on each">

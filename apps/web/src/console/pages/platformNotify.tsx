@@ -466,6 +466,12 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     about: "The gateway refused a git call.",
   },
   { kind: "honey.triggered", product: "Security", label: "Honey token used", about: "Someone used a decoy secret." },
+  {
+    kind: "auth.sign_in_pass.given",
+    product: "Security",
+    label: "Sign-in pass given",
+    about: "A user may sign in without the email code for 24 hours.",
+  },
 ];
 
 /**

@@ -6,7 +6,7 @@ import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@locksmith-hq/ui/dialog";
-import { Input } from "@locksmith-hq/ui/input";
+import { InputOTP, InputOTPGroup, InputOTPSlot } from "@locksmith-hq/ui/input-otp";
 import { Mark } from "@locksmith-hq/ui/mark";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { useEffect, useRef, useState } from "react";
@@ -96,11 +96,8 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
     return () => clearTimeout(t);
   }, [wait]);
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    // The dialog sits in the portal of another form (workspace Settings): its submit must not reach that one.
-    e.stopPropagation();
-    const digits = code.replace(/\D/g, "");
+  const verify = (digits: string) => {
+    if (busy) return;
     if (digits.length !== 6) return setProblem("Enter the 6 digits from the email.");
     setProblem(undefined);
     setBusy(true);
@@ -115,6 +112,13 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
         setProblem(message(e));
       })
       .finally(() => setBusy(false));
+  };
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    // The dialog sits in the portal of another form (workspace Settings): its submit must not reach that one.
+    e.stopPropagation();
+    verify(code);
   };
 
   if (status && !status.can_send)
@@ -138,19 +142,28 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
           "Sending a code to your email address…"
         )}
       </p>
-      <Input
+      <InputOTP
         aria-label="Code"
         name="code"
-        inputMode="numeric"
+        maxLength={6}
+        pattern="^[0-9]+$"
         autoComplete="one-time-code"
-        pattern="[0-9 ]*"
-        maxLength={7}
-        placeholder="6-digit code"
         autoFocus
-        className="text-center font-mono text-lg tracking-[0.4em] placeholder:font-sans placeholder:text-base placeholder:tracking-normal"
+        aria-invalid={problem ? true : undefined}
+        containerClassName="justify-center"
         value={code}
-        onChange={(e) => setCode(e.target.value)}
-      />
+        onChange={(v) => {
+          setCode(v);
+          if (problem) setProblem(undefined);
+        }}
+        onComplete={verify}
+      >
+        <InputOTPGroup>
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <InputOTPSlot key={i} index={i} />
+          ))}
+        </InputOTPGroup>
+      </InputOTP>
       {problem && (
         <Alert variant="destructive">
           <AlertDescription>{problem}</AlertDescription>

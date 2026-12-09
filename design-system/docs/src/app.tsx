@@ -53,6 +53,7 @@ const GROUPS: [string, string[]][] = [
       "field",
       "label",
       "input",
+      "input-otp",
       "input-group",
       "textarea",
       "number-field",

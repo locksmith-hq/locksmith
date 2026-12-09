@@ -24,3 +24,6 @@ window.matchMedia ??= ((query: string) => ({
 Element.prototype.scrollIntoView ??= () => {};
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => {};
+// The code boxes (input-otp) look under the input for a password manager's badge.
+document.elementFromPoint ??= () => null;
+document.elementsFromPoint ??= () => [];

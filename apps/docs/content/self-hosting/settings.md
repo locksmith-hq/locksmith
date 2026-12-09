@@ -29,7 +29,7 @@ Set these in `.env` next to `compose.yaml`. The compose file passes them to the 
 | `LOCKSMITH_VERSION` | the release the compose file came from | The image tag of `locksmith` and `locksmith-keycloak`. Set it to move to another release (see Upgrade). |
 | `LOCKSMITH_URL` | `http://localhost:8080` | The address users open: the web console and the API, on one origin. Becomes the server's `LOCKSMITH_CONSOLE_URL`, starts the setup link, and is written into the sign-in realm on the first start. |
 | `LOCKSMITH_AUTH_URL` | `http://localhost:8180` | The address of the sign-in service as the browser reaches it. Becomes Keycloak's hostname and the issuer the server checks tokens against. |
-| `LOCKSMITH_GATEWAY_URL` | `http://localhost:8081` | The gateway's address. The server calls it to share a saved secret by link, so it must be reachable from the `locksmith` container too. |
+| `LOCKSMITH_GATEWAY_URL` | `http://localhost:8081` | The gateway's address as agents and MCP clients reach it. The console shows it in the command that connects an agent. The server calls the gateway at `LOCKSMITH_GATEWAY_INTERNAL_URL` instead when that is set (compose sets it to `http://gateway:8081`). |
 | `LOCKSMITH_WORKSPACE_NAME` | `Locksmith` | The workspace's name when the owner sets the install up. It can be renamed later in the console. |
 | `LOCKSMITH_PORT` | `8080` | Host port of the console and API, or `127.0.0.1:8080` to publish it on this machine only. Change `LOCKSMITH_URL` with the port. |
 | `LOCKSMITH_AUTH_PORT` | `8180` | Host port of the sign-in service, optionally with an address as above. Change `LOCKSMITH_AUTH_URL` with the port. |
@@ -50,6 +50,7 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_WORKSPACE_NAME` | *compose*: from `.env` | See the compose setting of the same name. |
 | `LOCKSMITH_CONSOLE_URL` | *compose*: `LOCKSMITH_URL` | The console's public address. The setup link starts with it, and agents that sign in through MCP are sent to it. |
 | `LOCKSMITH_GATEWAY_URL` | *compose*: from `.env` | See the compose setting of the same name. Needs `LOCKSMITH_GATEWAY_SERVICE_TOKEN`, which is made on first start. |
+| `LOCKSMITH_GATEWAY_INTERNAL_URL` | *compose*: `http://gateway:8081`; otherwise `LOCKSMITH_GATEWAY_URL` | Where the server calls the gateway to share a saved secret by link, when that is not the public address: on a container network, `localhost` inside the server's container is the server itself. |
 | `LOCKSMITH_OIDC_ISSUER` | *compose*: `LOCKSMITH_AUTH_URL/realms/locksmith` | The sign-in issuer (`iss`) user tokens must carry. Set together with the audience and the JWKS URL, or not at all. |
 | `LOCKSMITH_OIDC_AUDIENCE` | *compose*: `locksmith-api` | The audience (`aud`) user tokens must include. |
 | `LOCKSMITH_OIDC_JWKS_URL` | *compose*: Keycloak inside the compose network | Where the server fetches the issuer's signing keys. An `http` or `https` URL the container can reach. |
@@ -57,6 +58,7 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_CONSOLE_OIDC_CLIENT_ID` | *compose*: `locksmith-web` | The console's client id at the issuer. |
 | `LOCKSMITH_CONSOLE_OIDC_RESOURCE` | unset | The `resource` the console asks the issuer for, when the issuer needs one to put the API in the audience. |
 | `LOCKSMITH_CONSOLE_OIDC_SIGNUP` | unset | `1` or `0` to show or hide the sign-up link on the sign-in page. |
+| `LOCKSMITH_CONSOLE_OIDC_PROVIDERS` | `email` | The ways to sign in the console offers, comma-separated from `email`, `github` and `google`. Add `github` or `google` only after setting that provider up in the sign-in service. |
 | `LOCKSMITH_CONSOLE_DIR` | *image*: `/usr/share/locksmith/console` | Where the built web console is. Unset and missing: only the API is served. |
 | `LOCKSMITH_OAUTH_ISSUER` | `LOCKSMITH_CONSOLE_URL/v1/oauth` | The issuer of agent sign-in for MCP clients, when they reach it through another address than the console. |
 | `LOCKSMITH_MCP_RESOURCE_URL` | unset: `/mcp` answers 401 | The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. Needs the `LOCKSMITH_OIDC_*` settings. |

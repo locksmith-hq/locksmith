@@ -363,9 +363,9 @@ pub fn login(
     Ok((state, t.expires_in))
 }
 
-/// `GET /v1/grants`, reduced to names, modes, hosts and expiries whatever the server sent, and
-/// redacted for the token: `{"agent_id", "grants": [{secret_id, secret_name, mode, expires_at,
-/// allowed_origin}]}`.
+/// `GET /v1/grants`, reduced to names, modes, hosts, expiries and current versions whatever the
+/// server sent, and redacted for the token: `{"agent_id", "grants": [{secret_id, secret_name, mode,
+/// expires_at, allowed_origin, current_version}]}` (`current_version` only when the gateway names it).
 pub fn grants(st: &State) -> Result<Value> {
     let resp = client()?
         .get(format!("{}/v1/grants", st.gateway_url))
@@ -385,13 +385,18 @@ pub fn grants(st: &State) -> Result<Value> {
         .map(|g| {
             g.iter()
                 .map(|r| {
-                    json!({
+                    let mut row = json!({
                         "secret_id": r.get("secret_id"),
                         "secret_name": r.get("secret_name"),
                         "mode": r.get("mode"),
                         "expires_at": r.get("expires_at"),
                         "allowed_origin": r.get("allowed_origin"),
-                    })
+                    });
+                    // A version number only: anything else the server put there is dropped.
+                    if let Some(v) = r.get("current_version").and_then(Value::as_u64) {
+                        row["current_version"] = v.into();
+                    }
+                    row
                 })
                 .collect()
         })

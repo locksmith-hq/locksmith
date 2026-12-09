@@ -29,12 +29,15 @@ export const pageFor = (key: string) => PAGES[key] ?? paid.pages[key];
 // The open pages that read the control plane when the console is connected to one (see ../live.ts). Every other open
 // page still runs on example data, which must never appear in a real workspace, where it would read as the
 // organization's own: with the API connected, those pages say they are not connected yet instead.
-const LIVE: ReadonlySet<string> = new Set([
-  ...Object.keys(lifecycle),
-  ...Object.keys(access),
-  ...Object.keys(bindings),
-  "hub/notifications",
-]);
+// The lifecycle pages (History, Syncs) are sample-only: on a real workspace they are left out of the menu.
+const LIVE: ReadonlySet<string> = new Set([...Object.keys(access), ...Object.keys(bindings), "hub/notifications"]);
 
 /** Whether a page may render in a workspace connected to the API. Paid pages bring their own data. */
 export const liveReady = (key: string) => LIVE.has(key) || key in paid.pages;
+
+/**
+ * A space's menu without the open pages that run on sample data only, for a workspace connected to the API: they
+ * would show made-up rows (or none, where the workspace has real ones). Pages that are not built at all stay, as planned.
+ */
+export const withoutSampleOnly = <T extends [string, ...unknown[]]>(space: string, tabs: T[]): T[] =>
+  tabs.filter(([t]) => !(`${space}/${t}` in PAGES) || liveReady(`${space}/${t}`));

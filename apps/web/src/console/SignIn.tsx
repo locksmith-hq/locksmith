@@ -57,8 +57,24 @@ const MailIcon = () => (
 );
 const ICONS: Record<Provider, React.ReactNode> = { github: <GitHubMark />, google: <GoogleG />, email: <MailIcon /> };
 
+/** What a setup or invite link in the address bar asks of the person signing in, if it holds one. */
+export function linkPurpose(hash: string): { title: string; text: string } | undefined {
+  if (/^#\/setup\/[\w-]+$/.test(hash))
+    return {
+      title: "Set up Locksmith",
+      text: "Create the first account of this install. It becomes the owner of the workspace.",
+    };
+  if (/^#\/invite\/[\w-]+$/.test(hash))
+    return {
+      title: "Join a Locksmith workspace",
+      text: "You were invited. Sign in or create an account with the email address the invite was sent to.",
+    };
+  return undefined;
+}
+
 export function SignIn({ auth, notice }: { auth: AuthService; notice?: string }) {
   const providers = auth.providers ?? ["github", "google", "email"];
+  const purpose = linkPurpose(location.hash);
   // Hovering the mark unlocks it, as on the console sidebar and the design-system site.
   const [open, setOpen] = useState(false);
   const [appearance, setAppearance] = useAppearance();
@@ -71,9 +87,16 @@ export function SignIn({ auth, notice }: { auth: AuthService; notice?: string })
         <h1 className="m-0 mt-1">
           <Wordmark size={22} />
         </h1>
-        <p className="m-0 mb-1.5 text-[15px] leading-[22px] text-muted-foreground">
-          Your agents use credentials without ever holding them.
-        </p>
+        {purpose ? (
+          <>
+            <h2 className="m-0 text-lg font-semibold">{purpose.title}</h2>
+            <p className="m-0 mb-1.5 text-[15px] leading-[22px] text-muted-foreground">{purpose.text}</p>
+          </>
+        ) : (
+          <p className="m-0 mb-1.5 text-[15px] leading-[22px] text-muted-foreground">
+            Your agents use credentials without ever holding them.
+          </p>
+        )}
         {notice && (
           <Alert variant="destructive">
             <AlertDescription>{notice}</AlertDescription>

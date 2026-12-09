@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { EmailCodeForm, type CodeApi, type CodeStatus } from "./EmailCode";
+import { EmailCodeForm, InviteRefusedPage, type CodeApi, type CodeStatus } from "./EmailCode";
 
 const base: CodeStatus = { proven: false, ask_every_sign_in: false, email_hint: "t•••@acme.test", can_send: true };
 
@@ -70,4 +70,12 @@ test("letters are not taken, and Continue with fewer than 6 digits says what is 
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByText("Enter the 6 digits from the email.")).toBeTruthy();
   expect(api.verify).not.toHaveBeenCalled();
+});
+
+test("an invite for another address names the account and offers another one", () => {
+  const signOut = vi.fn();
+  render(<InviteRefusedPage email="eve@acme.test" signOut={signOut} />);
+  expect(screen.getByText(/You are signed in as eve@acme.test/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out and use another account" }));
+  expect(signOut).toHaveBeenCalled();
 });

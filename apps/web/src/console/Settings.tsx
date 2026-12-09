@@ -13,6 +13,8 @@ import { saveFile } from "./audit-export";
 import { send, signInCodes, write } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { WorkspaceIcon } from "./WorkspaceIcon";
+import { parseProviders } from "./auth";
+import { selfHosted, setting } from "./runtimeSettings";
 import { FEATURES, GateBadge, useLocked, type Feature } from "./plans";
 import "./settings.css";
 
@@ -130,6 +132,9 @@ export function Settings({
   const fixed = seed.live.on && (r.personal || !canManage);
   const dirty = JSON.stringify(s) !== JSON.stringify(saved);
   const set = <K extends keyof S>(k: K, v: S[K]) => setS((x) => ({ ...x, [k]: v }));
+  // Only the sign-in ways this console offers (a self-hosted install's sign-in has only email unless it set up more).
+  const providers = parseProviders(setting("VITE_OIDC_PROVIDERS"));
+  const offered = (p: "google" | "github") => !providers || providers.includes(p);
   const toggle = (k: Flag, label: string, off = false) => (
     <Switch label={label} checked={s[k]} disabled={fixed || off} onChange={(on) => set(k, on)} />
   );
@@ -184,7 +189,11 @@ export function Settings({
         <h2 id="set-general">General</h2>
         <SettingRow
           title={org ? "Organization name" : "Workspace name"}
-          about="Shown in the selector at the top right and on invoices."
+          about={
+            selfHosted()
+              ? "Shown in the selector at the top right."
+              : "Shown in the selector at the top right and on invoices."
+          }
         >
           <Input aria-label="Name" value={s.name} onChange={(e) => set("name", e.target.value)} required />
         </SettingRow>
@@ -218,12 +227,15 @@ export function Settings({
             )}
           </span>
         </SettingRow>
-        <SettingRow
-          title="Region"
-          about="Where this workspace's data is stored. It is chosen when the workspace is created and cannot be changed."
-        >
-          <span className="set-fixed">{regionLabel(ws.region ?? "us-east-1")}</span>
-        </SettingRow>
+        {/* A self-hosted install keeps its data where it runs: there is no region to show. */}
+        {!selfHosted() && (
+          <SettingRow
+            title="Region"
+            about="Where this workspace's data is stored. It is chosen when the workspace is created and cannot be changed."
+          >
+            <span className="set-fixed">{regionLabel(ws.region ?? "us-east-1")}</span>
+          </SettingRow>
+        )}
       </Card>
 
       <Card variant="panel" className="panel block" role="region" aria-labelledby="set-signin">
@@ -236,8 +248,8 @@ export function Settings({
           </p>
         )}
         <SettingRow title="Email and password">{toggle("password", "Allow email and password")}</SettingRow>
-        <SettingRow title="Google">{toggle("google", "Allow Google sign-in")}</SettingRow>
-        <SettingRow title="GitHub">{toggle("github", "Allow GitHub sign-in")}</SettingRow>
+        {offered("google") && <SettingRow title="Google">{toggle("google", "Allow Google sign-in")}</SettingRow>}
+        {offered("github") && <SettingRow title="GitHub">{toggle("github", "Allow GitHub sign-in")}</SettingRow>}
         <SettingRow
           title="Require a code by email"
           about={

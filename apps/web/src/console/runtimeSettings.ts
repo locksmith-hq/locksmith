@@ -12,6 +12,8 @@ const runtimeNames = {
   VITE_OIDC_SIGNUP: "oidcSignup",
   VITE_SEAL_VERIFYING_KEY: "sealVerifyingKey",
   VITE_SINGLE_WORKSPACE: "singleWorkspace",
+  VITE_GATEWAY_URL: "gatewayUrl",
+  VITE_OIDC_PROVIDERS: "oidcProviders",
 } as const;
 
 type SettingName = keyof typeof runtimeNames;
@@ -47,6 +49,10 @@ export async function loadSettings(
   }
   runtime = read;
 }
+
+/** A self-hosted install with one workspace: no bill, no region, and only the sign-in ways it set up. */
+export const selfHosted = (env: Record<string, unknown> = import.meta.env) =>
+  setting("VITE_SINGLE_WORKSPACE", env) === "1";
 
 /** A setting: the build-time value when there is one, otherwise the server's. Undefined when neither has it. */
 export function setting(name: SettingName, env: Record<string, unknown> = import.meta.env): string | undefined {

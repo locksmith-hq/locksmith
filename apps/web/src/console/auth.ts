@@ -89,8 +89,22 @@ interface AuthConfig {
    */
   resource?: string;
   apiBase?: string;
+  /**
+   * The ways to sign in this issuer has, from `github`, `google` and `email` (a self-hosted install's bundled sign-in
+   * has only email). Unset: every way the issuer kind can have.
+   */
+  providers?: Provider[];
   /** Page navigation; injectable for tests. */
   navigate?: (url: string) => void;
+}
+
+/** The providers named in a comma-separated setting, in its order; undefined when it names none. */
+export function parseProviders(raw: string | undefined): Provider[] | undefined {
+  const named = (raw ?? "")
+    .split(",")
+    .map((p) => p.trim())
+    .filter((p): p is Provider => (PROVIDERS as readonly string[]).includes(p));
+  return named.length ? named : undefined;
 }
 
 /** Same-origin path only: anything else (absolute URL, `//host`, `/\host`) falls back to `/`. */
@@ -239,7 +253,9 @@ export function createAuth(cfg: AuthConfig): AuthService {
   };
 
   const service: AuthService = {
-    providers: host ? ["google", "email"] : ["github", "google", "email"],
+    providers: (host ? (["google", "email"] as Provider[]) : [...PROVIDERS]).filter(
+      (p) => !cfg.providers?.length || cfg.providers.includes(p),
+    ),
     async start() {
       const q = new URLSearchParams(window.location.search);
       if (!(q.has("code") || q.has("error")) || !q.has("state")) {

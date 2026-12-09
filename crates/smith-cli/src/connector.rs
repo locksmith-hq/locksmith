@@ -89,9 +89,9 @@ pub struct RelayArgs {
     /// Secret id the gateway injects (must be granted to this agent).
     #[arg(long)]
     pub secret_id: String,
-    /// Secret version to use.
-    #[arg(long, default_value_t = 1)]
-    pub version: u32,
+    /// Secret version to use. Default: the current version, as the gateway reports it for this agent's grant.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub version: Option<u32>,
     /// HTTP method of the upstream request.
     #[arg(long, short = 'X', default_value = "GET")]
     pub method: String,
@@ -270,6 +270,21 @@ pub fn grants(json: bool) -> Result<ExitCode, Fail> {
     Ok(ExitCode::Ok)
 }
 
+/// The newest version of `secret_id` in the gateway's grant list (`GET /v1/grants`), when it names one.
+fn current_version(grants: &serde_json::Value, secret_id: &str) -> Option<u32> {
+    grants["grants"]
+        .as_array()?
+        .iter()
+        .filter(|g| {
+            g["secret_id"]
+                .as_str()
+                .is_some_and(|id| id.eq_ignore_ascii_case(secret_id))
+        })
+        .find_map(|g| g["current_version"].as_u64())
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|v| *v > 0)
+}
+
 pub fn relay(json: bool, a: RelayArgs) -> Result<ExitCode, Fail> {
     let st = State::load_fresh()?;
     let secret_id = ls_connector::uuid_like(&a.secret_id)?;
@@ -293,11 +308,17 @@ pub fn relay(json: bool, a: RelayArgs) -> Result<ExitCode, Fail> {
     } else {
         None
     };
+    let version = match a.version {
+        Some(v) => v,
+        None => current_version(&ls_connector::grants(&st)?, &secret_id).ok_or_else(|| {
+            fail("the gateway reports no current version for this key: pass --version")
+        })?,
+    };
     let r = ls_connector::relay(
         &st,
         RelayRequest {
             secret_id,
-            version: a.version,
+            version,
             method: a.method,
             url: a.url,
             headers,

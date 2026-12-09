@@ -19,7 +19,7 @@ test("a machine signs in as an agent: add a GitHub Actions workload identity, se
   await page.getByRole("button", { name: "New agent" }).click();
   await page.getByPlaceholder("claude-laptop").fill(agent);
   await page.getByRole("button", { name: "Create agent" }).click();
-  await expect(page.getByRole("heading", { name: `Enroll ${agent} now` })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `Connect ${agent} now` })).toBeVisible();
 
   await open(page, `#/secrets/${project}/machines`);
   await page.getByRole("button", { name: "Add machine" }).first().click();

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import * as seed from "./data";
 import { UserPage, userHref } from "./UserPage";
@@ -24,4 +24,25 @@ test("an unknown user says so, and links are by email", () => {
   render(<UserPage email="nobody@acme.example" pm={{}} agents={[]} sessions={[]} />);
   expect(screen.getByText("This user isn't here")).toBeTruthy();
   expect(userHref("a+b@acme.example")).toBe("#/members/user/a%2Bb%40acme.example");
+});
+
+test("an owner or admin can give another member a sign-in pass, and nobody else sees it", async () => {
+  const me = seed.members[0]!.email;
+  const { unmount } = render(
+    <UserPage email={lea.email} pm={seed.projectMembers} agents={[]} sessions={[]} canManage viewerEmail={me} />,
+  );
+  const pass = screen.getByRole("group", { name: "Sign-in pass" });
+  fireEvent.click(within(pass).getByRole("button", { name: "Give a sign-in pass" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Give pass" }));
+  expect(await within(pass).findByText(/can sign in without a code until/)).toBeTruthy();
+  unmount();
+
+  // Not for a member who cannot manage users, and not on your own page.
+  const { unmount: again } = render(
+    <UserPage email={lea.email} pm={seed.projectMembers} agents={[]} sessions={[]} viewerEmail={me} />,
+  );
+  expect(screen.queryByRole("group", { name: "Sign-in pass" })).toBeNull();
+  again();
+  render(<UserPage email={me} pm={seed.projectMembers} agents={[]} sessions={[]} canManage viewerEmail={me} />);
+  expect(screen.queryByRole("group", { name: "Sign-in pass" })).toBeNull();
 });

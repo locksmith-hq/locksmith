@@ -1289,6 +1289,8 @@ export function Console() {
                     pm={acl.pm}
                     agents={db.agents}
                     sessions={db.sessions}
+                    canManage={isAdmin}
+                    viewerEmail={viewer.email}
                   />
                 ) : page === "members" ? (
                   <Members acl={acl} tab={route[1]} />

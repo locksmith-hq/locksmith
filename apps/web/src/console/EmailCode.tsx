@@ -205,6 +205,9 @@ export function EmailCodePage({ api, done, signOut }: { api: CodeApi; done: () =
   return (
     <CardPage title="Check your email" lede="Enter the code we sent you to finish signing in.">
       <EmailCodeForm api={api} done={done} />
+      <p className="m-0 text-sm text-muted-foreground">
+        Can't get the email? Ask an owner or admin of the workspace for a sign-in pass.
+      </p>
       <Button variant="ghost" size="sm" className="mt-1" onClick={signOut}>
         Use another account
       </Button>

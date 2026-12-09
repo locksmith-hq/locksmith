@@ -24,6 +24,18 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
   // Taking the tag off a production environment asks first: its guards go with it.
   const [untag, setUntag] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  // Who may give production access also decides the production tag (owners, admins, the project's admins): the
+  // server refuses anyone else, so the console offers them neither the tag nor removing a production environment.
+  const [access, setAccess] = useState<AccessList | null>(null);
+  useEffect(() => {
+    if (!seed.live.on) return;
+    write(
+      (r) => r.productionAccess(p.id),
+      (l) => l && setAccess(l),
+      () => setAccess({ canManage: false, items: [] }),
+    );
+  }, [p.id]);
+  const managesProduction = !seed.live.on || (access?.canManage ?? false);
   const change = (f: () => void) => {
     f();
     redraw((n) => n + 1);
@@ -103,10 +115,14 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
                       label: "Open secrets",
                       run: () => (location.hash = `#/secrets/${p.id}/secrets/${encodeURIComponent(e)}`),
                     },
-                    prod
-                      ? { label: "Remove production tag", run: () => setUntag(e) }
-                      : { label: "Tag as production", run: () => tag(e, true) },
-                    ...(p.envs.length > 1 ? [{ label: "Remove", danger: true, run: () => setGone(e) }] : []),
+                    ...(!managesProduction
+                      ? []
+                      : prod
+                        ? [{ label: "Remove production tag", run: () => setUntag(e) }]
+                        : [{ label: "Tag as production", run: () => tag(e, true) }]),
+                    ...(p.envs.length > 1 && (managesProduction || !prod)
+                      ? [{ label: "Remove", danger: true, run: () => setGone(e) }]
+                      : []),
                   ]}
                 />
               </li>
@@ -166,7 +182,7 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
           </Button>
         </div>
       </Card>
-      {p.prod.length > 0 && <ProductionAccess p={p} />}
+      {p.prod.length > 0 && <ProductionAccess p={p} list={access} setList={setAccess} />}
     </Wrap>
   );
 }
@@ -176,18 +192,19 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
  * admins and the project's admins always can, and only they give or remove access. A person's access applies to all
  * of their agents.
  */
-function ProductionAccess({ p }: { p: seed.Project }) {
+type AccessList = { canManage: boolean; items: seed.ProductionGrant[] };
+
+function ProductionAccess({
+  p,
+  list,
+  setList,
+}: {
+  p: seed.Project;
+  list: AccessList | null;
+  setList: (l: AccessList) => void;
+}) {
   const protecting = seed.policies.items.find((x) => x.policy === "protect_production")?.enabled ?? true;
-  const [list, setList] = useState<{ canManage: boolean; items: seed.ProductionGrant[] } | null>(null);
   const [pick, setPick] = useState("");
-  useEffect(() => {
-    if (!seed.live.on) return;
-    write(
-      (r) => r.productionAccess(p.id),
-      (l) => l && setList(l),
-      () => setList({ canManage: false, items: [] }),
-    );
-  }, [p.id]);
   const holders = new Set(list?.items.map((a) => a.who) ?? []);
   // Members only: owners and admins already reach production.
   const candidates = seed.members.filter((m) => m.role === "Member" && m.email && !holders.has(m.email));

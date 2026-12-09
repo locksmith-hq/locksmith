@@ -151,6 +151,15 @@ pub fn production_protected() -> ApiError {
 }
 
 /// The refusal for giving production access, or a production grant, without managing it.
+/// `403` for a production tag change by someone who does not manage production on the project.
+pub fn production_tag_managers_only() -> ApiError {
+    ApiError::new(
+        Kind::PolicyDenied,
+        "Only a workspace owner or admin, or the project's admin, can tag or untag production or delete a \
+         production environment.",
+    )
+}
+
 pub fn production_managers_only() -> ApiError {
     ApiError::new(
         Kind::PolicyDenied,

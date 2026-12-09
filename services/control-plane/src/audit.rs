@@ -92,6 +92,25 @@ pub fn project_renamed(actor: Actor, org_id: Uuid, project_id: Uuid) -> Event {
     )
 }
 
+/// `environment.created`, `environment.changed` or `environment.deleted` (`kind`): the project and environment ids,
+/// and the production tag when it was set or changed. Never the environment's name.
+pub fn environment_event(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    project_id: Uuid,
+    environment_id: Uuid,
+    production: Option<bool>,
+) -> Event {
+    let mut attrs = Attrs::new()
+        .id(attr::PROJECT_ID, project_id)
+        .id(attr::ENVIRONMENT_ID, environment_id);
+    if let Some(on) = production {
+        attrs = attrs.code(attr::PRODUCTION, Code::new(if on { "on" } else { "off" }));
+    }
+    admin(kind, actor, Target::Org(org_id), attrs)
+}
+
 /// A member or invite event: the person acting, the org, and ids and the role in `attrs`. Never
 /// an email address.
 fn membership(kind: Code, user: Uuid, org_id: Uuid, attrs: Attrs) -> Event {
@@ -235,6 +254,23 @@ pub fn secret_version_created(actor: Actor, secret_id: Uuid, version: u32) -> Ev
         actor,
         Target::Secret(secret_id),
         Attrs::new().int(attr::VERSION, i64::from(version)),
+    )
+}
+
+/// `secret.deleted`: who deleted which secret, and where it was. Ids only.
+pub fn secret_deleted(
+    actor: Actor,
+    project_id: Uuid,
+    environment_id: Uuid,
+    secret_id: Uuid,
+) -> Event {
+    admin(
+        kind::SECRET_DELETED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::ENVIRONMENT_ID, environment_id),
     )
 }
 

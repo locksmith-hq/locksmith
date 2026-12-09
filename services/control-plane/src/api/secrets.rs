@@ -18,8 +18,10 @@ use super::{
     utc, validate_description, validate_name,
 };
 use crate::app::AppState;
+use crate::audit;
 use crate::auth::OrgBinding;
 use crate::db::sql::{self, Row};
+use crate::policy;
 use crate::problem::ApiError;
 use crate::project_access::ProjectRole;
 
@@ -342,16 +344,26 @@ pub async fn delete(
         .with_org(org, move |c| {
             Box::pin(async move {
                 access.require(c, project_id, ProjectRole::Admin).await?;
+                // Deleting is writing: a production or restricted secret needs the same reach as a new version.
+                let facts = policy::secret_facts(c, project_id, environment_id, secret_id)
+                    .await?
+                    .ok_or_else(ApiError::not_found)?;
+                let reach = access.reach(c).await?;
+                policy::check_write(c, &access.caller(), &reach, &facts).await?;
                 let n = sql::query(
                     "DELETE FROM secrets WHERE id = $1 AND project_id = $2 AND environment_id = $3",
                 )
                 .bind(secret_id)
                 .bind(project_id)
                 .bind(environment_id)
-                .execute(c)
+                .execute(&mut *c)
                 .await?
                 .rows_affected();
-                deleted_or_404(n)
+                let status = deleted_or_404(n)?;
+                let event =
+                    audit::secret_deleted(org.actor(), project_id, environment_id, secret_id);
+                audit::append(c, org.org_id, &event).await?;
+                Ok::<_, ApiError>(status)
             })
         })
         .await?;

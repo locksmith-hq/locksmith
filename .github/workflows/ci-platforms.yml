@@ -11,7 +11,7 @@ on:
     - cron: '30 1 * * *'  # nightly full run (03:30 Israel)
 
 concurrency:
-  group: ci-platforms-${{ github.ref }}
+  group: ci-platforms-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -47,7 +47,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.platform == 'true'
     runs-on: macos-latest
-    timeout-minutes: 20
+    # Clippy, 1,258 tests, doc tests and the app bundle take ~25 min on a warm cache.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

@@ -7,7 +7,7 @@ import { setting } from "./runtimeSettings";
 export const GATEWAY_PLACEHOLDER = "<gateway address>";
 
 /** An absolute address for a setting that may be relative to this origin ("/" means here). No trailing slash. */
-export const absolute = (raw: string | undefined, here: string): string | undefined => {
+const absolute = (raw: string | undefined, here: string): string | undefined => {
   if (!raw) return undefined;
   try {
     return new URL(raw, here).href.replace(/\/+$/, "");

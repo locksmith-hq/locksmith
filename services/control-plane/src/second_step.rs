@@ -466,7 +466,7 @@ fn mail(to: &str, code: &str, id: Uuid) -> OutboundMail {
         format!("Enter {code} in Locksmith to confirm it is you. It works for {minutes} minutes.");
     let html = email::html(&Content {
         workspace: "Locksmith".to_owned(),
-        product: "Sign-in".to_owned(),
+        product: "Security code".to_owned(),
         tone: Tone::Brand,
         title: title.clone(),
         body: body.clone(),
@@ -474,7 +474,7 @@ fn mail(to: &str, code: &str, id: Uuid) -> OutboundMail {
         href: None,
         footer: FOOTER.to_owned(),
     });
-    let text = format!("Locksmith · Sign-in\n\n{title}\n\n{body}\n\n--\n{FOOTER}\n");
+    let text = format!("Locksmith · Security code\n\n{title}\n\n{body}\n\n--\n{FOOTER}\n");
     OutboundMail {
         to: to.to_owned(),
         subject: format!("{code} is your Locksmith code"),

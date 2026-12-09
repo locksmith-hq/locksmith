@@ -40,6 +40,14 @@ async fn unreachable_otlp_endpoint_never_fails_requests_and_logs_once_without_cr
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        // A health probe in between: its "request finished" line is at debug, so it must not
+        // reach this info-level console.
+        let probe = app
+            .clone()
+            .oneshot(Request::get("/healthz").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(probe.status(), StatusCode::OK);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
@@ -55,9 +63,13 @@ async fn unreachable_otlp_endpoint_never_fails_requests_and_logs_once_without_cr
         internal.len(),
         internal.join("\n")
     );
-    assert!(
-        out.contains("request finished"),
-        "app logs still reach the console"
+    let finished = out
+        .lines()
+        .filter(|l| l.contains("request finished"))
+        .count();
+    assert_eq!(
+        finished, 30,
+        "only the 30 non-probe requests log \"request finished\" at info:\n{out}"
     );
     assert!(
         !out.contains("SECRET"),

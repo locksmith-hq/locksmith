@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Locksmith docs</title>
+    <!--head-->
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
+    <!-- Paint the page in its theme before any script or stylesheet loads: the visitor's choice (kept by the kit's
+         useAppearance), else the computer's. Colours are --background from design-system/ui/styles. -->
+    <script>
+      (function () {
+        var t;
+        try {
+          t = localStorage.getItem("locksmith-appearance");
+        } catch (e) {}
+        if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = t;
+      })();
+    </script>
+    <style>
+      html { background: #f4f4f2; color-scheme: light; }
+      html[data-theme="dark"] { background: #1b1a18; color-scheme: dark; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-route="<!--route-->"><!--app--></div>
+    <script type="module" src="/src/entry-client.tsx"></script>
+  </body>
+</html>

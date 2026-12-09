@@ -1,3 +1,8 @@
+---
+description: Serve Locksmith on your own https addresses behind a reverse proxy.
+nav: Reverse proxy and TLS
+---
+
 # Reverse proxy and TLS
 
 On `localhost` the compose bundle works as it is. On any other address, put Locksmith behind a reverse proxy that

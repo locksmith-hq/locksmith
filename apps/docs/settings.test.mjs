@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { settingsMarkdown, settingsPage, slug } from "./build.mjs";
+import { absoluteLinks, mdPath, settingsMarkdown, settingsPage, slug } from "./build.mjs";
 import { check } from "./settings-check.mjs";
 import { notForSelfHosting, settings } from "./settings.mjs";
 
@@ -36,4 +36,20 @@ test("the committed Settings reference is up to date", async () => {
   const { readFileSync } = await import("node:fs");
   const page = readFileSync(new URL("content/self-hosting/settings.md", import.meta.url), "utf8");
   assert.equal(settingsPage(page), page, "run npm run gen -w @locksmith/docs");
+});
+
+test("Markdown copies link to the other copies by absolute URL", () => {
+  const url = (p) => `https://docs.example${p}`;
+  const body =
+    "See [Backup](backup.md#restore) and [Intro](../get-started/introduction.md).\n\n```md\n[x](keep.md)\n```\n[web](https://a.b/c.md)";
+  const out = absoluteLinks(body, "self-hosting/index.md", url);
+  assert.match(out, /\(https:\/\/docs\.example\/self-hosting\/backup\.md#restore\)/);
+  assert.match(out, /\(https:\/\/docs\.example\/get-started\/introduction\.md\)/);
+  assert.match(out, /\[x\]\(keep\.md\)/);
+  assert.match(out, /\(https:\/\/a\.b\/c\.md\)/);
+  assert.equal(
+    absoluteLinks("[Overview](../self-hosting/index.md)", "get-started/introduction.md", url),
+    "[Overview](https://docs.example/self-hosting.md)",
+  );
+  assert.equal(mdPath("/"), "/index.md");
 });

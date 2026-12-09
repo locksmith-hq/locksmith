@@ -1,4 +1,9 @@
-# Quick start
+---
+description: Start Locksmith on one machine with Docker Compose and become its owner.
+nav: Install with Docker Compose
+---
+
+# Install with Docker Compose
 
 Run Locksmith on one machine with Docker Compose. You need Docker with the Compose plugin (`docker compose version`
 works) and about 2 GB of free memory.

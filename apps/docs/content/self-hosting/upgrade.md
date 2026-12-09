@@ -1,3 +1,8 @@
+---
+description: Move a self-hosted install to a new release.
+nav: Upgrade
+---
+
 # Upgrade
 
 Each release publishes both images and a `compose.yaml` pinned to them. The server applies database migrations when

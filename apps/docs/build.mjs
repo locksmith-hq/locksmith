@@ -1,150 +1,232 @@
-// Builds the docs site: every Markdown page under content/ becomes an HTML page in dist/, styled with the design
-// system's tokens. The tables of the Settings reference are generated from settings.mjs into content/ (so the page
-// reads the same on GitHub): `npm run gen` rewrites them, and the build fails when they are stale or when
-// settings-check.mjs finds settings.mjs out of step with the code.
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// Builds the docs site into dist/: a static site, one HTML file per page, no server.
+//   1. checks the self-hosting Settings reference against the code and its generated tables (--write-settings
+//      rewrites them, as `npm run gen` does);
+//   2. builds the browser bundle and a prerender bundle with Vite (vite.config.ts);
+//   3. renders every page under content/ to dist/<address>/index.html, plus 404.html;
+//   4. writes search.json, sitemap.xml, robots.txt, llms.txt, llms-full.txt and a .md copy of every page;
+//   5. fails on a page in no section, a section naming a missing page, or a link to a page or anchor that does
+//      not exist.
+// DOCS_SITE_URL is the address the site is served at (for the sitemap and canonical links); DOCS_BASE its path.
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { Marked } from "marked";
-
+import { SETTINGS_PAGE, settingsMarkdown, settingsPage } from "./lib/settings-page.mjs";
+import { resolveLink, slug } from "./lib/core.mjs";
+import { readPages } from "./lib/pages.mjs";
 import { check } from "./settings-check.mjs";
-import { groups, settings } from "./settings.mjs";
+
+export { settingsMarkdown, settingsPage, slug };
 
 const here = import.meta.dirname;
-const contentDir = join(here, "content");
 const dist = join(here, "dist");
+const ssrOut = join(here, ".ssr");
 
-/** The pages in the side navigation, in order. Paths are relative to content/. */
-const NAV = [
-  ["index.md", "Overview"],
-  ["self-hosting/quick-start.md", "Quick start"],
-  ["self-hosting/settings.md", "Settings reference"],
-  ["self-hosting/reverse-proxy.md", "Reverse proxy and TLS"],
-  ["self-hosting/backup.md", "Backup and restore"],
-  ["self-hosting/upgrade.md", "Upgrade"],
-  ["self-hosting/troubleshooting.md", "Troubleshooting"],
-];
+const escapeAttr = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+const escapeXml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-const SETTINGS_PAGE = join(contentDir, "self-hosting/settings.md");
-const START =
-  "<!-- settings-reference:start (generated from apps/docs/settings.mjs: npm run gen -w @locksmith/docs) -->";
-const END = "<!-- settings-reference:end -->";
-
-/** Heading anchors as GitHub makes them, so links work on both. */
-export function slug(text) {
-  return text
-    .toLowerCase()
-    .replace(/<[^>]+>/g, "")
-    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
-    .trim()
-    .replace(/\s+/g, "-");
-}
-
-const cell = (text) => String(text).replace(/\|/g, "\\|").replace(/\n/g, " ");
-
-/** The Settings reference page with its generated part replaced by the current tables. */
-export function settingsPage(source) {
-  const [start, end] = [source.indexOf(START), source.indexOf(END)];
-  if (start < 0 || end < start) throw new Error(`${SETTINGS_PAGE} has lost its ${START} / ${END} markers`);
-  return `${source.slice(0, start + START.length)}\n\n${settingsMarkdown()}\n\n${source.slice(end)}`;
-}
-
-/** The Settings reference tables, as Markdown. */
-export function settingsMarkdown() {
-  return groups
-    .map((g) => {
-      const rows = settings
-        .filter((s) => s.group === g.id)
-        .map((s) => `| \`${s.name}\`${s.secret ? " *secret*" : ""} | ${cell(s.default)} | ${cell(s.meaning)} |`);
-      return [`## ${g.title}`, "", g.where, "", "| Setting | Default | Meaning |", "|---|---|---|", ...rows].join("\n");
-    })
-    .join("\n\n");
-}
-
-function markdownFiles(dir) {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? markdownFiles(join(dir, e.name)) : e.name.endsWith(".md") ? [join(dir, e.name)] : [],
-  );
-}
-
-const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-function render(file) {
-  const rel = relative(contentDir, file);
-  const source = readFileSync(file, "utf8");
-  const marked = new Marked({
-    gfm: true,
-    renderer: {
-      heading({ tokens, depth }) {
-        const text = this.parser.parseInline(tokens);
-        return `<h${depth} id="${slug(text)}">${text}</h${depth}>\n`;
-      },
-      link({ href, title, tokens }) {
-        const text = this.parser.parseInline(tokens);
-        // Pages link to each other as .md, which works on GitHub; the site serves .html.
-        const target = /^[a-z]+:/i.test(href) ? href : href.replace(/\.md(#|$)/, ".html$1");
-        return `<a href="${escape(target)}"${title ? ` title="${escape(title)}"` : ""}>${text}</a>`;
-      },
-    },
-  });
-  const title = source.match(/^# (.+)$/m)?.[1] ?? "Locksmith docs";
-  const body = marked.parse(source);
-  const up = "../".repeat(rel.split("/").length - 1);
-  const nav = NAV.map(([path, label]) => {
-    const href = up + path.replace(/\.md$/, ".html");
-    return `<li><a href="${href}"${path === rel ? ' aria-current="page"' : ""}>${escape(label)}</a></li>`;
-  }).join("\n        ");
-  const html = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${escape(title)} · Locksmith docs</title>
-    <link rel="stylesheet" href="${up}assets/tokens.css" />
-    <link rel="stylesheet" href="${up}assets/docs.css" />
-  </head>
-  <body>
-    <nav aria-label="Docs">
-      <a class="home" href="${up}index.html">Locksmith docs</a>
-      <ul>
-        ${nav}
-      </ul>
-    </nav>
-    <main>
-${body}    </main>
-  </body>
-</html>
-`;
-  const out = join(dist, rel.replace(/\.md$/, ".html"));
-  mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, html);
-}
-
-function build() {
+/** The settings check and the generated tables. Returns false (after printing why) when the build must stop. */
+function checkSettings() {
   const problems = check();
-  if (problems.length) {
-    for (const p of problems) console.error(`settings-check: ${p}`);
-    process.exit(1);
-  }
+  for (const p of problems) console.error(`settings-check: ${p}`);
+  if (problems.length) return false;
   const page = readFileSync(SETTINGS_PAGE, "utf8");
   const fresh = settingsPage(page);
   if (process.argv.includes("--write-settings")) {
     if (fresh !== page) writeFileSync(SETTINGS_PAGE, fresh);
   } else if (fresh !== page) {
     console.error(`docs: ${relative(process.cwd(), SETTINGS_PAGE)} is stale: run npm run gen -w @locksmith/docs`);
-    process.exit(1);
+    return false;
   }
-  rmSync(dist, { recursive: true, force: true });
-  mkdirSync(join(dist, "assets"), { recursive: true });
-  copyFileSync(
-    fileURLToPath(import.meta.resolve("@locksmith-hq/ui/styles/tokens.css")),
-    join(dist, "assets/tokens.css"),
-  );
-  copyFileSync(join(here, "docs.css"), join(dist, "assets/docs.css"));
-  const files = markdownFiles(contentDir);
-  for (const f of files) render(f);
-  console.log(`docs: ${files.length} pages in ${relative(process.cwd(), dist) || "."}`);
+  return true;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) build();
+/** Every page is in exactly one place in the navigation, and the navigation names only pages that exist. */
+export function checkNav(pages, sections, order) {
+  const problems = [];
+  const routes = new Set(pages.map((p) => p.route));
+  const seen = new Set();
+  for (const r of order) {
+    if (!routes.has(r)) problems.push(`nav names ${r}, which has no page under content/`);
+    if (seen.has(r)) problems.push(`nav names ${r} twice`);
+    seen.add(r);
+  }
+  for (const p of pages)
+    if (p.layout !== "home" && !seen.has(p.route)) problems.push(`${p.file} is in no section of src/nav.ts`);
+  if (!sections.length) problems.push("src/nav.ts has no sections");
+  return problems;
+}
+
+/** Links inside the site that point at a page or an anchor that does not exist. */
+export function checkLinks(rendered, base) {
+  const problems = [];
+  const ids = new Map(
+    rendered.map(({ route, html }) => [route, new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]))]),
+  );
+  const files = new Set(["search.json", "sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt", "favicon.svg"]);
+  for (const { route, html } of rendered) {
+    for (const [, raw] of html.matchAll(/\shref="([^"]+)"/g)) {
+      const url = raw.replace(/&amp;/g, "&");
+      if (/^[a-z]+:/i.test(url) || url.startsWith("//")) continue;
+      let [path, hash] = url.split("#");
+      if (!path) path = route;
+      else if (path.startsWith(base)) path = `/${path.slice(base.length)}`;
+      else continue;
+      if (path.endsWith(".md") || files.has(path.slice(1)) || path.startsWith("/assets/")) continue;
+      if (!ids.has(path)) {
+        problems.push(`${route}: link to ${url}: no such page`);
+        continue;
+      }
+      if (hash && !ids.get(path).has(decodeURIComponent(hash)))
+        problems.push(`${route}: link to ${url}: no such anchor`);
+    }
+  }
+  return problems;
+}
+
+/** The plain-text index the site searches in the browser (src/search-index.ts reads it). */
+export function searchIndex(pages, sectionOf) {
+  return pages.flatMap((p) =>
+    p.sections.map((s) => ({
+      r: p.route,
+      a: s.id,
+      t: p.title,
+      h: s.heading,
+      x: s.text.slice(0, 600),
+      s: sectionOf(p.route),
+    })),
+  );
+}
+
+async function build() {
+  if (!checkSettings()) process.exit(1);
+  const { build: viteBuild } = await import("vite");
+  const base = process.env.DOCS_BASE ?? "/";
+  const site = (process.env.DOCS_SITE_URL ?? "http://localhost:4321").replace(/\/$/, "");
+  process.env.NODE_ENV = "production";
+
+  rmSync(dist, { recursive: true, force: true });
+  rmSync(ssrOut, { recursive: true, force: true });
+  const config = join(here, "vite.config.ts");
+  await viteBuild({ configFile: config, root: here, logLevel: "warn", build: { outDir: dist, emptyOutDir: true } });
+  await viteBuild({
+    configFile: config,
+    root: here,
+    logLevel: "warn",
+    build: { ssr: "src/entry-server.tsx", outDir: ssrOut, emptyOutDir: true },
+  });
+  const server = await import(pathToFileURL(join(ssrOut, "entry-server.js")).href);
+  const { SECTIONS, readingOrder, locate } = server;
+
+  const pages = readPages({ withDates: true });
+  const problems = checkNav(pages, SECTIONS, readingOrder(SECTIONS));
+
+  const template = readFileSync(join(dist, "index.html"), "utf8");
+  const pageUrl = (route) => `${site}${base.replace(/\/$/, "")}${route}`;
+  const fill = (route, { html, title, description }, canonical) =>
+    template
+      .replace("<title>Locksmith docs</title>", `<title>${escapeAttr(title)}</title>`)
+      .replace(
+        "<!--head-->",
+        [
+          `<meta name="description" content="${escapeAttr(description)}" />`,
+          `<meta property="og:title" content="${escapeAttr(title)}" />`,
+          `<meta property="og:description" content="${escapeAttr(description)}" />`,
+          `<meta property="og:type" content="article" />`,
+          canonical
+            ? `<link rel="canonical" href="${escapeAttr(canonical)}" />`
+            : `<meta name="robots" content="noindex" />`,
+        ].join("\n    "),
+      )
+      .replace("<!--route-->", escapeAttr(route))
+      .replace("<!--app-->", html);
+
+  const copyBody = (page) => absoluteLinks(page.body.replace(/^# .+\n+/m, ""), page.file, pageUrl);
+  const rendered = [];
+  for (const page of pages) {
+    const out = await server.render(page.route);
+    rendered.push({ route: page.route, html: out.html });
+    const file = join(dist, page.route, "index.html");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, fill(page.route, out, pageUrl(page.route)));
+    // The page as Markdown, for agents and "View as Markdown".
+    const md = join(dist, mdPath(page.route));
+    mkdirSync(dirname(md), { recursive: true });
+    writeFileSync(md, `# ${page.title}\n\n${page.description}\n\n${copyBody(page)}`);
+  }
+  writeFileSync(join(dist, "404.html"), fill("/404/", await server.render("/404/"), null));
+
+  problems.push(...checkLinks(rendered, base));
+  if (problems.length) {
+    for (const p of problems) console.error(`docs: ${p}`);
+    process.exit(1);
+  }
+
+  const sectionOf = (route) => (route === "/" ? "Docs" : (locate(route)?.section.title ?? "Docs"));
+  writeFileSync(join(dist, "search.json"), JSON.stringify(searchIndex(pages, sectionOf)));
+  writeFileSync(
+    join(dist, "sitemap.xml"),
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${pages
+      .map(
+        (p) =>
+          `  <url><loc>${escapeXml(pageUrl(p.route))}</loc>${p.updated ? `<lastmod>${p.updated.slice(0, 10)}</lastmod>` : ""}</url>`,
+      )
+      .join("\n")}\n</urlset>\n`,
+  );
+  writeFileSync(join(dist, "robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${pageUrl("/sitemap.xml")}\n`);
+  const order = readingOrder(SECTIONS);
+  const ordered = [pages.find((p) => p.route === "/"), ...order.map((r) => pages.find((p) => p.route === r))].filter(
+    Boolean,
+  );
+  const mdUrl = (p) => pageUrl(mdPath(p.route));
+  writeFileSync(
+    join(dist, "llms.txt"),
+    [
+      "# Locksmith docs",
+      "",
+      "> Locksmith keeps credentials away from AI coding agents: secrets management, and an agent gateway that uses a secret on the agent's behalf.",
+      "",
+      ...SECTIONS.flatMap((s) => [
+        `## ${s.title}`,
+        "",
+        ...ordered
+          .filter((p) => locate(p.route)?.section.id === s.id)
+          .map((p) => `- [${p.title}](${mdUrl(p)}): ${p.description}`),
+        "",
+      ]),
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(dist, "llms-full.txt"),
+    ordered.map((p) => `# ${p.title}\n\nSource: ${pageUrl(p.route)}\n\n${copyBody(p)}`).join("\n\n---\n\n"),
+  );
+  rmSync(ssrOut, { recursive: true, force: true });
+  console.log(`docs: ${pages.length} pages in ${relative(process.cwd(), dist) || "."}`);
+}
+
+/** Where the Markdown copy of the page at `route` is served: `/x/y/` -> `/x/y.md`, `/` -> `/index.md`. */
+export const mdPath = (route) => (route === "/" ? "/index.md" : `${route.replace(/\/$/, "")}.md`);
+
+/**
+ * A page body for its Markdown copy and llms-full.txt: those are served from other folders than the source, so a
+ * relative `.md` link becomes the absolute URL of the linked page's copy. `url` turns a site path into a full URL.
+ * @param {string} body @param {string} file @param {(path: string) => string} url
+ */
+export function absoluteLinks(body, file, url) {
+  let fence = false;
+  return body
+    .split("\n")
+    .map((line) => {
+      if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+      if (fence) return line;
+      return line.replace(/(\]\()([^)\s]+)(\))/g, (all, open, href, close) => {
+        const to = resolveLink(href, file);
+        if (to === href || !to.startsWith("/")) return all;
+        const [route, hash] = to.split("#");
+        return `${open}${url(mdPath(route))}${hash ? `#${hash}` : ""}${close}`;
+      });
+    })
+    .join("\n");
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await build();

@@ -1,3 +1,8 @@
+---
+description: What to back up, how often, and how to bring an install back from a backup.
+nav: Backup and restore
+---
+
 # Backup and restore
 
 An install keeps its state in two Docker volumes. Back up both, at the same time, and keep them together:

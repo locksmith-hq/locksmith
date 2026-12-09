@@ -48,3 +48,6 @@ dist_keycloak/
 
 # The taste-skill checker keeps its browser profile, shots and waivers here.
 .taste-skill/
+
+# The docs site's prerender bundle (apps/docs/build.mjs).
+.ssr/

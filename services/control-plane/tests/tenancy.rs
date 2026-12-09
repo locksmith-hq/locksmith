@@ -146,6 +146,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "audit_verify_runs",
             "default_environments",
             "deleted_rows",
+            "email_codes",
             "environment_seal_keys",
             "environments",
             "gateway_audit",
@@ -173,6 +174,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "production_access",
             "project_members",
             "projects",
+            "proven_sign_ins",
             "public_ids",
             "secret_shares",
             "secret_versions",
@@ -191,7 +193,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 48);
+    assert_eq!(policies, 50);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -807,6 +809,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "agents",
             "audit_stream_destinations",
             "default_environments",
+            "email_codes",
             "environment_seal_keys",
             "environments",
             "gateway_audit",
@@ -823,6 +826,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "production_access",
             "project_members",
             "projects",
+            "proven_sign_ins",
             "secret_shares",
             "secret_versions",
             "secrets",

@@ -31,6 +31,8 @@ pub struct ResolvedUser {
     /// A new personal org was created by this call (false when the identity joined an existing
     /// one by verified email).
     pub org_created: bool,
+    /// The user asks for a code by email on every sign-in (`users.email_code_on`).
+    pub email_code_on: bool,
 }
 
 /// Who may become a user on first sign-in.
@@ -130,6 +132,67 @@ pub async fn role_in(
     .await
 }
 
+/// How a workspace lets people sign in (migration 0060). The default lets everyone in with no code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignInRules {
+    pub allow_password: bool,
+    pub allow_google: bool,
+    pub allow_github: bool,
+    pub require_email_code: bool,
+}
+
+impl Default for SignInRules {
+    fn default() -> Self {
+        Self {
+            allow_password: true,
+            allow_google: true,
+            allow_github: true,
+            require_email_code: false,
+        }
+    }
+}
+
+/// [`role_in`] and the workspace's [`SignInRules`], in one read. The rules of an org the user is
+/// not a member of are not visible (migration 0024), so they are the default there, as they are
+/// for the user's personal org, which has no members but them.
+pub async fn access_in(
+    db: &Database,
+    user_id: Uuid,
+    org_id: Uuid,
+) -> Result<(Option<String>, SignInRules), ApiError> {
+    type Row = (String, bool, bool, bool, bool);
+    db.without_org(move |c| {
+        Box::pin(async move {
+            sql::query("SELECT set_config('app.login_user', $1, true)")
+                .bind(user_id.to_string())
+                .execute(&mut *c)
+                .await?;
+            let row: Option<Row> = sql::query_as(
+                "SELECT m.role, o.allow_password, o.allow_google, o.allow_github, o.require_email_code \
+                 FROM memberships m JOIN orgs o ON o.id = m.org_id \
+                 WHERE m.org_id = $1 AND m.user_id = $2",
+            )
+            .bind(org_id)
+            .bind(user_id)
+            .fetch_optional(c)
+            .await?;
+            Ok(match row {
+                None => (None, SignInRules::default()),
+                Some((role, allow_password, allow_google, allow_github, require_email_code)) => (
+                    Some(role),
+                    SignInRules {
+                        allow_password,
+                        allow_google,
+                        allow_github,
+                        require_email_code,
+                    },
+                ),
+            })
+        })
+    })
+    .await
+}
+
 /// The org whose public id is `public_id` (the `X-Locksmith-Org` header), when `user_id` may act in it: their
 /// personal org, or an org they are a member of (migration 0024 shows those orgs to `app.login_user`). `None`
 /// otherwise, the same as an org that does not exist.
@@ -166,7 +229,7 @@ async fn record_unverified(db: &Database, identity: &HumanIdentity) {
     let result = db
         .with_login(&identity.issuer, &identity.subject, None, move |c| {
             Box::pin(async move {
-                let Some((user_id, org_id, _)) = find(c, &issuer, &subject).await? else {
+                let Some((user_id, org_id, _, _)) = find(c, &issuer, &subject).await? else {
                     return Ok::<_, ApiError>(());
                 };
                 bind_org(c, org_id).await?;
@@ -190,8 +253,10 @@ async fn find(
     c: &mut sql::PgConnection,
     issuer: &str,
     subject: &str,
-) -> sql::Result<Option<(Uuid, Uuid, Option<String>)>> {
-    sql::query_as("SELECT id, personal_org_id, email FROM users WHERE issuer = $1 AND subject = $2")
+) -> sql::Result<Option<(Uuid, Uuid, Option<String>, bool)>> {
+    sql::query_as(
+        "SELECT id, personal_org_id, email, email_code_on FROM users WHERE issuer = $1 AND subject = $2",
+    )
         .bind(issuer)
         .bind(subject)
         .fetch_optional(c)
@@ -308,6 +373,7 @@ async fn resolve_in_tx(
         org_id,
         created: true,
         org_created: linked.is_none(),
+        email_code_on: false,
     })
 }
 
@@ -407,7 +473,7 @@ async fn accept_invite_link(
 /// the console and agent names show it ("Claude Code (dana@acme.example)").
 async fn known(
     c: &mut sql::PgConnection,
-    (user_id, org_id, stored_email): (Uuid, Uuid, Option<String>),
+    (user_id, org_id, stored_email, email_code_on): (Uuid, Uuid, Option<String>, bool),
     email: Option<&str>,
     verified: bool,
 ) -> Result<ResolvedUser, ApiError> {
@@ -426,6 +492,7 @@ async fn known(
             org_id,
             created: false,
             org_created: false,
+            email_code_on,
         });
     }
     if email.is_some() && stored_email.as_deref() != email {
@@ -441,5 +508,28 @@ async fn known(
         org_id,
         created: false,
         org_created: false,
+        email_code_on,
     })
+}
+
+/// Turn asking for an email code at every sign-in on or off, for the signed-in user's own row
+/// (the `users` policy lets a user write only their own row, signed in as it).
+pub async fn set_email_code_on(
+    db: &Database,
+    s: &crate::auth::HumanSession,
+    on: bool,
+) -> Result<(), ApiError> {
+    let (user_id, org_id) = (s.user_id, s.org_id);
+    db.with_login(&s.issuer, &s.subject, None, move |c| {
+        Box::pin(async move {
+            bind_org(c, org_id).await?;
+            sql::query("UPDATE users SET email_code_on = $2 WHERE id = $1")
+                .bind(user_id)
+                .bind(on)
+                .execute(c)
+                .await?;
+            Ok::<_, ApiError>(())
+        })
+    })
+    .await
 }

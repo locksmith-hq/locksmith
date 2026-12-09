@@ -29,10 +29,16 @@ pub enum Kind {
     PlanLimit,
     /// A workspace policy refuses it (GP-1): the detail names the policy and who can allow it.
     PolicyDenied,
+    /// The workspace, or the user, asks for a code sent by email and this sign-in has not entered
+    /// one yet.
+    SecondStepRequired,
+    /// The workspace does not accept the way this user signed in (Google, GitHub, password).
+    SignInMethodNotAllowed,
     NotFound,
     Conflict,
     PayloadTooLarge,
     UnsupportedMediaType,
+    TooManyRequests,
     Unavailable,
     Internal,
     NotImplemented,
@@ -49,11 +55,14 @@ impl Kind {
             | Kind::Forbidden
             | Kind::PlanFeature
             | Kind::PlanLimit
-            | Kind::PolicyDenied => StatusCode::FORBIDDEN,
+            | Kind::PolicyDenied
+            | Kind::SecondStepRequired
+            | Kind::SignInMethodNotAllowed => StatusCode::FORBIDDEN,
             Kind::NotFound => StatusCode::NOT_FOUND,
             Kind::Conflict => StatusCode::CONFLICT,
             Kind::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Kind::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Kind::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Kind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Kind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             Kind::NotImplemented => StatusCode::NOT_IMPLEMENTED,
@@ -72,10 +81,13 @@ impl Kind {
             Kind::PlanFeature => "plan-feature",
             Kind::PlanLimit => "plan-limit",
             Kind::PolicyDenied => "policy-denied",
+            Kind::SecondStepRequired => "second-step-required",
+            Kind::SignInMethodNotAllowed => "sign-in-method-not-allowed",
             Kind::NotFound => "not-found",
             Kind::Conflict => "conflict",
             Kind::PayloadTooLarge => "payload-too-large",
             Kind::UnsupportedMediaType => "unsupported-media-type",
+            Kind::TooManyRequests => "too-many-requests",
             Kind::Unavailable => "unavailable",
             Kind::Internal => "internal",
             Kind::NotImplemented => "not-implemented",
@@ -93,10 +105,13 @@ impl Kind {
             Kind::PlanFeature => "Not included in this plan",
             Kind::PlanLimit => "Plan limit reached",
             Kind::PolicyDenied => "Refused by a workspace policy",
+            Kind::SecondStepRequired => "Sign-in code required",
+            Kind::SignInMethodNotAllowed => "Sign-in method not allowed",
             Kind::NotFound => "Resource not found",
             Kind::Conflict => "Conflict",
             Kind::PayloadTooLarge => "Request body too large",
             Kind::UnsupportedMediaType => "Unsupported media type",
+            Kind::TooManyRequests => "Too many requests",
             Kind::Unavailable => "Service unavailable",
             Kind::Internal => "Internal error",
             Kind::NotImplemented => "Not implemented",
@@ -173,6 +188,29 @@ impl ApiError {
     }
 
     /// `403`: the person is in the org, but their role does not allow this.
+    /// `403`: enter the code sent by email first (`POST /v1/me/sign-in-code`).
+    pub fn second_step_required() -> Self {
+        Self::new(
+            Kind::SecondStepRequired,
+            "Enter the code we send to your email address to continue.",
+        )
+    }
+
+    /// `403`: the workspace accepts only `allowed` (names as people know them).
+    pub fn sign_in_method_not_allowed(allowed: &[&str]) -> Self {
+        let list = match allowed {
+            [] => "no sign-in method".to_owned(),
+            [one] => (*one).to_owned(),
+            [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+        };
+        Self::new(
+            Kind::SignInMethodNotAllowed,
+            format!(
+                "This workspace allows sign-in with {list} only. Sign out and sign in that way."
+            ),
+        )
+    }
+
     pub fn forbidden() -> Self {
         Self::bare(Kind::Forbidden)
     }

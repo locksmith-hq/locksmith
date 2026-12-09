@@ -1,0 +1,437 @@
+//! Email sign-in codes and workspace sign-in rules (locksmith-roadmap
+//! `docs/design/email-codes-and-sign-in-rules.md`), against a real Postgres as the app role.
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use axum::http::StatusCode;
+use common::people::World;
+use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+/// A mailer that keeps what it was given.
+#[derive(Default)]
+struct Outbox(Mutex<Vec<OutboundMail>>);
+
+impl Outbox {
+    fn sent(&self) -> Vec<OutboundMail> {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// The code in the last email, read from its subject.
+    fn last_code(&self) -> String {
+        let mail = self.sent().pop().expect("an email was sent");
+        mail.subject[..6].to_owned()
+    }
+}
+
+impl Mailer for Outbox {
+    fn kind(&self) -> &'static str {
+        "test"
+    }
+
+    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(mail.clone());
+            Ok(())
+        })
+    }
+}
+
+async fn world() -> (World, Arc<Outbox>) {
+    let outbox = Arc::new(Outbox::default());
+    let mailer: Arc<dyn Mailer> = outbox.clone();
+    let w = World::start_with(move |s| s.with_mailer(mailer)).await;
+    (w, outbox)
+}
+
+fn sid(n: u32) -> Value {
+    json!({ "sid": format!("session-{n}") })
+}
+
+/// Alice owns a team workspace (returned by public id and uuid); Bob is a member.
+async fn team(w: &World) -> (String, Uuid) {
+    w.person("alice").await;
+    let bob = w.person("bob").await;
+    let r = w
+        .as_("alice")
+        .post("/v1/orgs", json!({ "name": "Acme" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let public = r.body["id"].as_str().unwrap().to_owned();
+    let org = w.internal_id(&public).await;
+    w.plant(org, bob.id, "member").await;
+    (public, org)
+}
+
+/// Pass the code step for `subject` in sign-in `n`.
+async fn prove(w: &World, outbox: &Outbox, subject: &str, n: u32) {
+    w.as_with(subject, sid(n))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let code = outbox.last_code();
+    let r = w
+        .as_with(subject, sid(n))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["proven"], json!(true));
+    // One code every 30 seconds per user: let the next test step send another at once.
+    let mut c = w.pg.admin().await;
+    ls_control_plane::db::sql::query(
+        "UPDATE email_codes SET sent_at = sent_at - interval '1 minute', expires_at = expires_at - interval '1 minute'",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_code_is_emailed_and_proves_one_sign_in() {
+    let (w, outbox) = world().await;
+    let alice = w.person("alice").await;
+
+    let r = w
+        .as_with("alice", sid(1))
+        .get("/v1/me/sign-in-code")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["proven"], json!(false));
+    assert_eq!(r.body["can_send"], json!(true));
+    assert_eq!(r.body["email_hint"], json!("a•••@acme.test"));
+
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert!(r.body["code_expires_at"].is_string());
+    let mail = outbox.sent().pop().unwrap();
+    assert_eq!(mail.to, "alice@acme.test");
+    let code = outbox.last_code();
+    assert!(code.bytes().all(|b| b.is_ascii_digit()));
+    assert!(mail.html.contains(&code));
+    assert!(
+        !r.body.to_string().contains(&code),
+        "the code is never in a response"
+    );
+
+    // Too soon for another.
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::TOO_MANY_REQUESTS);
+    assert!(r.body["detail"].as_str().unwrap().contains("Wait"));
+
+    // A wrong code counts a try; the right one proves this sign-in only.
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": wrong }))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    assert!(r.body["detail"].as_str().unwrap().contains("4 tries left"));
+    w.as_with("alice", sid(2))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    let spaced = format!("{} {}", &code[..3], &code[3..]);
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": spaced }))
+        .await
+        .expect(StatusCode::OK);
+    // A code proves once.
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+
+    let r = w
+        .as_with("alice", sid(2))
+        .get("/v1/me/sign-in-code")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(
+        r.body["proven"],
+        json!(false),
+        "another sign-in is not proven"
+    );
+
+    // Stored as a hash, recorded without the code.
+    assert_eq!(
+        w.count("email_codes", alice.org, "code_hash LIKE '$argon2id$%'")
+            .await,
+        1
+    );
+    let mut c = w.pg.admin().await;
+    let kinds: Vec<String> = ls_control_plane::db::sql::query_scalar(
+        "SELECT kind FROM audit_events WHERE org_id = $1 AND kind LIKE 'auth.email_code.%' ORDER BY seq",
+    )
+    .bind(alice.org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(kinds, ["auth.email_code.sent", "auth.email_code.passed"]);
+}
+
+#[tokio::test]
+async fn five_wrong_tries_use_a_code_up() {
+    let (w, outbox) = world().await;
+    w.person("alice").await;
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let code = outbox.last_code();
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    for _ in 0..5 {
+        w.as_with("alice", sid(1))
+            .post("/v1/me/sign-in-code/verify", json!({ "code": wrong }))
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+    let alice = w.person("alice").await;
+    assert_eq!(
+        w.count("audit_events", alice.org, "kind = 'auth.email_code.failed'")
+            .await,
+        1
+    );
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("no longer works")
+    );
+}
+
+#[tokio::test]
+async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
+    let (w, outbox) = world().await;
+    let (team, org) = team(&w).await;
+
+    // Requiring it needs the admin's own sign-in proven first.
+    let rules = json!({
+        "allow_password": true, "allow_google": true, "allow_github": true, "require_email_code": true
+    });
+    let r = w
+        .as_with("alice", sid(1))
+        .org(org)
+        .put("/v1/orgs/current/sign-in-rules", rules.clone())
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(
+        r.body["type"],
+        json!("urn:locksmith:problem:second-step-required")
+    );
+    prove(&w, &outbox, "alice", 1).await;
+    // A member cannot change them.
+    w.as_with("bob", sid(1))
+        .org(org)
+        .put("/v1/orgs/current/sign-in-rules", rules.clone())
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let r = w
+        .as_with("alice", sid(1))
+        .org(org)
+        .put("/v1/orgs/current/sign-in-rules", rules)
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["require_email_code"], json!(true));
+    assert!(
+        w.count("audit_events", org, "kind = 'org.sign_in_rules_changed'")
+            .await
+            == 1
+    );
+
+    // Bob is refused in the team until he enters a code; his personal workspace is not affected.
+    let r = w
+        .as_with("bob", sid(7))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(
+        r.body["type"],
+        json!("urn:locksmith:problem:second-step-required")
+    );
+    w.as_with("bob", sid(7))
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    prove(&w, &outbox, "bob", 7).await;
+    w.as_with("bob", sid(7))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    let r = w
+        .as_with("bob", sid(7))
+        .org(org)
+        .get("/v1/orgs/current/sign-in-rules")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["require_email_code"], json!(true));
+    assert_eq!(r.body["personal"], json!(false));
+
+    // Signing out ends the proven sign-in.
+    w.as_with("bob", sid(7))
+        .post("/v1/auth/sign-out", json!({}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    w.as_with("bob", sid(7))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let _ = team;
+}
+
+#[tokio::test]
+async fn a_workspace_refuses_sign_in_methods_it_does_not_allow() {
+    let (w, _outbox) = world().await;
+    let (_, org) = team(&w).await;
+    let google = json!({ "identity_provider": "google" });
+    let only_google = json!({
+        "allow_password": false, "allow_google": true, "allow_github": false, "require_email_code": false
+    });
+
+    // Alice signed in with a password, so she cannot turn passwords off.
+    let r = w
+        .as_("alice")
+        .org(org)
+        .put("/v1/orgs/current/sign-in-rules", only_google.clone())
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("signed in this way")
+    );
+    // Nor every method.
+    w.as_with("alice", google.clone())
+        .org(org)
+        .put(
+            "/v1/orgs/current/sign-in-rules",
+            json!({ "allow_password": false, "allow_google": false, "allow_github": false, "require_email_code": false }),
+        )
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    w.as_with("alice", google.clone())
+        .org(org)
+        .put("/v1/orgs/current/sign-in-rules", only_google)
+        .await
+        .expect(StatusCode::OK);
+
+    let r = w
+        .as_("bob")
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(
+        r.body["type"],
+        json!("urn:locksmith:problem:sign-in-method-not-allowed")
+    );
+    assert!(r.body["detail"].as_str().unwrap().contains("Google only"));
+    w.as_with("bob", google)
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    // A personal workspace has no rules of its own.
+    w.as_("bob")
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    w.as_("bob")
+        .put(
+            "/v1/orgs/current/sign-in-rules",
+            json!({ "allow_password": true, "allow_google": true, "allow_github": true, "require_email_code": true }),
+        )
+        .await
+        .expect(StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_user_can_ask_for_a_code_at_every_sign_in() {
+    let (w, outbox) = world().await;
+    w.person("alice").await;
+    let on = json!({ "ask_every_sign_in": true });
+    w.as_with("alice", sid(1))
+        .put("/v1/me/sign-in-code/setting", on.clone())
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    prove(&w, &outbox, "alice", 1).await;
+    let r = w
+        .as_with("alice", sid(1))
+        .put("/v1/me/sign-in-code/setting", on)
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["ask_every_sign_in"], json!(true));
+    let me = w
+        .as_with("alice", sid(1))
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(me.body["ask_every_sign_in"], json!(true));
+
+    // A new sign-in needs a code, even in her personal workspace; the code routes stay open.
+    w.as_with("alice", sid(2))
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    // And a password alone cannot turn it off.
+    w.as_with("alice", sid(2))
+        .put(
+            "/v1/me/sign-in-code/setting",
+            json!({ "ask_every_sign_in": false }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    prove(&w, &outbox, "alice", 2).await;
+    w.as_with("alice", sid(2))
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn without_email_no_code_can_be_sent_or_required() {
+    let w = World::start().await;
+    let (_, org) = team(&w).await;
+    let r = w
+        .as_("alice")
+        .get("/v1/me/sign-in-code")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["can_send"], json!(false));
+    w.as_("alice")
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
+    let r = w
+        .as_("alice")
+        .org(org)
+        .put(
+            "/v1/orgs/current/sign-in-rules",
+            json!({ "allow_password": true, "allow_google": true, "allow_github": true, "require_email_code": true }),
+        )
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("cannot send email")
+    );
+}

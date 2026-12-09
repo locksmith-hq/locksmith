@@ -22,6 +22,7 @@ fn identity(subject: &str, email: Option<&str>, verified: bool) -> HumanIdentity
         client_id: None,
         auth_time: None,
         login_provider: LoginProvider::Password,
+        session: None,
     }
 }
 

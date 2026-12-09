@@ -297,6 +297,16 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "install admission",
         include_str!("../migrations/0058_install_admission.sql"),
     ),
+    (
+        59,
+        "workload authz grants",
+        include_str!("../migrations/0059_workload_authz_grants.sql"),
+    ),
+    (
+        60,
+        "email codes",
+        include_str!("../migrations/0060_email_codes.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

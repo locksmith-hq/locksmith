@@ -84,7 +84,12 @@ async function open(): Promise<boolean> {
     history.replaceState(null, "", `${location.pathname}#/members`);
     try {
       rememberOrg((await personal.acceptInvite(invite)).org_id); // open the organization just joined
-    } catch {
+    } catch (e) {
+      // The API answers every refused invite the same way (404, or not-invited for a user it has not met). Anything
+      // else (network, expired session, server error) is not about the account, so it keeps the general message.
+      const status = (e as { status?: number } | null)?.status;
+      if (status !== 404 && problemType(e) !== "urn:locksmith:problem:not-invited")
+        throw new Error("This invite link could not be opened. Try again, or ask whoever invited you for a new one.");
       const who = auth.getState();
       root.render(
         <InviteRefusedPage

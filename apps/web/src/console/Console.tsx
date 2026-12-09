@@ -2848,11 +2848,12 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     send((r) => r.productionAccess(id)).then(
       (a) => {
         const now = Date.now() / 1000;
-        if (on && a)
-          setProdOk(
-            a.canManage ||
-              a.items.some((g) => !g.group && me.includes(g.who) && (g.expires === null || g.expires > now)),
-          );
+        if (!on || !a) return;
+        const live = a.items.filter((g) => g.expires === null || g.expires > now);
+        // Access given to a group, or to a user the console cannot name, may be the viewer's: then the console
+        // leaves the button on and lets the API decide.
+        const unsure = live.some((g) => g.group || g.who.startsWith("user:"));
+        setProdOk(a.canManage || live.some((g) => !g.group && me.includes(g.who)) ? true : unsure ? null : false);
       },
       () => on && setProdOk(null),
     );

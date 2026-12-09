@@ -30,3 +30,6 @@ export function agentAddresses(
 /** `smith login --agent` for these addresses, one flag per line. */
 export const agentLoginCommand = ({ controlPlane, gateway }: { controlPlane: string; gateway: string }) =>
   ["smith login --agent", `  --control-plane-url ${controlPlane}`, `  --gateway-url ${gateway}`].join(" \\\n");
+
+/** Where `smith` is downloaded: each release has a binary per platform and a signed manifest of their hashes. */
+export const SMITH_RELEASES = "https://github.com/locksmith-hq/locksmith/releases";

@@ -339,17 +339,27 @@ export function Sharing({ secrets, project }: { secrets: seed.Secret[]; project?
   const [rows, setRows] = useState(() => seed.shares.filter(inScope));
   const [adding, setAdding] = useState(false);
   const [revoking, setRevoking] = useState<seed.Share | null>(null);
-  // Fresh from the API each time the page opens: links made elsewhere (a secret's menu, another tab) show up.
+  // Fresh from the API each time the page opens, and again when the tab comes back into view: links made elsewhere
+  // (a secret's menu, another tab) show up, and a link opened in another browser shows as used.
   useEffect(() => {
     let on = true;
-    send((r) => r.listShares(project)).then(
-      (l) => {
-        if (on && l) setRows(l);
-      },
-      () => {},
-    );
+    const load = () =>
+      send((r) => r.listShares(project)).then(
+        (l) => {
+          if (on && l) setRows(l);
+        },
+        () => {},
+      );
+    void load();
+    const again = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", again);
+    window.addEventListener("focus", again);
     return () => {
       on = false;
+      document.removeEventListener("visibilitychange", again);
+      window.removeEventListener("focus", again);
     };
   }, [project]);
   const revoke = (s: seed.Share) =>
@@ -432,7 +442,7 @@ export function Sharing({ secrets, project }: { secrets: seed.Secret[]; project?
                     <TableCell>{s.by}</TableCell>
                     <TableCell>{ago(s.created)}</TableCell>
                     <TableCell className={state === "active" ? undefined : "text-muted-foreground"}>
-                      {state === "active" ? inTime(s.expires) : ago(s.expires)}
+                      {state === "active" ? inTime(s.expires) : state === "used" ? "Used up" : ago(s.expires)}
                     </TableCell>
                     <TableCell className="mono">
                       {s.views} of {s.maxViews}

@@ -67,6 +67,14 @@ email address, and send them the invite link it shows. The link proves the addre
 server. To have Locksmith email invites and notifications, set the `SMTP_*` settings (see
 [Settings reference](settings.md#email-optional)).
 
+## Connect agents with smith
+
+Agents reach Locksmith through `smith`, the command line. It is not in the Docker images: download it on each machine
+an agent runs on, from the same [release](https://github.com/locksmith-hq/locksmith/releases) as your
+`compose.yaml`, and check its signature first. [Install the CLI](../get-started/install-the-cli.md) has the commands for
+each platform. Then create an agent in the console (Agents, New agent): it shows the `smith login --agent` command with
+this install's addresses filled in.
+
 ## Keys
 
 On the first start the server makes the install's keys in the `data` volume (`/data/keys`). The log says so once:

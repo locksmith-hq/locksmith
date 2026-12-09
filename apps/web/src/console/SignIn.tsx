@@ -75,6 +75,7 @@ export function linkPurpose(hash: string): { title: string; text: string } | und
 export function SignIn({ auth, notice }: { auth: AuthService; notice?: string }) {
   const providers = auth.providers ?? ["github", "google", "email"];
   const purpose = linkPurpose(location.hash);
+  const linkFirst = !!purpose && !!auth.signUp;
   // Hovering the mark unlocks it, as on the console sidebar and the design-system site.
   const [open, setOpen] = useState(false);
   const [appearance, setAppearance] = useAppearance();
@@ -103,10 +104,16 @@ export function SignIn({ auth, notice }: { auth: AuthService; notice?: string })
           </Alert>
         )}
         <section aria-label="Sign in" className="flex w-full flex-col gap-2.5">
+          {/* A setup or invite link is mostly opened by someone with no account yet: that comes first. */}
+          {linkFirst && (
+            <Button size="lg" className="w-full" onClick={() => void auth.signUp?.()}>
+              Create an account
+            </Button>
+          )}
           {providers.map((p, i) => (
             <Button
               key={p}
-              variant={i === 0 ? "default" : "outline"}
+              variant={i === 0 && !linkFirst ? "default" : "outline"}
               size="lg"
               className="w-full"
               onClick={() => void auth.signIn(p)}
@@ -116,7 +123,9 @@ export function SignIn({ auth, notice }: { auth: AuthService; notice?: string })
             </Button>
           ))}
         </section>
-        {auth.signUp ? (
+        {linkFirst ? (
+          <p className="m-0 mt-1.5 text-sm text-muted-foreground">Already have an account? Sign in with it above.</p>
+        ) : auth.signUp ? (
           <p className="m-0 mt-1.5 text-sm text-muted-foreground">
             New to Locksmith?{" "}
             <Button variant="link" className="h-auto p-0" onClick={() => void auth.signUp?.()}>

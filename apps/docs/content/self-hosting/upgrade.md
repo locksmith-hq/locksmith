@@ -31,6 +31,29 @@ The server migrates the database before it serves requests, and the gateway wait
 migration fails, the server does not become healthy and its log repeats why (`docker compose logs locksmith` shows
 `waiting for the database (migrations failed: ...)`). Restore your backup to go back to the old release.
 
+## Pin the images by digest
+
+`compose.yaml` names the images by version tag. Each release also lists both images by digest in its `images.txt`. To
+run exactly those images, whatever the tag points to later, put the digests in a `compose.override.yaml` next to
+`compose.yaml` (Compose reads it by itself), and change it with each upgrade:
+
+```yaml
+services:
+  locksmith:
+    image: ghcr.io/locksmith-hq/locksmith@sha256:<digest from images.txt>
+  gateway:
+    image: ghcr.io/locksmith-hq/locksmith@sha256:<digest from images.txt>
+  keycloak:
+    image: ghcr.io/locksmith-hq/locksmith-keycloak@sha256:<digest from images.txt>
+```
+
+To check what is running against the list instead:
+
+```sh
+docker image inspect --format '{{index .RepoDigests 0}}' \
+  "$(docker compose images -q locksmith)" "$(docker compose images -q keycloak)"
+```
+
 ## How upgrades are tested
 
 Each release after the first is tested before it ships: an install made with the previous release is upgraded to the

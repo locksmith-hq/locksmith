@@ -306,37 +306,40 @@ export function Settings({
         </SettingRow>
       </Card>
 
-      <Card variant="panel" className="panel danger-zone block" role="region" aria-labelledby="set-danger">
-        <h2 id="set-danger">Delete {org ? "this organization" : "this workspace"}</h2>
-        <p className="text-muted-foreground">
-          {seed.live.on
-            ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets, and your personal workspace cannot be deleted.`
-            : `Deletes every project, secret, grant and connection in ${name}. Agents lose access at once. This cannot be undone, so export what you need first.`}
-        </p>
-        <div className="set-form flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
-          <Input
-            aria-label={`Type ${name} to confirm`}
-            placeholder={`Type ${name} to confirm`}
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            autoComplete="off"
-          />
-          <Button
-            variant="destructive"
-            type="button"
-            disabled={confirm !== name}
-            onClick={() =>
-              write(
-                (r) => r.deleteOrg(),
-                () => {}, // on sample data there is nothing to delete
-                warn,
-              )
-            }
-          >
-            Delete {name}
-          </Button>
-        </div>
-      </Card>
+      {/* A self-hosted install is its one workspace: there is nothing to delete it from. */}
+      {!selfHosted() && (
+        <Card variant="panel" className="panel danger-zone block" role="region" aria-labelledby="set-danger">
+          <h2 id="set-danger">Delete {org ? "this organization" : "this workspace"}</h2>
+          <p className="text-muted-foreground">
+            {seed.live.on
+              ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets, and your personal workspace cannot be deleted.`
+              : `Deletes every project, secret, grant and connection in ${name}. Agents lose access at once. This cannot be undone, so export what you need first.`}
+          </p>
+          <div className="set-form flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
+            <Input
+              aria-label={`Type ${name} to confirm`}
+              placeholder={`Type ${name} to confirm`}
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              autoComplete="off"
+            />
+            <Button
+              variant="destructive"
+              type="button"
+              disabled={confirm !== name}
+              onClick={() =>
+                write(
+                  (r) => r.deleteOrg(),
+                  () => {}, // on sample data there is nothing to delete
+                  warn,
+                )
+              }
+            >
+              Delete {name}
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {dirty && (
         <div className="savebar" role="status">

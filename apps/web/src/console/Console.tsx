@@ -41,7 +41,7 @@ import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
-import { agentAddresses, agentLoginCommand } from "./agentLogin";
+import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin";
 import { selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
@@ -567,7 +567,10 @@ function Workspace({ at, limit }: { at: number; limit: { best: PlanId; cap: numb
           <span>
             {w.name}
             {/* The personal workspace is called "Personal" by the API: no need to say it twice. */}
-            {w.name !== (w.org ? "Organization" : "Personal") && <small>{w.org ? "Organization" : "Personal"}</small>}
+            {/* A self-hosted install has one workspace: what kind it is says nothing there. */}
+            {!selfHosted() && w.name !== (w.org ? "Organization" : "Personal") && (
+              <small>{w.org ? "Organization" : "Personal"}</small>
+            )}
           </span>
           <Chevrons />
         </>
@@ -1645,8 +1648,9 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
   const cap = limitsOf(plan).users; // null on a per-seat plan: seats are bought on the billing page
   const full = cap !== null && users.length >= cap;
   const elevated = (role: string) => roles.find((r) => r.name === role)?.can.includes("sm.all");
+  // Without project roles (the open product, Free), every user works on every project, whoever looks.
   const projectsOf = (u: (typeof users)[number]) =>
-    elevated(u.role)
+    noGroups || elevated(u.role)
       ? "All projects"
       : seed.projects
           .filter((p) => acl.pm[p.id]?.[u.email])
@@ -1934,6 +1938,44 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                               warn,
                             )
                           }
+                          onNewLink={
+                            u.invited
+                              ? () =>
+                                  write(
+                                    // The link is kept only as a hash, so it cannot be shown again: the invite is
+                                    // made again with the same role, and the old link stops working.
+                                    // Only invites the viewer may make again are offered (mayManage). If the
+                                    // new invite still fails, the old one is gone: the row goes and the
+                                    // message says so.
+                                    async (r) => {
+                                      await r.cancelInvite(u.email);
+                                      try {
+                                        return await r.invite(u.email, u.role);
+                                      } catch (e) {
+                                        setUsers((us) => us.filter((x) => x !== u));
+                                        const why = e instanceof Error ? e.message : String(e);
+                                        throw new Error(
+                                          `The old invite for ${u.email} was cancelled, but a new one could not be made: ${why} Invite them again.`,
+                                        );
+                                      }
+                                    },
+                                    (token) => {
+                                      if (!token) {
+                                        toast.info("Sample data makes no invite link.");
+                                        return;
+                                      }
+                                      setLink({
+                                        email: u.email,
+                                        url: `${location.origin}${location.pathname}#/invite/${token}`,
+                                      });
+                                      toast.success(`New invite link for ${u.email}`, {
+                                        description: "The old link no longer works.",
+                                      });
+                                    },
+                                    warn,
+                                  )
+                              : undefined
+                          }
                           onRemove={() =>
                             write(
                               (r) => (u.invited ? r.cancelInvite(u.email) : r.removeMember(u.email)),
@@ -1986,12 +2028,15 @@ function MemberActions({
   preview,
   onBlock,
   onUnblock,
+  onNewLink,
   onRemove,
 }: {
   u: seed.Member;
   preview?: () => void;
   onBlock: (d: BlockEnd) => void;
   onUnblock: () => void;
+  /** An open invite: make a new link (the old one stops working). */
+  onNewLink?: () => void;
   onRemove: () => void;
 }) {
   const block = useAgentBlock({ name: u.name, onBlock, person: true });
@@ -2013,7 +2058,8 @@ function MemberActions({
                 <DropdownMenuSubContent className="min-w-56">{block.items}</DropdownMenuSubContent>
               </DropdownMenuSub>
             ))}
-          {(preview || !u.invited) && <DropdownMenuSeparator />}
+          {onNewLink && <DropdownMenuItem onSelect={onNewLink}>New invite link</DropdownMenuItem>}
+          {(preview || !u.invited || onNewLink) && <DropdownMenuSeparator />}
           <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
             {u.invited ? "Cancel invite" : "Remove from workspace"}
           </DropdownMenuItem>
@@ -3306,7 +3352,7 @@ function SecretDetail({
         <div>
           <h3 className="m-0 text-sm font-semibold">Versions</h3>
           <p className="m-0 text-[13px] text-muted-foreground">
-            Agents always get the current version. Older versions are kept for the record.
+            Agents get the current version unless they ask for an older one by number. Older versions are kept.
           </p>
         </div>
         <div className="flex gap-2">
@@ -3847,6 +3893,13 @@ function Agents({ db }: { db: Db }) {
             Run this on the agent's machine and paste the access key when smith asks for it. The key is shown once and
             cannot be retrieved again. In CI, put it in <code>LOCKSMITH_ENROLLMENT_SECRET</code> from your secret store
             instead.
+          </p>
+          <p className="muted">
+            No <code>smith</code> there yet? Download it for that machine's platform from a{" "}
+            <a className="ls-link" href={SMITH_RELEASES} target="_blank" rel="noreferrer">
+              Locksmith release
+            </a>
+            , check it against the release's signed <code>manifest.json</code>, and put it on the <code>PATH</code>.
           </p>
           <CodeBlock size="sm" className="mb-3">
             <CodeBlockContent language="bash">{agentLoginCommand(agentAddresses())}</CodeBlockContent>

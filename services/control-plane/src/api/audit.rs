@@ -129,7 +129,7 @@ struct Filters {
 }
 
 /// The codes of the `secrets` area. An entry ending in `.` is a prefix, any other a whole code.
-const SECRETS_CODES: &[&str] = &["secret.", "access_grant.", "restriction."];
+const SECRETS_CODES: &[&str] = &["secret.", "access_grant.", "restriction.", "share."];
 
 /// The codes of the `gateway` area, the same way. `member.agents_blocked` is a block on one user's
 /// agents, so it is here while the rest of `member.` is in `workspace`.
@@ -711,6 +711,7 @@ mod tests {
             ("secret.version_created", "secrets"),
             ("access_grant.given", "secrets"),
             ("restriction.changed", "secrets"),
+            ("share.opened", "secrets"),
             ("relay.attempt", "gateway"),
             ("aws.credentials.issued", "gateway"),
             ("binding.pinned", "gateway"),

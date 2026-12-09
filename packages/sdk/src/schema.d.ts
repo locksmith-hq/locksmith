@@ -1529,6 +1529,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/current/members/{user_id}/sign-in-pass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let a member sign in without a code for 24 hours
+         * @description For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin). The pass covers this workspace only and ends after 24 hours; it is audited and the owners are notified.
+         */
+        post: operations["give_sign_in_pass"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/current/project-roles": {
         parameters: {
             query?: never;
@@ -2772,7 +2792,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "notification.test";
         /**
          * @description How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is
          *     for the record.
@@ -4329,6 +4349,14 @@ export interface components {
              * @description When another code can be sent. Null: now.
              */
             send_after?: string | null;
+        };
+        /** @description A sign-in pass just given. */
+        SignInPass: {
+            /**
+             * Format: date-time
+             * @description Until when the member gets into this workspace without a code (RFC 3339).
+             */
+            expires_at: string;
         };
         /** @description How people sign in to a workspace. */
         SignInRulesBody: {
@@ -11165,6 +11193,83 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    give_sign_in_pass: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The member's user public id */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Given */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInPass"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

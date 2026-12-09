@@ -172,7 +172,7 @@ impl FromRequestParts<AppState> for OrgBinding {
             if role.is_none() && org_id != user.org_id {
                 return Err(ApiError::not_found());
             }
-            sign_in_gate(state, &identity, &user, rules).await?;
+            sign_in_gate(state, &identity, &user, org_id, rules).await?;
             tracing::Span::current().record("org.id", tracing::field::display(org_id));
             // This first check answers early and reads the role; each tenant transaction of
             // the request repeats it, so a removal in between cannot slip through.
@@ -274,13 +274,15 @@ impl SignInMethod {
     }
 }
 
-/// A workspace's sign-in rules, applied to one request (email-codes-and-sign-in-rules.md): `403`
-/// when the workspace does not accept how the user signed in, and `403` (second step) when the
-/// workspace or the user asks for an email code this sign-in has not entered yet.
-async fn sign_in_gate(
+/// A workspace's sign-in rules, applied to one request bound to `org_id` (email-codes-and-sign-in-rules.md): `403`
+/// when the workspace does not accept how the user signed in, and `403` (second step) when the workspace or the
+/// user asks for an email code this sign-in has not entered yet. In a team workspace, a live sign-in pass from one
+/// of its owners or admins stands in for the code (MF-7).
+pub(crate) async fn sign_in_gate(
     state: &AppState,
     identity: &human::HumanIdentity,
     user: &users::ResolvedUser,
+    org_id: Uuid,
     rules: users::SignInRules,
 ) -> Result<(), ApiError> {
     if !SignInMethod::of(&identity.login_provider).allowed_by(&rules) {
@@ -290,7 +292,10 @@ async fn sign_in_gate(
     }
     if rules.require_email_code || user.email_code_on {
         let key = crate::second_step::SignInKey::of(identity);
-        if !crate::second_step::is_proven(state.db(), user.org_id, user.user_id, key).await? {
+        if !crate::second_step::is_proven(state.db(), user.org_id, user.user_id, key).await?
+            && !(org_id != user.org_id
+                && crate::second_step::has_pass(state.db(), org_id, user.user_id).await?)
+        {
             return Err(ApiError::second_step_required());
         }
     }

@@ -123,6 +123,9 @@ pub mod kind {
     pub const AUTH_EMAIL_CODE_FAILED: Code = Code::new("auth.email_code.failed");
     /// The user turned asking for a code at every sign-in on or off (`enabled`).
     pub const AUTH_EMAIL_CODE_SWITCHED: Code = Code::new("auth.email_code.switched");
+    /// An owner or admin let a member sign in without a code for 24 hours (`member_id`), for a
+    /// member who cannot reach their email.
+    pub const AUTH_SIGN_IN_PASS_GIVEN: Code = Code::new("auth.sign_in_pass.given");
     /// A first sign-in created the user's personal org.
     pub const ORG_PERSONAL_CREATED: Code = Code::new("org.personal_created");
     /// A signed-in user created a team org and became its owner (T6).
@@ -134,6 +137,9 @@ pub mod kind {
     /// An owner or admin changed how people sign in to the org: `allow` (the methods it accepts)
     /// and `enabled` (whether an email code is required).
     pub const ORG_SIGN_IN_RULES_CHANGED: Code = Code::new("org.sign_in_rules_changed");
+    /// `locksmith sign-in-rules reset` on the server turned every method back on and stopped
+    /// requiring a code (a self-hosted install that lost its mail server).
+    pub const ORG_SIGN_IN_RULES_RESET: Code = Code::new("org.sign_in_rules_reset");
     /// An owner or admin invited an email address (T6). Records the invite id and role, never
     /// the token, the link or the address.
     pub const MEMBER_INVITED: Code = Code::new("member.invited");
@@ -270,11 +276,13 @@ pub mod kind {
         AUTH_EMAIL_CODE_PASSED,
         AUTH_EMAIL_CODE_FAILED,
         AUTH_EMAIL_CODE_SWITCHED,
+        AUTH_SIGN_IN_PASS_GIVEN,
         ORG_PERSONAL_CREATED,
         ORG_CREATED,
         ORG_RENAMED,
         ORG_DELETED,
         ORG_SIGN_IN_RULES_CHANGED,
+        ORG_SIGN_IN_RULES_RESET,
         MEMBER_INVITED,
         INVITE_ACCEPTED,
         INVITE_REVOKED,
@@ -476,9 +484,11 @@ pub mod service {
     pub const GATEWAY: Code = Code::new("gateway");
     pub const CONTROL_PLANE: Code = Code::new("control_plane");
     pub const DEV_AUTH: Code = Code::new("dev_auth");
+    /// A `locksmith` command run on the server by whoever runs the install.
+    pub const SERVER_COMMAND: Code = Code::new("server_command");
 
     /// Every service code: the allow-list a request string is checked against.
-    pub const ALL: &[Code] = &[GATEWAY, CONTROL_PLANE, DEV_AUTH];
+    pub const ALL: &[Code] = &[GATEWAY, CONTROL_PLANE, DEV_AUTH, SERVER_COMMAND];
 
     /// The code spelled `s`, if it is on the allow-list.
     pub fn lookup(s: &str) -> Option<Code> {

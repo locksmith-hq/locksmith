@@ -264,10 +264,10 @@ pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Render
         rows.push(("By".to_owned(), by.to_owned()));
     }
     if let Some(name) = &p.object_name {
-        let label = if p.kind == Kind::HoneyTriggered {
-            "Secret"
-        } else {
-            "Agent"
+        let label = match p.kind {
+            Kind::HoneyTriggered => "Secret",
+            Kind::SignInPassGiven => "User",
+            _ => "Agent",
         };
         rows.push((label.to_owned(), name.clone()));
     }

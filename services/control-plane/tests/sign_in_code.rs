@@ -435,3 +435,178 @@ async fn without_email_no_code_can_be_sent_or_required() {
             .contains("cannot send email")
     );
 }
+
+/// Alice requires a code in the team (after proving her own sign-in `n`).
+async fn require_code(w: &World, outbox: &Outbox, org: Uuid, n: u32) {
+    prove(w, outbox, "alice", n).await;
+    w.as_with("alice", sid(n))
+        .org(org)
+        .put(
+            "/v1/orgs/current/sign-in-rules",
+            json!({
+                "allow_password": true, "allow_google": true, "allow_github": false, "require_email_code": true
+            }),
+        )
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_owner_can_let_a_member_in_without_a_code_for_a_day() {
+    let (w, outbox) = world().await;
+    let (_, org) = team(&w).await;
+    let alice = w.person("alice").await;
+    let bob = w.person("bob").await;
+    require_code(&w, &outbox, org, 1).await;
+    let bob_public = w.user_public(bob.id).await;
+    let alice_public = w.user_public(alice.id).await;
+    let path = |p: &str| format!("/v1/orgs/current/members/{p}/sign-in-pass");
+
+    w.as_with("bob", sid(3))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    // Bob cannot give one, to himself or anyone; Alice cannot give herself one.
+    prove(&w, &outbox, "bob", 3).await;
+    w.as_with("bob", sid(3))
+        .org(org)
+        .post(&path(&bob_public), json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let r = w
+        .as_with("alice", sid(1))
+        .org(org)
+        .post(&path(&alice_public), json!({}))
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("another owner or admin")
+    );
+    // Not in a personal workspace.
+    w.as_with("alice", sid(1))
+        .post(&path(&bob_public), json!({}))
+        .await
+        .expect(StatusCode::CONFLICT);
+
+    let r = w
+        .as_with("alice", sid(1))
+        .org(org)
+        .post(&path(&bob_public), json!({}))
+        .await
+        .expect(StatusCode::CREATED);
+    let ends = time::OffsetDateTime::parse(
+        r.body["expires_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    let left = ends - time::OffsetDateTime::now_utc();
+    assert!(left > time::Duration::hours(23) && left <= time::Duration::hours(24));
+    assert_eq!(
+        w.count("audit_events", org, "kind = 'auth.sign_in_pass.given'")
+            .await,
+        1
+    );
+    assert_eq!(
+        w.count(
+            "notification_rules",
+            org,
+            "kind = 'auth.sign_in_pass.given' AND enabled AND channel IN ('inbox', 'email')"
+        )
+        .await,
+        2,
+        "the owners hear of it by default"
+    );
+
+    // A new sign-in of Bob's gets into the team with no code; the method rule still holds.
+    w.as_with("bob", sid(4))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    w.as_with(
+        "bob",
+        json!({ "sid": "session-5", "identity_provider": "github" }),
+    )
+    .org(org)
+    .get("/v1/orgs/current")
+    .await
+    .expect(StatusCode::FORBIDDEN);
+
+    // After a day it is over.
+    let mut c = w.pg.admin().await;
+    ls_control_plane::db::sql::query(
+        "UPDATE sign_in_passes SET given_at = given_at - interval '2 days', expires_at = expires_at - interval '1 day'",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    w.as_with("bob", sid(6))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_server_reset_turns_every_rule_and_setting_off() {
+    let (w, outbox) = world().await;
+    let (_, org) = team(&w).await;
+    let bob = w.person("bob").await;
+    require_code(&w, &outbox, org, 1).await;
+    let mut c = w.pg.admin().await;
+    ls_control_plane::db::sql::query("UPDATE users SET email_code_on = true WHERE id = $1")
+        .bind(bob.id)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    w.as_with("bob", sid(2))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    let reset = ls_control_plane::sign_in_reset::run(w.pg.bootstrap())
+        .await
+        .unwrap();
+    assert_eq!(reset.workspaces, 1);
+    assert_eq!(reset.users, 1);
+    let r = w
+        .as_with("bob", sid(2))
+        .org(org)
+        .get("/v1/orgs/current/sign-in-rules")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["require_email_code"], json!(false));
+    assert_eq!(r.body["allow_github"], json!(true));
+    w.as_with("bob", sid(2))
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(
+        w.count(
+            "audit_events",
+            org,
+            "kind = 'org.sign_in_rules_reset' AND actor = 'service:server_command'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        w.count(
+            "audit_events",
+            bob.org,
+            "kind = 'auth.email_code.switched' AND actor = 'service:server_command'"
+        )
+        .await,
+        1
+    );
+    // Nothing left to reset.
+    let again = ls_control_plane::sign_in_reset::run(w.pg.bootstrap())
+        .await
+        .unwrap();
+    assert_eq!((again.workspaces, again.users), (0, 0));
+}

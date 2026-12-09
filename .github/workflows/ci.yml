@@ -111,7 +111,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -129,6 +129,10 @@ jobs:
           restore-keys: turbo-${{ runner.os }}-
       - run: npm run lint
       - run: just test-web
+      - name: Docs site in a browser
+        working-directory: tests/playwright
+        run: npx playwright install --with-deps chromium
+      - run: just e2e-docs --trace off
 
   # Python agent adapters (integrations/*/pyproject.toml): uv-managed pytest per project.
   python:

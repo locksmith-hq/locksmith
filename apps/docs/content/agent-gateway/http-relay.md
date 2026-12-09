@@ -1,0 +1,53 @@
+---
+description: Let an agent call an HTTP API with a key it never sees, using an opaque token the relay swaps for the key.
+nav: HTTP relay
+---
+
+# HTTP relay
+
+The HTTP relay lets an agent call an API with a key it never holds. The agent holds an opaque `lsk_` token instead.
+The relay accepts the token only from the session it was made for, only towards the hosts it was made for, swaps it
+for the real key on the way out and redacts the key from the response.
+
+## Make a token
+
+```sh
+smith token issue STRIPE_KEY --host api.stripe.com --placement bearer
+```
+
+| Option | Meaning |
+|---|---|
+| `--host` | A host the token may reach. Repeat it for several; `*.example.com` covers subdomains. |
+| `--placement` | Where the key goes: `bearer`, `basic`, `header:<Name>` or `query:<param>`. Comma-separate for several. |
+| `--provider` | Take the hosts and placement from the built-in catalog instead. `smith http providers` lists it. |
+
+The token is a placeholder, not the key: printing it, logging it or pasting it elsewhere gives nothing away.
+
+```sh
+smith token ls             # live tokens: key names, hosts, placement, session (never values)
+smith token revoke lsk_ab  # one token (the token or its first 12 characters)
+smith token revoke --all
+```
+
+## Through a gateway
+
+An agent that signed in to a gateway (`smith login --agent`, or through MCP) can call through it directly:
+
+```sh
+smith grants                                   # the secrets this agent may use: names and hosts, never values
+smith relay https://api.github.com/user/repos  # the gateway attaches the granted key
+```
+
+The binding of each secret says which host it belongs to and how it is attached. The console sets it up when you save
+a secret for a known service, and you can add or edit it under **Bindings**.
+
+## Explicit-proxy mode
+
+Some tools cannot be pointed at a relay address. For them, `smith http ca install` makes a local certificate authority
+that is limited to the hosts you enable, so the tool's own HTTPS calls can go through the relay. It is off unless you
+turn it on; `smith http ca status` shows it and `smith http ca uninstall` removes it from the trust store, the vault
+and disk.
+
+> [!CAUTION]
+> The relay redacts the key and its standard encodings from responses. A host that reflects the key back in some other
+> form is out of scope, so bind keys only to the hosts that need them.

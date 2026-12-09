@@ -1,0 +1,156 @@
+// The site's structure: the top navigation's sections, and each section's sidebar. Items are page addresses (from
+// the file under content/, see lib/core.mjs routeOf); their labels come from each page's `nav` or title. The build
+// fails when a page is in no section or a section names a page that does not exist (build.mjs).
+
+export interface NavItem {
+  route: string;
+  /** Pages under this one, shown when it or one of them is open. */
+  children?: NavItem[];
+}
+
+interface NavGroup {
+  title: string;
+  items: NavItem[];
+}
+
+export interface NavSection {
+  id: string;
+  title: string;
+  /** One line for the docs home page. */
+  blurb: string;
+  groups: NavGroup[];
+}
+
+export const SECTIONS: NavSection[] = [
+  {
+    id: "get-started",
+    title: "Get started",
+    blurb: "What Locksmith is, the words it uses, and your first agent working without a key.",
+    groups: [
+      {
+        title: "Get started",
+        items: [
+          { route: "/get-started/introduction/" },
+          { route: "/get-started/concepts/" },
+          { route: "/get-started/install-the-cli/" },
+          { route: "/get-started/connect-an-agent/" },
+          { route: "/get-started/cloud-and-self-hosted/" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "secrets",
+    title: "Secrets",
+    blurb: "Keep secrets per project and environment, sealed before they leave your browser.",
+    groups: [
+      {
+        title: "Secrets",
+        items: [
+          { route: "/secrets/projects-and-environments/" },
+          { route: "/secrets/add-and-edit-secrets/" },
+          { route: "/secrets/run-with-secrets/" },
+          { route: "/secrets/share-links/" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "agent-gateway",
+    title: "Agent gateway",
+    blurb: "Agents call APIs, Git, databases and AWS through Locksmith and never hold the credential.",
+    groups: [
+      {
+        title: "Agent gateway",
+        items: [{ route: "/agent-gateway/how-it-works/" }, { route: "/agent-gateway/sessions/" }],
+      },
+      {
+        title: "Relays",
+        items: [{ route: "/agent-gateway/http-relay/" }, { route: "/agent-gateway/git-databases-and-aws/" }],
+      },
+      {
+        title: "Control",
+        items: [
+          { route: "/agent-gateway/agent-policy/" },
+          { route: "/agent-gateway/workload-identity/" },
+          { route: "/agent-gateway/audit-log/" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "self-hosting",
+    title: "Self-hosting",
+    blurb: "Run Locksmith on your own server with Docker: install, configure, back up and upgrade.",
+    groups: [
+      {
+        title: "Self-hosting",
+        items: [{ route: "/self-hosting/" }, { route: "/self-hosting/quick-start/" }],
+      },
+      {
+        title: "Configure",
+        items: [{ route: "/self-hosting/settings/" }, { route: "/self-hosting/reverse-proxy/" }],
+      },
+      {
+        title: "Operate",
+        items: [
+          { route: "/self-hosting/backup/" },
+          { route: "/self-hosting/upgrade/" },
+          { route: "/self-hosting/troubleshooting/" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "reference",
+    title: "Reference",
+    blurb: "The smith command line, agent integrations, releases and licences.",
+    groups: [
+      {
+        title: "Reference",
+        items: [
+          { route: "/reference/cli/" },
+          { route: "/reference/integrations/" },
+          { route: "/reference/releases/" },
+          { route: "/reference/licensing/" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "security",
+    title: "Security",
+    blurb: "How secrets stay sealed, post-quantum keys, sign-in codes and how to report a problem.",
+    groups: [
+      {
+        title: "Security",
+        items: [
+          { route: "/security/security-model/" },
+          { route: "/security/post-quantum/" },
+          { route: "/security/sign-in-codes/" },
+          { route: "/security/report-a-vulnerability/" },
+        ],
+      },
+    ],
+  },
+];
+
+/** Every page address in the order a reader meets them: the order of prev / next. */
+export function readingOrder(sections: NavSection[] = SECTIONS): string[] {
+  const out: string[] = [];
+  const walk = (items: NavItem[]) => {
+    for (const i of items) {
+      out.push(i.route);
+      if (i.children) walk(i.children);
+    }
+  };
+  for (const s of sections) for (const g of s.groups) walk(g.items);
+  return out;
+}
+
+/** The section and group a page belongs to, or null (the home page, 404). */
+export function locate(route: string, sections: NavSection[] = SECTIONS) {
+  const has = (items: NavItem[]): boolean => items.some((i) => i.route === route || has(i.children ?? []));
+  for (const section of sections) for (const group of section.groups) if (has(group.items)) return { section, group };
+  return null;
+}

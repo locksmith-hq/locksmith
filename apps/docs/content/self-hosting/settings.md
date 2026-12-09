@@ -1,3 +1,8 @@
+---
+description: Every environment variable a self-hosted install reads, its default and what it does.
+nav: Settings
+---
+
 # Settings reference
 
 Locksmith reads its settings from environment variables. With the compose bundle you set only `POSTGRES_PASSWORD`;

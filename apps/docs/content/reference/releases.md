@@ -1,0 +1,32 @@
+---
+description: Where releases are published, how they are versioned and signed, and what is supported.
+nav: Releases
+---
+
+# Releases
+
+Releases are published on [GitHub](https://github.com/locksmith-hq/locksmith/releases). Each one has:
+
+- the `smith` binaries for macOS (Apple silicon and Intel) and Linux (x86-64 and Arm);
+- the server images, `ghcr.io/locksmith-hq/locksmith` and `ghcr.io/locksmith-hq/locksmith-keycloak`;
+- a `compose.yaml` pinned to those images, and an `env.example`;
+- `manifest.json` with the SHA-256 of every file, signed with minisign and cosign, an SBOM and build provenance.
+
+The repository's `CHANGELOG.md` lists what changed in each release.
+
+## Versions
+
+Locksmith is pre-release. Releases are betas below 1.0, such as `0.1.0-beta.3`, and are marked as pre-releases on
+GitHub. Version 1.0 comes with the Team and Enterprise plans.
+
+The images are tagged with the full version. A stable release (one without a suffix such as `-beta.3`) also moves its
+minor, major and `latest` tags. Pin a full version in production.
+
+## Supported versions
+
+Locksmith is pre-release: only the latest commit on `main` is supported, and fixes are not backported.
+
+## Upgrading
+
+- `smith`: `smith self update`.
+- A self-hosted install: [Upgrade](../self-hosting/upgrade.md).

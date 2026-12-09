@@ -1,3 +1,8 @@
+---
+description: Fixes for the problems a self-hosted install runs into most often.
+nav: Troubleshooting
+---
+
 # Troubleshooting
 
 Start with the state of the services and the server's log:
@@ -61,7 +66,7 @@ sign in only on a secure origin. Serve Locksmith over https: see [Reverse proxy 
 
 ## The server does not start
 
-- `set POSTGRES_PASSWORD in .env`: `.env` is missing, or has no password. See [Quick start](quick-start.md).
+- `set POSTGRES_PASSWORD in .env`: `.env` is missing, or has no password. See [Install with Docker Compose](quick-start.md).
 - `cannot start: the key file ... does not hold a valid key`: a file in `/data/keys` was edited or cut short. Restore
   the `data` volume from your backup; the keys cannot be made again.
 - The log repeats `waiting for the database (...)`: the reason is in the brackets. Check

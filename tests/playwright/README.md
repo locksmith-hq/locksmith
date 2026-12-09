@@ -21,6 +21,7 @@ tests/playwright/
     mobile/              project `mobile`: the console on a phone screen           (dev stack)
     desktop/             project `desktop`: the Tauri app's screens                (desktop stack, not started)
     selfhost/            project `selfhost`: a new self-hosted install             (selfhost stack)
+    docs/                project `docs`: the docs site (apps/docs), built and served  (docs stack)
     upgrade/             projects `upgrade-before`, `upgrade-after`: an install    (upgrade stack)
                          made on the previous release, upgraded
   backend/               requests across the services, no browser, one folder per service
@@ -40,6 +41,7 @@ projects that need it.
 | `dev` (default) | `scripts/e2e-web.sh`: compose (Postgres, OpenBao, core, Keycloak, mailpit) and the Rust API on `:8080`; Playwright starts the console's dev server on `localhost:5173` | `web`, `mobile`, `api`, `gateway` | `just e2e-web` |
 | `selfhost` | `scripts/bundle-smoke.sh --e2e`: the self-hosted bundle (`infra/docker/compose.yaml`) | `selfhost` | `just e2e-selfhost` |
 | `upgrade` | `scripts/upgrade-smoke.sh --from <release>`: the bundle on the published `<release>` images (`upgrade-before`), then the same volumes on the local images (`upgrade-after`) | `upgrade-before`, `upgrade-after` | `just e2e-upgrade <release>` |
+| `docs` | Playwright's web server: `node build.mjs && node serve.mjs 4322` in `apps/docs` (the static docs site) | `docs` | `just e2e-docs` |
 | `desktop` | not yet (see `ui/desktop/README.md`) | `desktop` | |
 
 ```sh
@@ -49,6 +51,7 @@ just e2e-web --project=web      # one project
 just e2e-web -g "machines"      # one test, by title
 E2E_WORKERS=2 just e2e-web      # fewer parallel workers (default 4)
 just e2e-selfhost               # the self-hosted bundle and its browser test
+just e2e-docs                   # the docs site, built and served locally
 ```
 
 With a stack already up, run Playwright directly: `cd tests/playwright && E2E_STACK=dev npx playwright test

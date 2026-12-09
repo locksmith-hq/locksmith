@@ -2,7 +2,7 @@
 // service (backend/<service>). Each project names the stack it runs against; E2E_STACK (default `dev`) picks the
 // stack, and only its projects run. See README.md for where a new test goes.
 import { defineConfig, devices, type PlaywrightTestConfig, type Project } from "@playwright/test";
-import { currentStack, DEV, devSealVerifyingKey, SELFHOST, type Stack } from "./stacks";
+import { currentStack, DEV, DOCS, devSealVerifyingKey, SELFHOST, type Stack } from "./stacks";
 
 type E2EProject = Project & { name: string; stack: Stack };
 
@@ -33,6 +33,8 @@ const projects: E2EProject[] = [
     testMatch: "after.spec.ts",
     use: { ...devices["Desktop Chrome"], baseURL: SELFHOST.url, trace: "off", screenshot: "off" },
   },
+  // The docs site: static pages, on a desktop and a phone screen.
+  { name: "docs", stack: "docs", testDir: "ui/docs", use: { ...devices["Desktop Chrome"], baseURL: DOCS.url } },
   // Backend: requests across the services, no browser.
   { name: "api", stack: "dev", testDir: "backend/api", use: { baseURL: DEV.api } },
   { name: "gateway", stack: "dev", testDir: "backend/gateway", use: { baseURL: DEV.gateway } },
@@ -66,6 +68,19 @@ const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
   selfhost: { workers: 1, timeout: 120_000, expect: { timeout: 15_000 } },
   upgrade: { workers: 1, timeout: 120_000, expect: { timeout: 15_000 } },
   desktop: { workers: 1, timeout: 60_000, expect: { timeout: 10_000 } },
+  // The built site served as a static host serves it (404.html for a missing page).
+  docs: {
+    fullyParallel: true,
+    timeout: 30_000,
+    expect: { timeout: 5_000 },
+    webServer: {
+      command: `node build.mjs && node serve.mjs ${new URL(DOCS.url).port}`,
+      cwd: "../../apps/docs",
+      url: DOCS.url,
+      reuseExistingServer: !process.env.CI,
+      timeout: 300_000,
+    },
+  },
 };
 
 const stack = currentStack();

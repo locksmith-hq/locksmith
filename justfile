@@ -280,6 +280,10 @@ e2e-web-prepare:
 e2e-selfhost version="smoke":
     bash scripts/bundle-smoke.sh --e2e {{version}}
 
+# Playwright test of the docs site (tests/playwright, project docs): builds apps/docs and serves it on :4322.
+e2e-docs *args:
+    cd tests/playwright && E2E_STACK=docs npx playwright test --project=docs {{args}}
+
 # Upgrade test of the self-hosted bundle (tests/playwright, projects upgrade-before and upgrade-after): install the
 # published release <from>, upgrade it to the local images <to>, check its secret and invites, then refuse a downgrade.
 e2e-upgrade from to="smoke":

@@ -14,6 +14,7 @@ rust:
   - '!design-system/**'
   - '!packages/**'
   - '!docs/**/*.{md,html,svg,png}'
+  - '!tests/playwright/**/*.{ts,md,json}'
   - '!*.md'
 
 # TypeScript: lint, build, tests. services/control-plane/openapi.json stays in (packages/sdk is generated from it).
@@ -21,7 +22,7 @@ web:
   - '**'
   - '!crates/**'
   - '!services/**/*.{rs,sql,toml}'
-  - '!tests/**'
+  - '!tests/{e2e,adversarial,kit}/**'
   - '!docs/**'
   - '!*.md'
 
@@ -30,9 +31,10 @@ desktop:
   - '**'
   - '!apps/{web,site,docs,keycloak-theme}/**'
   - '!docs/**/*.{md,html,svg,png}'
+  - '!tests/playwright/**/*.{ts,md,json}'
   - '!*.md'
 
-# Console end-to-end tests (the API, the core, Keycloak and the web console).
+# Playwright end-to-end tests on the dev stack (the API, the core, Keycloak and the web console).
 e2e:
   - '**'
   - '!apps/{site,docs,desktop}/**'
@@ -48,6 +50,7 @@ adversarial:
   - '!design-system/**'
   - '!packages/**'
   - '!docs/**/*.{md,html,svg,png}'
+  - '!tests/playwright/**/*.{ts,md,json}'
   - '!*.md'
 
 # The self-hosted image (infra/docker/locksmith.Dockerfile): the Rust server and the console it serves.
@@ -55,6 +58,7 @@ image:
   - '**'
   - '!apps/{site,docs,desktop,keycloak-theme}/**'
   - '!integrations/**'
-  - '!tests/**'
+  - '!tests/{e2e,adversarial,kit}/**'
+  - '!tests/playwright/{ui/web,ui/mobile,ui/desktop,backend}/**'
   - '!docs/**'
   - '!*.md'

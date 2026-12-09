@@ -110,6 +110,6 @@ jobs:
         with:
           name: selfhost-e2e-report
           path: |
-            apps/web/playwright-report-selfhost
-            apps/web/test-results
+            tests/playwright/playwright-report/selfhost
+            tests/playwright/test-results/selfhost
           if-no-files-found: ignore

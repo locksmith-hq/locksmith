@@ -5,6 +5,7 @@
     "apps/*",
     "packages/*",
     "integrations/*",
+    "tests/playwright",
     "design-system/ui",
     "design-system/docs",
     "design-system/mcp"

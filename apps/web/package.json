@@ -10,8 +10,7 @@
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc --noEmit",
-    "format:check": "oxfmt --check -c ../../.oxfmtrc.json .",
-    "e2e": "playwright test"
+    "format:check": "oxfmt --check -c ../../.oxfmtrc.json ."
   },
   "dependencies": {
     "@locksmith-hq/ui": "*",
@@ -28,7 +27,6 @@
     "sonner": "^2.0.8"
   },
   "devDependencies": {
-    "@playwright/test": "^1.63.0",
     "@tailwindcss/vite": "^4",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",

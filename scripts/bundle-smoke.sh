@@ -3,8 +3,8 @@
 # and .env, as a user would, then check the server, the setup link, the gateway and sign-in.
 #   scripts/bundle-smoke.sh [--e2e] [version]   (default: smoke; the images ghcr.io/locksmith-hq/locksmith{,-keycloak}:
 #                                                <version> must exist locally)
-# With --e2e it then runs the browser test apps/web/e2e-selfhost against the running bundle (Playwright and Chromium
-# must be installed: npm ci, npx playwright install chromium).
+# With --e2e it then runs the `selfhost` Playwright project (tests/playwright/ui/selfhost) against the running bundle
+# (Playwright and Chromium must be installed: npm ci, npx playwright install chromium).
 set -euo pipefail
 
 E2E=0
@@ -58,8 +58,8 @@ SETUP_LINK="$(compose logs --no-log-prefix locksmith 2>&1 | grep -o 'http://[^ ]
 [ -n "$SETUP_LINK" ] || fail "no setup link in the server's logs"
 
 if [ "$E2E" = 1 ]; then
-  (cd "$ROOT/apps/web" && SELFHOST_URL=http://localhost:8080 SETUP_LINK="$SETUP_LINK" \
-    npx playwright test -c playwright.selfhost.config.ts) || fail "the browser test failed"
+  (cd "$ROOT/tests/playwright" && E2E_STACK=selfhost SELFHOST_URL=http://localhost:8080 SETUP_LINK="$SETUP_LINK" \
+    npx playwright test) || fail "the browser test failed"
 fi
 
 echo "bundle smoke test passed"

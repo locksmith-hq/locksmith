@@ -1,0 +1,20 @@
+{
+  "private": true,
+  "name": "@locksmith/e2e-playwright",
+  "version": "0.0.1",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "description": "Playwright end-to-end tests: one project per platform (web, desktop, mobile, self-host) and per backend service (API, gateway). See README.md.",
+  "scripts": {
+    "e2e": "playwright test",
+    "e2e:list": "playwright test --list",
+    "lint": "oxlint -c ../../.oxlintrc.json .",
+    "typecheck": "tsc --noEmit",
+    "format:check": "oxfmt --check -c ../../.oxfmtrc.json ."
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^22.20.5",
+    "typescript": "^5.7.0"
+  }
+}

@@ -184,6 +184,6 @@ async fn without_a_signing_key_nothing_is_provisioned() {
 fn dev_seal_verifying_key_matches_the_compose_seed() {
     let seed: Vec<u8> = (0x20..0x40).collect();
     let signer = SealSigner::from_base64_seed(&B64.encode(seed)).unwrap();
-    let pinned = include_str!("../../../apps/web/e2e/dev-seal-verifying-key.b64");
+    let pinned = include_str!("../../../tests/playwright/stacks/dev-seal-verifying-key.b64");
     assert_eq!(pinned.trim(), B64.encode(signer.verifying_key()));
 }

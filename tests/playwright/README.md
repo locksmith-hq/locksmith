@@ -1,0 +1,91 @@
+# Playwright end-to-end tests
+
+Every Playwright test in the repository lives here, as one package (`@locksmith/e2e-playwright`) with one config.
+Tests drive the real stack: nothing is mocked except where a folder's README says so.
+
+## Layout
+
+```
+tests/playwright/
+  playwright.config.ts   one project per folder below; E2E_STACK picks which run
+  stacks/                what each stack is: addresses, the dev-only seal key, global setup
+  fixtures/              shared helpers, imported by any project
+    users.ts             the users tests sign in as
+    console.ts           web console: sign in, reload, open a page, the guard every console test runs
+    mail.ts              emails from the dev stack (mailpit)
+    api.ts               request clients for the API and the gateway
+  ui/                    what a user sees, one folder per platform
+    web/                 project `web`: the console in desktop Chromium            (dev stack)
+    mobile/              project `mobile`: the console on a phone screen           (dev stack)
+    desktop/             project `desktop`: the Tauri app's screens                (desktop stack, not started)
+    selfhost/            project `selfhost`: a new self-hosted install             (selfhost stack)
+  backend/               requests across the services, no browser, one folder per service
+    api/                 project `api`: the Rust API                               (dev stack)
+    gateway/             project `gateway`: the agent gateway                      (dev stack)
+```
+
+A folder with only a README has no tests yet; the README says how to start it.
+
+## Stacks
+
+A stack is what a script brings up before Playwright runs. `E2E_STACK` names it, and the config runs only the
+projects that need it.
+
+| Stack | Brought up by | Projects | Command |
+|---|---|---|---|
+| `dev` (default) | `scripts/e2e-web.sh`: compose (Postgres, OpenBao, core, Keycloak, mailpit) and the Rust API on `:8080`; Playwright starts the console's dev server on `localhost:5173` | `web`, `mobile`, `api`, `gateway` | `just e2e-web` |
+| `selfhost` | `scripts/bundle-smoke.sh --e2e`: the self-hosted bundle (`infra/docker/compose.yaml`) | `selfhost` | `just e2e-selfhost` |
+| `desktop` | not yet (see `ui/desktop/README.md`) | `desktop` | |
+
+```sh
+just e2e-web-prepare            # once, online: build the images, fetch crates and Chromium
+just e2e-web                    # dev stack, every project on it (works offline after the above)
+just e2e-web --project=web      # one project
+just e2e-web -g "machines"      # one test, by title
+E2E_WORKERS=2 just e2e-web      # fewer parallel workers (default 4)
+just e2e-selfhost               # the self-hosted bundle and its browser test
+```
+
+With a stack already up, run Playwright directly: `cd tests/playwright && E2E_STACK=dev npx playwright test
+--project=api`. `npm run e2e:list -w @locksmith/e2e-playwright` lists every test of the dev stack without running it.
+
+## Where a new test goes
+
+- **A screen or a flow a user clicks through:** `ui/<platform>/`. The console in a desktop browser is `ui/web`.
+- **A flow across services with no browser** (the API, the gateway, the core, the audit log): `backend/<service>/`,
+  named after the service the test starts from. Use the `api` and `gateway` clients from `fixtures/api.ts`.
+- **A UI test that needs data first:** create it through `fixtures/api.ts`, not by clicking, unless the clicking is
+  what the test is about.
+- **A new platform or service:** a folder under `ui/` or `backend/`, and a project for it in `playwright.config.ts`
+  with the stack it runs on. A new stack gets an entry in `stacks/index.ts`, its settings in the config's `perStack`,
+  a script that brings it up, and a row in the table above.
+- **Helpers:** in `fixtures/` once two projects need them; until then, next to the tests.
+- Lower-level tests stay where they are: unit tests beside the code, Rust service tests in `tests/e2e`, attack cases in
+  `tests/adversarial`.
+
+## Conventions
+
+- Files are `<area>.spec.ts`, named after what the user or agent does (`secrets.spec.ts`, `install.spec.ts`). A
+  test's title says what happens, in plain words.
+- Tests run in parallel. On the dev stack each worker signs in as its own user (worker 0 is the realm's alice, the
+  others are `alice-<n>@locksmith.test`, made by `stacks/dev.global-setup.ts` through Keycloak's admin API), so no
+  two tests share a workspace.
+- Tests name everything they create with a run stamp (`stamp` in `fixtures/console.ts`), so they can run again on
+  the same database.
+- Every console test checks that the browser never calls an `/internal` route or a secret's material, and that the
+  API answers no call with a server error (the automatic `calls` fixture in `fixtures/console.ts`).
+- No test prints, logs or saves a secret value. Passwords here are dev-only.
+- Offline: nothing the tests drive reaches the internet. After one prepare (or one run) online, runs need no network
+  until a dependency is added or a base image changes: the compose images `locksmith-dev/core` and
+  `locksmith-dev/keycloak` carry a hash of the files they are built from, and `scripts/e2e-web.sh` rebuilds one only
+  when that hash changes.
+
+## Output
+
+Logs of the services land in `target/e2e-web/`. A failed test keeps its trace and screenshot in
+`tests/playwright/test-results/<stack>/`; on CI the HTML report is `tests/playwright/playwright-report/<stack>/`.
+
+## CI
+
+The `e2e-web` workflow runs the dev stack on pull requests that can affect it (`.github/affected.yml`, filter `e2e`).
+The `image` workflow runs the selfhost stack when it builds the self-hosted image.

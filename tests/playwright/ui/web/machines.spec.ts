@@ -1,4 +1,4 @@
-import { expect, open, reload, signIn, stamp, test } from "./fixtures";
+import { expect, open, reload, signIn, stamp, test } from "../../fixtures/console";
 
 test("a machine signs in as an agent: add a GitHub Actions workload identity, see it after a reload, revoke it", async ({
   page,

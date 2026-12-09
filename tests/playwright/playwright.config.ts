@@ -1,0 +1,66 @@
+// Every Playwright end-to-end test in the repository, one project per platform (ui/<platform>) and per backend
+// service (backend/<service>). Each project names the stack it runs against; E2E_STACK (default `dev`) picks the
+// stack, and only its projects run. See README.md for where a new test goes.
+import { defineConfig, devices, type PlaywrightTestConfig, type Project } from "@playwright/test";
+import { currentStack, DEV, devSealVerifyingKey, SELFHOST, type Stack } from "./stacks";
+
+type E2EProject = Project & { name: string; stack: Stack };
+
+const projects: E2EProject[] = [
+  // UI: one project per platform.
+  { name: "web", stack: "dev", testDir: "ui/web", use: { ...devices["Desktop Chrome"], baseURL: DEV.console } },
+  { name: "mobile", stack: "dev", testDir: "ui/mobile", use: { ...devices["Pixel 7"], baseURL: DEV.console } },
+  { name: "desktop", stack: "desktop", testDir: "ui/desktop", use: { ...devices["Desktop Chrome"] } },
+  {
+    name: "selfhost",
+    stack: "selfhost",
+    testDir: "ui/selfhost",
+    use: { ...devices["Desktop Chrome"], baseURL: SELFHOST.url },
+  },
+  // Backend: requests across the services, no browser.
+  { name: "api", stack: "dev", testDir: "backend/api", use: { baseURL: DEV.api } },
+  { name: "gateway", stack: "dev", testDir: "backend/gateway", use: { baseURL: DEV.gateway } },
+];
+
+/** What differs between stacks: how many workers, how long a test may take, and what Playwright starts itself. */
+const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
+  dev: {
+    // Each worker signs in as its own seeded user (stacks/dev.global-setup.ts), so tests share no workspace.
+    fullyParallel: true,
+    workers: Number(process.env.E2E_WORKERS) || 4,
+    globalSetup: "./stacks/dev.global-setup.ts",
+    timeout: 60_000,
+    expect: { timeout: 10_000 },
+    webServer: {
+      command: "npx vite --host localhost",
+      cwd: "../../apps/web",
+      url: DEV.console,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+      env: {
+        VITE_API_URL: "/",
+        VITE_OIDC_ISSUER: DEV.issuer,
+        VITE_OIDC_CLIENT_ID: "locksmith-web",
+        VITE_SEAL_VERIFYING_KEY: process.env.VITE_SEAL_VERIFYING_KEY ?? devSealVerifyingKey(),
+        API_PROXY: process.env.API_PROXY ?? DEV.api,
+      },
+    },
+  },
+  // One install, start to finish: one worker.
+  selfhost: { workers: 1, timeout: 120_000, expect: { timeout: 15_000 } },
+  desktop: { workers: 1, timeout: 60_000, expect: { timeout: 10_000 } },
+};
+
+const stack = currentStack();
+
+export default defineConfig({
+  ...perStack[stack],
+  projects: projects.filter((p) => p.stack === stack).map(({ stack: _, ...p }) => p),
+  retries: 0,
+  forbidOnly: Boolean(process.env.CI),
+  outputDir: `test-results/${stack}`,
+  reporter: process.env.CI
+    ? [["list"], ["html", { open: "never", outputFolder: `playwright-report/${stack}` }]]
+    : "list",
+  use: { trace: "retain-on-failure", screenshot: "only-on-failure" },
+});

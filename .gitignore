@@ -19,9 +19,8 @@ infra/compose/.audit-export/
 __pycache__/
 
 # Playwright output
-apps/web/test-results/
-apps/web/playwright-report/
-apps/web/playwright-report-selfhost/
+tests/playwright/test-results/
+tests/playwright/playwright-report/
 
 # OpenTofu
 .terraform/

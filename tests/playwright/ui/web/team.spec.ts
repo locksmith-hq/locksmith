@@ -1,4 +1,4 @@
-import { expect, open, reload, signIn, signInAgain, signInHere, stamp, test, USERS } from "./fixtures";
+import { expect, open, reload, signIn, signInAgain, signInHere, stamp, test, USERS } from "../../fixtures/console";
 
 // One organization's whole life: create it, invite a person who accepts, rename it, remove them, delete it.
 test("a team organization: create, invite and accept, rename, remove a member, delete", async ({ page, browser }) => {

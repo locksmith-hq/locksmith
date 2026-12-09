@@ -18,7 +18,7 @@ Locksmith is an open-source secrets platform and credential gateway for AI codin
 | `integrations/` | thin agent plugins |
 | `design-system/` | the component kit, published as `@locksmith-hq/ui`, and its docs site. Owner-reviewed (CODEOWNERS): do not take work here unless the owner asks |
 | `infra/` | compose, helm (AWS and OpenTofu live in the private `locksmith-cloud` repo) |
-| `tests/` | e2e and adversarial tests |
+| `tests/` | e2e (Rust in `tests/e2e`, Playwright in `tests/playwright`) and adversarial tests |
 | `scripts/` | tooling |
 
 `scripts/tree-check.sh` enforces this layout.
@@ -41,6 +41,9 @@ CI jobs call the same `just` recipes as `just ci`, so run `just quick` locally a
 - Open a PR ready for review (not a draft), then turn on auto-merge (squash). It merges by itself once the required checks pass (ruleset `main-threads`: hygiene, rust, web, desktop, macos, windows-check, adversarial).
 - A PR that touches a path in `.github/CODEOWNERS` (design system, infra, licensing, entitlements) needs the owner: auto-merge waits, and the owner merges it.
 - Do not turn on auto-merge when the PR asks the owner a question or should not land yet; say so in the PR body.
+
+## End-to-end tests
+Every Playwright test goes in `tests/playwright`: one project per platform (`ui/web`, `ui/mobile`, `ui/desktop`, `ui/selfhost`) and per backend service (`backend/api`, `backend/gateway`), each on a stack (`E2E_STACK`). Its README says where a new test goes; `just e2e-web` and `just e2e-selfhost` run them. Do not add a Playwright config anywhere else.
 
 ## Diagrams
 `docs/architecture*.html` are the design diagrams. `scripts/diagram-check.sh` (hygiene) fails when a migration's table is on no schema page, a crate, service, app, package or integration is in no diagram (or in `docs/architecture-undrawn.txt` with a reason), or a diagram names code that is gone. Update the diagram in the same PR as the code. A new schema page gets a tab on every schema page.

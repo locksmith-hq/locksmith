@@ -1,5 +1,5 @@
 # Which CI jobs a pull request needs, by the files it changes (read by dorny/paths-filter in the `changes` job of
-# ci.yml, ci-platforms.yml, e2e-web.yml and adversarial.yml). The step runs with `predicate-quantifier: every`, so a
+# ci.yml, ci-platforms.yml and adversarial.yml). The step runs with `predicate-quantifier: every`, so a
 # file counts for a job only when it matches every line: each filter is "everything except" the parts that cannot
 # affect that job. A file nobody listed (a new folder, a workflow, the justfile) therefore runs every job.
 # Pushes to main, the nightly run (01:30 UTC) and manual runs never read this file: they run everything.
@@ -36,13 +36,6 @@ desktop:
   - '!*.md'
 
 # Playwright end-to-end tests on the dev stack (the API, the core, Keycloak and the web console).
-e2e:
-  - '**'
-  - '!apps/{site,docs,desktop}/**'
-  - '!integrations/**'
-  - '!tests/{adversarial,kit}/**'
-  - '!docs/**/*.{md,html,svg,png}'
-  - '!*.md'
 
 # Adversarial cases (the Rust binaries, the agent plugins and tests/adversarial).
 adversarial:

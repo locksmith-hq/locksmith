@@ -3,7 +3,10 @@ name: e2e-web
 # Playwright end-to-end tests on the dev stack (tests/playwright, E2E_STACK=dev): the console in Chromium against
 # Keycloak and the Rust API, and requests across the services, from the local stack (`just e2e-web`). Nothing is mocked.
 on:
+  # Not on every pull request: it is the slowest job. Nightly and on main it runs in full; a pull request runs it only
+  # when it carries the `e2e` label (add the label to run it, e.g. for a change to sign-in or the console's flows).
   pull_request:
+    types: [labeled, synchronize, opened, reopened]
   push:
     branches: [main]
   schedule:
@@ -18,31 +21,8 @@ permissions:
   contents: read
 
 jobs:
-  # Which jobs this pull request needs (.github/affected.yml). Everything else (main, nightly, manual) runs it all.
-  # A job that is not needed is skipped, and a skipped required check counts as passed.
-  changes:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      e2e: ${{ github.event_name != 'pull_request' || steps.f.outputs.e2e == 'true' }}
-    steps:
-      - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
-        with:
-          sparse-checkout: .github
-      - uses: dorny/paths-filter@v3
-        id: f
-        if: github.event_name == 'pull_request'
-        with:
-          filters: .github/affected.yml
-          predicate-quantifier: every
-
   e2e-web:
-    needs: changes
-    if: needs.changes.outputs.e2e == 'true'
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

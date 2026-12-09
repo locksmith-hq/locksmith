@@ -24,5 +24,5 @@ if [ -n "$rs" ]; then
 fi
 if grep -qE '\.(tsx?|mjs|js)$|^knip\.json$|^\.oxfmtrc\.json$|^\.oxlintrc\.json$|package\.json$' <<<"$files"; then
   need_node
-  npx turbo run lint format:check knip typecheck
+  npx turbo run lint format:check knip typecheck --output-logs=errors-only
 fi

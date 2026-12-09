@@ -29,7 +29,10 @@ rm -f services/control-plane/openapi.json.bak
 cargo metadata --format-version 1 >/dev/null
 (cd apps/desktop/src-tauri && cargo metadata --format-version 1 >/dev/null)
 
-left=$(grep -rlF "\"$old\"" Cargo.toml crates/*/Cargo.toml services/*/Cargo.toml apps/desktop/src-tauri/Cargo.toml \
-  services/control-plane/openapi.json integrations/claude-code/.claude-plugin/plugin.json 2>/dev/null || true)
-[ -z "$left" ] || { echo "still $old in: $left" >&2; exit 1; }
+# Only the lines this script rewrites: a third-party dependency may share the number.
+left=$(grep -lE "^version = \"$o\"|version = \"$o\", path = " Cargo.toml crates/*/Cargo.toml services/*/Cargo.toml \
+  apps/desktop/src-tauri/Cargo.toml 2>/dev/null || true)
+grep -qE "^    \"version\": \"$o\"$" services/control-plane/openapi.json && left="$left openapi.json"
+grep -qE "^  \"version\": \"$o\",$" integrations/claude-code/.claude-plugin/plugin.json && left="$left plugin.json"
+[ -z "${left// }" ] || { echo "still $old in: $left" >&2; exit 1; }
 echo "$old -> $new"

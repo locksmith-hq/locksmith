@@ -22,7 +22,8 @@ on:
         type: boolean
         default: true
 permissions:
-  contents: read
+  # releases/generate-notes needs write; the release commit and tag are pushed with the App token.
+  contents: write
 concurrency:
   group: cut-release
   cancel-in-progress: false

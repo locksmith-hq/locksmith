@@ -5,8 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
   push:
+    # Not on v* tags: a tag's commit already ran here on main, and the release builds macOS itself, so a tag run
+    # only competed with the release for the scarce macOS runners.
     branches: [main]
-    tags: ['v*']
   schedule:
     - cron: '30 1 * * *'  # nightly full run (03:30 Israel)
 

@@ -46,21 +46,24 @@ jobs:
           echo "version=$WS_VERSION" >> "$GITHUB_OUTPUT"
 
   build:
-    name: build ${{ matrix.target }}
+    # Both Mac targets build on one runner (the arm64 macOS pool is often short of runners, and a release used to need
+    # two of them); x86_64 is cross-compiled there. A runner that never arrives is retried by release-retry.yml.
+    name: build ${{ matrix.name }}
     needs: version
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
+          - name: macos
+            targets: aarch64-apple-darwin x86_64-apple-darwin
             runner: macos-latest
-          - target: x86_64-apple-darwin
-            runner: macos-latest
-          - target: x86_64-unknown-linux-gnu
+          - name: x86_64-unknown-linux-gnu
+            targets: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
-          - target: aarch64-unknown-linux-gnu
+          - name: aarch64-unknown-linux-gnu
+            targets: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -69,29 +72,27 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libssl-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Add target to pinned toolchain
+      - name: Add targets to pinned toolchain
+        run: rustup target add ${{ matrix.targets }}
 
-        run: rustup target add ${{ matrix.target }}
-
-      - name: Build smith
+      - name: Build smith and stage assets
         env:
           LOCKSMITH_CHANNEL: stable
-        run: cargo build --release --locked -p smith-cli --target ${{ matrix.target }}
-
-      - name: Stage asset
+          TARGETS: ${{ matrix.targets }}
         run: |
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/smith" "dist/smith-${{ matrix.target }}"
+          for t in $TARGETS; do
+            cargo build --release --locked -p smith-cli --target "$t"
+            cp "target/$t/release/smith" "dist/smith-$t"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: smith-${{ matrix.target }}
-          path: dist/smith-${{ matrix.target }}
+          name: smith-${{ matrix.name }}
+          path: dist/smith-*
           if-no-files-found: error
 
   images:

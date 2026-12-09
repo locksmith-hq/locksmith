@@ -1,0 +1,44 @@
+name: Release retry
+# GitHub's hosted macOS arm64 pool sometimes has no runner for a queued job; after a while GitHub cancels the job with
+# "The job was not acquired by Runner of type hosted even after multiple attempts" and the release fails. When a
+# Release run fails only that way, this re-runs its failed jobs (at most twice), so nobody has to.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+permissions:
+  actions: write
+  checks: read
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      # The re-run is started as the locksmith-release App: an attempt started with the default token would end
+      # without starting this workflow again, so there would be only one retry.
+      - name: Release App token
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+      - name: Re-run a release that only lacked a runner
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')
+          [ -n "$jobs" ] || { echo "no failed jobs"; exit 0; }
+          for j in $jobs; do
+            msgs=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$j/annotations" --jq '.[].message')
+            if ! grep -q "not acquired by Runner" <<<"$msgs"; then
+              echo "job $j failed for another reason; leaving the run for a person"
+              exit 0
+            fi
+          done
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/rerun-failed-jobs"
+          echo "Re-ran the failed jobs of Release run $RUN (attempt $ATTEMPT): no hosted runner was acquired." >>"$GITHUB_STEP_SUMMARY"

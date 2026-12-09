@@ -311,9 +311,10 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
         403 if error_slug(body) == "no_grant" => " (not granted)",
         // The gateway answers every other refusal the same way: a missing grant, or a URL whose
         // host is not the one bound to the key.
-        403 => {
+        403 if what == "relay" => {
             " (refused: check that this key is granted and that the URL's host is the one bound to it)"
         }
+        403 => " (refused)",
         _ => "",
     };
     Error {
@@ -632,6 +633,26 @@ pub fn uuid_like(s: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn http_fail_403_hints() {
+        let forbidden = reqwest::StatusCode::FORBIDDEN;
+        let no_grant = super::http_fail(forbidden, br#"{"type":"no_grant"}"#, "relay");
+        assert!(
+            no_grant.message.ends_with("(not granted)"),
+            "{}",
+            no_grant.message
+        );
+        let relay = super::http_fail(forbidden, br#"{"type":"forbidden"}"#, "relay");
+        assert!(
+            relay.message.contains("host is the one bound"),
+            "{}",
+            relay.message
+        );
+        let grants = super::http_fail(forbidden, br#"{"type":"forbidden"}"#, "grants");
+        assert!(grants.message.ends_with("(refused)"), "{}", grants.message);
+        assert!(!grants.message.contains("host"), "{}", grants.message);
+    }
+
     use super::*;
 
     #[test]

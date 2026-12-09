@@ -493,3 +493,66 @@ async fn only_production_managers_tag_or_untag_production_and_every_change_is_in
         activity.body
     );
 }
+
+#[tokio::test]
+async fn deleting_a_project_or_a_restricted_environment_needs_a_production_manager() {
+    let t = Team::new().await;
+    let as_ = |who: &'static str| t.w.as_(who).org(t.org);
+
+    // A restricted environment with no secrets: a member may not delete it, the owner may.
+    let staging = id(&as_("bob")
+        .post(
+            &format!("/v1/projects/{}/environments", t.project),
+            json!({ "name": "qa" }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body);
+    let staging_uri = format!("/v1/projects/{}/environments/{staging}", t.project);
+    as_("olga")
+        .put(
+            &format!("{staging_uri}/restricted"),
+            json!({ "restricted": true }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let r = as_("bob")
+        .delete(&staging_uri)
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], "urn:locksmith:problem:policy-denied");
+    as_("olga")
+        .delete(&staging_uri)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+
+    // The project has a production environment: deleting the project would delete it, so a member is refused.
+    let project = format!("/v1/projects/{}", t.project);
+    let r = as_("bob")
+        .delete(&project)
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], "urn:locksmith:problem:policy-denied");
+    as_("bob").get(&project).await.expect(StatusCode::OK);
+    let ledger = t.w.ledger(t.org).await;
+    assert!(
+        !ledger.iter().any(|e| e.0 == "project.deleted"),
+        "{ledger:?}"
+    );
+
+    // The owner may delete an empty project, and the delete is in Activity.
+    let empty = id(&as_("olga")
+        .post("/v1/projects", json!({ "name": "scratch" }))
+        .await
+        .expect(StatusCode::CREATED)
+        .body);
+    as_("olga")
+        .delete(&format!("/v1/projects/{empty}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let ledger = t.w.ledger(t.org).await;
+    assert!(
+        ledger.iter().any(|e| e.0 == "project.deleted"),
+        "{ledger:?}"
+    );
+}

@@ -217,6 +217,8 @@ pub mod kind {
     /// A project admin renamed a project. Targets the org and records `project_id`; never the
     /// old or the new name.
     pub const PROJECT_RENAMED: Code = Code::new("project.renamed");
+    /// A project was deleted with its environments. Targets the org and records `project_id`; never its name.
+    pub const PROJECT_DELETED: Code = Code::new("project.deleted");
     /// An environment was created, changed (renamed, or tagged or untagged production) or deleted. Targets the org
     /// and records `project_id` and `environment_id`, and `production` (`on` or `off`) when the tag is set or
     /// changed; never the environment's name.
@@ -323,6 +325,7 @@ pub mod kind {
         PROJECT_ROLE_SET,
         PROJECT_ROLE_REMOVED,
         PROJECT_RENAMED,
+        PROJECT_DELETED,
         ENVIRONMENT_CREATED,
         ENVIRONMENT_CHANGED,
         ENVIRONMENT_DELETED,

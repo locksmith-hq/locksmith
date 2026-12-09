@@ -39,6 +39,10 @@ pub struct Secret {
     /// Only the workspace's owners and admins, the project's admins and those granted it reach
     /// it (PK-3). Its environment can be restricted as a whole too.
     pub restricted: bool,
+    /// When an agent last used it through the gateway, to the minute; `null` when never.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub last_used_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
@@ -61,7 +65,7 @@ macro_rules! version_count_col {
     () => {
         "(SELECT count(*) FROM secret_versions v \
           WHERE v.org_id = secrets.org_id AND v.secret_id = secrets.id) AS version_count, \
-          secrets.restricted, "
+          secrets.restricted, secrets.last_used_at, "
     };
 }
 
@@ -76,6 +80,7 @@ fn from_row(r: &sql::PgRow) -> sql::Result<Secret> {
         description: r.try_get("description")?,
         version_count: u32::try_from(r.try_get::<i64, _>("version_count")?).unwrap_or(u32::MAX),
         restricted: r.try_get("restricted")?,
+        last_used_at: super::agents::optional_utc(r, "last_used_at")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
     })

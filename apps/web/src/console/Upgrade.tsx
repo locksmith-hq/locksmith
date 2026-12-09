@@ -11,7 +11,7 @@ import * as seed from "./data";
 import { Head } from "./kit";
 import { useState } from "react";
 import { paid } from "./paid";
-import { FEATURES, livePlan, setLivePlan, workspaceCap, type PlanId } from "./plans";
+import { FEATURES, livePlan, salesLink, setLivePlan, workspaceCap, type PlanId } from "./plans";
 
 const PLANS: { id: PlanId; who: string }[] = [
   { id: "Free", who: "One person or a small project, with everything needed to keep secrets from agents." },
@@ -91,9 +91,11 @@ export function Upgrade({
                 )}
                 {above &&
                   (p.id === "Enterprise" ? (
-                    <Button asChild variant="outline">
-                      <a href="mailto:sales@locksmith.example">Talk to us</a>
-                    </Button>
+                    salesLink() && (
+                      <Button asChild variant="outline">
+                        <a href={salesLink()}>Talk to us</a>
+                      </Button>
+                    )
                   ) : paid.billing ? (
                     <Button asChild>
                       <a href="#/billing">Upgrade to {p.id}</a>

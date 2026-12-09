@@ -193,11 +193,16 @@
           },
           "secret_name": {
             "type": "string"
+          },
+          "secret_public_id": {
+            "description": "The secret's public id (`sec_...`): what an agent and its user see and type.",
+            "type": "string"
           }
         },
         "required": [
           "grant_id",
           "secret_id",
+          "secret_public_id",
           "secret_name",
           "mode"
         ],
@@ -4561,6 +4566,14 @@
                 "id": {
                   "type": "string"
                 },
+                "last_used_at": {
+                  "description": "When an agent last used it through the gateway, to the minute; `null` when never.",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "name": {
                   "type": "string"
                 },
@@ -5896,6 +5909,14 @@
           },
           "id": {
             "type": "string"
+          },
+          "last_used_at": {
+            "description": "When an agent last used it through the gateway, to the minute; `null` when never.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "type": "string"

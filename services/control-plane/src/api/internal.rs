@@ -160,6 +160,8 @@ pub async fn material(
 pub struct ActiveGrant {
     pub grant_id: Uuid,
     pub secret_id: Uuid,
+    /// The secret's public id (`sec_...`): what an agent and its user see and type.
+    pub secret_public_id: String,
     pub secret_name: String,
     pub mode: GrantMode,
     /// The allow-list of a `delegate` grant; `null` for `relay`.
@@ -240,6 +242,8 @@ pub async fn agent_grants(
                      ORDER BY s.id, g.expires_at DESC NULLS FIRST)) x \
                      CROSS JOIN LATERAL (SELECT max(v.version) AS current_version FROM secret_versions v \
                        WHERE v.secret_id = x.secret_id) cv \
+                     CROSS JOIN LATERAL (SELECT p.public_id AS secret_public_id FROM secrets p \
+                       WHERE p.id = x.secret_id) sp \
                      ORDER BY x.id, x.secret_id"
                 ))
                 .bind(agent_id)
@@ -249,6 +253,7 @@ pub async fn agent_grants(
                     Ok(ActiveGrant {
                         grant_id: r.try_get("id")?,
                         secret_id: r.try_get("secret_id")?,
+                        secret_public_id: r.try_get("secret_public_id")?,
                         secret_name: r.try_get("secret_name")?,
                         mode: GrantMode::parse(r.try_get::<&str, _>("mode")?)?,
                         scope: scope_from_row(r)?,
@@ -496,6 +501,36 @@ impl RelayEventKind {
     }
 }
 
+impl RelayEventKind {
+    /// An agent used the secret: the gateway is about to send it, or sent it, upstream. Denials and outcomes are not
+    /// a new use.
+    fn uses_secret(self) -> bool {
+        matches!(
+            self,
+            Self::Attempt
+                | Self::GitFetch
+                | Self::GitPush
+                | Self::AwsIssued
+                | Self::DbSessionOpened
+        )
+    }
+}
+
+/// Set the secret's `last_used_at` (migration 0062), at most once a minute so a busy secret costs one write a minute.
+/// A row another write holds is skipped rather than waited for.
+async fn mark_used(c: &mut sql::PgConnection, secret_id: Uuid) -> sql::Result<()> {
+    sql::query(
+        "UPDATE secrets SET last_used_at = now() WHERE id = (\
+           SELECT id FROM secrets WHERE id = $1 \
+           AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute') \
+           FOR UPDATE SKIP LOCKED)",
+    )
+    .bind(secret_id)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
 impl NewRelayEvent {
     /// The session the event belongs to: the secret's, or the agent MCP endpoint's for a
     /// credential issued by an MCP tool.
@@ -730,6 +765,7 @@ pub async fn append_event(
         _ => None,
     };
     let (agent_id, jti, used) = (input.agent_id, input.token_jti, input.session_use());
+    let used_secret = input.kind.uses_secret().then_some(input.secret_id);
     let mut event = input.into_event()?;
     let org_id = org.org_id;
     let appended = state
@@ -757,6 +793,16 @@ pub async fn append_event(
             ));
         }
     };
+    if let Some(secret) = used_secret {
+        // Best effort, after the event is in the ledger: a failure here never refuses or slows a relay.
+        let marked = state
+            .db()
+            .with_org::<(), sql::Error, _>(org_id, move |c| Box::pin(mark_used(c, secret)))
+            .await;
+        if let Err(e) = marked {
+            tracing::debug!(error = %e, "could not record when the secret was last used");
+        }
+    }
     Ok((
         status,
         Json(AppendedEvent {

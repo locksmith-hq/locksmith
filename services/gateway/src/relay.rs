@@ -1398,6 +1398,7 @@ mod tests {
         Grant {
             grant_id: Uuid::now_v7(),
             secret_id,
+            secret_public_id: None,
             secret_name: name.to_owned(),
             mode: "relay".to_owned(),
             scope: None,
@@ -2588,6 +2589,7 @@ mod tests {
             vec![
                 GrantView {
                     secret_id: SECRET,
+                    public_id: None,
                     secret_name: "UPSTREAM_KEY".to_owned(),
                     mode: "relay".to_owned(),
                     expires_at: list.grants[0].expires_at,
@@ -2596,6 +2598,7 @@ mod tests {
                 },
                 GrantView {
                     secret_id: UNBOUND,
+                    public_id: None,
                     secret_name: "NOT_HERE".to_owned(),
                     mode: "relay".to_owned(),
                     expires_at: None,

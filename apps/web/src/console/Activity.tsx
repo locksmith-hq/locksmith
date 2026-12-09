@@ -61,6 +61,7 @@ const KIND_LABEL: Record<string, string> = {
   "org.sign_in_rules_reset": "Sign-in rules reset on the server",
   "org.deleted": "Workspace deleted",
   "project.renamed": "Project renamed",
+  "project.deleted": "Project deleted",
   "environment.created": "Environment added",
   "environment.changed": "Environment changed",
   "environment.tagged_production": "Environment tagged production",

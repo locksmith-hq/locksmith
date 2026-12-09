@@ -328,7 +328,7 @@ async fn relay_uses_the_current_version_unless_one_is_named() {
     .await;
     assert!(o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("v3"), "{}", text(&o));
-    // A key the gateway reports no version for needs one named.
+    // A key that is not in the agent's grants is refused before anything is sent.
     let other = "0191a3b2-7c1e-7a3f-8b2d-000000000000";
     let o = smith(
         &home,
@@ -338,7 +338,7 @@ async fn relay_uses_the_current_version_unless_one_is_named() {
     )
     .await;
     assert!(!o.status.success());
-    assert!(text(&o).contains("--version"), "{}", text(&o));
+    assert!(text(&o).contains("not granted"), "{}", text(&o));
 }
 
 #[tokio::test(flavor = "multi_thread")]

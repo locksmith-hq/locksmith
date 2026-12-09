@@ -715,8 +715,16 @@ async fn grants_lifecycle_and_internal_lookup() {
             "mode",
             "scope",
             "secret_id",
-            "secret_name"
+            "secret_name",
+            "secret_public_id"
         ]
+    );
+    assert!(
+        items[0]["secret_public_id"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("sec_")),
+        "{}",
+        r.raw
     );
     assert_eq!(items[0]["grant_id"], grant.to_string());
     assert_eq!(items[0]["secret_id"], f.a.secret.to_string());

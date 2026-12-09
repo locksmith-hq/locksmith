@@ -180,6 +180,7 @@ impl Harness {
             vec![Grant {
                 grant_id: Uuid::now_v7(),
                 secret_id: APP,
+                secret_public_id: None,
                 secret_name: "DB".to_owned(),
                 mode: "relay".to_owned(),
                 expires_at: None,

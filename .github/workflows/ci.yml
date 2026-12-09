@@ -56,6 +56,8 @@ jobs:
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: just tree-check diagram-check public-check migration-guard
+      - name: release scripts (manifest, formula, verify-release)
+        run: sudo apt-get update -q && sudo apt-get install -y -q minisign && just release-verify
       - name: gitleaks
         env:
           GITLEAKS_VERSION: 8.30.1

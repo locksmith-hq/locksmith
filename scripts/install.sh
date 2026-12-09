@@ -5,7 +5,7 @@ set -euo pipefail
 
 REPO="tomer555/locksmith"
 # Matches crates/ls-update/update-pubkey.txt (single base64 line).
-PUBKEY="RWThYqgH41ct5yy121QaufJSN/s6I+bPEH9IDVeh3svY1vMkBNYBfUYs"
+PUBKEY="RWRHF9QxvmYFb0KYv/ldkbN0BBRHzQX+HtJGDNr7Du2wns/68KSuLuhd"
 
 die() { echo "install: $*" >&2; exit 1; }
 

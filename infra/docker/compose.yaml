@@ -26,7 +26,10 @@ services:
       # The database's own user: the server migrates with it and gives its request role a password of its own.
       DATABASE_OWNER_URL: postgres://locksmith:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/locksmith
       LOCKSMITH_CONSOLE_URL: ${LOCKSMITH_URL:-http://localhost:8080}
+      # The gateway's public address (agents, MCP clients, the console's agent command), and where the server itself
+      # calls it inside this network: `localhost` in this container is the server, not the gateway.
       LOCKSMITH_GATEWAY_URL: ${LOCKSMITH_GATEWAY_URL:-http://localhost:8081}
+      LOCKSMITH_GATEWAY_INTERNAL_URL: http://gateway:8081
       LOCKSMITH_WORKSPACE_NAME: ${LOCKSMITH_WORKSPACE_NAME:-Locksmith}
       # Sign-in: the browser reaches Keycloak at LOCKSMITH_AUTH_URL, the server fetches its keys inside this network.
       LOCKSMITH_OIDC_ISSUER: ${LOCKSMITH_AUTH_URL:-http://localhost:8180}/realms/locksmith

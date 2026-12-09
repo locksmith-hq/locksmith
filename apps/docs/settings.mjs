@@ -171,7 +171,7 @@ export const settings = [
   {
     name: "LOCKSMITH_GATEWAY_INTERNAL_URL",
     group: "server",
-    default: "*compose*: `http://gateway:8081`; otherwise `LOCKSMITH_GATEWAY_URL`",
+    default: "*compose*: `http://gateway:8081`; *Helm*: `http://127.0.0.1:8081`; otherwise `LOCKSMITH_GATEWAY_URL`",
     meaning:
       "Where the server calls the gateway to share a saved secret by link, when that is not the public address: on a container network, `localhost` inside the server's container is the server itself.",
   },

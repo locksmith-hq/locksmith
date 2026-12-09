@@ -50,7 +50,7 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_WORKSPACE_NAME` | *compose*: from `.env` | See the compose setting of the same name. |
 | `LOCKSMITH_CONSOLE_URL` | *compose*: `LOCKSMITH_URL` | The console's public address. The setup link starts with it, and agents that sign in through MCP are sent to it. |
 | `LOCKSMITH_GATEWAY_URL` | *compose*: from `.env` | See the compose setting of the same name. Needs `LOCKSMITH_GATEWAY_SERVICE_TOKEN`, which is made on first start. |
-| `LOCKSMITH_GATEWAY_INTERNAL_URL` | *compose*: `http://gateway:8081`; otherwise `LOCKSMITH_GATEWAY_URL` | Where the server calls the gateway to share a saved secret by link, when that is not the public address: on a container network, `localhost` inside the server's container is the server itself. |
+| `LOCKSMITH_GATEWAY_INTERNAL_URL` | *compose*: `http://gateway:8081`; *Helm*: `http://127.0.0.1:8081`; otherwise `LOCKSMITH_GATEWAY_URL` | Where the server calls the gateway to share a saved secret by link, when that is not the public address: on a container network, `localhost` inside the server's container is the server itself. |
 | `LOCKSMITH_OIDC_ISSUER` | *compose*: `LOCKSMITH_AUTH_URL/realms/locksmith` | The sign-in issuer (`iss`) user tokens must carry. Set together with the audience and the JWKS URL, or not at all. |
 | `LOCKSMITH_OIDC_AUDIENCE` | *compose*: `locksmith-api` | The audience (`aud`) user tokens must include. |
 | `LOCKSMITH_OIDC_JWKS_URL` | *compose*: Keycloak inside the compose network | Where the server fetches the issuer's signing keys. An `http` or `https` URL the container can reach. |

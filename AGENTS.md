@@ -44,7 +44,7 @@ CI jobs call the same `just` recipes as `just ci`, so run `just quick` locally a
 - Do not turn on auto-merge when the PR asks the owner a question or should not land yet; say so in the PR body.
 
 ## End-to-end tests
-Every Playwright test goes in `tests/playwright`: one project per platform (`ui/web`, `ui/mobile`, `ui/desktop`, `ui/selfhost`) and per backend service (`backend/api`, `backend/gateway`), each on a stack (`E2E_STACK`). Its README says where a new test goes; `just e2e-web` and `just e2e-selfhost` run them. Do not add a Playwright config anywhere else.
+Every Playwright test goes in `tests/playwright`: one project per platform (`ui/web`, `ui/mobile`, `ui/desktop`, `ui/selfhost`) and per backend service (`backend/api`, `backend/gateway`), each on a stack (`E2E_STACK`). Its README says where a new test goes; `just e2e-web` and `just e2e-selfhost` run them. In CI, e2e-web runs nightly and on main, and on a pull request only when it has the `e2e` label. Do not add a Playwright config anywhere else.
 
 ## Diagrams
 `docs/architecture*.html` are the design diagrams. `scripts/diagram-check.sh` (hygiene) fails when a migration's table is on no schema page, a crate, service, app, package or integration is in no diagram (or in `docs/architecture-undrawn.txt` with a reason), or a diagram names code that is gone. Update the diagram in the same PR as the code. A new schema page gets a tab on every schema page.

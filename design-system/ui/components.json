@@ -39,6 +39,7 @@
   "hold-to-confirm": "HoldToConfirm, a button that must be held until its bolt is thrown.",
   "input": "Input, from shadcn/ui.",
   "input-group": "InputGroup, from shadcn/ui.",
+  "input-otp": "InputOTP, from shadcn/ui: a code typed or pasted into one box per character.",
   "item": "Item, from shadcn/ui.",
   "kbd": "Kbd, from shadcn/ui.",
   "kebab-button": "KebabButton, the three-dot button that opens a menu of more actions.",

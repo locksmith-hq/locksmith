@@ -116,6 +116,15 @@
 :is([data-slot="input"], [data-slot="textarea"])::placeholder { color: var(--muted-foreground); }
 :is([data-slot="input"], [data-slot="textarea"]):focus-visible { outline: 2px solid var(--brand); outline-offset: 0; border-color: transparent; background: var(--card); box-shadow: 0 0 0 5px var(--brand-weak); }
 :is([data-slot="input"], [data-slot="textarea"])[aria-invalid="true"] { border-color: var(--destructive-text); background: var(--destructive-weak); }
+/* InputOTP: one recessed well per digit, the active one lit like a focused input. */
+[data-slot="input-otp-group"] { gap: 8px; }
+[data-slot="input-otp-slot"] { width: 44px; height: 52px; border: 1px solid var(--input); border-radius: var(--radius-lg); background: var(--background); color: var(--foreground); font: 500 var(--font-size-xl) var(--font-mono); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.12); transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
+[data-slot="input-otp-slot"][data-filled] { background: var(--card); }
+[data-slot="input-otp-slot"][data-active="true"] { border-color: var(--brand); background: var(--card); box-shadow: 0 0 0 4px var(--brand-weak); }
+:has(> * > [data-slot="input-otp"][aria-invalid="true"], > [data-slot="input-otp"][aria-invalid="true"]) [data-slot="input-otp-slot"], [data-slot="input-otp-slot"][aria-invalid="true"] { border-color: var(--destructive-text); background: var(--destructive-weak); }
+[data-slot="input-otp-caret-line"] { width: 1.5px; height: 22px; background: var(--brand); animation: ls-otp-caret 1s step-end infinite; }
+[data-slot="input-otp-separator"] { padding: 0 6px; color: var(--muted-foreground); }
+[data-slot="input-otp-separator"] svg { width: 16px; height: 16px; }
 /* Field: label over the well, hint or error under it. */
 [data-slot="field"] { gap: 6px; }
 :is([data-slot="label"], [data-slot="field-label"]) { font-size: var(--font-size-sm); line-height: 20px; font-weight: 600; color: var(--foreground); }

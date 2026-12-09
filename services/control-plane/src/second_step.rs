@@ -37,6 +37,8 @@ pub const MAX_PER_HOUR: i64 = 5;
 pub const PROVEN_LIFE: Duration = Duration::days(30);
 /// The same, for an issuer that sets no session marker: the key is then the user alone.
 pub const PROVEN_LIFE_UNMARKED: Duration = Duration::hours(12);
+/// How long a sign-in pass from an owner or admin lets a member into their workspace without a code (MF-7).
+pub const PASS_LIFE: Duration = Duration::hours(24);
 
 /// One sign-in at the issuer, as a SHA-256 (no token or marker is stored).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,6 +409,44 @@ pub async fn end(
             Ok(())
         })
     })
+    .await
+}
+
+/// Whether `user_id` holds a live sign-in pass for the workspace `org_id`.
+pub async fn has_pass(db: &Database, org_id: Uuid, user_id: Uuid) -> Result<bool, ApiError> {
+    db.with_org(org_id, move |c| {
+        Box::pin(async move {
+            let live: bool = sql::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM sign_in_passes \
+                 WHERE org_id = $1 AND user_id = $2 AND expires_at > now())",
+            )
+            .bind(org_id)
+            .bind(user_id)
+            .fetch_one(c)
+            .await?;
+            Ok(live)
+        })
+    })
+    .await
+}
+
+/// Record a pass for `member`, given by `by`, inside the caller's transaction (bound to `org_id`). Returns when it
+/// ends.
+pub async fn give_pass(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    by: Uuid,
+    member: Uuid,
+) -> sql::Result<OffsetDateTime> {
+    sql::query_scalar(
+        "INSERT INTO sign_in_passes (org_id, user_id, given_by, expires_at) \
+         VALUES ($1, $2, $3, now() + make_interval(secs => $4)) RETURNING expires_at",
+    )
+    .bind(org_id)
+    .bind(member)
+    .bind(by)
+    .bind(PASS_LIFE.as_seconds_f64())
+    .fetch_one(c)
     .await
 }
 

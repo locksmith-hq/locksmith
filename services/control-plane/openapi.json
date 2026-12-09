@@ -2046,6 +2046,7 @@
           "agents.paused",
           "agents.resumed",
           "session.revoked",
+          "auth.sign_in_pass.given",
           "notification.test"
         ],
         "type": "string"
@@ -6300,6 +6301,20 @@
           "proven",
           "ask_every_sign_in",
           "can_send"
+        ],
+        "type": "object"
+      },
+      "SignInPass": {
+        "description": "A sign-in pass just given.",
+        "properties": {
+          "expires_at": {
+            "description": "Until when the member gets into this workspace without a code (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expires_at"
         ],
         "type": "object"
       },
@@ -15158,6 +15173,99 @@
           }
         ],
         "summary": "Block a person's agents, now and when they reconnect",
+        "tags": [
+          "members"
+        ]
+      }
+    },
+    "/v1/orgs/current/members/{user_id}/sign-in-pass": {
+      "post": {
+        "description": "For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin). The pass covers this workspace only and ends after 24 hours; it is audited and the owners are notified.",
+        "operationId": "give_sign_in_pass",
+        "parameters": [
+          {
+            "description": "The member's user public id",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInPass"
+                }
+              }
+            },
+            "description": "Given"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "Let a member sign in without a code for 24 hours",
         "tags": [
           "members"
         ]

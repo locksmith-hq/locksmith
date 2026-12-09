@@ -1,0 +1,85 @@
+//! `locksmith sign-in-rules reset` (decision MF-8): the way back in for a self-hosted install that requires email
+//! codes and lost its mail server. Run on the server with the owner database URL, so only whoever runs the install
+//! can use it.
+//!
+//! In one transaction it turns every sign-in method back on and stops requiring a code in every workspace, and turns
+//! off every user's own "ask for a code" setting. Each workspace it changed gets `org.sign_in_rules_reset`, and each
+//! user whose setting it turned off gets `auth.email_code.switched` (off) in their personal org, both with the
+//! `server_command` service as the actor.
+
+use std::time::Duration;
+
+use sqlx_postgres::{PgConnectOptions, PgPoolOptions};
+use uuid::Uuid;
+
+use crate::audit;
+use crate::db::sql::{self, PgConnection};
+
+/// What a reset changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reset {
+    /// Workspaces whose rules were not the defaults.
+    pub workspaces: usize,
+    /// Users who had asked for a code at every sign-in.
+    pub users: usize,
+}
+
+/// Reset the sign-in rules of every workspace and every user's own setting. Logs no connection details.
+pub async fn run(owner: PgConnectOptions) -> Result<Reset, sql::Error> {
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect_with(owner)
+        .await?;
+    let result = async {
+        let mut tx = pool.begin().await?;
+        let reset = reset_in(&mut tx).await?;
+        tx.commit().await?;
+        Ok(reset)
+    }
+    .await;
+    pool.close().await;
+    result
+}
+
+async fn bind_org(c: &mut PgConnection, org_id: Uuid) -> Result<(), sql::Error> {
+    sql::query("SELECT set_config('app.org_id', $1, true)")
+        .bind(org_id.to_string())
+        .execute(c)
+        .await?;
+    Ok(())
+}
+
+async fn reset_in(c: &mut PgConnection) -> Result<Reset, sql::Error> {
+    let orgs: Vec<Uuid> = sql::query_scalar(
+        "UPDATE orgs SET allow_password = true, allow_google = true, allow_github = true, \
+         require_email_code = false \
+         WHERE deleted_at IS NULL \
+           AND NOT (allow_password AND allow_google AND allow_github AND NOT require_email_code) \
+         RETURNING id",
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    for &org_id in &orgs {
+        bind_org(c, org_id).await?;
+        audit::append(c, org_id, &audit::org_sign_in_rules_reset(org_id)).await?;
+    }
+    let users: Vec<(Uuid, Uuid)> = sql::query_as(
+        "UPDATE users SET email_code_on = false WHERE email_code_on RETURNING id, personal_org_id",
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    for &(user_id, org_id) in &users {
+        bind_org(c, org_id).await?;
+        audit::append(
+            c,
+            org_id,
+            &audit::email_code_switched_by_server(user_id, org_id),
+        )
+        .await?;
+    }
+    Ok(Reset {
+        workspaces: orgs.len(),
+        users: users.len(),
+    })
+}

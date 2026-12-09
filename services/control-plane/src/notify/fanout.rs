@@ -191,8 +191,25 @@ fn int_attr(attrs: &str, key: &str) -> Option<u64> {
         .as_u64()
 }
 
+/// An `id` attribute of a ledger event (`{"<key>": {"id": "<uuid>"}}`), or `None`.
+fn id_attr(attrs: &str, key: &str) -> Option<Uuid> {
+    let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
+    Uuid::try_parse(v.get(key)?.get("id")?.as_str()?).ok()
+}
+
+/// A member's email, visible while they are a member of the bound org (migration 0025).
+async fn member_email(c: &mut PgConnection, id: Uuid) -> Result<Option<String>, sql::Error> {
+    Ok(
+        sql::query_scalar::<_, Option<String>>("SELECT email FROM users WHERE id = $1")
+            .bind(id)
+            .fetch_optional(c)
+            .await?
+            .flatten(),
+    )
+}
+
 /// The allow-listed payload: typed columns and names looked up by id. `attrs` is read for one
-/// integer only.
+/// integer (a revoke's count) or one id (the member a sign-in pass was given to) only.
 async fn payload(
     c: &mut PgConnection,
     org_id: Uuid,
@@ -205,9 +222,16 @@ async fn payload(
         Some((kind, id)) => self::actor(&mut *c, org_id, &kind, id).await?,
         None => None,
     };
-    let object_name = match target {
-        Some((kind, id)) => object_name(&mut *c, org_id, &kind, &id).await?,
-        None => None,
+    let object_name = if kind == Kind::SignInPassGiven {
+        match id_attr(ev.try_get("attrs")?, "member_id") {
+            Some(member) => member_email(&mut *c, member).await?,
+            None => None,
+        }
+    } else {
+        match target {
+            Some((kind, id)) => object_name(&mut *c, org_id, &kind, &id).await?,
+            None => None,
+        }
     };
     let count = if kind == Kind::SessionRevoked {
         int_attr(ev.try_get("attrs")?, "sessions_revoked")
@@ -333,5 +357,17 @@ mod tests {
         assert_eq!(int_attr(attrs, "neg"), None);
         assert_eq!(int_attr(attrs, "missing"), None);
         assert_eq!(int_attr("not json", "sessions_revoked"), None);
+    }
+
+    #[test]
+    fn reads_one_id_from_the_attributes() {
+        let attrs =
+            r#"{"member_id":{"id":"0197c1f0-0000-7000-8000-0000000000b2"},"other":{"int":1}}"#;
+        assert_eq!(
+            id_attr(attrs, "member_id"),
+            Uuid::try_parse("0197c1f0-0000-7000-8000-0000000000b2").ok()
+        );
+        assert_eq!(id_attr(attrs, "other"), None);
+        assert_eq!(id_attr(r#"{"member_id":{"id":"x"}}"#, "member_id"), None);
     }
 }

@@ -1301,3 +1301,30 @@ async fn mcp_revoke_skips_the_issuer_when_no_admin_client_is_configured() {
     assert!(admin_requests(&f).await.is_empty(), "no issuer call");
     assert!(ledger(&f, "mcp.issuer_revoke").await.is_empty());
 }
+
+#[tokio::test]
+async fn mcp_a_user_who_asks_for_an_email_code_is_sent_to_the_console_first() {
+    let f = start().await;
+    let mut alice = Person::connect(&f, "alice").await;
+    let (err, _) = alice.call("list_projects", json!({})).await;
+    assert!(!err);
+    let mut c = f.pg.admin().await;
+    sqlx_core::query::query("UPDATE users SET email_code_on = true WHERE subject = 'alice'")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let (err, out) = alice.call("list_projects", json!({})).await;
+    assert!(err);
+    assert_eq!(out["error"]["code"], "second-step-required");
+    assert!(
+        out.to_string().contains("enter the code we email you"),
+        "the agent is told where to enter it: {out}"
+    );
+    sqlx_core::query::query("UPDATE users SET email_code_on = false WHERE subject = 'alice'")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    let (err, _) = alice.call("list_projects", json!({})).await;
+    assert!(!err);
+}

@@ -7,6 +7,8 @@
 //! * `PUT /v1/me/sign-in-code/setting`: ask for a code at every sign-in, or stop asking.
 //! * `GET` and `PUT /v1/orgs/current/sign-in-rules`: the methods a workspace accepts and whether
 //!   it requires a code. Everyone in it reads them; owners and admins change them.
+//! * `POST /v1/orgs/current/members/{user_id}/sign-in-pass`: an owner or admin lets a member who cannot reach their
+//!   email into the workspace without a code for 24 hours (MF-7).
 //!
 //! The code routes need a verified human bearer token and no workspace, so a user whose workspace
 //! refuses every request until the code is entered can still get one. The code is never in a
@@ -14,12 +16,13 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use super::audit_append;
-use super::extract::ApiJson;
+use super::extract::{ApiJson, ApiPath};
 use super::responses::{ReadErrors, WriteErrors};
 use crate::app::AppState;
 use crate::audit;
@@ -379,4 +382,65 @@ pub async fn set_rules(
         can_send: state.mailer().is_some(),
         personal: false,
     }))
+}
+
+/// A sign-in pass just given.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SignInPass {
+    /// Until when the member gets into this workspace without a code (RFC 3339).
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub expires_at: OffsetDateTime,
+}
+
+/// `POST /v1/orgs/current/members/{user_id}/sign-in-pass`: let a member in without a code for 24 hours.
+#[utoipa::path(
+    post,
+    path = "/v1/orgs/current/members/{user_id}/sign-in-pass",
+    operation_id = "give_sign_in_pass",
+    tag = "members",
+    summary = "Let a member sign in without a code for 24 hours",
+    description = "For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin). The pass covers this workspace only and ends after 24 hours; it is audited and the owners are notified.",
+    params(("user_id" = String, Path, description = "The member's user public id")),
+    responses((status = 201, description = "Given", body = SignInPass), WriteErrors),
+)]
+pub async fn give_pass(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(target): ApiPath<String>,
+) -> Result<(StatusCode, Json<SignInPass>), ApiError> {
+    let me = org.manager(true)?;
+    if org.member.is_none() {
+        return Err(ApiError::conflict(
+            "A personal workspace has no one else to give a sign-in pass to.",
+        ));
+    }
+    let member = super::resolve(&state, org, crate::public_id::Kind::User, &target).await?;
+    if member == me {
+        return Err(ApiError::conflict(
+            "You cannot give yourself a sign-in pass. Ask another owner or admin.",
+        ));
+    }
+    let org_id = org.org_id;
+    let expires_at = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let is_member: bool = crate::db::sql::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM memberships WHERE org_id = $1 AND user_id = $2)",
+                )
+                .bind(org_id)
+                .bind(member)
+                .fetch_one(&mut *c)
+                .await?;
+                if !is_member {
+                    return Err(ApiError::not_found());
+                }
+                let expires_at = second_step::give_pass(c, org_id, me, member).await?;
+                audit::append(c, org_id, &audit::sign_in_pass_given(me, org_id, member)).await?;
+                Ok(expires_at)
+            })
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(SignInPass { expires_at })))
 }

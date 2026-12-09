@@ -40,13 +40,16 @@ pub enum Kind {
     AgentsResumed,
     #[serde(rename = "session.revoked")]
     SessionRevoked,
+    /// An owner or admin let a member in without an email code for 24 hours.
+    #[serde(rename = "auth.sign_in_pass.given")]
+    SignInPassGiven,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -55,6 +58,7 @@ impl Kind {
         Self::AgentsPaused,
         Self::AgentsResumed,
         Self::SessionRevoked,
+        Self::SignInPassGiven,
         Self::Test,
     ];
 
@@ -68,6 +72,7 @@ impl Kind {
             Self::AgentsPaused => "agents.paused",
             Self::AgentsResumed => "agents.resumed",
             Self::SessionRevoked => "session.revoked",
+            Self::SignInPassGiven => "auth.sign_in_pass.given",
             Self::Test => "notification.test",
         }
     }
@@ -83,6 +88,7 @@ impl Kind {
             Self::SessionRevoked => "/access/sessions",
             Self::GrantRevoked | Self::RelayDenied | Self::GitDenied => "/access/grants",
             Self::HoneyTriggered => "/access/activity",
+            Self::SignInPassGiven => "/members",
             Self::Test => "/notifications",
         }
     }
@@ -249,6 +255,17 @@ pub fn describe(p: &Payload) -> Described {
             "The gateway refused it, so no credential left Locksmith. Check the agent's grants if it should have worked.".into(),
             Level::Action,
             GATEWAY,
+        ),
+        Kind::SignInPassGiven => words(
+            format!(
+                "{} can sign in without a code",
+                p.object_name.as_deref().unwrap_or("A member")
+            ),
+            format!(
+                "{who} gave them a sign-in pass: for 24 hours they get into this workspace without the code we email. If nobody asked for it, check with them."
+            ),
+            Level::Action,
+            "Security",
         ),
         Kind::Test => words(
             "Email alerts work".into(),

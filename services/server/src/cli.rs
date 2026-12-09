@@ -5,6 +5,7 @@
 //! locksmith migrate                   apply the schema migrations and exit
 //! locksmith keys export <file>        write a backup of the key directory to a new file (0600)
 //! locksmith keys import <file>        restore a backup into an empty key directory
+//! locksmith sign-in-rules reset       every sign-in method on, no email code required (lost mail server)
 //! locksmith healthcheck [URL]         exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
 //! locksmith version
 //! ```
@@ -35,6 +36,8 @@ pub enum Command {
     KeysExport(std::path::PathBuf),
     /// `keys import <file>`: restore a backup into an empty key directory.
     KeysImport(std::path::PathBuf),
+    /// `sign-in-rules reset`: turn every sign-in method back on and stop requiring email codes.
+    SignInRulesReset,
     Healthcheck(String),
     Version,
     Help,
@@ -62,6 +65,8 @@ pub const USAGE: &str = "usage: locksmith <command>
   keys export <file>       write a backup of every key in $LOCKSMITH_DATA_DIR/keys to a new file
                            (never to the terminal); copy it off the host
   keys import <file>       restore a backup into an empty $LOCKSMITH_DATA_DIR/keys
+  sign-in-rules reset      turn every sign-in method back on and stop asking for email codes, in every
+                           workspace and for every user (for an install that can no longer send email)
   healthcheck [URL]        exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
   version                  print the version
 
@@ -85,6 +90,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, Usage> {
         ["keys", ..] => Err(Usage(
             "usage: locksmith keys export|import <file>".to_owned(),
         )),
+        ["sign-in-rules", "reset"] => Ok(Command::SignInRulesReset),
+        ["sign-in-rules", ..] => Err(Usage("usage: locksmith sign-in-rules reset".to_owned())),
         ["healthcheck"] => Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned())),
         ["healthcheck", url] => Ok(Command::Healthcheck((*url).to_owned())),
         ["version" | "--version" | "-V"] => Ok(Command::Version),
@@ -146,6 +153,7 @@ pub async fn run_with(command: Command, build: impl FnOnce(AppState) -> axum::Ro
     match command {
         Command::Serve(part) => serve(part, build).await,
         Command::Migrate => migrate().await,
+        Command::SignInRulesReset => sign_in_rules_reset().await,
         Command::KeysExport(file) => keys_command(&file, true),
         Command::KeysImport(file) => keys_command(&file, false),
         Command::Healthcheck(url) => match healthcheck(&url).await {
@@ -211,22 +219,51 @@ fn keys_command(file: &std::path::Path, export: bool) -> ExitCode {
     }
 }
 
-/// Apply the embedded migrations with the owner role's URL. Logs no connection details.
-async fn migrate() -> ExitCode {
+/// The owner role's connection, from its URL. Says which variable is missing or invalid, never its value.
+fn owner_options() -> Result<ls_control_plane::db::sql::PgConnectOptions, ExitCode> {
     use ls_control_plane::{config, db};
     let Ok(url) = std::env::var(config::ENV_DATABASE_OWNER_URL) else {
         eprintln!(
             "environment variable {} is not set",
             config::ENV_DATABASE_OWNER_URL
         );
-        return ExitCode::FAILURE;
+        return Err(ExitCode::FAILURE);
     };
-    let Ok(options) = db::connect_options(&secrecy::SecretString::from(url)) else {
+    db::connect_options(&secrecy::SecretString::from(url)).map_err(|_| {
         eprintln!(
             "environment variable {} has an invalid value",
             config::ENV_DATABASE_OWNER_URL
         );
-        return ExitCode::FAILURE;
+        ExitCode::FAILURE
+    })
+}
+
+/// Turn every sign-in method back on and stop requiring email codes (decision MF-8). Logs no connection details.
+async fn sign_in_rules_reset() -> ExitCode {
+    let options = match owner_options() {
+        Ok(o) => o,
+        Err(code) => return code,
+    };
+    match ls_control_plane::sign_in_reset::run(options).await {
+        Ok(r) => {
+            println!(
+                "sign-in rules reset: {} workspace(s) back to every method with no email code, {} user(s) no longer asked for a code",
+                r.workspaces, r.users
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("sign-in rules reset failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Apply the embedded migrations with the owner role's URL. Logs no connection details.
+async fn migrate() -> ExitCode {
+    let options = match owner_options() {
+        Ok(o) => o,
+        Err(code) => return code,
     };
     match ls_control_plane::migrate::run(options).await {
         Ok(()) => {
@@ -326,6 +363,12 @@ mod tests {
         assert!(p(&["keys", "export", "-"]).is_err(), "never the terminal");
         assert!(p(&["keys", "import", "-"]).is_err());
         assert!(p(&["keys", "show", "x"]).is_err());
+        assert_eq!(
+            p(&["sign-in-rules", "reset"]),
+            Ok(Command::SignInRulesReset)
+        );
+        assert!(p(&["sign-in-rules"]).is_err());
+        assert!(p(&["sign-in-rules", "show"]).is_err());
         assert_eq!(
             p(&["healthcheck"]),
             Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned()))

@@ -554,6 +554,36 @@ pub fn auth_email_code_switched(user: Uuid, org_id: Uuid, on: bool) -> Event {
     }
 }
 
+/// `auth.sign_in_pass.given`: an owner or admin let `member` into the org without a code for 24 hours.
+pub fn sign_in_pass_given(user: Uuid, org_id: Uuid, member: Uuid) -> Event {
+    let attrs = Attrs::new().id(attr::MEMBER_ID, member);
+    membership(kind::AUTH_SIGN_IN_PASS_GIVEN, user, org_id, attrs)
+}
+
+/// `org.sign_in_rules_reset`: `locksmith sign-in-rules reset` turned every method back on and stopped requiring a
+/// code.
+pub fn org_sign_in_rules_reset(org_id: Uuid) -> Event {
+    admin(
+        kind::ORG_SIGN_IN_RULES_RESET,
+        Actor::Service(ls_audit::service::SERVER_COMMAND),
+        Target::Org(org_id),
+        Attrs::new(),
+    )
+}
+
+/// `auth.email_code.switched` (off) by `locksmith sign-in-rules reset`, in the user's personal org.
+pub fn email_code_switched_by_server(user: Uuid, org_id: Uuid) -> Event {
+    Event {
+        kind: kind::AUTH_EMAIL_CODE_SWITCHED,
+        actor: Actor::Service(ls_audit::service::SERVER_COMMAND),
+        target: Some(Target::Org(org_id)),
+        outcome: outcome::OK,
+        attrs: Attrs::new()
+            .id(attr::MEMBER_ID, user)
+            .code(attr::ENABLED, on_off(false)),
+    }
+}
+
 /// `org.sign_in_rules_changed`: the methods the org now accepts and whether it requires a code.
 pub fn org_sign_in_rules_changed(
     user: Uuid,

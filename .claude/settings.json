@@ -6,6 +6,45 @@
           {
             "type": "command",
             "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] && command -v docker >/dev/null && ! docker info >/dev/null 2>&1 && { sudo -n sh -c 'test -e /etc/docker/daemon.json || { mkdir -p /etc/docker && echo \"{\\\"registry-mirrors\\\":[\\\"https://mirror.gcr.io\\\"]}\" >/etc/docker/daemon.json; }'; (sudo -n service docker start || sudo -n dockerd) >/tmp/dockerd.log 2>&1 & } ; exit 0"
+          },
+          {
+            "type": "command",
+            "command": "git -C \"$CLAUDE_PROJECT_DIR\" config core.hooksPath .githooks; exit 0"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/hooks/claude-bash-guard.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/hooks/claude-edit.sh\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/hooks/claude-stop.sh\"",
+            "timeout": 600
           }
         ]
       }

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Before a push: the same checks as `just quick` for the branch's commits, plus the layout and migration guards.
+# Installed by `npm install` (package.json "prepare") or `just hooks`: git config core.hooksPath .githooks
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+bash scripts/quick.sh origin/main
+bash scripts/tree-check.sh
+bash scripts/check-migrations.sh origin/main

@@ -34,6 +34,13 @@ if [ -e infra/tofu ]; then
   echo "tree-check: infra/tofu belongs in the private locksmith-cloud repo, not here" >&2; fail=1
 fi
 
+# No two tracked paths may differ only in letter case: macOS and Windows treat them as one file, so the build breaks
+# there while Linux CI passes (Waitlist.tsx/waitlist.ts in #837, Settings.tsx/settings.ts fixed in #964).
+while IFS= read -r p; do
+  echo "tree-check: paths differ only in letter case (macOS/Windows see one file): $p" >&2
+  fail=1
+done < <(git ls-files | sort -f | uniq -di)
+
 # docs/testing.md must have a row per component directory.
 bash scripts/test-recipes-check.sh || fail=1
 

@@ -73,14 +73,32 @@ export async function invite(page: Page, email: string): Promise<string> {
   await page.getByRole("button", { name: "Send invite" }).click();
   const link = (await page.locator("code", { hasText: "#/invite/" }).innerText()).trim();
   expect(link).toMatch(/\/#\/invite\/[\w-]+$/);
+  // Closed, so the next invite's link is the only one on the page.
+  await page.getByRole("button", { name: "I have copied it" }).click();
   return link;
 }
 
 /** Opens an invite link in a new browser, creates the account and checks it lands in the install's workspace. */
-export async function acceptInvite(browser: Browser, link: string, email: string, lastName?: string) {
+export async function acceptInvite(browser: Browser, link: string, email: string, lastName?: string): Promise<Page> {
   const member = await freshPage(browser);
   await member.goto(link);
   await signUpHere(member, email, lastName);
   await expect(consoleHome(member)).toBeVisible();
   await expect(member.getByRole("banner", { name: "Workspace" })).toContainText("Locksmith");
+  return member;
+}
+
+/** Shares a saved secret by link from its project's Secret sharing page and returns the link. */
+export async function shareSaved(page: Page, project: string, name: string, label: string): Promise<string> {
+  await open(page, `#/secrets/${project}/sharing`);
+  await page.getByRole("button", { name: "Share a secret" }).first().click();
+  const sheet = page.getByRole("form", { name: "Share a secret" });
+  await sheet.getByRole("radio", { name: "Saved secret" }).click();
+  await sheet.getByLabel("Name", { exact: true }).fill(label);
+  const confirm = sheet.getByLabel(`Type ${name} to confirm`);
+  if (await confirm.isVisible()) await confirm.fill(name);
+  await sheet.getByRole("button", { name: "Create link" }).click();
+  const link = await page.getByRole("textbox", { name: "Share link" }).inputValue();
+  expect(link).toMatch(/\/#\/s\/[A-Za-z0-9_-]{43}$/);
+  return link;
 }

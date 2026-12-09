@@ -53,6 +53,9 @@ spec:
               value: {{ .Values.urls.console | quote }}
             - name: LOCKSMITH_GATEWAY_URL
               value: {{ .Values.urls.gateway | quote }}
+            # The gateway runs in this pod: the server calls it there, whatever its public address.
+            - name: LOCKSMITH_GATEWAY_INTERNAL_URL
+              value: http://127.0.0.1:8081
             - name: LOCKSMITH_WORKSPACE_NAME
               value: {{ .Values.workspaceName | quote }}
             # Sign-in: the browser reaches Keycloak at urls.auth, the server fetches its keys inside the cluster.

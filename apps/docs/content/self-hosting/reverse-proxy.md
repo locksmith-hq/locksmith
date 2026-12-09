@@ -38,8 +38,9 @@ Then run `docker compose up -d`.
 
 - The sign-in service is set up for `LOCKSMITH_URL` on its first start and keeps that address afterwards. Choose the
   console's final address before the first start.
-- The server calls the gateway at `LOCKSMITH_GATEWAY_URL` to share a saved secret by link, so that address must also
-  resolve and be reachable from inside the `locksmith` container.
+- `LOCKSMITH_GATEWAY_URL` is the address agents use. The server itself calls the gateway inside the compose network
+  (`LOCKSMITH_GATEWAY_INTERNAL_URL`, already set to `http://gateway:8081`), so the public address need not be
+  reachable from the `locksmith` container.
 - Agents that use the gateway's MCP endpoint need its host name allowed: add
   `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS: gateway.example.com` to the `gateway` service in `compose.override.yaml`.
 

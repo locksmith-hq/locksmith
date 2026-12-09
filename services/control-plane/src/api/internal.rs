@@ -496,6 +496,33 @@ impl RelayEventKind {
     }
 }
 
+impl RelayEventKind {
+    /// An agent used the secret: the gateway is about to send it, or sent it, upstream. Denials and outcomes are not
+    /// a new use.
+    fn uses_secret(self) -> bool {
+        matches!(
+            self,
+            Self::Attempt
+                | Self::GitFetch
+                | Self::GitPush
+                | Self::AwsIssued
+                | Self::DbSessionOpened
+        )
+    }
+}
+
+/// Set the secret's `last_used_at` (migration 0062), at most once a minute so a busy secret costs one write a minute.
+async fn mark_used(c: &mut sql::PgConnection, secret_id: Uuid) -> sql::Result<()> {
+    sql::query(
+        "UPDATE secrets SET last_used_at = now() WHERE id = $1 \
+         AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+    )
+    .bind(secret_id)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
 impl NewRelayEvent {
     /// The session the event belongs to: the secret's, or the agent MCP endpoint's for a
     /// credential issued by an MCP tool.
@@ -730,6 +757,7 @@ pub async fn append_event(
         _ => None,
     };
     let (agent_id, jti, used) = (input.agent_id, input.token_jti, input.session_use());
+    let used_secret = input.kind.uses_secret().then_some(input.secret_id);
     let mut event = input.into_event()?;
     let org_id = org.org_id;
     let appended = state
@@ -737,6 +765,9 @@ pub async fn append_event(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 tag_event(c, org_id, agent_id, jti, Some(used), &mut event).await?;
+                if let Some(secret) = used_secret {
+                    mark_used(c, secret).await?;
+                }
                 match attempt_id {
                     Some(a) => crate::audit::append_outcome_once(c, org_id, a, &event).await,
                     None => crate::audit::append(c, org_id, &event)

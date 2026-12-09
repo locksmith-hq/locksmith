@@ -2154,3 +2154,70 @@ async fn public_id(pg: &common::Pg, table: &str, id: Uuid) -> String {
     .await
     .unwrap()
 }
+
+/// Self-host trial 2, finding 3: a use the gateway records sets the secret's `last_used_at`, which the secrets list
+/// reports; a denial does not count as a use.
+#[tokio::test]
+async fn a_relay_attempt_marks_the_secret_used() {
+    let f = Fixture::start().await;
+    let org = f.org("org-last-used").await;
+    let p = id(&dev(
+        &f.app,
+        "POST",
+        "/v1/projects",
+        org,
+        Some(json!({"name": "payments"})),
+    )
+    .await);
+    let e = id(&dev(
+        &f.app,
+        "POST",
+        &format!("/v1/projects/{p}/environments"),
+        org,
+        Some(json!({"name": "preview"})),
+    )
+    .await);
+    let secrets = format!("/v1/projects/{p}/environments/{e}/secrets");
+    let r = dev(&f.app, "POST", &secrets, org, Some(json!({"name": "USED"}))).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let used = id(&r);
+    let refused = id(&dev(
+        &f.app,
+        "POST",
+        &secrets,
+        org,
+        Some(json!({"name": "REFUSED"})),
+    )
+    .await);
+    let last_used = |items: &Value, s: Uuid| {
+        items["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == json!(s))
+            .unwrap()["last_used_at"]
+            .clone()
+    };
+    let before = dev(&f.app, "GET", &secrets, org, None).await;
+    assert_eq!(last_used(&before.body, used), Value::Null, "{}", before.raw);
+
+    let auth = bearer(TOKEN);
+    let agent = Uuid::now_v7();
+    let r = post_event(&f.app, Some(&auth), Some(org), &attempt(agent, used)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let denied = json!({
+        "kind": "relay.denied", "outcome": "no_grant", "agent_id": agent, "secret_id": refused,
+        "method": "GET", "host": "api.example.com",
+    });
+    let r = post_event(&f.app, Some(&auth), Some(org), &denied).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+
+    let after = dev(&f.app, "GET", &secrets, org, None).await;
+    assert!(last_used(&after.body, used).is_string(), "{}", after.raw);
+    assert_eq!(
+        last_used(&after.body, refused),
+        Value::Null,
+        "{}",
+        after.raw
+    );
+}

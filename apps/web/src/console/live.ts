@@ -1110,7 +1110,7 @@ export async function load(
           name: s.name,
           version: s.version_count,
           updated: secs(s.updated_at),
-          lastUsed: null, // the API does not report it
+          lastUsed: s.last_used_at ? secs(s.last_used_at) : null,
           restricted: s.restricted || e.restricted,
           grants: grants
             .filter((g) => g.secret_id === s.id)

@@ -3745,6 +3745,11 @@ export interface components {
                 description: string;
                 environment_id: string;
                 id: string;
+                /**
+                 * Format: date-time
+                 * @description When an agent last used it through the gateway, to the minute; `null` when never.
+                 */
+                last_used_at?: string | null;
                 name: string;
                 project_id: string;
                 /**
@@ -4194,6 +4199,11 @@ export interface components {
             description: string;
             environment_id: string;
             id: string;
+            /**
+             * Format: date-time
+             * @description When an agent last used it through the gateway, to the minute; `null` when never.
+             */
+            last_used_at?: string | null;
             name: string;
             project_id: string;
             /**

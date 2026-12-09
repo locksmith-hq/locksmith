@@ -43,9 +43,38 @@ for svc in core keycloak; do
   have="$(docker image inspect -f '{{index .Config.Labels "dev.locksmith.inputs"}}' "locksmith-dev/$svc" 2>/dev/null || true)"
   [ "$have" = "${!want}" ] || stale+=("$svc")
 done
+# E2E_IMAGE_REGISTRY (CI: ghcr.io/<owner>/locksmith-dev): images already built for these exact inputs are pulled
+# instead of rebuilt, tagged <registry>-<svc>:<inputs hash>. The Keycloak build fetches its theme tooling from Maven
+# Central, which answers 429 now and then, so most runs then never reach it. E2E_IMAGE_PUSH=1 (main and the nightly)
+# pushes what was built here for later runs.
+if [ -n "${E2E_IMAGE_REGISTRY:-}" ] && [ ${#stale[@]} -gt 0 ]; then
+  left=()
+  for svc in "${stale[@]}"; do
+    want="CORE_INPUTS_HASH"
+    [ "$svc" = keycloak ] && want="KEYCLOAK_INPUTS_HASH"
+    ref="$E2E_IMAGE_REGISTRY-$svc:${!want}"
+    if docker pull -q "$ref" >/dev/null 2>&1 \
+      && [ "$(docker image inspect -f '{{index .Config.Labels "dev.locksmith.inputs"}}' "$ref")" = "${!want}" ]; then
+      docker tag "$ref" "locksmith-dev/$svc"
+      echo "e2e-web: $svc from $ref" >&2
+    else
+      left+=("$svc")
+    fi
+  done
+  stale=(${left[@]+"${left[@]}"})
+fi
 if [ ${#stale[@]} -gt 0 ]; then
   echo "e2e-web: building ${stale[*]} (inputs changed)" >&2
   "${compose[@]}" build "${stale[@]}"
+  if [ -n "${E2E_IMAGE_REGISTRY:-}" ] && [ "${E2E_IMAGE_PUSH:-}" = 1 ]; then
+    for svc in "${stale[@]}"; do
+      want="CORE_INPUTS_HASH"
+      [ "$svc" = keycloak ] && want="KEYCLOAK_INPUTS_HASH"
+      ref="$E2E_IMAGE_REGISTRY-$svc:${!want}"
+      docker tag "locksmith-dev/$svc" "$ref"
+      docker push -q "$ref" >/dev/null && echo "e2e-web: pushed $ref" >&2 || echo "e2e-web: could not push $ref (the run goes on)" >&2
+    done
+  fi
 fi
 # The other images are pulled only when missing, so an offline run uses the ones already here.
 "${compose[@]}" up -d --wait --pull missing postgres openbao core keycloak mailpit

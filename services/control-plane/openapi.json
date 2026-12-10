@@ -3496,7 +3496,7 @@
             "type": "string"
           },
           "conditions": {
-            "description": "ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must\npin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. Optional for\n`wag`, where they narrow which platform agents map to this agent (`agent_id`,\n`workspace`, `sub`).",
+            "description": "ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must\npin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. Optional for\n`wag`, where they narrow which platform agents may sign in (`agent_id`,\n`workspace`, `sub`).",
             "items": {
               "$ref": "#/components/schemas/ConditionView"
             },

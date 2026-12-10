@@ -51,7 +51,7 @@ export interface NavInput {
 const groups: Record<string, [id: string, label: string, sections: string[]][]> = {
   access: [
     ["sessions", "Sessions", ["sessions", "activity"]],
-    ["agents", "Agents", ["agents"]],
+    ["agents", "Agents", ["agents", "platforms"]],
     ["grants", "Grants", ["grants"]],
     ["bindings", "Bindings", ["bindings"]],
     ["settings", "Settings", ["settings"]],

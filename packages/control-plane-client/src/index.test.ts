@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, bindingDetails, createClient } from "./index";
+import { ApiError, bindingDetails, buildAgentPlatform, createClient } from "./index";
 import { bindingSummaries, forbidden, inviteCreated, lastOwner, members, notFound, pendingInvite } from "./fixtures";
 
 const json = (body: unknown, status = 200) =>
@@ -407,5 +407,27 @@ describe("console client", () => {
       ["Deny", "delete_repository"],
     ]);
     expect(by.pg!.map(([l]) => l)).not.toContain("Allowed actions");
+  });
+});
+
+describe("buildAgentPlatform", () => {
+  it("names no agent or audience, pins the workspace when given and keeps the starting access", () => {
+    expect(
+      buildAgentPlatform({
+        name: " Claude ",
+        issuer: " https://identity.example.com/issuers/iss_1 ",
+        workspace: " wrkspc_1 ",
+        access: [{ projectId: "prj_a" }, { projectId: "prj_b", environmentId: "env_b" }],
+      }),
+    ).toEqual({
+      name: "Claude",
+      issuer_kind: "wag",
+      issuer: "https://identity.example.com/issuers/iss_1",
+      conditions: [{ claim: "workspace", pattern: "wrkspc_1" }],
+      access: [{ project_id: "prj_a" }, { project_id: "prj_b", environment_id: "env_b" }],
+    });
+  });
+  it("has no conditions without a workspace", () => {
+    expect(buildAgentPlatform({ name: "p", issuer: "https://i.example", access: [] }).conditions).toEqual([]);
   });
 });

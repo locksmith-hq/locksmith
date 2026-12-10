@@ -3481,7 +3481,7 @@ export interface components {
             /**
              * @description ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must
              *     pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. Optional for
-             *     `wag`, where they narrow which platform agents map to this agent (`agent_id`,
+             *     `wag`, where they narrow which platform agents may sign in (`agent_id`,
              *     `workspace`, `sub`).
              */
             conditions?: components["schemas"]["ConditionView"][];

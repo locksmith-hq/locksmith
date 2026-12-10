@@ -64,6 +64,7 @@ import { PlanAndBilling } from "./PlanAndBilling";
 import { Settings } from "./Settings";
 import { Activity, ActivityLog, WorkspaceActivity } from "./Activity";
 import { Grants } from "./Grants";
+import { AgentPlatforms } from "./AgentPlatforms";
 import { ShareSheet, Sharing } from "./Sharing";
 import { GatewaySettings } from "./GatewaySettings";
 import { PictureTile, WorkspaceIcon } from "./WorkspaceIcon";
@@ -1228,6 +1229,8 @@ export function Console() {
                 ) : page === "access" ? (
                   tab === "agents" ? (
                     <Agents key={route[2] ?? ""} db={db} />
+                  ) : tab === "platforms" ? (
+                    <AgentPlatforms say={say} />
                   ) : tab === "activity" ? (
                     <Activity
                       session={route[2] === "session" ? route[3] : undefined}

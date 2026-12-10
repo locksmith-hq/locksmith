@@ -661,6 +661,7 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
   access: [
     ["sessions", "Sessions", "clock"],
     ["agents", "Agents", "sessions"],
+    ["platforms", "Agent platforms", "run"],
     ["grants", "Grants", "key"],
     ["bindings", "Bindings", "relay"],
     ["activity", "Activity", "doc"],

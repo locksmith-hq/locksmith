@@ -100,7 +100,11 @@ export const toMachine = (w: WorkloadIdentity, project: string): Mach => {
 };
 
 const seedMachines = (project: string): Mach[] => {
-  if (live.on) return workloadIdentities().map((w) => toMachine(w, project));
+  // A trusted agent platform is not a machine: it has its own tab on the Agents page.
+  if (live.on)
+    return workloadIdentities()
+      .filter((w) => w.issuer_kind !== "wag")
+      .map((w) => toMachine(w, project));
   const e = envsOf(project),
     at = (i: number) => e[Math.max(0, Math.min(i < 0 ? e.length + i : i, e.length - 1))]!,
     repo = `acme/${project}`;

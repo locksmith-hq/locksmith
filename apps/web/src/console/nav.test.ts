@@ -21,9 +21,11 @@ const tabs = (product: string, page: string, over?: Partial<NavInput>) => {
   return p?.pages.find((x) => x.label === page)?.sections.map((s) => s.href);
 };
 
-test("Agent Gateway: Sessions holds Sessions and Activity, the rest are one-section pages", () => {
+test("Agent Gateway: Sessions holds Sessions and Activity, Agents holds Agent platforms, the rest are one-section pages", () => {
   expect(tabs("access", "Sessions")).toEqual(["#/access/sessions", "#/access/activity"]);
-  for (const p of ["Agents", "Grants", "Bindings", "Settings"]) expect(tabs("access", p)).toHaveLength(1);
+  expect(tabs("access", "Agents")).toEqual(["#/access/agents", "#/access/platforms"]);
+  expect(where("access/platforms")).toEqual(["Agent Gateway", "Agents", "Agent platforms"]);
+  for (const p of ["Grants", "Bindings", "Settings"]) expect(tabs("access", p)).toHaveLength(1);
   expect(where("access/activity")).toEqual(["Agent Gateway", "Sessions", "Activity"]);
   expect(where("access")).toEqual(["Agent Gateway", "Sessions", "Sessions"]);
   expect(where("access/sessions/s-1")).toEqual(["Agent Gateway", "Sessions", "Sessions"]);

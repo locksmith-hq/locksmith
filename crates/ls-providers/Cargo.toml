@@ -1,0 +1,38 @@
+[package]
+name = "ls-providers"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Secrets-provider integrations: provider manifests, the Provider trait, the declarative HTTP adapter and the shared import/sync runtime"
+
+[lints]
+workspace = true
+
+[features]
+# The in-memory provider and the conformance suite every adapter runs (used by this crate's tests and by adapters').
+testing = []
+
+[dependencies]
+async-trait = "0.1.92"
+base64 = "0.22"
+ls-crypto = { path = "../ls-crypto" }
+percent-encoding = "2.3.2"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "query", "form"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_json_path = "0.7"
+tokio = { workspace = true, features = ["time"] }
+toml = "1.2.3"
+url = "2.5.9"
+zeroize = "1.9.1"
+
+[dev-dependencies]
+ls-http = { path = "../ls-http" }
+ls-providers = { path = ".", features = ["testing"] }
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+wiremock = { workspace = true }
+regex = "1.13.2"
+serde_json = { workspace = true }
+zeroize = "1.9.1"

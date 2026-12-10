@@ -258,6 +258,7 @@ async fn issue_short_lived_credential(
             expires_at: expires_at.unix_timestamp(),
         }),
         token_jti: agent.jti,
+        internal: false,
     };
     if relay.audit().append(event).await.is_err() {
         tracing::error!("credential.issued event not appended; nothing issued");

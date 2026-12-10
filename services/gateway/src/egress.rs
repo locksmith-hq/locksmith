@@ -5,6 +5,8 @@
 //!    CGNAT, ULA, unspecified and multicast are refused unless the binding sets
 //!    `allow_private_hosts` (the local mock upstream). Cloud metadata addresses are refused
 //!    always. The address checks are `ls-proxy`'s network guard (`is_private`, `is_metadata`).
+//!    On a self-hosted install the admin's internal hosts ([`InternalHosts`]) may also be
+//!    reached; a target that needed them is marked [`EgressTarget::internal`] for the ledger.
 //! 3. The upstream client is pinned to exactly those addresses ([`EgressTarget::client`]), so a
 //!    second DNS answer (rebinding) cannot move the connection, and it follows no redirects.
 
@@ -18,6 +20,7 @@ use url::{Host, Url};
 use crate::config::Binding;
 use crate::decrypt::BoxFuture;
 use crate::http_client;
+use crate::internal_hosts::InternalHosts;
 
 /// Why a target was refused. Carries no URL text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,11 +98,19 @@ pub struct EgressTarget {
     url: Url,
     /// `(domain, addrs)` for a name; `None` for an IP literal (no resolution happens).
     pin: Option<(String, Vec<SocketAddr>)>,
+    /// An address was allowed only because the install lists it as internal.
+    internal: bool,
 }
 
 impl EgressTarget {
     pub fn url(&self) -> &Url {
         &self.url
+    }
+
+    /// Whether the target is one of the install's internal hosts ([`InternalHosts`]): the
+    /// call is recorded as such.
+    pub fn internal(&self) -> bool {
+        self.internal
     }
 
     /// A client that connects only to the validated addresses and follows no redirects.
@@ -131,82 +142,117 @@ pub async fn check(
     url: &Url,
     resolver: &dyn Resolver,
 ) -> Result<EgressTarget, EgressError> {
+    check_with(binding, url, resolver, &InternalHosts::default()).await
+}
+
+/// [`check`], where an address that is not public may also be one of `internal`.
+pub async fn check_with(
+    binding: &Binding,
+    url: &Url,
+    resolver: &dyn Resolver,
+    internal: &InternalHosts,
+) -> Result<EgressTarget, EgressError> {
     check_origin(binding, url)?;
     let port = url
         .port_or_known_default()
         .ok_or(EgressError::HostNotAllowed)?;
-    let allow_private = binding.allow_private_hosts;
-    let pin = match url.host().ok_or(EgressError::HostNotAllowed)? {
-        Host::Ipv4(ip) => {
-            literal(IpAddr::V4(ip), allow_private)?;
-            None
-        }
-        Host::Ipv6(ip) => {
-            literal(IpAddr::V6(ip), allow_private)?;
-            None
-        }
+    let reach = Reach {
+        allow_private: binding.allow_private_hosts,
+        internal,
+    };
+    let (pin, internal) = match url.host().ok_or(EgressError::HostNotAllowed)? {
+        Host::Ipv4(ip) => (None, reach.literal(IpAddr::V4(ip))?),
+        Host::Ipv6(ip) => (None, reach.literal(IpAddr::V6(ip))?),
         Host::Domain(name) => {
-            let addrs = resolve_name(name, port, allow_private, resolver).await?;
-            Some((name.to_owned(), addrs))
+            let (addrs, internal) = reach.resolve_name(name, port, resolver).await?;
+            (Some((name.to_owned(), addrs)), internal)
         }
     };
     Ok(EgressTarget {
         url: url.clone(),
         pin,
+        internal,
     })
 }
 
-/// Resolve `name` once; every answer must pass [`address_allowed`].
-async fn resolve_name(
-    name: &str,
-    port: u16,
+/// What a check may reach besides public addresses.
+struct Reach<'a> {
+    /// Every non-public address but metadata (the binding's `allow_private_hosts`).
     allow_private: bool,
-    resolver: &dyn Resolver,
-) -> Result<Vec<SocketAddr>, EgressError> {
-    let addrs = resolver
-        .resolve(name, port)
-        .await
-        .map_err(|_| EgressError::Unresolvable)?;
-    if addrs.is_empty() {
-        return Err(EgressError::Unresolvable);
+    /// The install's internal hosts.
+    internal: &'a InternalHosts,
+}
+
+impl Reach<'_> {
+    /// Whether `ip` may be reached for a URL whose host is `name`: `Some(true)` only through the
+    /// internal hosts, `None` not at all.
+    fn address(&self, name: Option<&str>, ip: IpAddr) -> Option<bool> {
+        if address_allowed(ip, self.allow_private) {
+            Some(false)
+        } else if self.internal.permits(name, ip) {
+            Some(true)
+        } else {
+            None
+        }
     }
-    // Every answer must pass: a name that also points at an internal address is refused
-    // outright rather than filtered.
-    if !addrs.iter().all(|a| address_allowed(a.ip(), allow_private)) {
-        return Err(EgressError::AddressNotAllowed);
+
+    fn literal(&self, ip: IpAddr) -> Result<bool, EgressError> {
+        self.address(None, ip).ok_or(EgressError::AddressNotAllowed)
     }
-    Ok(addrs)
+
+    /// Resolve `name` once; every answer must be reachable. Returns the addresses and whether
+    /// any needed the internal hosts.
+    async fn resolve_name(
+        &self,
+        name: &str,
+        port: u16,
+        resolver: &dyn Resolver,
+    ) -> Result<(Vec<SocketAddr>, bool), EgressError> {
+        let addrs = resolver
+            .resolve(name, port)
+            .await
+            .map_err(|_| EgressError::Unresolvable)?;
+        if addrs.is_empty() {
+            return Err(EgressError::Unresolvable);
+        }
+        // Every answer must pass: a name that also points at an internal address is refused
+        // outright rather than filtered.
+        let mut internal = false;
+        for a in &addrs {
+            internal |= self
+                .address(Some(name), a.ip())
+                .ok_or(EgressError::AddressNotAllowed)?;
+        }
+        Ok((addrs, internal))
+    }
 }
 
 /// Rule 2 for a fixed `host:port` from configuration (the Postgres relay, D3): an IP literal is
 /// checked as is, a name is resolved once and every answer checked. Returns the addresses the
-/// connection must be pinned to.
+/// connection must be pinned to, and whether they needed the install's internal hosts.
 pub async fn check_host(
     host: &str,
     port: u16,
     allow_private: bool,
+    internal: &InternalHosts,
     resolver: &dyn Resolver,
-) -> Result<Vec<SocketAddr>, EgressError> {
+) -> Result<(Vec<SocketAddr>, bool), EgressError> {
+    let reach = Reach {
+        allow_private,
+        internal,
+    };
     let bare = host
         .strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
         .unwrap_or(host);
     if let Ok(ip) = bare.parse::<IpAddr>() {
-        literal(ip, allow_private)?;
-        return Ok(vec![SocketAddr::new(ip, port)]);
+        let internal = reach.literal(ip)?;
+        return Ok((vec![SocketAddr::new(ip, port)], internal));
     }
     if host.is_empty() {
         return Err(EgressError::HostNotAllowed);
     }
-    resolve_name(host, port, allow_private, resolver).await
-}
-
-fn literal(ip: IpAddr, allow_private: bool) -> Result<(), EgressError> {
-    if address_allowed(ip, allow_private) {
-        Ok(())
-    } else {
-        Err(EgressError::AddressNotAllowed)
-    }
+    reach.resolve_name(host, port, resolver).await
 }
 
 /// Test support: a resolver answering from a fixed table and counting lookups.
@@ -368,6 +414,114 @@ mod tests {
         .await;
         assert_eq!(lit.err(), Some(EgressError::AddressNotAllowed));
         assert_eq!(r.lookups.lock().unwrap().len(), before);
+    }
+
+    #[tokio::test]
+    async fn internal_hosts_reach_listed_private_addresses_only() {
+        let r = StubResolver::with(&[
+            ("git.corp", "10.0.0.5".parse().unwrap()),
+            ("api.corp", "10.9.0.1".parse().unwrap()),
+            ("loop.corp", "127.0.0.1".parse().unwrap()),
+            ("meta.corp", "169.254.169.254".parse().unwrap()),
+            ("public.test", "93.184.215.14".parse().unwrap()),
+            // Rebinding: a listed name whose answers mix the listed network and another.
+            ("split.corp", "10.0.0.6".parse().unwrap()),
+            ("split.corp", "192.168.0.1".parse().unwrap()),
+        ]);
+        let internal = InternalHosts::parse(
+            "git.corp, loop.corp, meta.corp, split.corp, 10.0.0.0/24, 169.254.0.0/16",
+        )
+        .unwrap();
+        let go = |h: &str| {
+            let origin = format!("https://{h}");
+            let r = &r;
+            let internal = &internal;
+            async move {
+                check_with(
+                    &binding(&origin, false),
+                    &url(&format!("{origin}/")),
+                    r,
+                    internal,
+                )
+                .await
+                .map(|t| t.internal())
+            }
+        };
+        assert_eq!(go("git.corp").await, Ok(true));
+        assert_eq!(go("public.test").await, Ok(false), "public needs no entry");
+        assert_eq!(
+            go("api.corp").await,
+            Err(EgressError::AddressNotAllowed),
+            "not listed"
+        );
+        assert_eq!(
+            go("loop.corp").await,
+            Err(EgressError::AddressNotAllowed),
+            "a name never reaches loopback"
+        );
+        assert_eq!(
+            go("meta.corp").await,
+            Err(EgressError::AddressNotAllowed),
+            "metadata never"
+        );
+        // 10.0.0.6 is in 10.0.0.0/24 and split.corp is listed by name, so both pass.
+        assert_eq!(go("split.corp").await, Ok(true));
+        // IP literals: the network entry, no lookup.
+        let before = r.lookups.lock().unwrap().len();
+        let lit = check_with(
+            &binding("https://10.0.0.9", false),
+            &url("https://10.0.0.9/"),
+            &r,
+            &internal,
+        )
+        .await
+        .map(|t| t.internal());
+        assert_eq!(lit, Ok(true));
+        let lit = check_with(
+            &binding("https://10.0.1.9", false),
+            &url("https://10.0.1.9/"),
+            &r,
+            &internal,
+        )
+        .await
+        .err();
+        assert_eq!(lit, Some(EgressError::AddressNotAllowed));
+        assert_eq!(r.lookups.lock().unwrap().len(), before);
+        // A target that is reachable anyway is not marked internal.
+        let own = check_with(
+            &binding("https://git.corp", true),
+            &url("https://git.corp/"),
+            &r,
+            &internal,
+        )
+        .await
+        .map(|t| t.internal());
+        assert_eq!(own, Ok(false));
+    }
+
+    #[tokio::test]
+    async fn a_listed_name_that_rebinds_outside_the_list_is_refused() {
+        let r = StubResolver::with(&[
+            ("git.corp", "10.0.0.5".parse().unwrap()),
+            ("git.corp", "127.0.0.1".parse().unwrap()),
+        ]);
+        let internal = InternalHosts::parse("git.corp").unwrap();
+        let got = check_with(
+            &binding("https://git.corp", false),
+            &url("https://git.corp/"),
+            &r,
+            &internal,
+        )
+        .await
+        .err();
+        assert_eq!(got, Some(EgressError::AddressNotAllowed));
+        let pg = check_host("git.corp", 5432, false, &internal, &r).await.err();
+        assert_eq!(pg, Some(EgressError::AddressNotAllowed));
+        let ok = check_host("10.0.0.5", 5432, false, &internal, &r).await;
+        assert_eq!(ok.err(), Some(EgressError::AddressNotAllowed), "names only");
+        let net = InternalHosts::parse("10.0.0.0/8").unwrap();
+        let ok = check_host("10.0.0.5", 5432, false, &net, &r).await;
+        assert_eq!(ok.map(|(a, i)| (a.len(), i)), Ok((1, true)));
     }
 
     #[tokio::test]

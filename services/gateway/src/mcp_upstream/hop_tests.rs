@@ -48,6 +48,9 @@ use crate::mcp_upstream::tests::{
 };
 use crate::relay::{Relay, RelayOptions};
 
+static NO_INTERNAL: crate::internal_hosts::InternalHosts =
+    crate::internal_hosts::InternalHosts::EMPTY;
+
 const SECRET: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000d3);
 /// The upstream credential (a test value, never a real one).
 const VALUE: &str = "up-cred-0123456789abcdef-canary";
@@ -280,6 +283,7 @@ impl Kit {
         HopDeps {
             decryptor: &self.decryptor,
             resolver: &self.resolver,
+            internal_hosts: &NO_INTERNAL,
             connect_timeout: Duration::from_secs(5),
         }
     }
@@ -723,6 +727,7 @@ async fn hop_refuses_a_credential_too_short_to_scan_for() {
     let deps = HopDeps {
         decryptor: &d,
         resolver: &resolver,
+        internal_hosts: &NO_INTERNAL,
         connect_timeout: Duration::from_secs(5),
     };
     let b = binding(&up.url, "Authorization", "Bearer {secret}", true);

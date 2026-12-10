@@ -90,7 +90,11 @@ export const SECTIONS: NavSection[] = [
       },
       {
         title: "Configure",
-        items: [{ route: "/self-hosting/settings/" }, { route: "/self-hosting/reverse-proxy/" }],
+        items: [
+          { route: "/self-hosting/settings/" },
+          { route: "/self-hosting/reverse-proxy/" },
+          { route: "/self-hosting/internal-services/" },
+        ],
       },
       {
         title: "Operate",

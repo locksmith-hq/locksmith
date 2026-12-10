@@ -210,7 +210,14 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
         upkeep: config.upkeep,
         // GW-2: the shared gateway pins a granted secret with no binding on its first relay.
         first_use_pins: config.bindings.is_none(),
+        internal_hosts: Arc::new(config.internal_hosts.clone()),
     };
+    if !shared.internal_hosts.is_empty() {
+        tracing::info!(
+            "internal hosts are set ({}): bindings may reach them",
+            config::ENV_INTERNAL_HOSTS
+        );
+    }
 
     // Share links for saved secrets: the control plane asks this gateway to seal a version's data key to a link.
     let rewrap = crate::share_rewrap::router(crate::share_rewrap::RewrapState {

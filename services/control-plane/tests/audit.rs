@@ -183,6 +183,11 @@ async fn non_allow_listed_bodies_are_400() {
         with("agent_id", json!(CANARY)),
         with("version", json!(0)),
         with("status", json!(42)),
+        // `network` is a closed set, and only with a host.
+        with("network", json!(CANARY)),
+        with("network", json!("public")),
+        json!({"kind": "relay.attempt", "outcome": "pending", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "network": "internal"}),
+        json!({"kind": "aws.credentials.issued", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "region": "us-east-1", "duration_secs": 900, "network": "internal"}),
         json!({"kind": "relay.outcome", "outcome": "pending", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),
         json!({"kind": "relay.denied", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),
         json!({"kind": "relay.attempt", "outcome": "pending", "agent_id": Uuid::now_v7()}),
@@ -1186,6 +1191,22 @@ async fn admin_events_are_chained_and_hold_no_canary() {
 /// S5 task 6.1: `GET /v1/audit/events` pages the bound org's events newest first and never shows
 /// another org's; `GET /v1/audit/status` reports the head, the latest checkpoint and the latest
 /// verify run.
+/// A call to one of a self-hosted install's internal hosts is recorded as `network: internal`.
+#[tokio::test]
+async fn a_relay_to_an_internal_host_is_marked() {
+    let f = Fixture::start().await;
+    let org = f.org("a").await;
+    let mut body = attempt(Uuid::now_v7(), Uuid::now_v7());
+    body["host"] = json!("git.corp");
+    body["network"] = json!("internal");
+    let r = post_event(&f.app, Some(&bearer(TOKEN)), Some(org), &body).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let r = dev(&f.app, "GET", "/v1/audit/events", org, None).await;
+    let first = &r.body["items"][0];
+    assert_eq!(first["attrs"]["host"]["host"], "git.corp");
+    assert_eq!(first["attrs"]["network"]["code"], "internal", "{}", r.raw);
+}
+
 #[tokio::test]
 async fn audit_read_api_pages_newest_first_and_is_org_scoped() {
     let f = Fixture::start().await;

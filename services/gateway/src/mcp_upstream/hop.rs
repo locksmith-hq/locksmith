@@ -73,6 +73,8 @@ pub const MAX_MESSAGE: usize = 1024 * 1024;
 pub struct HopDeps<'a> {
     pub decryptor: &'a Decryptor,
     pub resolver: &'a dyn Resolver,
+    /// The install's internal hosts ([`crate::internal_hosts`]).
+    pub internal_hosts: &'a crate::internal_hosts::InternalHosts,
     pub connect_timeout: Duration,
 }
 
@@ -195,13 +197,16 @@ async fn run(
         allow_private_hosts: upstream.allow_private_hosts,
         ..Binding::default()
     };
-    let target = egress::check(&binding, &url, deps.resolver)
+    let target = egress::check_with(&binding, &url, deps.resolver, deps.internal_hosts)
         .await
         .map_err(|e| match e {
             EgressError::HostNotAllowed => HopError::Denied,
             EgressError::AddressNotAllowed => HopError::DeniedAddress,
             EgressError::Unresolvable => HopError::Unreachable,
         })?;
+    if target.internal() {
+        tracing::info!(upstream.internal = true, "mcp upstream call to an internal host");
+    }
     let client = target
         .client(deps.connect_timeout, TIMEOUT)
         .map_err(|_| HopError::Internal)?;

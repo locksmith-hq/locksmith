@@ -32,6 +32,8 @@ serde = { workspace = true }
 toml = "1.2"
 uuid = { workspace = true, features = ["serde", "v4"] }
 url = "2"
+# The internal hosts of a self-hosted install (networks); already in the tree through reqwest.
+ipnet = "2.12"
 # S3 task 3: decrypt (envelope + OpenBao transit), redaction and the network guard, reused as
 # libraries (design decision 1).
 ls-envelope = { path = "../../crates/ls-envelope" }

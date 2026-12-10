@@ -455,6 +455,9 @@ pub mod attr {
     pub const PRODUCTION: Code = Code::new("production");
     /// The sign-in methods a workspace accepts, joined with `.` (`google.password`).
     pub const ALLOW: Code = Code::new("allow");
+    /// Which network a relayed call went to: `internal` for one of a self-hosted install's
+    /// internal hosts (absent: the public internet, or a host the binding itself allows).
+    pub const NETWORK: Code = Code::new("network");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -498,6 +501,7 @@ pub mod attr {
         SHARE_ID,
         PRODUCTION,
         ALLOW,
+        NETWORK,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

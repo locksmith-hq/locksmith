@@ -249,6 +249,9 @@ pub struct RelayEvent {
     /// The verified token's `jti`: the control plane tags the event with the session it belongs
     /// to. Never stored in the ledger.
     pub token_jti: Option<Uuid>,
+    /// The upstream is one of the install's internal hosts ([`crate::internal_hosts`]): recorded
+    /// as `network: internal`. Only with a host.
+    pub internal: bool,
 }
 
 /// What a `credential.issued` event records about the credential: its id and expiry, never the
@@ -544,6 +547,8 @@ struct WireEvent {
     expires_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     token_jti: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -598,6 +603,7 @@ impl HttpAudit {
             EventKind::DbClosed(c) => Some(c),
             _ => None,
         };
+        let network = (ev.internal && ev.host.is_some()).then_some("internal");
         let body = serde_json::to_vec(&WireEvent {
             kind,
             outcome,
@@ -617,6 +623,7 @@ impl HttpAudit {
             credential_id: ev.issued.map(|i| i.credential_id),
             expires_at: ev.issued.map(|i| i.expires_at),
             token_jti: ev.token_jti,
+            network,
         })
         .map_err(|_| AuditError::Rejected)?;
         // 201 appended; 200 an outcome already stored for this attempt (a retry).
@@ -895,6 +902,7 @@ mod append_tests {
             attempt_id: None,
             issued: None,
             token_jti: Some(Uuid::from_u128(4)),
+            internal: false,
         }
     }
 
@@ -937,6 +945,45 @@ mod append_tests {
             a.post_mcp_call(mcp_event()).await,
             Err(AuditError::Rejected)
         );
+    }
+
+    /// `network: internal` goes on the wire only for a marked event that names a host.
+    #[tokio::test]
+    async fn an_internal_host_is_sent_as_network_internal() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/internal/v1/audit/events"))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"host": "git.corp", "network": "internal"}),
+            ))
+            .respond_with(ResponseTemplate::new(201).set_body_string(appended()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(201).set_body_string(appended()))
+            .mount(&server)
+            .await;
+        let a = sink(&format!("{}/", server.uri()));
+        let ev = RelayEvent {
+            kind: EventKind::Attempt,
+            version: 1,
+            host: Some("git.corp".to_owned()),
+            internal: true,
+            ..relay_event()
+        };
+        assert_eq!(a.post(ev.clone()).await, Ok(ID));
+        // Without a host the mark is dropped rather than sent alone.
+        let bare = RelayEvent { host: None, ..ev };
+        assert_eq!(a.post(bare).await, Ok(ID));
+        let sent: Vec<serde_json::Value> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect();
+        assert!(sent[1].get("network").is_none());
     }
 
     #[tokio::test]

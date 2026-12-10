@@ -298,6 +298,7 @@ impl PgListener {
             attempt_id,
             issued: None,
             token_jti: agent.jti,
+            internal: false,
         };
         let opened_id = match self
             .relay
@@ -516,11 +517,17 @@ impl PgListener {
             &binding.host,
             binding.port,
             binding.allow_private_hosts,
+            relay.internal_hosts(),
             relay.resolver(),
         )
         .await
         {
-            Ok(a) => a,
+            Ok((a, internal)) => {
+                if internal {
+                    tracing::info!(upstream.internal = true, "postgres session to an internal host");
+                }
+                a
+            }
             Err(EgressError::AddressNotAllowed | EgressError::HostNotAllowed) => {
                 self.deny(agent, binding, Outcome::DeniedAddress).await;
                 return Err(NOT_PERMITTED);
@@ -577,6 +584,7 @@ impl PgListener {
             attempt_id: None,
             issued: None,
             token_jti: agent.jti,
+            internal: false,
         };
         if let Err(e) = self.relay.audit().append(ev).await {
             tracing::warn!(error = %e, "pg: db.session.denied event not recorded");

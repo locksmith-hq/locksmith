@@ -455,11 +455,11 @@ pub async fn reset(
             })
         })
         .await?;
-    // Tell the person, so a password changed through a link someone else made does not go unnoticed.
-    if let (Some(mailer), Some(to)) = (state.mailer().cloned(), email) {
-        if mailer.send(&changed_mail(&to, user_id)).await.is_err() {
-            tracing::warn!("password changed email not sent");
-        }
+    // Tell the user, so a password changed through a link someone else made does not go unnoticed.
+    if let (Some(mailer), Some(to)) = (state.mailer().cloned(), email)
+        && mailer.send(&changed_mail(&to, user_id)).await.is_err()
+    {
+        tracing::warn!("password changed email not sent");
     }
     Ok(StatusCode::NO_CONTENT)
 }

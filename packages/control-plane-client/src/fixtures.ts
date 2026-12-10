@@ -51,7 +51,7 @@ export const pendingInvite: Invite = {
   revoked_at: null,
 };
 /** The create answer. The token is fake: the right shape (43 base64url characters), all `A`. */
-export const inviteCreated: InviteCreated = { invite: pendingInvite, token: "A".repeat(43) };
+export const inviteCreated: InviteCreated = { invite: pendingInvite, token: "A".repeat(43), emailed: false };
 
 const problem = (kind: string, title: string, status: number, detail?: string): Problem => ({
   type: `urn:locksmith:problem:${kind}`,

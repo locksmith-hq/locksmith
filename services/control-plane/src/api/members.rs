@@ -1015,6 +1015,44 @@ pub async fn accept(
     Ok(Json(accepted))
 }
 
+const INVITE_FOOTER: &str = "Locksmith sent this because an owner or admin of a Locksmith workspace invited this \
+                             address. If you did not expect it, ignore this email.";
+
+/// The email with an invite link, in the branded template.
+fn invite_mail(
+    to: &str,
+    console: &str,
+    token: &str,
+    invite: Uuid,
+) -> crate::notify::mailer::OutboundMail {
+    use crate::notify::email::{self, Content, Tone};
+    let link = format!("{}/#/invite/{token}", console.trim_end_matches('/'));
+    let title = "You are invited to Locksmith".to_owned();
+    let body = "Open this link and create your account with this email address to join the workspace. It works \
+                once, for 7 days."
+        .to_owned();
+    let html = email::html(&Content {
+        workspace: "Locksmith".to_owned(),
+        product: "Invite".to_owned(),
+        tone: Tone::Brand,
+        title: title.clone(),
+        body: body.clone(),
+        rows: Vec::new(),
+        href: Some(link.clone()),
+        footer: INVITE_FOOTER.to_owned(),
+    });
+    let text =
+        format!("Locksmith · Invite\n\n{title}\n\n{body}\n\n{link}\n\n--\n{INVITE_FOOTER}\n");
+    crate::notify::mailer::OutboundMail {
+        to: to.to_owned(),
+        subject: title,
+        html,
+        text,
+        idempotency_key: format!("invite-{invite}"),
+        inline: email::inline_images(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1064,43 +1102,5 @@ mod tests {
         ] {
             assert!(!is_email(bad), "{bad}");
         }
-    }
-}
-
-const INVITE_FOOTER: &str = "Locksmith sent this because an owner or admin of a Locksmith workspace invited this \
-                             address. If you did not expect it, ignore this email.";
-
-/// The email with an invite link, in the branded template.
-fn invite_mail(
-    to: &str,
-    console: &str,
-    token: &str,
-    invite: Uuid,
-) -> crate::notify::mailer::OutboundMail {
-    use crate::notify::email::{self, Content, Tone};
-    let link = format!("{}/#/invite/{token}", console.trim_end_matches('/'));
-    let title = "You are invited to Locksmith".to_owned();
-    let body = "Open this link and create your account with this email address to join the workspace. It works \
-                once, for 7 days."
-        .to_owned();
-    let html = email::html(&Content {
-        workspace: "Locksmith".to_owned(),
-        product: "Invite".to_owned(),
-        tone: Tone::Brand,
-        title: title.clone(),
-        body: body.clone(),
-        rows: Vec::new(),
-        href: Some(link.clone()),
-        footer: INVITE_FOOTER.to_owned(),
-    });
-    let text =
-        format!("Locksmith · Invite\n\n{title}\n\n{body}\n\n{link}\n\n--\n{INVITE_FOOTER}\n");
-    crate::notify::mailer::OutboundMail {
-        to: to.to_owned(),
-        subject: title,
-        html,
-        text,
-        idempotency_key: format!("invite-{invite}"),
-        inline: email::inline_images(),
     }
 }

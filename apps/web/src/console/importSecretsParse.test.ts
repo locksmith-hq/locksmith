@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectFormat, parseDotenv, parseSecrets, planImport, secretName } from "./importSecrets";
+import { detectFormat, parseDotenv, parseSecrets, planImport, secretName } from "./importSecretsParse";
 
 describe("parseDotenv", () => {
   it("reads plain, exported, quoted and commented lines", () => {

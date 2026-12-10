@@ -125,7 +125,7 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   const NEW_PASSWORD = `new-password-${stamp}`;
   const chooser = await freshPage(browser);
   await chooser.goto(resetLink);
-  await chooser.getByLabel("New password", { exact: true }).fill(NEW_PASSWORD);
+  await chooser.getByLabel(/^New password\W*$/).fill(NEW_PASSWORD);
   await chooser.getByLabel("New password again").fill(NEW_PASSWORD);
   await chooser.getByRole("button", { name: "Change password" }).click();
   await expect(chooser.getByRole("heading", { name: "Password changed" })).toBeVisible();
@@ -138,7 +138,7 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   await expect(consoleHome(chooser)).toBeVisible();
   const spent = await freshPage(browser);
   await spent.goto(resetLink);
-  await spent.getByLabel("New password", { exact: true }).fill(NEW_PASSWORD);
+  await spent.getByLabel(/^New password\W*$/).fill(NEW_PASSWORD);
   await spent.getByLabel("New password again").fill(NEW_PASSWORD);
   await spent.getByRole("button", { name: "Change password" }).click();
   await expect(spent.getByText(/expired or was already used/)).toBeVisible();

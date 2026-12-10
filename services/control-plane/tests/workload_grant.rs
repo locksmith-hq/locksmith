@@ -252,6 +252,19 @@ impl World {
     /// A `wag` registration of the stub issuer (plain http on loopback, so inserted as the
     /// superuser: the table stores https issuers only).
     async fn register(&self, org: Uuid, agent: Uuid, name: &str, conditions: Value) -> Uuid {
+        self.register_as(org, agent, name, conditions, "shared")
+            .await
+    }
+
+    /// [`Self::register`] in `mode` (`shared` or `per_agent`).
+    async fn register_as(
+        &self,
+        org: Uuid,
+        agent: Uuid,
+        name: &str,
+        conditions: Value,
+        mode: &str,
+    ) -> Uuid {
         let policy = Uuid::now_v7();
         let mut c = self.pg.admin().await;
         sql::query("ALTER TABLE workload_identities DROP CONSTRAINT IF EXISTS workload_identities_issuer_check")
@@ -260,8 +273,8 @@ impl World {
             .unwrap();
         sql::query(
             "INSERT INTO workload_identities \
-             (id, org_id, name, issuer_kind, issuer, audience, agent_id, conditions) \
-             VALUES ($1, $2, $3, 'wag', $4, $5, $6, $7::jsonb)",
+             (id, org_id, name, issuer_kind, issuer, audience, agent_id, conditions, agent_mode) \
+             VALUES ($1, $2, $3, 'wag', $4, $5, $6, $7::jsonb, $8)",
         )
         .bind(policy)
         .bind(org)
@@ -270,6 +283,7 @@ impl World {
         .bind(ISSUER)
         .bind(agent)
         .bind(conditions.to_string())
+        .bind(mode)
         .execute(&mut c)
         .await
         .unwrap();
@@ -563,6 +577,7 @@ async fn wag_identity_from_the_api_and_not_at_workload_tokens() {
     assert_eq!(r.body["issuer_kind"], "wag");
     assert_eq!(r.body["audience"], ISSUER);
     assert_eq!(r.body["conditions"], json!([]));
+    assert_eq!(r.body["agent_mode"], "per_agent");
 
     // A wag registration is only usable as a grant at /v1/oauth/token.
     let grant = w.key.wag(&grant_claims(
@@ -592,4 +607,126 @@ async fn wag_identity_from_the_api_and_not_at_workload_tokens() {
     )
     .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.raw);
+}
+
+/// Slice W3: each platform agent gets a Locksmith agent of its own, created on its first grant
+/// with a copy of the registration agent's access, and reused afterwards.
+#[tokio::test]
+async fn wag_per_agent_creates_one_agent_per_platform_agent() {
+    let w = World::start().await;
+    let (org, _, template) = w.workspace("acme").await;
+    // The registration agent's access: one secret.
+    let p = call(
+        &w.app,
+        "POST",
+        "/v1/projects",
+        Some(org),
+        Some(json!({"name": "p"})),
+    )
+    .await;
+    assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
+    let project = p.body["id"].as_str().unwrap().to_owned();
+    let e = call(
+        &w.app,
+        "POST",
+        &format!("/v1/projects/{project}/environments"),
+        Some(org),
+        Some(json!({"name": "dev"})),
+    )
+    .await;
+    assert_eq!(e.status, StatusCode::CREATED, "{}", e.raw);
+    let env = e.body["id"].as_str().unwrap().to_owned();
+    let s = call(
+        &w.app,
+        "POST",
+        &format!("/v1/projects/{project}/environments/{env}/secrets"),
+        Some(org),
+        Some(json!({"name": "TICKETS_KEY"})),
+    )
+    .await;
+    assert_eq!(s.status, StatusCode::CREATED, "{}", s.raw);
+    let secret = w.pg.internal_id(s.body["id"].as_str().unwrap()).await;
+    let template_public = w.pg.public_id("agents", template).await;
+    let g = call(
+        &w.app,
+        "POST",
+        &format!("/v1/agents/{template_public}/grants"),
+        Some(org),
+        Some(json!({ "secret_id": s.body["id"] })),
+    )
+    .await;
+    assert_eq!(g.status, StatusCode::CREATED, "{}", g.raw);
+    w.register_as(org, template, "claude", json!([]), "per_agent")
+        .await;
+
+    let jwks = call(&w.app, "GET", "/v1/oauth/jwks.json", None, None).await;
+    let set: JwkSet = serde_json::from_value(jwks.body).unwrap();
+    let key = set.keys[0].verifying_key().unwrap();
+    let sign_in = |agent: &'static str, nickname: &'static str| {
+        let mut c = grant_claims(&w.iss(), agent);
+        c["nickname"] = json!(nickname);
+        w.key.wag(&c)
+    };
+    let agent_of = |r: &Reply| {
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        verify(r.body["access_token"].as_str().unwrap(), &key)
+            .unwrap()
+            .sub
+    };
+
+    let triage = agent_of(&present(&w.app, &sign_in("agent_T", "Ticket triage")).await);
+    let reports = agent_of(&present(&w.app, &sign_in("agent_R", "Reports")).await);
+    let again = agent_of(&present(&w.app, &sign_in("agent_T", "Ticket triage")).await);
+    assert_ne!(triage, template);
+    assert_ne!(triage, reports);
+    assert_eq!(triage, again, "the same platform agent keeps its agent");
+
+    let mut c = w.pg.admin().await;
+    let rows: Vec<(Uuid, String, Option<String>, Option<String>)> = sql::query_as(
+        "SELECT a.id, a.name, p.platform_agent_id, p.nickname FROM platform_agents p \
+         JOIN agents a ON a.id = p.agent_id WHERE p.org_id = $1 ORDER BY p.created_at",
+    )
+    .bind(org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (
+                triage,
+                "Ticket triage".to_owned(),
+                Some("agent_T".to_owned()),
+                Some("Ticket triage".to_owned())
+            ),
+            (
+                reports,
+                "Reports".to_owned(),
+                Some("agent_R".to_owned()),
+                Some("Reports".to_owned())
+            ),
+        ]
+    );
+    // Each starts with a copy of the registration agent's access.
+    let copied: Vec<(Uuid, Uuid)> = sql::query_as(
+        "SELECT agent_id, secret_id FROM agent_grants WHERE org_id = $1 AND agent_id <> $2 \
+         ORDER BY agent_id",
+    )
+    .bind(org)
+    .bind(template)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    let mut want = vec![(triage, secret), (reports, secret)];
+    want.sort();
+    assert_eq!(copied, want);
+    c.close().await.unwrap();
+
+    let ledger = w.ledger(org).await;
+    let created = ledger
+        .iter()
+        .filter(|(k, _, _)| k == "agent.created")
+        .count();
+    // The workspace's own agent plus the two platform agents.
+    assert_eq!(created, 3, "{ledger:?}");
 }

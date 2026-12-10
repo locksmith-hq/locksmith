@@ -3468,6 +3468,13 @@
             "description": "The existing agent whose token the workload receives (same org).",
             "type": "string"
           },
+          "agent_mode": {
+            "description": "`wag` only: `per_agent` (default) or `shared`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "audience": {
             "description": "The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is\nalways the authorization server's issuer, so omit it.",
             "type": "string"
@@ -4637,6 +4644,10 @@
                 "agent_id": {
                   "type": "string"
                 },
+                "agent_mode": {
+                  "description": "`wag` only: `per_agent` (each platform agent gets a Locksmith agent of its own, starting\nwith `agent_id`'s access) or `shared` (every platform agent signs in as `agent_id`).\nAlways `shared` for the other kinds.",
+                  "type": "string"
+                },
                 "audience": {
                   "type": "string"
                 },
@@ -4682,6 +4693,7 @@
                 "issuer",
                 "audience",
                 "agent_id",
+                "agent_mode",
                 "conditions",
                 "handle",
                 "created_at"
@@ -6503,6 +6515,10 @@
           "agent_id": {
             "type": "string"
           },
+          "agent_mode": {
+            "description": "`wag` only: `per_agent` (each platform agent gets a Locksmith agent of its own, starting\nwith `agent_id`'s access) or `shared` (every platform agent signs in as `agent_id`).\nAlways `shared` for the other kinds.",
+            "type": "string"
+          },
           "audience": {
             "type": "string"
           },
@@ -6548,6 +6564,7 @@
           "issuer",
           "audience",
           "agent_id",
+          "agent_mode",
           "conditions",
           "handle",
           "created_at"

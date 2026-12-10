@@ -3380,6 +3380,8 @@ export interface components {
         NewWorkloadIdentity: {
             /** @description The existing agent whose token the workload receives (same org). */
             agent_id: string;
+            /** @description `wag` only: `per_agent` (default) or `shared`. */
+            agent_mode?: string | null;
             /**
              * @description The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is
              *     always the authorization server's issuer, so omit it.
@@ -3775,6 +3777,12 @@ export interface components {
         Paged_WorkloadIdentity: {
             items: {
                 agent_id: string;
+                /**
+                 * @description `wag` only: `per_agent` (each platform agent gets a Locksmith agent of its own, starting
+                 *     with `agent_id`'s access) or `shared` (every platform agent signs in as `agent_id`).
+                 *     Always `shared` for the other kinds.
+                 */
+                agent_mode: string;
                 audience: string;
                 conditions: components["schemas"]["ConditionView"][];
                 /** Format: date-time */
@@ -4437,6 +4445,12 @@ export interface components {
          */
         WorkloadIdentity: {
             agent_id: string;
+            /**
+             * @description `wag` only: `per_agent` (each platform agent gets a Locksmith agent of its own, starting
+             *     with `agent_id`'s access) or `shared` (every platform agent signs in as `agent_id`).
+             *     Always `shared` for the other kinds.
+             */
+            agent_mode: string;
             audience: string;
             conditions: components["schemas"]["ConditionView"][];
             /** Format: date-time */

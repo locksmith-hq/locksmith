@@ -29,13 +29,15 @@ use tracing::Instrument;
 use url::Url;
 use uuid::Uuid;
 
-use super::agents::no_store;
+use super::agents::{GrantMode, no_store};
 use crate::app::{AgentOAuth, AppState};
 use crate::audit;
 use crate::auth::external::{self, ExternalToken, TrustAnchor};
 use crate::db::sql::{self, Row};
+use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind};
 use crate::workload::{self, Condition};
+use ls_audit::Actor;
 
 /// RFC 7523 JWT bearer grant type.
 pub const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
@@ -127,7 +129,10 @@ struct WagToken {
 /// One `wag` registration of the matched workspace.
 struct Registration {
     id: Uuid,
+    /// The agent every platform agent signs in as (`shared`), or whose access each new
+    /// platform agent's own agent starts with (`per_agent`).
     agent_id: Uuid,
+    per_agent: bool,
     conditions: Vec<Condition>,
 }
 
@@ -283,11 +288,17 @@ async fn run(
         )
         .into());
     }
+    let agent_id = if reg.per_agent {
+        platform_agent(state, org_id, reg, &issuer, &claims).await?
+    } else {
+        reg.agent_id
+    };
+    span.record("agent.id", tracing::field::display(agent_id));
     let minted = signer
-        .mint(reg.agent_id, org_id, OffsetDateTime::now_utc())
+        .mint(agent_id, org_id, OffsetDateTime::now_utc())
         .map_err(|_| ApiError::bare(Kind::Internal))?;
     // The token is only returned once the sign-in is on the ledger (fail closed).
-    let event = audit::workload_identity_exchanged(reg.id, reg.agent_id, &issuer, &pairs);
+    let event = audit::workload_identity_exchanged(reg.id, agent_id, &issuer, &pairs);
     let policy_id = reg.id;
     state
         .db()
@@ -361,7 +372,8 @@ async fn load(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 sql::query(
-                    "SELECT id, agent_id, conditions::text AS conditions FROM workload_identities \
+                    "SELECT id, agent_id, agent_mode = 'per_agent' AS per_agent, \
+                     conditions::text AS conditions FROM workload_identities \
                      WHERE issuer_kind = 'wag' AND issuer = $1 ORDER BY id LIMIT 64",
                 )
                 .bind(issuer)
@@ -378,11 +390,181 @@ async fn load(
             Ok(Registration {
                 id: r.try_get("id")?,
                 agent_id: r.try_get("agent_id")?,
+                per_agent: r.try_get("per_agent")?,
                 conditions,
             })
         })
         .collect::<sql::Result<Vec<_>>>()
         .map_err(Failure::from)
+}
+
+/// A claim as display text: a non-empty string of at most `max` characters, control characters
+/// dropped.
+fn display_claim(claims: &Map<String, Value>, name: &str, max: usize) -> Option<String> {
+    let text: String = claims
+        .get(name)?
+        .as_str()?
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect();
+    let text = text.trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
+/// The Locksmith agent of the platform agent `(issuer, sub)` (slice W3). Its first grant creates
+/// it: named after the grant's `nickname` (display only, never used to decide anything), with a
+/// copy of the registration agent's secret and project grants, all on the ledger. Later grants
+/// refresh the display ids. A workspace at its plan's agent limit refuses the grant.
+async fn platform_agent(
+    state: &AppState,
+    org_id: Uuid,
+    reg: &Registration,
+    issuer: &str,
+    claims: &Map<String, Value>,
+) -> Result<Uuid, Failure> {
+    let subject = claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 1024)
+        .ok_or(grant("subject", UNTRUSTED))?
+        .to_owned();
+    let platform_agent_id = display_claim(claims, "agent_id", 256);
+    let platform_workspace = display_claim(claims, "workspace", 256);
+    let nickname = display_claim(claims, "nickname", 64);
+    let new_id = Uuid::now_v7();
+    let (_, enrollment_hash) = super::agents::new_enrollment(org_id, new_id).await?;
+    let (template, registration, issuer) = (reg.agent_id, reg.id, issuer.to_owned());
+    state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                // One creation per platform agent, even when two grants race.
+                sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                    .bind(format!("platform-agent:{org_id}:{issuer}\n{subject}"))
+                    .execute(&mut *c)
+                    .await?;
+                let known: Option<Uuid> = sql::query_scalar(
+                    "SELECT agent_id FROM platform_agents WHERE issuer = $1 AND subject = $2",
+                )
+                .bind(&issuer)
+                .bind(&subject)
+                .fetch_optional(&mut *c)
+                .await?;
+                if let Some(agent_id) = known {
+                    sql::query(
+                        "UPDATE platform_agents SET platform_agent_id = $3, \
+                         platform_workspace = $4, nickname = COALESCE($5, nickname), \
+                         last_seen_at = now() \
+                         WHERE issuer = $1 AND subject = $2 \
+                         AND (last_seen_at < now() - interval '5 minutes' \
+                              OR platform_agent_id IS DISTINCT FROM $3 \
+                              OR platform_workspace IS DISTINCT FROM $4)",
+                    )
+                    .bind(&issuer)
+                    .bind(&subject)
+                    .bind(&platform_agent_id)
+                    .bind(&platform_workspace)
+                    .bind(&nickname)
+                    .execute(&mut *c)
+                    .await?;
+                    return Ok(agent_id);
+                }
+                if plans::room(c, org_id, Counted::Agents).await.is_err() {
+                    return Err(Failure::Refused(grant(
+                        "agent_limit",
+                        "the Locksmith workspace has reached its plan's agent limit; an owner removes agents or upgrades",
+                    )));
+                }
+                let base = nickname
+                    .clone()
+                    .or_else(|| platform_agent_id.clone())
+                    .unwrap_or_else(|| "Platform agent".to_owned());
+                let name = super::oauth::free_name(c, &base).await?;
+                let host = Url::parse(&issuer)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned))
+                    .unwrap_or_default();
+                sql::query(
+                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash) \
+                     VALUES ($1, $2, $3, $4, $5)",
+                )
+                .bind(new_id)
+                .bind(org_id)
+                .bind(&name)
+                .bind(format!("Signs in with grants from {host}"))
+                .bind(enrollment_hash)
+                .execute(&mut *c)
+                .await?;
+                let actor = Actor::Service(ls_audit::Code::new("control_plane"));
+                audit::append(c, org_id, &audit::agent_created(actor, new_id)).await?;
+                let grants: Vec<(Uuid, Uuid, Option<OffsetDateTime>)> = sql::query_as(
+                    "INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, expires_at) \
+                     SELECT org_id, $2, secret_id, mode, expires_at FROM agent_grants \
+                     WHERE agent_id = $1 AND (expires_at IS NULL OR expires_at > now()) \
+                     RETURNING id, secret_id, expires_at",
+                )
+                .bind(template)
+                .bind(new_id)
+                .fetch_all(&mut *c)
+                .await?;
+                for (grant_id, secret_id, expires_at) in grants {
+                    let event = audit::grant_created(
+                        actor,
+                        grant_id,
+                        new_id,
+                        secret_id,
+                        GrantMode::Relay.audit_code(),
+                        expires_at,
+                    );
+                    audit::append(c, org_id, &event).await?;
+                }
+                let scopes: Vec<(Uuid, Uuid, Option<Uuid>, Option<OffsetDateTime>)> =
+                    sql::query_as(
+                        "INSERT INTO agent_scope_grants \
+                         (org_id, agent_id, project_id, environment_id, includes_restricted, \
+                          expires_at, reason) \
+                         SELECT org_id, $2, project_id, environment_id, includes_restricted, \
+                                expires_at, reason FROM agent_scope_grants \
+                         WHERE agent_id = $1 AND (expires_at IS NULL OR expires_at > now()) \
+                         RETURNING id, project_id, environment_id, expires_at",
+                    )
+                    .bind(template)
+                    .bind(new_id)
+                    .fetch_all(&mut *c)
+                    .await?;
+                for (grant_id, project_id, environment_id, expires_at) in scopes {
+                    let event = audit::scope_grant_created(
+                        actor,
+                        grant_id,
+                        new_id,
+                        project_id,
+                        environment_id,
+                        expires_at,
+                    );
+                    audit::append(c, org_id, &event).await?;
+                }
+                sql::query(
+                    "INSERT INTO platform_agents \
+                     (org_id, agent_id, workload_identity_id, issuer, subject, \
+                      platform_agent_id, platform_workspace, nickname) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                )
+                .bind(org_id)
+                .bind(new_id)
+                .bind(registration)
+                .bind(&issuer)
+                .bind(&subject)
+                .bind(&platform_agent_id)
+                .bind(&platform_workspace)
+                .bind(&nickname)
+                .execute(&mut *c)
+                .await?;
+                tracing::info!(agent.id = %new_id, "platform agent added");
+                Ok::<_, Failure>(new_id)
+            })
+        })
+        .await
 }
 
 /// Best effort: a refusal stays a refusal when the ledger write fails.

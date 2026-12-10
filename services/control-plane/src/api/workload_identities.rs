@@ -46,6 +46,10 @@ pub struct WorkloadIdentity {
     pub issuer: String,
     pub audience: String,
     pub agent_id: Uuid,
+    /// `wag` only: `per_agent` (each platform agent gets a Locksmith agent of its own, starting
+    /// with `agent_id`'s access) or `shared` (every platform agent signs in as `agent_id`).
+    /// Always `shared` for the other kinds.
+    pub agent_mode: String,
     pub conditions: Vec<ConditionView>,
     /// `lsw_...`: names the org and this policy. Not a secret.
     pub handle: String,
@@ -80,11 +84,15 @@ pub struct NewWorkloadIdentity {
     /// `workspace`, `sub`).
     #[serde(default)]
     pub conditions: Vec<ConditionView>,
+    /// `wag` only: `per_agent` (default) or `shared`.
+    #[serde(default)]
+    pub agent_mode: Option<String>,
 }
 
 macro_rules! cols {
     () => {
         "id, org_id, name, issuer_kind, issuer, audience, agent_id, \
+         CASE WHEN issuer_kind = 'wag' THEN agent_mode ELSE 'shared' END AS agent_mode, \
          conditions::text AS conditions, created_at, last_used_at"
     };
 }
@@ -111,6 +119,7 @@ fn view(r: &sql::PgRow) -> sql::Result<WorkloadIdentity> {
         issuer: r.try_get("issuer")?,
         audience: r.try_get("audience")?,
         agent_id: r.try_get("agent_id")?,
+        agent_mode: r.try_get("agent_mode")?,
         conditions,
         handle: workload::encode_handle(org_id, id),
         created_at: utc(r, "created_at")?,
@@ -165,6 +174,21 @@ pub async fn create(
     } else {
         input.audience
     };
+    let agent_mode = match (kind, input.agent_mode.as_deref()) {
+        (IssuerKind::Wag, None | Some("per_agent")) => "per_agent",
+        (IssuerKind::Wag, Some("shared")) => "shared",
+        (IssuerKind::Wag, Some(_)) => {
+            return Err(ApiError::validation(
+                "agent_mode must be `per_agent` or `shared`",
+            ));
+        }
+        (_, None) => "shared",
+        (_, Some(_)) => {
+            return Err(ApiError::validation(
+                "agent_mode applies to `wag` identities only",
+            ));
+        }
+    };
     let inputs: Vec<ConditionInput> = input
         .conditions
         .into_iter()
@@ -205,8 +229,9 @@ pub async fn create(
                 plans::room(c, org.org_id, Counted::WorkloadIdentities).await?;
                 let row = sql::query(concat!(
                     "INSERT INTO workload_identities \
-                     (id, org_id, name, issuer_kind, issuer, audience, agent_id, conditions) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) RETURNING ",
+                     (id, org_id, name, issuer_kind, issuer, audience, agent_id, conditions, \
+                      agent_mode) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9) RETURNING ",
                     cols!()
                 ))
                 .bind(id)
@@ -217,6 +242,7 @@ pub async fn create(
                 .bind(&policy.audience)
                 .bind(agent_id)
                 .bind(stored)
+                .bind(agent_mode)
                 .fetch_one(&mut *c)
                 .await
                 .map_err(name_conflict)?;

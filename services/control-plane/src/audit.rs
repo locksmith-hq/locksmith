@@ -612,6 +612,16 @@ pub fn password_reset_link_made(user: Uuid, org_id: Uuid, member: Uuid) -> Event
     membership(kind::AUTH_PASSWORD_RESET_LINK_MADE, user, org_id, attrs)
 }
 
+/// `auth.password_reset.link_made` by `locksmith password-reset-link` on the server, for `member`.
+pub fn password_reset_link_made_on_server(org_id: Uuid, member: Uuid) -> Event {
+    admin(
+        kind::AUTH_PASSWORD_RESET_LINK_MADE,
+        Actor::Service(ls_audit::service::SERVER_COMMAND),
+        Target::Org(org_id),
+        Attrs::new().id(attr::MEMBER_ID, member),
+    )
+}
+
 /// `auth.password_reset.emailed`: a reset link went to the user's own address.
 pub fn password_reset_emailed(user: Uuid, org_id: Uuid) -> Event {
     membership(

@@ -102,6 +102,44 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   await expect(member.getByRole("menuitem", { name: "Remove production tag" })).toHaveCount(0);
   await member.keyboard.press("Escape");
 
+  // A user who forgot their password: with no mail server, "Forgot your password?" on the sign-in page says to ask an
+  // owner or admin, and the owner makes a reset link on the user's page.
+  const forgot = await freshPage(browser);
+  await forgot.goto("/");
+  await forgot.getByRole("button", { name: "Continue with email" }).click();
+  await forgot.getByRole("link", { name: "Forgot your password?" }).click();
+  await expect(forgot.getByRole("heading", { name: "Reset your password" })).toBeVisible();
+  await forgot.getByLabel("Email").fill(MEMBER);
+  await forgot.getByRole("button", { name: "Send reset link" }).click();
+  await expect(forgot.getByText(/Ask a workspace owner or admin for a password reset link/)).toBeVisible();
+
+  await open(page, `#/members/user/${encodeURIComponent(MEMBER)}`);
+  const reset = page.getByRole("group", { name: "Password reset" });
+  await reset.getByRole("button", { name: "Make a reset link" }).click();
+  await page.getByRole("button", { name: "Make link" }).click();
+  const resetLink = (await reset.getByLabel("Reset link").textContent()) ?? "";
+  expect(resetLink).toMatch(/\/#\/reset\/[A-Za-z0-9_-]{43}$/);
+  const NEW_PASSWORD = `new-password-${stamp}`;
+  const chooser = await freshPage(browser);
+  await chooser.goto(resetLink);
+  await chooser.getByLabel("New password", { exact: true }).fill(NEW_PASSWORD);
+  await chooser.getByLabel("New password again").fill(NEW_PASSWORD);
+  await chooser.getByRole("button", { name: "Change password" }).click();
+  await expect(chooser.getByRole("heading", { name: "Password changed" })).toBeVisible();
+  // The new password signs in; the link is spent.
+  await chooser.getByRole("link", { name: "Sign in" }).click();
+  await chooser.getByRole("button", { name: "Continue with email" }).click();
+  await chooser.locator("#username").fill(MEMBER);
+  await chooser.locator("#password").fill(NEW_PASSWORD);
+  await chooser.locator("#kc-login").click();
+  await expect(consoleHome(chooser)).toBeVisible();
+  const spent = await freshPage(browser);
+  await spent.goto(resetLink);
+  await spent.getByLabel("New password", { exact: true }).fill(NEW_PASSWORD);
+  await spent.getByLabel("New password again").fill(NEW_PASSWORD);
+  await spent.getByRole("button", { name: "Change password" }).click();
+  await expect(spent.getByText(/expired or was already used/)).toBeVisible();
+
   // Someone with no invite creates an account and is told to ask for one.
   const stranger = await freshPage(browser);
   await stranger.goto("/");

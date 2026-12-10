@@ -6,6 +6,7 @@
 //! locksmith keys export <file>        write a backup of the key directory to a new file (0600)
 //! locksmith keys import <file>        restore a backup into an empty key directory
 //! locksmith sign-in-rules reset       every sign-in method on, no email code required (lost mail server)
+//! locksmith password-reset-link <email>  a one-time link for a user to choose a new password
 //! locksmith healthcheck [URL]         exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
 //! locksmith version
 //! ```
@@ -38,6 +39,8 @@ pub enum Command {
     KeysImport(std::path::PathBuf),
     /// `sign-in-rules reset`: turn every sign-in method back on and stop requiring email codes.
     SignInRulesReset,
+    /// `password-reset-link <email>`: a one-time link for a user who forgot their password.
+    PasswordResetLink(String),
     Healthcheck(String),
     Version,
     Help,
@@ -67,6 +70,9 @@ pub const USAGE: &str = "usage: locksmith <command>
   keys import <file>       restore a backup into an empty $LOCKSMITH_DATA_DIR/keys
   sign-in-rules reset      turn every sign-in method back on and stop asking for email codes, in every
                            workspace and for every user (for an install that can no longer send email)
+  password-reset-link <email>
+                           print a one-time link (24 hours) for that user to choose a new password, for
+                           when nobody else can make one in the console
   healthcheck [URL]        exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
   version                  print the version
 
@@ -92,6 +98,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, Usage> {
         )),
         ["sign-in-rules", "reset"] => Ok(Command::SignInRulesReset),
         ["sign-in-rules", ..] => Err(Usage("usage: locksmith sign-in-rules reset".to_owned())),
+        ["password-reset-link", email] if email.contains('@') => {
+            Ok(Command::PasswordResetLink((*email).to_owned()))
+        }
+        ["password-reset-link", ..] => Err(Usage(
+            "usage: locksmith password-reset-link <email>".to_owned(),
+        )),
         ["healthcheck"] => Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned())),
         ["healthcheck", url] => Ok(Command::Healthcheck((*url).to_owned())),
         ["version" | "--version" | "-V"] => Ok(Command::Version),
@@ -154,6 +166,7 @@ pub async fn run_with(command: Command, build: impl FnOnce(AppState) -> axum::Ro
         Command::Serve(part) => serve(part, build).await,
         Command::Migrate => migrate().await,
         Command::SignInRulesReset => sign_in_rules_reset().await,
+        Command::PasswordResetLink(email) => password_reset_link(&email).await,
         Command::KeysExport(file) => keys_command(&file, true),
         Command::KeysImport(file) => keys_command(&file, false),
         Command::Healthcheck(url) => match healthcheck(&url).await {
@@ -254,6 +267,30 @@ async fn sign_in_rules_reset() -> ExitCode {
         }
         Err(e) => {
             eprintln!("sign-in rules reset failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn password_reset_link(email: &str) -> ExitCode {
+    let options = match owner_options() {
+        Ok(o) => o,
+        Err(code) => return code,
+    };
+    let console = std::env::var("LOCKSMITH_CONSOLE_URL")
+        .ok()
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| "http://localhost:8080".to_owned());
+    match ls_control_plane::reset_link::run(options, email, &console).await {
+        Ok(link) => {
+            println!(
+                "password reset link for {email} (works once, for 24 hours; send it only to them):"
+            );
+            println!("{link}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("no password reset link: {e}");
             ExitCode::FAILURE
         }
     }
@@ -369,6 +406,12 @@ mod tests {
         );
         assert!(p(&["sign-in-rules"]).is_err());
         assert!(p(&["sign-in-rules", "show"]).is_err());
+        assert_eq!(
+            p(&["password-reset-link", "ada@acme.test"]),
+            Ok(Command::PasswordResetLink("ada@acme.test".to_owned()))
+        );
+        assert!(p(&["password-reset-link"]).is_err());
+        assert!(p(&["password-reset-link", "ada"]).is_err());
         assert_eq!(
             p(&["healthcheck"]),
             Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned()))

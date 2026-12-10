@@ -59,6 +59,10 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_OIDC_ISSUER` | *compose*: `LOCKSMITH_AUTH_URL/realms/locksmith` | The sign-in issuer (`iss`) user tokens must carry. Set together with the audience and the JWKS URL, or not at all. |
 | `LOCKSMITH_OIDC_AUDIENCE` | *compose*: `locksmith-api` | The audience (`aud`) user tokens must include. |
 | `LOCKSMITH_OIDC_JWKS_URL` | *compose*: Keycloak inside the compose network | Where the server fetches the issuer's signing keys. An `http` or `https` URL the container can reach. |
+| `LOCKSMITH_ISSUER_ADMIN_URL` | *compose*: Keycloak inside the compose network | Where the server reaches the sign-in service's admin API, to set a new password from a reset link. Unset: no password reset. |
+| `LOCKSMITH_ISSUER_ADMIN_REALM` | *compose*: `locksmith` | The realm the server sets passwords in. |
+| `LOCKSMITH_ISSUER_ADMIN_CLIENT_ID` | *compose*: `locksmith-server` | The server's admin client at the sign-in service. It may only manage users. |
+| `LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET` *secret* | *compose*: `POSTGRES_PASSWORD` | That client's secret. The bundled sign-in service gives the client the database password as its secret, so change both together. |
 | `LOCKSMITH_CONSOLE_OIDC_ISSUER` | `LOCKSMITH_OIDC_ISSUER` | The issuer as the browser reaches it, when that differs from the one the server checks. |
 | `LOCKSMITH_CONSOLE_OIDC_CLIENT_ID` | *compose*: `locksmith-web` | The console's client id at the issuer. |
 | `LOCKSMITH_CONSOLE_OIDC_RESOURCE` | unset | The `resource` the console asks the issuer for, when the issuer needs one to put the API in the audience. |

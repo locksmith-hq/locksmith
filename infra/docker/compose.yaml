@@ -36,6 +36,12 @@ services:
       LOCKSMITH_OIDC_AUDIENCE: locksmith-api
       LOCKSMITH_OIDC_JWKS_URL: http://keycloak:8080/realms/locksmith/protocol/openid-connect/certs
       LOCKSMITH_CONSOLE_OIDC_CLIENT_ID: locksmith-web
+      # Password reset: the server sets a new password through the sign-in service's admin API, as its
+      # `locksmith-server` client (allowed only to manage users). Its secret is the database password.
+      LOCKSMITH_ISSUER_ADMIN_URL: http://keycloak:8080
+      LOCKSMITH_ISSUER_ADMIN_REALM: locksmith
+      LOCKSMITH_ISSUER_ADMIN_CLIENT_ID: locksmith-server
+      LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       # Notification email through an SMTP relay: off unless SMTP_HOST, SMTP_PORT and SMTP_FROM are set in .env.
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
@@ -78,7 +84,7 @@ services:
       postgres: {condition: service_healthy}
     healthcheck:
       # No curl in the image: speak HTTP over bash's /dev/tcp to the management port.
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -m1 '\"status\"' <&3 | grep -q UP"]
       interval: 10s
       timeout: 5s
       retries: 30

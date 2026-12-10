@@ -130,7 +130,7 @@ services:
       mailpit: {condition: service_healthy}
     healthcheck:
       # No curl in the image: speak HTTP over bash's /dev/tcp to the management port.
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -m1 '\"status\"' <&3 | grep -q UP"]
       interval: 5s
       timeout: 5s
       retries: 60

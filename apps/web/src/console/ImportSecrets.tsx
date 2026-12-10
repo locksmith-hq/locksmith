@@ -23,7 +23,7 @@ import { Switch } from "@locksmith-hq/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { toast } from "sonner";
-import { MAX_IMPORT_BYTES, type Entry, type Row, parseSecrets, planImport } from "./importSecrets";
+import { MAX_IMPORT_BYTES, type Entry, type Row, parseSecrets, planImport } from "./importSecretsParse";
 import { send } from "./live";
 
 /** One secret the import wrote. `id` is undefined on sample data. */

@@ -122,6 +122,7 @@ const DARK_CSS = `
 [data-ogsc] .ls-logo-dark { display: block !important; max-height: none !important; overflow: visible !important; }
 u + .body .ls-logo-light { display: none !important; }
 u + .body .ls-logo-mono { display: block !important; max-height: none !important; overflow: visible !important; }
+u + .body div.ls-logo-mono { background-color: ${c.background} !important; isolation: isolate; }
 u + .body img.ls-logo-mono { mix-blend-mode: difference; }`;
 
 /** The logo images, sent inline with every email that uses the layout. Give these to the mailer as attachments. */
@@ -197,7 +198,8 @@ export function Layout({ preview, tag, footer, children }: LayoutProps) {
             },
             logo("dark", {}),
           ),
-          // Gmail only (the `u + .body` rule): white pixels the blend turns into the opposite of the page.
+          // Gmail only (the `u + .body` rule): white pixels the blend turns into the opposite of the page. The wrapper
+          // paints the page colour (which Gmail darkens with the rest) and isolates, so the blend never reaches past it.
           h(
             "div",
             {

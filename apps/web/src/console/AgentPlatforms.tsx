@@ -2,6 +2,7 @@
 // A platform is not an agent. Each of its agents becomes an agent of its own the first time it signs in, and starts
 // with the access set here.
 import { useState } from "react";
+import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
@@ -47,6 +48,26 @@ const fromApi = (): Platform[] =>
 export const mcpAddress = (gateway = agentAddresses().gateway) =>
   gateway === GATEWAY_PLACEHOLDER ? null : `${gateway}/mcp`;
 
+/** Agent platforms by the domain that issues their grants, and the kit logo each one gets. */
+const ISSUER_LOGOS: [domain: string, logo: string][] = [
+  ["anthropic.com", "claude"],
+  ["claude.ai", "claude"],
+  ["openai.com", "openai"],
+  ["google.com", "gemini"],
+  ["googleapis.com", "gemini"],
+];
+
+/** The kit logo for a platform: from its issuer's domain, else whatever its name says (null: the plain icon). */
+export function platformLogo(issuer: string): string | null {
+  let host: string;
+  try {
+    host = new URL(issuer).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  return ISSUER_LOGOS.find(([d]) => host === d || host.endsWith(`.${d}`))?.[1] ?? null;
+}
+
 /** Checks the add form. Answers the field to fix and why, or null when it can be sent. */
 export function checkPlatform(
   f: { name: string; issuer: string },
@@ -85,10 +106,13 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
   const rows: DataTableRow[] = list.map((p) => ({
     id: p.name,
     platform: (
-      <span className="grid min-w-0 gap-0.5">
-        <span className="strong truncate">{p.name}</span>
-        <span className="small mono truncate text-muted-foreground" title={p.issuer}>
-          {p.issuer}
+      <span className="flex min-w-0 items-center gap-2.5">
+        <AgentLogo logo={platformLogo(p.issuer)} name={p.name} type="service" size={28} />
+        <span className="grid min-w-0 gap-0.5">
+          <span className="strong truncate">{p.name}</span>
+          <span className="small mono truncate text-muted-foreground" title={p.issuer}>
+            {p.issuer}
+          </span>
         </span>
       </span>
     ),

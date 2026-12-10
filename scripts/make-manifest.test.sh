@@ -41,4 +41,21 @@ if command -v jq >/dev/null 2>&1; then
 else
   echo "SKIP: jq absent, sbom checks not run"
 fi
+
+# extra release files: hashed under `files`, with and without jq; missing or misnamed ones refused
+mk "$tmp/fl"
+echo "services: {}" > "$tmp/fl/compose.yaml"
+"$here/make-manifest.sh" 1.2.3 "$tmp/fl" --file compose.yaml >/dev/null
+want="$(sha256sum "$tmp/fl/compose.yaml" | awk '{print $1}')"
+tr -d ' \n' < "$tmp/fl/manifest.json" | grep -q "\"files\":{\"compose.yaml\":{\"sha256\":\"$want\"}}" || fail "compose.yaml not in files"
+if command -v jq >/dev/null 2>&1; then
+  jq -e '.targets | length == 4' "$tmp/fl/manifest.json" >/dev/null || fail "targets lost with files"
+  ( PATH="$(dirname "$(command -v bash)"):/usr/bin:/bin"; hide="$tmp/nojq"; mkdir -p "$hide"
+    for b in /usr/bin/* /bin/*; do n="$(basename "$b")"; [ "$n" = jq ] || [ -e "$hide/$n" ] || ln -s "$b" "$hide/$n" 2>/dev/null; done
+    PATH="$hide" "$here/make-manifest.sh" 1.2.3 "$tmp/fl" --file compose.yaml >/dev/null )
+  jq -e --arg w "$want" '.files["compose.yaml"].sha256 == $w and (.targets | length == 4)' "$tmp/fl/manifest.json" >/dev/null \
+    || fail "files wrong without jq"
+fi
+if "$here/make-manifest.sh" 1.2.3 "$tmp/fl" --file missing.yaml >/dev/null 2>&1; then fail "missing file accepted"; fi
+if "$here/make-manifest.sh" 1.2.3 "$tmp/fl" --file smith-x86_64-unknown-linux-gnu >/dev/null 2>&1; then fail "binary as file accepted"; fi
 echo "make-manifest.test.sh: ok"

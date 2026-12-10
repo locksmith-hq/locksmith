@@ -30,6 +30,18 @@ The install has four containers:
    curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/env.example"
    ```
 
+   To check them, verify the release's signed `manifest.json` with [minisign](https://jedisct1.github.io/minisign/)
+   and compare the files' SHA-256 with it (releases after v0.1.0-beta.4 list them):
+
+   ```sh
+   curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/manifest.json"
+   curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/manifest.json.minisig"
+   minisign -V -P RWRHF9QxvmYFb0KYv/ldkbN0BBRHzQX+HtJGDNr7Du2wns/68KSuLuhd -m manifest.json -x manifest.json.minisig
+   for f in compose.yaml env.example; do
+     grep -q "$(shasum -a 256 "$f" | cut -d ' ' -f 1)" manifest.json && echo "$f ok" || echo "$f DOES NOT MATCH"
+   done
+   ```
+
 2. Copy `env.example` to `.env` and set `POSTGRES_PASSWORD` in it. Use letters and digits only: it goes into a URL.
 
    ```sh

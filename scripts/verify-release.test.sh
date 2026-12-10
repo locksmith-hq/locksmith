@@ -34,11 +34,13 @@ mk() {
   printf 'ghcr.io/locksmith-hq/locksmith@%s\nghcr.io/locksmith-hq/locksmith-keycloak@%s\n' \
     "$(digest a)" "$(digest b)" > "$tmp/images.txt"
   "$here/make-manifest.sh" "$V" "$d" --sbom "$tmp/sbom.json" --images "$tmp/images.txt" >/dev/null
-  sign "$d"
-  echo bundle > "$d/manifest.json.bundle"
   "$here/gen-formula.sh" "$d" > "$d/smith.rb"
   sed "s/__LOCKSMITH_VERSION__/$V/g" "$root/infra/docker/compose.yaml" > "$d/compose.yaml"
   cp "$root/infra/docker/.env.example" "$d/env.example"
+  "$here/make-manifest.sh" "$V" "$d" --file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json \
+    --file images.txt >/dev/null
+  sign "$d"
+  echo bundle > "$d/manifest.json.bundle"
 }
 run() { PATH="$tmp/bin:$PATH" COSIGN_STUB_WANT='^want$' "$here/verify-release.sh" "$@"; }
 rejects() { # label dir [extra args]
@@ -52,12 +54,13 @@ rejects() { # label dir [extra args]
 mk "$tmp/good"
 out="$(run "$tmp/good" --pubkey "$tmp/pubkey.txt" --identity-regexp '^want$')" || fail "good release rejected: $out"
 grep -q '^FAIL' <<< "$out" && fail "FAIL line on a good release: $out"
-[ "$(grep -c '^OK' <<< "$out")" -eq 14 ] || fail "expected 14 OK lines: $out"
+[ "$(grep -c '^OK' <<< "$out")" -eq 19 ] || fail "expected 19 OK lines: $out"
 
 # full minisign .pub file works as --pubkey too
 run "$tmp/good" --pubkey "$tmp/pub" --identity-regexp '^want$' >/dev/null || fail "full .pub file rejected"
 
 mk "$tmp/t1"; printf 'X' >> "$tmp/t1/smith-x86_64-apple-darwin"; rejects "tampered asset" "$tmp/t1"
+mk "$tmp/t1c"; printf '# x\n' >> "$tmp/t1c/compose.yaml"; rejects "tampered compose.yaml" "$tmp/t1c"
 mk "$tmp/t2"; sed -i 's/1.2.3/9.9.9/' "$tmp/t2/manifest.json"; rejects "tampered manifest" "$tmp/t2"
 minisign -G -W -p "$tmp/pub2" -s "$tmp/sec2" >/dev/null 2>&1; sed -n 2p "$tmp/pub2" > "$tmp/pubkey2.txt"
 if run "$tmp/good" --pubkey "$tmp/pubkey2.txt" --identity-regexp '^want$' >/dev/null 2>&1; then fail "wrong key accepted"; fi

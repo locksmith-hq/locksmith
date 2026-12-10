@@ -231,6 +231,21 @@ jobs:
           [ "$DRY_RUN" = true ] || args+=(--images images.txt)
           scripts/make-manifest.sh "$VERSION" dist "${args[@]}"
 
+      - name: Homebrew formula
+        run: scripts/gen-formula.sh dist > dist/smith.rb
+
+      - name: Self-hosted bundle (compose.yaml pinned to this version, .env.example)
+        run: |
+          sed "s/__LOCKSMITH_VERSION__/$VERSION/g" infra/docker/compose.yaml > dist/compose.yaml
+          cp infra/docker/.env.example dist/env.example
+
+      # Again, now with the other files a customer runs or reads, so the signed manifest covers them too.
+      - name: Manifest with every release file
+        run: |
+          args=(--file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json)
+          [ "$DRY_RUN" = true ] || args+=(--file images.txt)
+          scripts/make-manifest.sh "$VERSION" dist "${args[@]}"
+
       - name: Sign manifest (minisign)
         env:
           # Dry runs never see the release key.
@@ -262,14 +277,6 @@ jobs:
             dist/smith-*
             dist/manifest.json
             dist/sbom.cdx.json
-
-      - name: Homebrew formula
-        run: scripts/gen-formula.sh dist > dist/smith.rb
-
-      - name: Self-hosted bundle (compose.yaml pinned to this version, .env.example)
-        run: |
-          sed "s/__LOCKSMITH_VERSION__/$VERSION/g" infra/docker/compose.yaml > dist/compose.yaml
-          cp infra/docker/.env.example dist/env.example
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,9 +1,24 @@
+# syntax=docker/dockerfile:1
 # Local dev Keycloak with the Locksmith login theme (apps/keycloak-theme) baked in. Build context: the repository root.
 # `docker compose -f infra/compose/compose.yaml build keycloak`
 ARG KEYCLOAK_IMAGE=keycloak/keycloak:26.8.2
 FROM node:24-bookworm-slim AS theme
 # Keycloakify packages the theme jar with Maven.
 RUN apt-get update && apt-get install -y --no-install-recommends maven && rm -rf /var/lib/apt/lists/*
+# Maven Central answers HTTP 429 to busy CI runners, so Maven reads it through Google's mirror of Central (the same
+# artifacts, served from Google Cloud Storage).
+RUN cat > /etc/maven/settings.xml <<'XML'
+<settings>
+  <mirrors>
+    <mirror>
+      <id>google-maven-central</id>
+      <name>Google mirror of Maven Central</name>
+      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+      <mirrorOf>central</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>
+XML
 WORKDIR /src
 COPY . .
 # Behind a TLS-intercepting proxy, `just up` passes its CA as the `extra_ca` BuildKit secret (never stored in a layer).

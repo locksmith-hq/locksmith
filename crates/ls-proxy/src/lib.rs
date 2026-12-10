@@ -79,3 +79,16 @@ pub trait Authority: Send + Sync {
     /// The request was forwarded (audited as a Git ACCESS event).
     fn forwarded(&self, route: &Route, grant: &Grant, service: &str);
 }
+
+/// The HTTP agent for this crate's own calls (GitHub app tokens, STS): it trusts the OS trust store, so an internal
+/// CA or a TLS-inspecting proxy on premise works, not only the bundled Mozilla roots.
+pub(crate) fn http_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .build()
+        .into()
+}

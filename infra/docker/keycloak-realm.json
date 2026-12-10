@@ -10,6 +10,7 @@
   "duplicateEmailsAllowed": false,
   "verifyEmail": false,
   "resetPasswordAllowed": true,
+  "passwordPolicy": "length(12) and maxLength(128) and notUsername and notEmail",
   "rememberMe": false,
   "editUsernameAllowed": false,
   "bruteForceProtected": true,

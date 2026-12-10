@@ -183,7 +183,7 @@ impl ApiError {
     pub fn not_invited() -> Self {
         Self::new(
             Kind::NotInvited,
-            "This Locksmith lets in invited users only. Ask an admin to invite your email address.",
+            "This Locksmith lets in invited users only. If you were invited, open the invite link you were sent; otherwise ask an admin to invite your email address.",
         )
     }
 

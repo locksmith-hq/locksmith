@@ -298,7 +298,8 @@ impl SignInMethod {
 /// A workspace's sign-in rules, applied to one request bound to `org_id` (email-codes-and-sign-in-rules.md): `403`
 /// when the workspace does not accept how the user signed in, and `403` (second step) when the workspace or the
 /// user asks for an email code this sign-in has not entered yet. In a team workspace, a live sign-in pass from one
-/// of its owners or admins stands in for the code (MF-7).
+/// of its owners or admins stands in for a code the workspace requires (MF-7), never for one the user asked for
+/// themselves: someone else's pass must not switch off a user's own second step.
 pub(crate) async fn sign_in_gate(
     state: &AppState,
     identity: &human::HumanIdentity,
@@ -314,8 +315,9 @@ pub(crate) async fn sign_in_gate(
     if rules.require_email_code || user.email_code_on {
         let key = crate::second_step::SignInKey::of(identity);
         if !crate::second_step::is_proven(state.db(), user.org_id, user.user_id, key).await?
-            && !(org_id != user.org_id
-                && crate::second_step::has_pass(state.db(), org_id, user.user_id).await?)
+            && (user.email_code_on
+                || org_id == user.org_id
+                || !crate::second_step::has_pass(state.db(), org_id, user.user_id).await?)
         {
             return Err(ApiError::second_step_required());
         }

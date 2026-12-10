@@ -36,9 +36,9 @@ Set these in `.env` next to `compose.yaml`. The compose file passes them to the 
 | `LOCKSMITH_AUTH_URL` | `http://localhost:8180` | The address of the sign-in service as the browser reaches it. Becomes Keycloak's hostname and the issuer the server checks tokens against. |
 | `LOCKSMITH_GATEWAY_URL` | `http://localhost:8081` | The gateway's address as agents and MCP clients reach it. The console shows it in the command that connects an agent. The server calls the gateway at `LOCKSMITH_GATEWAY_INTERNAL_URL` instead when that is set (compose sets it to `http://gateway:8081`). |
 | `LOCKSMITH_WORKSPACE_NAME` | `Locksmith` | The workspace's name when the owner sets the install up. It can be renamed later in the console. |
-| `LOCKSMITH_PORT` | `8080` | Host port of the console and API, or `127.0.0.1:8080` to publish it on this machine only. Change `LOCKSMITH_URL` with the port. |
-| `LOCKSMITH_AUTH_PORT` | `8180` | Host port of the sign-in service, optionally with an address as above. Change `LOCKSMITH_AUTH_URL` with the port. |
-| `LOCKSMITH_GATEWAY_PORT` | `8081` | Host port of the gateway, optionally with an address as above. Change `LOCKSMITH_GATEWAY_URL` with the port. |
+| `LOCKSMITH_PORT` | `127.0.0.1:8080` | Host address and port of the console and API. Published on this machine only by default; `0.0.0.0:8080` publishes it on every interface. Change `LOCKSMITH_URL` with the port. |
+| `LOCKSMITH_AUTH_PORT` | `127.0.0.1:8180` | Host address and port of the sign-in service, as above. Change `LOCKSMITH_AUTH_URL` with the port. |
+| `LOCKSMITH_GATEWAY_PORT` | `127.0.0.1:8081` | Host address and port of the gateway, as above. Change `LOCKSMITH_GATEWAY_URL` with the port. |
 
 ## Server
 

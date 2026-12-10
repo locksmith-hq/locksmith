@@ -1634,7 +1634,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
   const [users, setUsers] = useState(() => seed.members.map((m, i) => ({ ...m, i, invited: m.invited ?? false })));
   const [inviting, setInviting] = useState(false);
   // A new invite's link, held only while its panel is open. On sample data there is none.
-  const [link, setLink] = useState<{ email: string; url: string } | null>(null);
+  const [link, setLink] = useState<{ email: string; url: string; emailed: boolean } | null>(null);
   const noGroups = useLocked("groups");
   const Groups = paid.pages["members/groups"];
   // Every plan lists each user's groups (the API reads them on Free too, often none). Putting a user in a group is
@@ -1684,10 +1684,14 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
     }
     write(
       (r) => r.invite(email, role),
-      (token) => {
+      (made) => {
         setUsers((us) => [...us, { name: email.split("@")[0]!, email, role, team, seen: NOW, i: -1, invited: true }]);
         setInviting(false);
-        setLink(token ? { email, url: `${location.origin}${location.pathname}#/invite/${token}` } : null);
+        setLink(
+          made
+            ? { email, url: `${location.origin}${location.pathname}#/invite/${made.token}`, emailed: made.emailed }
+            : null,
+        );
       },
       warn,
     );
@@ -1696,7 +1700,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
     <section>
       <Head
         title="User Management"
-        sub="Who is in this organization, what their role lets them do, and which projects they can open."
+        sub={`Who is in this ${selfHosted() ? "workspace" : "organization"}, what their role lets them do, and which projects they can open.`}
       >
         {at === "users" && manager && (
           <Button
@@ -1756,10 +1760,11 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
         <>
           {link && (
             <Card variant="panel" className="panel once" role="status">
-              <h2>Send this link to {link.email}</h2>
+              <h2>{link.emailed ? `Invite emailed to ${link.email}` : `Send this link to ${link.email}`}</h2>
               <p>
-                It is shown once and works for 7 days. Locksmith does not email it: whoever opens it and signs in with
-                that address joins the organization.
+                {link.emailed
+                  ? "Locksmith emailed them this link. You can also send it yourself: it is shown once here and works for 7 days."
+                  : "It is shown once and works for 7 days. Locksmith does not email it: whoever opens it and signs in with that address joins the workspace."}
               </p>
               <code className="block break-all">{link.url}</code>
               <Button variant="outline" size="sm" type="button" style={{ marginTop: 12 }} onClick={() => setLink(null)}>
@@ -1817,7 +1822,9 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                 </div>
                 <p className="hint">
                   {seed.live.on
-                    ? "You get a link to send them; Locksmith does not email it."
+                    ? selfHosted()
+                      ? "You get a link to send them. Locksmith emails it too when this install sends email."
+                      : "You get a link to send them; Locksmith does not email it."
                     : "They get an email with a link."}{" "}
                   Until they accept, they are listed as invited and can open nothing.
                 </p>
@@ -1963,14 +1970,15 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
                                         );
                                       }
                                     },
-                                    (token) => {
-                                      if (!token) {
+                                    (made) => {
+                                      if (!made) {
                                         toast.info("Sample data makes no invite link.");
                                         return;
                                       }
                                       setLink({
                                         email: u.email,
-                                        url: `${location.origin}${location.pathname}#/invite/${token}`,
+                                        url: `${location.origin}${location.pathname}#/invite/${made.token}`,
+                                        emailed: made.emailed,
                                       });
                                       toast.success(`New invite link for ${u.email}`, {
                                         description: "The old link no longer works.",

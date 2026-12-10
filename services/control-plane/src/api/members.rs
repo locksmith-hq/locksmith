@@ -148,6 +148,9 @@ pub struct InviteCreated {
     /// Shown only in this response; only its hash is stored.
     #[schema(value_type = String, format = Password, read_only)]
     pub token: InviteToken,
+    /// The link was emailed to the invited address (a self-hosted install that sends email). The inviter can still
+    /// pass it on themselves.
+    pub emailed: bool,
 }
 
 /// The token travels in the body, never a query string, so it stays out of access logs. No
@@ -609,8 +612,8 @@ pub async fn remove(
 }
 
 /// `POST /v1/orgs/current/invites`: an owner or admin invites an address. Only the token's hash
-/// is stored and the token is returned this once. No email is sent (T6 decision 4): the inviter
-/// passes the token on.
+/// is stored and the token is returned this once. The inviter passes the token on (T6 decision 4); a self-hosted
+/// install that sends email also mails the link to the address (`emailed`).
 #[utoipa::path(
     post,
     path = "/v1/orgs/current/invites",
@@ -686,7 +689,23 @@ pub async fn invite(
             })
         })
         .await?;
-    let body = InviteCreated { invite, token };
+    // A self-hosted install that sends email mails the link too; elsewhere the inviter passes it on (T6 decision 4).
+    let mut emailed = false;
+    if state.single_workspace().is_some()
+        && let (Some(mailer), Some(console)) =
+            (state.mailer().cloned(), state.emailed_console_url())
+    {
+        let mail = invite_mail(&invite.email, console, token.link_text(), invite.key);
+        emailed = mailer.send(&mail).await.is_ok();
+        if !emailed {
+            tracing::warn!("invite email not sent");
+        }
+    }
+    let body = InviteCreated {
+        invite,
+        token,
+        emailed,
+    };
     Ok(no_store((StatusCode::CREATED, Json(body)).into_response()))
 }
 
@@ -994,6 +1013,44 @@ pub async fn accept(
         })
         .await?;
     Ok(Json(accepted))
+}
+
+const INVITE_FOOTER: &str = "Locksmith sent this because an owner or admin of a Locksmith workspace invited this \
+                             address. If you did not expect it, ignore this email.";
+
+/// The email with an invite link, in the branded template.
+fn invite_mail(
+    to: &str,
+    console: &str,
+    token: &str,
+    invite: Uuid,
+) -> crate::notify::mailer::OutboundMail {
+    use crate::notify::email::{self, Content, Tone};
+    let link = format!("{}/#/invite/{token}", console.trim_end_matches('/'));
+    let title = "You are invited to Locksmith".to_owned();
+    let body = "Open this link and create your account with this email address to join the workspace. It works \
+                once, for 7 days."
+        .to_owned();
+    let html = email::html(&Content {
+        workspace: "Locksmith".to_owned(),
+        product: "Invite".to_owned(),
+        tone: Tone::Brand,
+        title: title.clone(),
+        body: body.clone(),
+        rows: Vec::new(),
+        href: Some(link.clone()),
+        footer: INVITE_FOOTER.to_owned(),
+    });
+    let text =
+        format!("Locksmith · Invite\n\n{title}\n\n{body}\n\n{link}\n\n--\n{INVITE_FOOTER}\n");
+    crate::notify::mailer::OutboundMail {
+        to: to.to_owned(),
+        subject: title,
+        html,
+        text,
+        idempotency_key: format!("invite-{invite}"),
+        inline: email::inline_images(),
+    }
 }
 
 #[cfg(test)]

@@ -41,9 +41,13 @@ That installs `smith`, the Locksmith command line, for macOS or Linux, after che
 
 ## The problem
 
-AI agents now write, ship and operate software, and every one of those actions needs a credential. Today that credential is a token pasted into `.env`. From there it leaks into the agent's context, its shell history, its transcripts, its logs and every tool it calls, and it stays valid until someone happens to notice. An agent reads everything it can reach, and it can be talked into printing it.
+AI agents now write, ship and operate software, and every one of those actions needs a credential. So the agent asks for one, and today's secrets tools do exactly what they were built to do: **they hand over the real value.**
 
-Secrets managers were built for humans and servers. **Locksmith is built for the agent.**
+From that moment the secret is out of your control. The agent writes it to `.env`, a config file or a script so it can use it again. It lands in the model's context, where every later prompt and tool call can see it. It ends up in shell history, transcripts, logs, commits and the tools the agent calls. A single prompt injection in a web page, an issue or a dependency can talk the agent into printing it or sending it somewhere. And it stays valid until someone happens to notice.
+
+Vaults keep secrets safe at rest. The moment an agent reads one, that protection is gone. Secrets managers were built for humans and servers that are trusted with the value. **Locksmith is built for the agent, which never should be.**
+
+The fix is not a better place to store the key. It is never giving the agent the key at all.
 
 ## What makes Locksmith different
 

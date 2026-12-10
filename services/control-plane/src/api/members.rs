@@ -692,7 +692,8 @@ pub async fn invite(
     // A self-hosted install that sends email mails the link too; elsewhere the inviter passes it on (T6 decision 4).
     let mut emailed = false;
     if state.single_workspace().is_some()
-        && let (Some(mailer), Some(console)) = (state.mailer().cloned(), state.console_url())
+        && let (Some(mailer), Some(console)) =
+            (state.mailer().cloned(), state.emailed_console_url())
     {
         let mail = invite_mail(&invite.email, console, token.link_text(), invite.key);
         emailed = mailer.send(&mail).await.is_ok();

@@ -252,6 +252,13 @@ pub async fn request(
     let Some(console) = state.console_url().map(str::to_owned) else {
         return Err(ApiError::conflict(NOT_AVAILABLE));
     };
+    // An install still on its localhost default would mail a link that opens nothing.
+    if crate::app::is_loopback_url(&console) {
+        return Err(ApiError::conflict(
+            "This install's address is not set, so it emails no links. Ask a workspace owner or admin for a password \
+             reset link.",
+        ));
+    }
     if state.issuer_admin().is_none() {
         return Err(ApiError::not_found());
     }

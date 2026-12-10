@@ -77,6 +77,11 @@ struct Install {
 impl Install {
     /// Ada owns the install, Ben is an admin and Mia a member. `mail`: whether the server sends email.
     async fn new(mail: bool) -> Self {
+        Self::at("https://vault.acme.test", mail).await
+    }
+
+    /// An install whose console address (`LOCKSMITH_CONSOLE_URL`) is `console`.
+    async fn at(console: &'static str, mail: bool) -> Self {
         let issuer = MockServer::start().await;
         let passwords = Passwords::default();
         Mock::given(method("POST"))
@@ -120,7 +125,7 @@ impl Install {
             let s = s
                 .with_single_workspace(single)
                 .with_issuer_admin(admin)
-                .with_agent_oauth(AgentOAuth::new("https://vault.acme.test", None));
+                .with_agent_oauth(AgentOAuth::new(console, None));
             if mail { s.with_mailer(mailer) } else { s }
         })
         .await;
@@ -549,4 +554,40 @@ async fn an_install_that_sends_email_mails_the_invite_link() {
         .await
         .expect(StatusCode::CREATED);
     assert_eq!(r.body["emailed"], json!(false));
+}
+
+#[tokio::test]
+async fn an_install_left_on_localhost_emails_no_links() {
+    let t = Install::at("http://localhost:8080", true).await;
+    let r =
+        t.w.as_("ada")
+            .org(t.workspace)
+            .post(
+                "/v1/orgs/current/invites",
+                json!({ "email": "zoe@acme.test", "role": "member" }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+    assert_eq!(r.body["emailed"], json!(false));
+    let r =
+        t.w.anonymous()
+            .post(REQUEST, json!({ "email": "mia@acme.test" }))
+            .await
+            .expect(StatusCode::CONFLICT);
+    assert!(
+        r.body
+            .to_string()
+            .contains("Ask a workspace owner or admin")
+    );
+    // An admin's link still works: the console builds it from the address in the browser.
+    t.link("ben", "mia").await.expect(StatusCode::CREATED);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        t.outbox
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|m| !m.text.contains("localhost"))
+    );
 }

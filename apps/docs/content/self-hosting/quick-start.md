@@ -50,7 +50,10 @@ The install has four containers:
    ```
 
    On a machine other than your own, decide its addresses now and set them in `.env` before the first start: see
-   [Reverse proxy and TLS](reverse-proxy.md).
+   [Reverse proxy and TLS](reverse-proxy.md). `LOCKSMITH_URL` is the address your users open, such as
+   `https://locksmith.example.internal`; invite, password reset and setup links start with it. While it is left on
+   `localhost`, the install emails no links (the server's log says so at start), and owners copy links from the console
+   instead.
 
 3. Start it.
 

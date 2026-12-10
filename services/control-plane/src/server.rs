@@ -418,6 +418,15 @@ where
     };
     if let Some(mailer) = &mailer {
         state = state.with_mailer(mailer.clone());
+        if let Some(console) = state.console_url()
+            && crate::app::is_loopback_url(console)
+        {
+            tracing::warn!(
+                "{} is {console}, which opens only on this machine: email is set up, but invite and password reset \
+                 links are not emailed. Set it (LOCKSMITH_URL in the bundle's .env) to the address users open",
+                config::ENV_CONSOLE_URL
+            );
+        }
     }
     // A self-hosted install with one workspace: invite-only, and a setup link while nobody has signed in.
     let setup_announce = match &config.install {

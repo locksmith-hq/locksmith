@@ -54,11 +54,9 @@ const ISSUER_LOGOS: [domain: string, logo: string][] = [
   ["anthropic.com", "claude"],
   ["claude.ai", "claude"],
   ["openai.com", "openai"],
-  ["google.com", "gemini"],
-  ["googleapis.com", "gemini"],
 ];
 
-/** The kit logo for a platform: from its issuer's domain, else whatever its name says (null: the plain icon). */
+/** The kit logo for a platform, from its issuer's domain only (null: the plain service icon). Never from its name. */
 export function platformLogo(issuer: string): string | null {
   let host: string;
   try {
@@ -110,7 +108,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
     id: p.name,
     platform: (
       <span className="flex min-w-0 items-center gap-2.5">
-        <AgentLogo logo={platformLogo(p.issuer)} name={p.name} type="service" size={28} />
+        <AgentLogo logo={platformLogo(p.issuer)} type="service" size={28} />
         <span className="grid min-w-0 gap-0.5">
           <span className="strong truncate">{p.name}</span>
           <span className="small mono truncate text-muted-foreground" title={p.issuer}>

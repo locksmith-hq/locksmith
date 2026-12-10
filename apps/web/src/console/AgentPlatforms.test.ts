@@ -28,4 +28,7 @@ test("a platform's logo comes from its issuer's domain", () => {
   expect(platformLogo("https://auth.openai.com/x")).toBe("openai");
   expect(platformLogo("https://notanthropic.com/x")).toBeNull();
   expect(platformLogo("not a url")).toBeNull();
+  // Plain Google OIDC and GKE issuers are not an agent platform's mark.
+  expect(platformLogo("https://accounts.google.com")).toBeNull();
+  expect(platformLogo("https://container.googleapis.com/v1/projects/p")).toBeNull();
 });

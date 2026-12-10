@@ -29,8 +29,13 @@ export const pageFor = (key: string) => PAGES[key] ?? paid.pages[key];
 // The open pages that read the control plane when the console is connected to one (see ../live.ts). Every other open
 // page still runs on example data, which must never appear in a real workspace, where it would read as the
 // organization's own: with the API connected, those pages say they are not connected yet instead.
-// The lifecycle pages (History, Syncs) are sample-only: on a real workspace they are left out of the menu.
-const LIVE: ReadonlySet<string> = new Set([...Object.keys(access), ...Object.keys(bindings), "hub/notifications"]);
+// History is sample-only; Syncs reads connections and syncs from the API: on a real workspace they are left out of the menu.
+const LIVE: ReadonlySet<string> = new Set([
+  ...Object.keys(access),
+  ...Object.keys(bindings),
+  "hub/notifications",
+  "secrets/syncs",
+]);
 
 /** Whether a page may render in a workspace connected to the API. Paid pages bring their own data. */
 export const liveReady = (key: string) => LIVE.has(key) || key in paid.pages;

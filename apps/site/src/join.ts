@@ -1,14 +1,15 @@
 // The waiting list: one POST with the email. The endpoint is not part of this repository (it is a small function
 // in the private one), so its address comes from VITE_WAITLIST_URL at build time. Without it the form says so
-// instead of pretending to save anything.
+// instead of pretending to save anything. The docs site has the same form (apps/docs/src/waitlist.ts).
 
-export type JoinResult = "joined" | "invalid" | "closed" | "busy" | "failed";
+/** `check`: saved, and a confirmation email is on its way (double opt-in). `joined`: saved. */
+export type JoinResult = "joined" | "check" | "invalid" | "closed" | "busy" | "failed";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export const validEmail = (email: string) => email.length <= 254 && EMAIL.test(email);
 
-export const MESSAGES: Record<Exclude<JoinResult, "joined">, string> = {
+export const MESSAGES: Record<Exclude<JoinResult, "joined" | "check">, string> = {
   invalid: "Enter an email address, such as you@example.com.",
   closed: "The waiting list is not connected on this copy of the site, so nothing was saved.",
   busy: "Too many tries from here. Wait a minute, then join again.",
@@ -33,7 +34,10 @@ export async function join(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: address, source: "site" }),
     });
-    if (res.ok) return "joined";
+    if (res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { confirm?: unknown };
+      return body.confirm === true ? "check" : "joined";
+    }
     if (res.status === 400 || res.status === 422) return "invalid";
     if (res.status === 429) return "busy";
     return "failed";

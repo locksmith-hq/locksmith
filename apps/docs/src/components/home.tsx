@@ -5,6 +5,7 @@ import { Mark } from "@locksmith-hq/ui/mark";
 import { SECTIONS } from "../nav";
 import { pageAt } from "../pages";
 import { href } from "../site";
+import { Waitlist } from "./waitlist";
 import type { PageMeta } from "../types";
 
 const START = [
@@ -65,6 +66,8 @@ export function Home({ page }: { page: PageMeta }) {
           </Item>
         ))}
       </div>
+
+      <Waitlist />
 
       <h2 className="doc-home-h2">Browse the docs</h2>
       <div className="doc-home-sections">

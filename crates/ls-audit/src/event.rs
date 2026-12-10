@@ -263,6 +263,19 @@ pub mod kind {
     pub const SHARE_CREATED: Code = Code::new("share.created");
     pub const SHARE_OPENED: Code = Code::new("share.opened");
     pub const SHARE_REVOKED: Code = Code::new("share.revoked");
+    /// A connection to another system (secrets-provider integrations) was added, changed or removed. Targets the
+    /// org and records `project_id`, `connection_id` and `provider`; never a sign-in value or the secrets it names.
+    pub const INTEGRATION_CONNECTION_CREATED: Code = Code::new("integration.connection_created");
+    pub const INTEGRATION_CONNECTION_CHANGED: Code = Code::new("integration.connection_changed");
+    pub const INTEGRATION_CONNECTION_DELETED: Code = Code::new("integration.connection_deleted");
+    /// A sync of an environment to another system was added, changed or removed: `project_id`, `environment_id`,
+    /// `connection_id`, `sync_id` and `provider`.
+    pub const INTEGRATION_SYNC_CREATED: Code = Code::new("integration.sync_created");
+    pub const INTEGRATION_SYNC_CHANGED: Code = Code::new("integration.sync_changed");
+    pub const INTEGRATION_SYNC_DELETED: Code = Code::new("integration.sync_deleted");
+    /// A sync ran (outcome `ok` or `error`): the ids above, the counts written (`created`, `updated`, `deleted`,
+    /// `failed`) and, when it failed, `reason`. Never a key name or a value.
+    pub const INTEGRATION_SYNC_RAN: Code = Code::new("integration.sync_ran");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -352,6 +365,13 @@ pub mod kind {
         SHARE_CREATED,
         SHARE_OPENED,
         SHARE_REVOKED,
+        INTEGRATION_CONNECTION_CREATED,
+        INTEGRATION_CONNECTION_CHANGED,
+        INTEGRATION_CONNECTION_DELETED,
+        INTEGRATION_SYNC_CREATED,
+        INTEGRATION_SYNC_CHANGED,
+        INTEGRATION_SYNC_DELETED,
+        INTEGRATION_SYNC_RAN,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -455,6 +475,18 @@ pub mod attr {
     pub const PRODUCTION: Code = Code::new("production");
     /// The sign-in methods a workspace accepts, joined with `.` (`google.password`).
     pub const ALLOW: Code = Code::new("allow");
+    /// A connection to another system (secrets-provider integrations).
+    pub const CONNECTION_ID: Code = Code::new("connection_id");
+    /// A sync of an environment to another system.
+    pub const SYNC_ID: Code = Code::new("sync_id");
+    /// The provider of a connection (`github`, `vercel`, ...): a [`Text`](super::Text) the control plane checks
+    /// against the built-in provider list.
+    pub const PROVIDER: Code = Code::new("provider");
+    /// How many entries a sync run created, updated, deleted, or could not write.
+    pub const CREATED: Code = Code::new("created");
+    pub const UPDATED: Code = Code::new("updated");
+    pub const DELETED: Code = Code::new("deleted");
+    pub const FAILED: Code = Code::new("failed");
     /// Which network a relayed call went to: `internal` for one of a self-hosted install's
     /// internal hosts (absent: the public internet, or a host the binding itself allows).
     pub const NETWORK: Code = Code::new("network");
@@ -501,6 +533,13 @@ pub mod attr {
         SHARE_ID,
         PRODUCTION,
         ALLOW,
+        CONNECTION_ID,
+        SYNC_ID,
+        PROVIDER,
+        CREATED,
+        UPDATED,
+        DELETED,
+        FAILED,
         NETWORK,
     ];
 

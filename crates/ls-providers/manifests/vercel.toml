@@ -1,0 +1,49 @@
+# Vercel: a project's environment variables for one target (https://vercel.com/docs/rest-api/reference/endpoints/projects/create-one-or-more-environment-variables).
+id = "vercel"
+name = "Vercel"
+category = "hosting"
+docs = "https://vercel.com/docs/rest-api/reference/endpoints/projects/create-one-or-more-environment-variables"
+egress = ["api.vercel.com"]
+base_url = "https://api.vercel.com"
+
+[capabilities]
+sync_out = true
+# One key can have one entry per target and the listing does not filter by target, so a sync never deletes: it
+# could pick another target's entry.
+delete = false
+# Listings return sensitive values encrypted, so nothing is imported and every run writes.
+write_only = true
+
+[naming]
+allowed = "^[A-Za-z_][A-Za-z0-9_]*$"
+max_len = 256
+
+[[auth]]
+method = "api-key"
+label = "Access token"
+fields = [{ name = "token", label = "Access token", secret = true, help = "Account Settings > Tokens in the Vercel dashboard, scoped to the team." }]
+headers = { Authorization = "Bearer {{auth.token}}" }
+
+[[config]]
+name = "team_id"
+label = "Team ID"
+pattern = "team_[A-Za-z0-9]+"
+example = "team_a1b2c3d4"
+help = "Team Settings > General."
+
+[scope]
+fields = [
+  { name = "project", label = "Project ID or name", example = "prj_a1b2c3" },
+  { name = "target", label = "Environment", enum = ["production", "preview", "development"], default = "production" },
+]
+
+[ops.list]
+request = { path = "/v10/projects/{{scope.project}}/env", query = { teamId = "{{config.team_id}}" } }
+items = "$.envs[*]"
+key = "$.key"
+
+[ops.put]
+request = { method = "POST", path = "/v10/projects/{{scope.project}}/env", query = { teamId = "{{config.team_id}}", upsert = "true" }, body = { key = "{{key}}", value = "{{value}}", type = "encrypted", target = ["{{scope.target}}"] } }
+
+[limits]
+rps = 5

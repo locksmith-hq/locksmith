@@ -1,0 +1,44 @@
+# Cloudflare Workers: a Worker script's secrets (https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/secrets/).
+id = "cloudflare-workers"
+name = "Cloudflare Workers"
+category = "hosting"
+docs = "https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/secrets/"
+egress = ["api.cloudflare.com"]
+base_url = "https://api.cloudflare.com/client/v4"
+
+[capabilities]
+sync_out = true
+delete = true
+write_only = true
+
+[naming]
+allowed = "^[A-Za-z_][A-Za-z0-9_]*$"
+max_len = 256
+
+[[auth]]
+method = "api-key"
+label = "API token"
+fields = [{ name = "token", label = "API token", secret = true, help = "My Profile > API Tokens, with Workers Scripts: Edit." }]
+headers = { Authorization = "Bearer {{auth.token}}" }
+
+[[config]]
+name = "account_id"
+label = "Account ID"
+pattern = "[a-f0-9]{32}"
+
+[scope]
+fields = [{ name = "script", label = "Worker name", example = "api-worker" }]
+
+[ops.list]
+request = { path = "/accounts/{{config.account_id}}/workers/scripts/{{scope.script}}/secrets" }
+items = "$.result[*]"
+key = "$.name"
+
+[ops.put]
+request = { method = "PUT", path = "/accounts/{{config.account_id}}/workers/scripts/{{scope.script}}/secrets", body = { name = "{{key}}", text = "{{value}}", type = "secret_text" } }
+
+[ops.delete]
+request = { method = "DELETE", path = "/accounts/{{config.account_id}}/workers/scripts/{{scope.script}}/secrets/{{key}}" }
+
+[limits]
+rps = 4

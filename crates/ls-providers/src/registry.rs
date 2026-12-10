@@ -7,7 +7,23 @@ use crate::error::ManifestError;
 use crate::manifest::Manifest;
 
 /// `(id, manifest source)`. Kept sorted by id.
-pub const BUILTIN: &[(&str, &str)] = &[];
+pub const BUILTIN: &[(&str, &str)] = &[
+    ("bitbucket", include_str!("../manifests/bitbucket.toml")),
+    ("circleci", include_str!("../manifests/circleci.toml")),
+    (
+        "cloudflare-workers",
+        include_str!("../manifests/cloudflare-workers.toml"),
+    ),
+    ("databricks", include_str!("../manifests/databricks.toml")),
+    ("gitlab", include_str!("../manifests/gitlab.toml")),
+    ("render", include_str!("../manifests/render.toml")),
+    ("supabase", include_str!("../manifests/supabase.toml")),
+    (
+        "terraform-cloud",
+        include_str!("../manifests/terraform-cloud.toml"),
+    ),
+    ("vercel", include_str!("../manifests/vercel.toml")),
+];
 
 /// Every built-in manifest, parsed and checked once.
 pub fn builtin() -> Result<&'static [Arc<Manifest>], ManifestError> {

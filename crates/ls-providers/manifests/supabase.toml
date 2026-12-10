@@ -1,0 +1,40 @@
+# Supabase: a project's Edge Function secrets (https://supabase.com/docs/reference/api/v1-bulk-create-secrets).
+id = "supabase"
+name = "Supabase"
+category = "platform"
+docs = "https://supabase.com/docs/reference/api/v1-bulk-create-secrets"
+egress = ["api.supabase.com"]
+base_url = "https://api.supabase.com/v1"
+
+[capabilities]
+sync_out = true
+delete = true
+# The listing gives a digest of each value, not the value.
+write_only = true
+
+[naming]
+allowed = "^[A-Za-z_][A-Za-z0-9_]*$"
+max_len = 256
+
+[[auth]]
+method = "api-key"
+label = "Access token"
+fields = [{ name = "token", label = "Personal access token", secret = true, help = "Account > Access Tokens in the Supabase dashboard." }]
+headers = { Authorization = "Bearer {{auth.token}}" }
+
+[scope]
+fields = [{ name = "project_ref", label = "Project ref", pattern = "[a-z0-9]{20}", example = "abcdefghijklmnopqrst" }]
+
+[ops.list]
+request = { path = "/projects/{{scope.project_ref}}/secrets" }
+items = "$[*]"
+key = "$.name"
+
+[ops.put]
+request = { method = "POST", path = "/projects/{{scope.project_ref}}/secrets", body = [{ name = "{{key}}", value = "{{value}}" }] }
+
+[ops.delete]
+request = { method = "DELETE", path = "/projects/{{scope.project_ref}}/secrets", body = ["{{key}}"] }
+
+[limits]
+rps = 2

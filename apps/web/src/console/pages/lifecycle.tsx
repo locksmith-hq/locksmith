@@ -27,6 +27,8 @@ import {
   type Entry,
 } from "./lifecycleStore";
 import { RollbackAsk } from "./lifecycleUi";
+import { LiveSyncs } from "./syncs";
+import { isLive } from "../live";
 import "./lifecycle.css";
 
 /* ---------- History ---------- */
@@ -335,5 +337,5 @@ function Syncs({ project, say }: PageProps) {
 
 export const pages: Pages = {
   "secrets/history": History,
-  "secrets/syncs": Syncs,
+  "secrets/syncs": (props: PageProps) => (isLive() ? <LiveSyncs {...props} /> : <Syncs {...props} />),
 };

@@ -1,0 +1,41 @@
+# Render: a service's environment variables (https://api-docs.render.com/reference/update-env-var).
+id = "render"
+name = "Render"
+category = "hosting"
+docs = "https://api-docs.render.com/reference/update-env-var"
+egress = ["api.render.com"]
+base_url = "https://api.render.com/v1"
+
+[capabilities]
+import = true
+sync_out = true
+delete = true
+
+[naming]
+allowed = "^[A-Za-z_][A-Za-z0-9_.-]*$"
+max_len = 256
+
+[[auth]]
+method = "api-key"
+label = "API key"
+fields = [{ name = "api_key", label = "API key", secret = true, help = "Account Settings > API Keys in the Render dashboard." }]
+headers = { Authorization = "Bearer {{auth.api_key}}" }
+
+[scope]
+fields = [{ name = "service_id", label = "Service ID", pattern = "srv-[a-z0-9]+", example = "srv-d0abc123xyz" }]
+
+[ops.list]
+request = { path = "/services/{{scope.service_id}}/env-vars", query = { limit = "100" } }
+items = "$[*]"
+key = "$.envVar.key"
+value = "$.envVar.value"
+paginate = { next = "$[-1].cursor", param = "cursor" }
+
+[ops.put]
+request = { method = "PUT", path = "/services/{{scope.service_id}}/env-vars/{{key}}", body = { value = "{{value}}" } }
+
+[ops.delete]
+request = { method = "DELETE", path = "/services/{{scope.service_id}}/env-vars/{{key}}" }
+
+[limits]
+rps = 5

@@ -38,6 +38,7 @@ pub mod server;
 pub mod share_rewrap;
 pub mod short_lived;
 pub mod ssm_env;
+pub mod sync_run;
 pub mod tenants;
 #[cfg(test)]
 mod test_capture;

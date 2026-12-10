@@ -1513,6 +1513,143 @@
         ],
         "type": "object"
       },
+      "Connection": {
+        "properties": {
+          "auth_method": {
+            "type": "string"
+          },
+          "config": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The provider's settings (not secret).",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "credentials": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CredentialRef"
+            },
+            "description": "Sign-in fields: secrets by id, plain values for fields that are not secret.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "syncs": {
+            "description": "How many syncs use it.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "provider",
+          "auth_method",
+          "config",
+          "credentials",
+          "syncs",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "ConnectionList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Connection"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ConnectionUpdate": {
+        "additionalProperties": false,
+        "description": "Only the fields given change; `config` and `credentials` are replaced as a whole.",
+        "properties": {
+          "config": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "credentials": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CredentialRef"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "CredentialRef": {
+        "additionalProperties": false,
+        "description": "One sign-in field of a connection: a secret of the project, or a plain value for a field that is not secret.",
+        "properties": {
+          "secret_id": {
+            "description": "A secret of the same project whose current value is the field (for a secret field).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "The field itself, for a field that is not secret (a user name, an account id).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "DefaultEnvironment": {
         "description": "One environment a new project starts with.",
         "properties": {
@@ -2808,6 +2945,51 @@
         ],
         "type": "object"
       },
+      "NewConnection": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_method": {
+            "description": "One of the provider's sign-in methods.",
+            "type": "string"
+          },
+          "config": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "credentials": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CredentialRef"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "name": {
+            "description": "1 to 100 characters, unique in the project.",
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "provider": {
+            "description": "A provider id from `GET /v1/integrations/providers`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "name",
+          "provider",
+          "auth_method"
+        ],
+        "type": "object"
+      },
       "NewDefaultEnvironment": {
         "additionalProperties": false,
         "properties": {
@@ -3487,6 +3669,48 @@
           "max_views",
           "lookup",
           "link_public_key"
+        ],
+        "type": "object"
+      },
+      "NewSync": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_sync": {
+            "type": "boolean"
+          },
+          "connection_id": {
+            "description": "A connection of the same project.",
+            "type": "string"
+          },
+          "environment_id": {
+            "description": "The environment to copy.",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 100 characters, unique in the project.",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/SyncSettings"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "scope": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "project_id",
+          "environment_id",
+          "connection_id",
+          "name"
         ],
         "type": "object"
       },
@@ -5545,6 +5769,195 @@
         ],
         "type": "object"
       },
+      "ProviderAuth": {
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderField"
+            },
+            "type": "array"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method": {
+            "description": "`api-key`, `basic`, `oauth2`, `github-app`, `aws-role`, ...",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "ProviderCapabilities": {
+        "properties": {
+          "delete": {
+            "type": "boolean"
+          },
+          "granularity": {
+            "description": "`per-key` and/or `json-blob`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "import": {
+            "type": "boolean"
+          },
+          "sync_out": {
+            "type": "boolean"
+          },
+          "write_only": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "import",
+          "sync_out",
+          "delete",
+          "write_only",
+          "granularity"
+        ],
+        "type": "object"
+      },
+      "ProviderField": {
+        "description": "One form field of a provider: a sign-in field, a setting or a scope choice.",
+        "properties": {
+          "choices": {
+            "description": "The only values allowed, when the field is a choice.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "default": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "example": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "help": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pattern": {
+            "description": "A regex the value must match.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "sealed": {
+            "description": "A sign-in secret: the connection names a secret of the project for it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "sealed",
+          "required"
+        ],
+        "type": "object"
+      },
+      "ProviderInfo": {
+        "properties": {
+          "auth": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderAuth"
+            },
+            "type": "array"
+          },
+          "available": {
+            "description": "The gateway can run syncs for it today.",
+            "type": "boolean"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/ProviderCapabilities"
+          },
+          "category": {
+            "description": "`cloud`, `ci`, `hosting`, `vault`, `database`, `platform` or `other`.",
+            "type": "string"
+          },
+          "config": {
+            "description": "Settings of a connection that are not secret (an instance URL, a region).",
+            "items": {
+              "$ref": "#/components/schemas/ProviderField"
+            },
+            "type": "array"
+          },
+          "docs": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The provider's id (`github`, `vercel`, ...).",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "description": "What a sync picks on the provider's side (a repository, an app, a path).",
+            "items": {
+              "$ref": "#/components/schemas/ProviderField"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "capabilities",
+          "auth",
+          "config",
+          "scope",
+          "available"
+        ],
+        "type": "object"
+      },
+      "ProviderList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderInfo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "PublishedBinding": {
         "additionalProperties": false,
         "description": "One binding as the gateway publishes it: the [`BindingSummary`] fields plus, for `aws` only,\nthe binding's base-credential secret id. That id is stored as the join key to the org's\n`delegate` grants (d2 design decision 8) and is never served.",
@@ -6542,6 +6955,328 @@
           "billing"
         ],
         "type": "string"
+      },
+      "SpecCredential": {
+        "description": "A sign-in field as the gateway gets it: the secret and its current version, or a plain value.",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "secret_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "type": "object"
+      },
+      "SpecSecret": {
+        "description": "A secret of the environment to write: its name and current version. Never a value.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "secret_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "secret_id",
+          "version"
+        ],
+        "type": "object"
+      },
+      "Sync": {
+        "properties": {
+          "auto_sync": {
+            "description": "Run by itself when a value of the environment changes.",
+            "type": "boolean"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_error": {
+            "description": "A short code when the last run failed (`auth`, `egress_denied`, `rate_limited`, ...).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_report": {
+            "description": "The last run's counts and the names it could not write.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "last_run_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "managed": {
+            "description": "How many entries this sync manages on the other side.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/SyncSettings"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "scope": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Where on the provider's side (a repository, an app, a path).",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "stale": {
+            "description": "A value changed, or the sync changed, after the last run started.",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "`pending` (never ran), `running`, `ok` or `failed`.",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "environment_id",
+          "connection_id",
+          "name",
+          "provider",
+          "scope",
+          "options",
+          "auto_sync",
+          "state",
+          "stale",
+          "managed",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "SyncList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Sync"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SyncSettings": {
+        "additionalProperties": false,
+        "description": "How a sync names and writes entries on the other side.",
+        "properties": {
+          "blob_name": {
+            "description": "The entry's name for `json-blob`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deletion": {
+            "description": "A key removed from the environment: `delete-managed` (default) deletes what this sync wrote, `keep` leaves it.",
+            "type": "string"
+          },
+          "existing": {
+            "description": "An entry already there that this sync did not write: `skip` (default), `take-over` or `fail`.",
+            "type": "string"
+          },
+          "granularity": {
+            "description": "`per-key` (default) or `json-blob` (the whole environment as one JSON entry), as the provider offers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prefix": {
+            "description": "Put before every key name. `{env}` and `{project}` stand for the environment's and project's names.",
+            "type": "string"
+          },
+          "suffix": {
+            "description": "Put after every key name, the same way.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SyncSpec": {
+        "description": "What the gateway needs to run a sync. Ids, names and settings only.",
+        "properties": {
+          "auth_method": {
+            "type": "string"
+          },
+          "config": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/SpecCredential"
+            },
+            "type": "array"
+          },
+          "entries": {
+            "description": "The environment's keys to write, by secret id and version.",
+            "items": {
+              "$ref": "#/components/schemas/SpecSecret"
+            },
+            "type": "array"
+          },
+          "environment_name": {
+            "type": "string"
+          },
+          "managed": {
+            "description": "Remote names the sync wrote before.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "options": {
+            "$ref": "#/components/schemas/SyncSettings"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "scope": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "sync_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sync_id",
+          "provider",
+          "auth_method",
+          "config",
+          "credentials",
+          "scope",
+          "options",
+          "environment_name",
+          "project_name",
+          "entries",
+          "managed"
+        ],
+        "type": "object"
+      },
+      "SyncUpdate": {
+        "additionalProperties": false,
+        "description": "Only the fields given change.",
+        "properties": {
+          "auto_sync": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "options": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SyncSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
       },
       "TestState": {
         "enum": [
@@ -8738,6 +9473,57 @@
           }
         ],
         "summary": "A new share of a saved secret, for the gateway to seal its data key to the link (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/syncs/{sync_id}/spec": {
+      "get": {
+        "operationId": "get_sync_spec",
+        "parameters": [
+          {
+            "description": "Sync id",
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncSpec"
+                }
+              }
+            },
+            "description": "What to write and where"
+          },
+          "404": {
+            "description": "No such sync running in this org"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "A running sync, for the gateway to carry out (gateway only)",
         "tags": [
           "internal"
         ]
@@ -11277,6 +12063,277 @@
         ]
       }
     },
+    "/v1/connections": {
+      "post": {
+        "operationId": "create_connection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Connect a project to another system (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/connections/{connection_id}": {
+      "delete": {
+        "operationId": "delete_connection",
+        "parameters": [
+          {
+            "description": "Connection id",
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Remove a connection and its syncs; what they wrote stays in the other system (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      },
+      "patch": {
+        "operationId": "update_connection",
+        "parameters": [
+          {
+            "description": "Connection id",
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "Changed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Rename a connection or change its settings or sign-in (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
     "/v1/entitlements": {
       "get": {
         "operationId": "get_entitlements",
@@ -11770,6 +12827,82 @@
         "summary": "Give users and agents keys, whole environments or whole projects, in one call",
         "tags": [
           "grants"
+        ]
+      }
+    },
+    "/v1/integrations/providers": {
+      "get": {
+        "operationId": "list_integration_providers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderList"
+                }
+              }
+            },
+            "description": "Sorted by id"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The systems Locksmith can connect to, with the fields a connection and a sync ask for",
+        "tags": [
+          "integrations"
         ]
       }
     },
@@ -16976,6 +18109,93 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/connections": {
+      "get": {
+        "operationId": "list_connections",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionList"
+                }
+              }
+            },
+            "description": "By name"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "A project's connections to other systems (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
     "/v1/projects/{project_id}/environments": {
       "get": {
         "operationId": "list_environments",
@@ -19033,6 +20253,93 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/syncs": {
+      "get": {
+        "operationId": "list_syncs",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncList"
+                }
+              }
+            },
+            "description": "By name"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "A project's syncs to other systems, with their last run (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
     "/v1/setup": {
       "post": {
         "operationId": "claim_setup",
@@ -19406,6 +20713,357 @@
         "summary": "Revoke a share link at once and drop its key (its maker, a workspace owner or admin, or the project's admin)",
         "tags": [
           "shares"
+        ]
+      }
+    },
+    "/v1/syncs": {
+      "post": {
+        "operationId": "create_sync",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSync"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sync"
+                }
+              }
+            },
+            "description": "Created; it has not run yet"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Sync an environment to a place in a connected system (those who manage the project). Run it with `POST /v1/syncs/{sync_id}/run`.",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/syncs/{sync_id}": {
+      "delete": {
+        "operationId": "delete_sync",
+        "parameters": [
+          {
+            "description": "Sync id",
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Remove a sync; what it wrote stays in the other system (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      },
+      "patch": {
+        "operationId": "update_sync",
+        "parameters": [
+          {
+            "description": "Sync id",
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sync"
+                }
+              }
+            },
+            "description": "Changed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Rename a sync or change where and how it writes (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/syncs/{sync_id}/run": {
+      "post": {
+        "operationId": "run_sync",
+        "parameters": [
+          {
+            "description": "Sync id",
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sync"
+                }
+              }
+            },
+            "description": "It ran; `state` and `last_report` say how it went"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "description": "It is already running"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Run a sync now: the gateway writes the environment's values to the other system (those who manage the project)",
+        "tags": [
+          "integrations"
         ]
       }
     },

@@ -6,7 +6,7 @@
 //! [`Target`], ids, integers, validated hosts): no string from a request reaches the ledger.
 
 use ls_audit::pg::{Appended, append_in_tx};
-use ls_audit::{Actor, Attrs, Code, Event, Host, Target, attr, kind, outcome};
+use ls_audit::{Actor, Attrs, Code, Event, Host, Target, Text, attr, kind, outcome};
 use time::OffsetDateTime;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -949,6 +949,75 @@ pub fn share_opened(f: &ShareFacts) -> Event {
 /// `share.revoked`.
 pub fn share_revoked(actor: Actor, f: &ShareFacts) -> Event {
     share(kind::SHARE_REVOKED, actor, f, Attrs::new())
+}
+
+/// What an integration event records: ids and the provider, never a name, a key or a value.
+#[derive(Debug, Clone)]
+pub struct IntegrationFacts {
+    pub org_id: Uuid,
+    pub project_id: Uuid,
+    pub connection_id: Uuid,
+    /// The built-in provider id (checked against the list before it gets here).
+    pub provider: String,
+    /// `(environment, sync)` for a sync event.
+    pub sync: Option<(Uuid, Uuid)>,
+}
+
+fn integration_attrs(f: &IntegrationFacts) -> Attrs {
+    let mut attrs = Attrs::new()
+        .id(attr::PROJECT_ID, f.project_id)
+        .id(attr::CONNECTION_ID, f.connection_id);
+    if let Ok(t) = Text::parse(&f.provider) {
+        attrs = attrs.text(attr::PROVIDER, t);
+    }
+    if let Some((environment, sync)) = f.sync {
+        attrs = attrs
+            .id(attr::ENVIRONMENT_ID, environment)
+            .id(attr::SYNC_ID, sync);
+    }
+    attrs
+}
+
+/// `integration.connection_*` or `integration.sync_*` (`kind`) for an add, change or removal.
+pub fn integration_event(kind: Code, actor: Actor, f: &IntegrationFacts) -> Event {
+    admin(kind, actor, Target::Org(f.org_id), integration_attrs(f))
+}
+
+/// What one sync run did, in counts.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RunCounts {
+    pub created: i64,
+    pub updated: i64,
+    pub deleted: i64,
+    pub failed: i64,
+}
+
+/// `integration.sync_ran`: outcome `ok`, or `error` with a static `reason`.
+pub fn integration_sync_ran(
+    actor: Actor,
+    f: &IntegrationFacts,
+    counts: RunCounts,
+    failure: Option<Code>,
+) -> Event {
+    let mut attrs = integration_attrs(f)
+        .int(attr::CREATED, counts.created)
+        .int(attr::UPDATED, counts.updated)
+        .int(attr::DELETED, counts.deleted)
+        .int(attr::FAILED, counts.failed);
+    if let Some(r) = failure {
+        attrs = attrs.code(attr::REASON, r);
+    }
+    Event {
+        kind: kind::INTEGRATION_SYNC_RAN,
+        actor,
+        target: Some(Target::Org(f.org_id)),
+        outcome: if failure.is_some() {
+            outcome::ERROR
+        } else {
+            outcome::OK
+        },
+        attrs,
+    }
 }
 
 #[cfg(test)]

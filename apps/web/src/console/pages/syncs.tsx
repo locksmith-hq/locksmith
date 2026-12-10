@@ -1,0 +1,637 @@
+// Syncs on a real workspace (secrets-provider integrations, IN3/IN4): a project's connections to other systems and
+// the environments it copies there. A connection's secret sign-in fields name secrets of the project, so no sign-in
+// value is ever typed here; the gateway opens them when a sync runs. Only those who manage the project see this page.
+import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
+import { Badge } from "@locksmith-hq/ui/badge";
+import { Button } from "@locksmith-hq/ui/button";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
+import { Input } from "@locksmith-hq/ui/input";
+import {
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@locksmith-hq/ui/sheet";
+import { Switch } from "@locksmith-hq/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
+import type { Connection, IntegrationProvider, Sync } from "@locksmith/control-plane-client";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Dropdown, Option } from "../../Dropdown";
+import { send } from "../live";
+import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
+import { envsOf, pid } from "./lifecycleStore";
+
+type LiveSync = Sync & { env: string };
+type ProviderField = IntegrationProvider["config"][number];
+
+const STATE: Record<string, { text: string; tone: "secondary" | "outline" | "destructive" | "default" }> = {
+  pending: { text: "Not run yet", tone: "outline" },
+  running: { text: "Running", tone: "secondary" },
+  ok: { text: "Up to date", tone: "default" },
+  failed: { text: "Failed", tone: "destructive" },
+};
+
+/** What a short error code means, in a sentence a person can act on. */
+const ERRORS: Record<string, string> = {
+  auth: "The other system refused the sign-in. Check the connection's sign-in secret.",
+  not_found: "The place to write to was not found. Check the sync's settings.",
+  rate_limited: "The other system asked to slow down. Run it again in a minute.",
+  conflict: "Entries that this sync did not write are in the way.",
+  invalid: "The other system refused a key or a value.",
+  transient: "The other system did not answer. Run it again.",
+  unsupported: "This system cannot be synced to yet.",
+  egress_denied: "That address is not one Locksmith may send secrets to.",
+  decrypt: "A value could not be opened. Save it again, then run the sync.",
+  some_keys_failed: "Some keys could not be written; the others were.",
+  gateway_unavailable: "The gateway did not answer. Run it again.",
+};
+
+const errorText = (code: string | null | undefined) => (code ? (ERRORS[code] ?? `It failed (${code}).`) : "");
+
+/** One field of a provider's form: a plain input, or a choice. */
+function PlainField({ f, prefix }: { f: ProviderField; prefix: string }) {
+  const name = `${prefix}.${f.name}`;
+  return (
+    <Field>
+      <FieldLabel htmlFor={name}>
+        {f.label}
+        {!f.required && <span className="text-muted-foreground"> (optional)</span>}
+      </FieldLabel>
+      {f.choices ? (
+        <Dropdown name={name} defaultValue={f.default ?? f.choices[0]} aria-label={f.label}>
+          {f.choices.map((c) => (
+            <Option key={c}>{c}</Option>
+          ))}
+        </Dropdown>
+      ) : (
+        <Input
+          id={name}
+          name={name}
+          required={f.required && !f.default}
+          defaultValue={f.default ?? ""}
+          placeholder={f.example ?? ""}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      )}
+      {f.help && <FieldDescription>{f.help}</FieldDescription>}
+    </Field>
+  );
+}
+
+/** The plain values a form gave for `fields` under `prefix`. Empty ones are left out. */
+const valuesOf = (form: FormData, fields: ProviderField[], prefix: string) =>
+  Object.fromEntries(
+    fields
+      .map((f) => [f.name, String(form.get(`${prefix}.${f.name}`) ?? "").trim()] as const)
+      .filter(([, v]) => v !== ""),
+  );
+
+function ConnectSheet({
+  project,
+  providers,
+  onClose,
+  onMade,
+}: {
+  project: string;
+  providers: IntegrationProvider[];
+  onClose: () => void;
+  onMade: (c: Connection) => void;
+}) {
+  const usable = providers.filter((p) => p.available && p.capabilities.sync_out);
+  const [providerId, setProviderId] = useState(usable[0]?.id ?? "");
+  const provider = usable.find((p) => p.id === providerId);
+  const [method, setMethod] = useState(provider?.auth[0]?.method ?? "");
+  const auth = provider?.auth.find((a) => a.method === method) ?? provider?.auth[0];
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const own = secrets.filter((s) => s.project === project);
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!provider || !auth) return;
+    const form = new FormData(e.currentTarget);
+    const credentials: Record<string, { secret_id?: string; text?: string }> = {};
+    for (const f of auth.fields) {
+      const v = String(form.get(`auth.${f.name}`) ?? "").trim();
+      if (!v) continue;
+      credentials[f.name] = f.sealed ? { secret_id: v } : { text: v };
+    }
+    setBusy(true);
+    setError("");
+    send((r) =>
+      r.createConnection(project, {
+        name: String(form.get("name") ?? "").trim(),
+        provider: provider.id,
+        auth_method: auth.method,
+        config: valuesOf(form, provider.config, "config"),
+        credentials,
+      }),
+    ).then(
+      (c) => c && onMade(c),
+      (err: Error) => {
+        setError(err.message);
+        setBusy(false);
+      },
+    );
+  };
+  return (
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
+      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
+        <form className="flex h-full min-h-0 flex-col" onSubmit={submit} aria-label="Connect a system">
+          <SheetHeader>
+            <SheetTitle>Connect a system</SheetTitle>
+            <SheetDescription>
+              Locksmith signs in with a secret you already keep in {project}. You never paste the key here.
+            </SheetDescription>
+          </SheetHeader>
+          <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+            <Field>
+              <FieldLabel>System</FieldLabel>
+              <Dropdown
+                value={providerId}
+                aria-label="System"
+                onChange={(v) => {
+                  setProviderId(v);
+                  setMethod(usable.find((p) => p.id === v)?.auth[0]?.method ?? "");
+                }}
+              >
+                {usable.map((p) => (
+                  <Option key={p.id} value={p.id}>
+                    {p.name}
+                  </Option>
+                ))}
+              </Dropdown>
+              {provider?.docs && (
+                <FieldDescription>
+                  <a href={provider.docs} target="_blank" rel="noreferrer">
+                    {provider.name} API documentation
+                  </a>
+                </FieldDescription>
+              )}
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="connection-name">Name</FieldLabel>
+              <Input
+                id="connection-name"
+                name="name"
+                required
+                maxLength={100}
+                defaultValue={provider ? `${provider.name} for ${project}` : ""}
+                key={providerId}
+                autoComplete="off"
+              />
+            </Field>
+            {provider && provider.auth.length > 1 && (
+              <Field>
+                <FieldLabel>Sign in with</FieldLabel>
+                <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
+                  {provider.auth.map((a) => (
+                    <Option key={a.method} value={a.method}>
+                      {a.label ?? a.method}
+                    </Option>
+                  ))}
+                </Dropdown>
+              </Field>
+            )}
+            {auth?.fields.map((f) =>
+              f.sealed ? (
+                <Field key={`${providerId}.${f.name}`}>
+                  <FieldLabel>{f.label}</FieldLabel>
+                  {own.length === 0 ? (
+                    <FieldError>Add the {f.label.toLowerCase()} to this project as a secret first.</FieldError>
+                  ) : (
+                    <Dropdown name={`auth.${f.name}`} aria-label={f.label}>
+                      {own.map((s) => (
+                        <Option key={s.id} value={s.id}>
+                          {s.env} / {s.name}
+                        </Option>
+                      ))}
+                    </Dropdown>
+                  )}
+                  <FieldDescription>
+                    {f.help ? `${f.help} ` : ""}The secret that holds it. It is not copied by this connection's syncs.
+                  </FieldDescription>
+                </Field>
+              ) : (
+                <PlainField key={`${providerId}.${f.name}`} f={f} prefix="auth" />
+              ),
+            )}
+            {provider?.config.map((f) => (
+              <PlainField key={`${providerId}.${f.name}`} f={f} prefix="config" />
+            ))}
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+          </SheetBody>
+          <SheetFooter>
+            <Button type="submit" disabled={busy || !provider}>
+              Connect
+            </Button>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+          </SheetFooter>
+        </form>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function SyncSheet({
+  project,
+  connections,
+  providers,
+  onClose,
+  onMade,
+}: {
+  project: string;
+  connections: Connection[];
+  providers: IntegrationProvider[];
+  onClose: () => void;
+  onMade: (y: LiveSync) => void;
+}) {
+  const envs = envsOf(project);
+  const [connId, setConnId] = useState(connections[0]?.id ?? "");
+  const conn = connections.find((c) => c.id === connId);
+  const provider = providers.find((p) => p.id === conn?.provider);
+  const [keep, setKeep] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!conn || !provider) return;
+    const form = new FormData(e.currentTarget);
+    const env = String(form.get("env") ?? "");
+    setBusy(true);
+    setError("");
+    send((r) =>
+      r.createSync(project, env, {
+        connection_id: conn.id,
+        name: String(form.get("name") ?? "").trim(),
+        scope: valuesOf(form, provider.scope, "scope"),
+        options: {
+          prefix: String(form.get("prefix") ?? "").trim(),
+          suffix: "",
+          existing: "skip",
+          deletion: keep ? "keep" : "delete-managed",
+        },
+      }),
+    ).then(
+      (y) => y && onMade(y),
+      (err: Error) => {
+        setError(err.message);
+        setBusy(false);
+      },
+    );
+  };
+  return (
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
+      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
+        <form className="flex h-full min-h-0 flex-col" onSubmit={submit} aria-label="Add a sync">
+          <SheetHeader>
+            <SheetTitle>Add a sync</SheetTitle>
+            <SheetDescription>
+              Copy one environment to a place in a connected system. Locksmith only writes there; it never reads values
+              back.
+            </SheetDescription>
+          </SheetHeader>
+          <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+            <Field>
+              <FieldLabel>Environment</FieldLabel>
+              <Dropdown name="env" aria-label="Environment">
+                {envs.map((e) => (
+                  <Option key={e}>{e}</Option>
+                ))}
+              </Dropdown>
+            </Field>
+            <Field>
+              <FieldLabel>Connection</FieldLabel>
+              <Dropdown value={connId} onChange={setConnId} aria-label="Connection">
+                {connections.map((c) => (
+                  <Option key={c.id} value={c.id}>
+                    {c.name}
+                  </Option>
+                ))}
+              </Dropdown>
+            </Field>
+            {provider?.scope.map((f) => (
+              <PlainField key={`${connId}.${f.name}`} f={f} prefix="scope" />
+            ))}
+            <Field>
+              <FieldLabel htmlFor="sync-name">Name</FieldLabel>
+              <Input
+                id="sync-name"
+                name="name"
+                required
+                maxLength={100}
+                key={connId}
+                defaultValue={conn ? `${conn.name} sync` : ""}
+                autoComplete="off"
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sync-prefix">
+                Name prefix <span className="text-muted-foreground">(optional)</span>
+              </FieldLabel>
+              <Input id="sync-prefix" name="prefix" maxLength={64} placeholder="APP_" autoComplete="off" />
+              <FieldDescription>
+                Put before every key name. <code>{"{env}"}</code> and <code>{"{project}"}</code> become the names.
+              </FieldDescription>
+            </Field>
+            <Field orientation="horizontal">
+              <Switch id="sync-keep" checked={keep} onCheckedChange={setKeep} />
+              <FieldLabel htmlFor="sync-keep">Keep keys there when they are removed here</FieldLabel>
+            </Field>
+            <FieldDescription>Keys already there that this sync did not write are left alone.</FieldDescription>
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+          </SheetBody>
+          <SheetFooter>
+            <Button type="submit" disabled={busy || !conn}>
+              Add sync
+            </Button>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+          </SheetFooter>
+        </form>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** Page: a project's syncs and connections, on the API. */
+export function LiveSyncs({ project, say }: PageProps) {
+  const p = pid(project);
+  const [providers, setProviders] = useState<IntegrationProvider[]>([]);
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [syncs, setSyncs] = useState<LiveSync[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState("");
+  const [sheet, setSheet] = useState<"connect" | "sync" | null>(null);
+  const [running, setRunning] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<{ kind: "sync"; y: LiveSync } | { kind: "connection"; c: Connection }>();
+
+  const load = useCallback(() => {
+    Promise.all([
+      send((r) => r.listIntegrationProviders()),
+      send((r) => r.listConnections(p)),
+      send((r) => r.listSyncs(p)),
+    ]).then(
+      ([pr, cs, ys]) => {
+        setProviders(pr ?? []);
+        setConnections(cs ?? []);
+        setSyncs(ys ?? []);
+        setLoaded(true);
+      },
+      (e: Error) => {
+        setFailed(e.message);
+        setLoaded(true);
+      },
+    );
+  }, [p]);
+  useEffect(load, [load]);
+
+  const providerName = (id: string) => providers.find((x) => x.id === id)?.name ?? id;
+  const count = (env: string) => secrets.filter((x) => x.project === p && x.env === env).length;
+  const place = (y: LiveSync) => Object.values(y.scope).join(" / ");
+
+  const run = (y: LiveSync) => {
+    setRunning(y.id);
+    send((r) => r.runSync(p, y.id)).then(
+      (done) => {
+        setRunning(null);
+        if (!done) return;
+        setSyncs((all) => all.map((x) => (x.id === done.id ? done : x)));
+        say(done.state === "ok" ? `Synced ${y.env} to ${providerName(y.provider)}` : errorText(done.last_error));
+      },
+      (e: Error) => {
+        setRunning(null);
+        say(e.message);
+      },
+    );
+  };
+
+  return (
+    <section>
+      <Head
+        title="Syncs"
+        sub={`Copy ${p}'s environments to where your apps run. Locksmith writes; it never reads back.`}
+      >
+        <Button type="button" variant="outline" onClick={() => setSheet("connect")}>
+          <Icon name="plus" />
+          Connect a system
+        </Button>
+        <Button type="button" onClick={() => setSheet("sync")} disabled={connections.length === 0}>
+          <Icon name="plus" />
+          Add sync
+        </Button>
+      </Head>
+      {failed && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{failed}</AlertDescription>
+        </Alert>
+      )}
+      {loaded && syncs.length === 0 ? (
+        <Empty icon="relay">
+          <b>No syncs in {p}.</b>{" "}
+          {connections.length === 0
+            ? "Connect a system first, then add a sync to copy an environment there."
+            : "Add a sync to copy an environment to a connected system."}
+        </Empty>
+      ) : (
+        <Table aria-label="Syncs">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Sync</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Last run</TableHead>
+              <TableHead className="text-right">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {syncs.map((y) => {
+              const st = STATE[y.state] ?? STATE.pending!;
+              const report = y.last_report as { created?: number; updated?: number; deleted?: number } | null;
+              return (
+                <TableRow key={y.id}>
+                  <TableCell>
+                    <div className="grid gap-0.5">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        {y.env} <Icon name="arrow" /> {providerName(y.provider)}
+                        <span className="mono text-muted-foreground">{place(y)}</span>
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {y.name} · {plural(count(y.env), "secret")} · {plural(y.managed, "key")} written
+                      </span>
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="grid gap-1">
+                      <span className="flex gap-1.5">
+                        <Badge variant={st.tone}>{st.text}</Badge>
+                        {y.stale && y.state !== "pending" && <Badge variant="outline">Out of date</Badge>}
+                      </span>
+                      {y.state === "failed" && (
+                        <span className="text-xs text-(--destructive-text)">{errorText(y.last_error)}</span>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-sm text-muted-foreground">
+                    {y.last_run_at ? ago(Date.parse(y.last_run_at)) : "Never"}
+                    {report && (report.created || report.updated || report.deleted)
+                      ? ` · ${report.created ?? 0} added, ${report.updated ?? 0} changed, ${report.deleted ?? 0} removed`
+                      : ""}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <span className="inline-flex gap-1">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        type="button"
+                        disabled={running === y.id}
+                        aria-label={`Run ${y.name} now`}
+                        onClick={() => run(y)}
+                      >
+                        {running === y.id ? "Running" : "Run now"}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        className="text-(--destructive-text)"
+                        aria-label={`Remove ${y.name}`}
+                        onClick={() => setRemoving({ kind: "sync", y })}
+                      >
+                        Remove
+                      </Button>
+                    </span>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      )}
+
+      {connections.length > 0 && (
+        <>
+          <h2 className="mt-8 mb-3 text-base font-semibold">Connections</h2>
+          <Table aria-label="Connections">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Connection</TableHead>
+                <TableHead>Signs in with</TableHead>
+                <TableHead>Syncs</TableHead>
+                <TableHead className="text-right">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {connections.map((c) => (
+                <TableRow key={c.id}>
+                  <TableCell>
+                    <span className="font-medium">{c.name}</span>{" "}
+                    <span className="text-muted-foreground">{providerName(c.provider)}</span>
+                  </TableCell>
+                  <TableCell className="mono text-sm">
+                    {Object.values(c.credentials)
+                      .map((v) =>
+                        v.secret_id ? (secrets.find((s) => s.id === v.secret_id)?.name ?? "A removed secret") : v.text,
+                      )
+                      .join(", ")}
+                  </TableCell>
+                  <TableCell>{c.syncs}</TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      className="text-(--destructive-text)"
+                      aria-label={`Remove ${c.name}`}
+                      onClick={() => setRemoving({ kind: "connection", c })}
+                    >
+                      Remove
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </>
+      )}
+
+      {sheet === "connect" && (
+        <ConnectSheet
+          project={p}
+          providers={providers}
+          onClose={() => setSheet(null)}
+          onMade={(c) => {
+            setConnections((all) => [...all, c].sort((a, b) => a.name.localeCompare(b.name)));
+            setSheet(null);
+            say(`Connected ${c.name}`);
+          }}
+        />
+      )}
+      {sheet === "sync" && (
+        <SyncSheet
+          project={p}
+          connections={connections}
+          providers={providers}
+          onClose={() => setSheet(null)}
+          onMade={(y) => {
+            setSyncs((all) => [...all, y]);
+            setSheet(null);
+            say("Added the sync. Running it now.");
+            run(y);
+          }}
+        />
+      )}
+      {removing && (
+        <ConfirmDialog
+          open
+          onClose={() => setRemoving(undefined)}
+          title={removing.kind === "sync" ? `Remove ${removing.y.name}?` : `Remove ${removing.c.name}?`}
+          confirmLabel="Remove"
+          onConfirm={() => {
+            const r = removing;
+            setRemoving(undefined);
+            if (r.kind === "sync")
+              send((x) => x.deleteSync(r.y.id)).then(
+                () => {
+                  setSyncs((all) => all.filter((y) => y.id !== r.y.id));
+                  say("Removed the sync");
+                },
+                (e: Error) => say(e.message),
+              );
+            else
+              send((x) => x.deleteConnection(r.c.id)).then(
+                () => {
+                  setConnections((all) => all.filter((c) => c.id !== r.c.id));
+                  setSyncs((all) => all.filter((y) => y.connection_id !== r.c.id));
+                  say("Removed the connection");
+                },
+                (e: Error) => say(e.message),
+              );
+          }}
+        >
+          {removing.kind === "sync"
+            ? "Locksmith stops copying this environment. What it already wrote stays there; nothing is deleted."
+            : `Its ${plural(removing.c.syncs, "sync")} stop too. What they wrote stays there; nothing is deleted.`}
+        </ConfirmDialog>
+      )}
+    </section>
+  );
+}

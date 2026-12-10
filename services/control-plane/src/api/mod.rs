@@ -22,6 +22,7 @@ pub(crate) mod environments;
 pub mod extract;
 mod gateway_bindings;
 pub(crate) mod grant_batch;
+mod integrations;
 mod internal;
 mod mcp;
 mod me;
@@ -208,6 +209,21 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(shares::revoke))
         .routes(routes!(shares::open))
         .routes(routes!(shares::rewrap_target))
+        .routes(routes!(integrations::providers))
+        .routes(routes!(integrations::list_connections))
+        .routes(routes!(integrations::create_connection))
+        .routes(routes!(
+            integrations::update_connection,
+            integrations::delete_connection
+        ))
+        .routes(routes!(integrations::list_syncs))
+        .routes(routes!(integrations::create_sync))
+        .routes(routes!(
+            integrations::update_sync,
+            integrations::delete_sync
+        ))
+        .routes(routes!(integrations::run_sync))
+        .routes(routes!(integrations::sync_spec))
         .routes(routes!(internal::material))
         .routes(routes!(reseal::pending))
         .routes(routes!(reseal::key))

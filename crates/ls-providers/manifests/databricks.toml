@@ -1,0 +1,45 @@
+# Databricks: secrets in a workspace's secret scope (https://docs.databricks.com/api/workspace/secrets).
+id = "databricks"
+name = "Databricks"
+category = "platform"
+docs = "https://docs.databricks.com/api/workspace/secrets"
+egress = ["config:workspace_url"]
+base_url = "{{config.workspace_url}}/api/2.0"
+
+[capabilities]
+sync_out = true
+delete = true
+write_only = true
+
+[naming]
+allowed = "^[A-Za-z0-9_.-]+$"
+max_len = 128
+
+[[auth]]
+method = "api-key"
+label = "Access token"
+fields = [{ name = "token", label = "Personal access token", secret = true, help = "Settings > Developer > Access tokens." }]
+headers = { Authorization = "Bearer {{auth.token}}" }
+
+[[config]]
+name = "workspace_url"
+label = "Workspace URL"
+pattern = "https://[a-z0-9.-]+\\.(cloud\\.databricks\\.com|azuredatabricks\\.net|gcp\\.databricks\\.com)"
+example = "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com"
+
+[scope]
+fields = [{ name = "secret_scope", label = "Secret scope", pattern = "[A-Za-z0-9_.-]{1,128}", example = "app" }]
+
+[ops.list]
+request = { path = "/secrets/list", query = { scope = "{{scope.secret_scope}}" } }
+items = "$.secrets[*]"
+key = "$.key"
+
+[ops.put]
+request = { method = "POST", path = "/secrets/put", body = { scope = "{{scope.secret_scope}}", key = "{{key}}", string_value = "{{value}}" } }
+
+[ops.delete]
+request = { method = "POST", path = "/secrets/delete", body = { scope = "{{scope.secret_scope}}", key = "{{key}}" } }
+
+[limits]
+rps = 5

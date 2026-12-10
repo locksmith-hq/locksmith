@@ -1,0 +1,44 @@
+# HCP Terraform: a workspace's environment variables, kept sensitive
+# (https://developer.hashicorp.com/terraform/cloud-docs/api-docs/workspace-variables).
+id = "terraform-cloud"
+name = "HCP Terraform"
+category = "ci"
+docs = "https://developer.hashicorp.com/terraform/cloud-docs/api-docs/workspace-variables"
+egress = ["app.terraform.io"]
+base_url = "https://app.terraform.io/api/v2"
+
+[capabilities]
+sync_out = true
+delete = true
+write_only = true
+
+[naming]
+allowed = "^[A-Za-z_][A-Za-z0-9_]*$"
+
+[[auth]]
+method = "api-key"
+label = "Team or user token"
+fields = [{ name = "token", label = "API token", secret = true, help = "User Settings > Tokens, or a team token with workspace variable access." }]
+headers = { Authorization = "Bearer {{auth.token}}", Content-Type = "application/vnd.api+json" }
+
+[scope]
+fields = [{ name = "workspace_id", label = "Workspace ID", pattern = "ws-[A-Za-z0-9]+", example = "ws-a1b2c3d4" }]
+
+[ops.list]
+request = { path = "/workspaces/{{scope.workspace_id}}/vars" }
+items = "$.data[*]"
+key = "$.attributes.key"
+remote_id = "$.id"
+
+[ops.create]
+request = { method = "POST", path = "/workspaces/{{scope.workspace_id}}/vars", body = { data = { type = "vars", attributes = { key = "{{key}}", value = "{{value}}", category = "env", sensitive = true } } } }
+remote_id = "$.data.id"
+
+[ops.update]
+request = { method = "PATCH", path = "/workspaces/{{scope.workspace_id}}/vars/{{remote_id}}", body = { data = { type = "vars", id = "{{remote_id}}", attributes = { value = "{{value}}", sensitive = true } } } }
+
+[ops.delete]
+request = { method = "DELETE", path = "/workspaces/{{scope.workspace_id}}/vars/{{remote_id}}" }
+
+[limits]
+rps = 5

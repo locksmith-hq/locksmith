@@ -17,6 +17,11 @@ import {
   type AuditEvent,
   type AuditFilter,
   type Client,
+  type Connection,
+  type IntegrationProvider,
+  type NewConnection,
+  type NewSync,
+  type Sync,
   type GatewayBindingUpdate,
   type NewGatewayBinding,
   type Notification,
@@ -627,6 +632,46 @@ export const remote = {
    * Share links: every one for owners and admins, a project's for its admins, the viewer's own for anyone else; with
    * `project`, only that project's. Never a link or a value.
    */
+  /** The systems Locksmith can sync to. */
+  listIntegrationProviders(): Promise<IntegrationProvider[]> {
+    return api!.listIntegrationProviders();
+  },
+  /** A project's connections; secret sign-in fields name secrets by id. */
+  listConnections(project: string): Promise<Connection[]> {
+    return api!.listConnections(id("project", project));
+  },
+  createConnection(project: string, body: Omit<NewConnection, "project_id">): Promise<Connection> {
+    return api!.createConnection({ ...body, project_id: id("project", project) });
+  },
+  deleteConnection(connectionId: string): Promise<void> {
+    return api!.deleteConnection(connectionId);
+  },
+  /** A project's syncs, each with its environment's name. */
+  async listSyncs(project: string): Promise<(Sync & { env: string })[]> {
+    return (await api!.listSyncs(id("project", project))).map((y) => ({
+      ...y,
+      env: envName(project, y.environment_id) ?? "",
+    }));
+  },
+  async createSync(
+    project: string,
+    env: string,
+    body: Omit<NewSync, "project_id" | "environment_id">,
+  ): Promise<Sync & { env: string }> {
+    const y = await api!.createSync({
+      ...body,
+      project_id: id("project", project),
+      environment_id: id("env", `${project}/${env}`),
+    });
+    return { ...y, env };
+  },
+  async runSync(project: string, syncId: string): Promise<Sync & { env: string }> {
+    const y = await api!.runSync(syncId);
+    return { ...y, env: envName(project, y.environment_id) ?? "" };
+  },
+  deleteSync(syncId: string): Promise<void> {
+    return api!.deleteSync(syncId);
+  },
   async listShares(project?: string): Promise<seed.Share[]> {
     return (await api!.listShares(project ? id("project", project) : undefined)).map(toShare);
   },

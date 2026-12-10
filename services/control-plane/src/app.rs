@@ -34,6 +34,7 @@ use crate::project_access::{Access, OpenAccess, ProjectAccessSource};
 use crate::readiness::Readiness;
 use crate::seal_keys::SealKeySource;
 use crate::share_rewrap::ShareRewrap;
+use crate::sync_run::SyncRunner;
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// The largest request body. 100 KB, as the NestJS API had: a workspace icon is up to 64 KB of
@@ -142,6 +143,7 @@ pub struct AppState {
     project_access: Arc<dyn ProjectAccessSource>,
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
+    sync_runner: Option<Arc<dyn SyncRunner>>,
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
@@ -166,6 +168,7 @@ impl AppState {
             project_access: Arc::new(OpenAccess),
             seal_keys: None,
             share_rewrap: None,
+            sync_runner: None,
             agent_oauth: None,
             mailer: None,
             single: None,
@@ -311,6 +314,16 @@ impl AppState {
 
     pub fn share_rewrap(&self) -> Option<&Arc<dyn ShareRewrap>> {
         self.share_rewrap.as_ref()
+    }
+
+    /// Where syncs to other systems run (the gateway). Without one, running a sync answers `503`.
+    pub fn with_sync_runner(mut self, runner: Arc<dyn SyncRunner>) -> Self {
+        self.sync_runner = Some(runner);
+        self
+    }
+
+    pub fn sync_runner(&self) -> Option<&Arc<dyn SyncRunner>> {
+        self.sync_runner.as_ref()
     }
 
     pub fn seal_keys(&self) -> Option<&Arc<dyn SealKeySource>> {

@@ -1,0 +1,48 @@
+# Bitbucket Cloud: a repository's Pipelines variables, kept secured
+# (https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pipelines/).
+id = "bitbucket"
+name = "Bitbucket Pipelines"
+category = "ci"
+docs = "https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pipelines/"
+egress = ["api.bitbucket.org"]
+base_url = "https://api.bitbucket.org/2.0"
+
+[capabilities]
+sync_out = true
+delete = true
+write_only = true
+
+[naming]
+allowed = "^[A-Za-z_][A-Za-z0-9_]*$"
+
+[[auth]]
+method = "api-key"
+label = "Repository access token"
+fields = [{ name = "token", label = "Access token", secret = true, help = "Repository settings > Access tokens, with Pipelines: Edit variables." }]
+headers = { Authorization = "Bearer {{auth.token}}" }
+
+[scope]
+fields = [
+  { name = "workspace", label = "Workspace", example = "acme" },
+  { name = "repo_slug", label = "Repository", example = "web" },
+]
+
+[ops.list]
+request = { path = "/repositories/{{scope.workspace}}/{{scope.repo_slug}}/pipelines_config/variables", query = { pagelen = "100" } }
+items = "$.values[*]"
+key = "$.key"
+remote_id = "$.uuid"
+paginate = { next = "$.next" }
+
+[ops.create]
+request = { method = "POST", path = "/repositories/{{scope.workspace}}/{{scope.repo_slug}}/pipelines_config/variables", body = { key = "{{key}}", value = "{{value}}", secured = true } }
+remote_id = "$.uuid"
+
+[ops.update]
+request = { method = "PUT", path = "/repositories/{{scope.workspace}}/{{scope.repo_slug}}/pipelines_config/variables/{{remote_id}}", body = { key = "{{key}}", value = "{{value}}", secured = true } }
+
+[ops.delete]
+request = { method = "DELETE", path = "/repositories/{{scope.workspace}}/{{scope.repo_slug}}/pipelines_config/variables/{{remote_id}}" }
+
+[limits]
+rps = 5

@@ -632,7 +632,8 @@ mod tests {
     #[test]
     fn the_email_carries_the_code_and_no_link() {
         let m = mail("alice@acme.test", "042917", Uuid::nil());
-        assert!(m.subject.starts_with("042917 "));
+        // The subject shows in lock-screen and inbox previews, so the code stays out of it.
+        assert_eq!(m.subject, "Your Locksmith code");
         assert!(m.html.contains("042917"));
         assert!(m.text.contains("042917"));
         assert!(

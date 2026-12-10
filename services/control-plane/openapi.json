@@ -3464,9 +3464,19 @@
       "NewWorkloadIdentity": {
         "additionalProperties": false,
         "properties": {
+          "access": {
+            "description": "`wag` only: projects, or environments of a project, that every new agent of the platform\nstarts with. Changing them later does not change agents that already exist.",
+            "items": {
+              "$ref": "#/components/schemas/PlatformAccess"
+            },
+            "type": "array"
+          },
           "agent_id": {
-            "description": "The existing agent whose token the workload receives (same org).",
-            "type": "string"
+            "description": "The existing agent whose token the workload receives (same org). Required for `github`\nand `oidc`; not allowed for `wag`, whose agents are agents of their own.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "audience": {
             "description": "The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is\nalways the authorization server's issuer, so omit it.",
@@ -3496,8 +3506,7 @@
         },
         "required": [
           "name",
-          "issuer_kind",
-          "agent_id"
+          "issuer_kind"
         ],
         "type": "object"
       },
@@ -4634,8 +4643,19 @@
             "items": {
               "description": "A trust policy. The `handle` is the non-secret routing value a workload sends to the\nexchange route.",
               "properties": {
+                "access": {
+                  "description": "`wag` only: what every new agent of the platform starts with. Empty for the other kinds.",
+                  "items": {
+                    "$ref": "#/components/schemas/PlatformAccess"
+                  },
+                  "type": "array"
+                },
                 "agent_id": {
-                  "type": "string"
+                  "description": "The agent the workload signs in as. `null` for `wag`: an agent platform names no agent,\neach of its agents is an agent of its own.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "audience": {
                   "type": "string"
@@ -4681,8 +4701,8 @@
                 "issuer_kind",
                 "issuer",
                 "audience",
-                "agent_id",
                 "conditions",
+                "access",
                 "handle",
                 "created_at"
               ],
@@ -4985,6 +5005,26 @@
           "id",
           "name",
           "rank"
+        ],
+        "type": "object"
+      },
+      "PlatformAccess": {
+        "additionalProperties": false,
+        "description": "A project, or one environment of it, that every new agent of a `wag` platform starts with\n(a project grant).",
+        "properties": {
+          "environment_id": {
+            "description": "Absent: every environment of the project, new ones included.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
         ],
         "type": "object"
       },
@@ -6554,8 +6594,19 @@
       "WorkloadIdentity": {
         "description": "A trust policy. The `handle` is the non-secret routing value a workload sends to the\nexchange route.",
         "properties": {
+          "access": {
+            "description": "`wag` only: what every new agent of the platform starts with. Empty for the other kinds.",
+            "items": {
+              "$ref": "#/components/schemas/PlatformAccess"
+            },
+            "type": "array"
+          },
           "agent_id": {
-            "type": "string"
+            "description": "The agent the workload signs in as. `null` for `wag`: an agent platform names no agent,\neach of its agents is an agent of its own.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "audience": {
             "type": "string"
@@ -6601,8 +6652,8 @@
           "issuer_kind",
           "issuer",
           "audience",
-          "agent_id",
           "conditions",
+          "access",
           "handle",
           "created_at"
         ],

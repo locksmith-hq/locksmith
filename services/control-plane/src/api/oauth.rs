@@ -340,7 +340,7 @@ fn approval(input: AuthorizeRequest) -> Result<Approval, ApiError> {
 
 /// The client's name, or "<name> 2", "<name> 3"... when an agent of the workspace already has
 /// it (names are unique).
-async fn free_name(c: &mut PgConnection, base: &str) -> Result<String, ApiError> {
+pub(super) async fn free_name(c: &mut PgConnection, base: &str) -> Result<String, ApiError> {
     let mut pattern = String::with_capacity(base.len() + 1);
     for ch in base.chars() {
         if matches!(ch, '\\' | '%' | '_') {

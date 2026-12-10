@@ -250,8 +250,8 @@ impl World {
     }
 
     /// A `wag` registration of the stub issuer (plain http on loopback, so inserted as the
-    /// superuser: the table stores https issuers only).
-    async fn register(&self, org: Uuid, agent: Uuid, name: &str, conditions: Value) -> Uuid {
+    /// superuser: the table stores https issuers only). It names no agent.
+    async fn register(&self, org: Uuid, name: &str, conditions: Value) -> Uuid {
         let policy = Uuid::now_v7();
         let mut c = self.pg.admin().await;
         sql::query("ALTER TABLE workload_identities DROP CONSTRAINT IF EXISTS workload_identities_issuer_check")
@@ -261,20 +261,32 @@ impl World {
         sql::query(
             "INSERT INTO workload_identities \
              (id, org_id, name, issuer_kind, issuer, audience, agent_id, conditions) \
-             VALUES ($1, $2, $3, 'wag', $4, $5, $6, $7::jsonb)",
+             VALUES ($1, $2, $3, 'wag', $4, $5, NULL, $6::jsonb)",
         )
         .bind(policy)
         .bind(org)
         .bind(name)
         .bind(self.iss())
         .bind(ISSUER)
-        .bind(agent)
         .bind(conditions.to_string())
         .execute(&mut c)
         .await
         .unwrap();
         c.close().await.unwrap();
         policy
+    }
+
+    /// The platform agent id (`agent_id` claim) behind the workspace agent `agent`.
+    async fn platform_agent_of(&self, agent: Uuid) -> Option<String> {
+        let mut c = self.pg.admin().await;
+        let found: Option<Option<String>> =
+            sql::query_scalar("SELECT platform_agent_id FROM platform_agents WHERE agent_id = $1")
+                .bind(agent)
+                .fetch_optional(&mut c)
+                .await
+                .unwrap();
+        c.close().await.unwrap();
+        found.flatten()
     }
 
     /// `(kind, outcome, attrs)` of the org's ledger, read as the superuser.
@@ -315,8 +327,8 @@ async fn wag_metadata_advertises_the_grant_and_profile() {
 #[tokio::test]
 async fn wag_grant_signs_the_platform_agent_in_once() {
     let w = World::start().await;
-    let (org, _, agent) = w.workspace("acme").await;
-    w.register(org, agent, "claude", json!([])).await;
+    let (org, _, _) = w.workspace("acme").await;
+    w.register(org, "claude", json!([])).await;
 
     let grant = w.key.wag(&grant_claims(&w.iss(), "agent_1"));
     let r = present(&w.app, &grant).await;
@@ -328,8 +340,13 @@ async fn wag_grant_signs_the_platform_agent_in_once() {
     let jwks = call(&w.app, "GET", "/v1/oauth/jwks.json", None, None).await;
     let set: JwkSet = serde_json::from_value(jwks.body).unwrap();
     let claims = verify(access, &set.keys[0].verifying_key().unwrap()).unwrap();
-    assert_eq!((claims.sub, claims.org), (agent, org));
+    assert_eq!(claims.org, org);
     assert_eq!(claims.aud, AUDIENCE);
+    // The platform agent is an agent of its own.
+    assert_eq!(
+        w.platform_agent_of(claims.sub).await.as_deref(),
+        Some("agent_1")
+    );
 
     // Single use.
     let again = present(&w.app, &grant).await;
@@ -376,8 +393,8 @@ async fn wag_grant_signs_the_platform_agent_in_once() {
 #[tokio::test]
 async fn wag_grant_rules_are_enforced() {
     let w = World::start().await;
-    let (org, _, agent) = w.workspace("acme").await;
-    w.register(org, agent, "claude", json!([])).await;
+    let (org, _, _) = w.workspace("acme").await;
+    w.register(org, "claude", json!([])).await;
     let iss = w.iss();
     let refused = |r: &Reply, error: &str| {
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
@@ -449,31 +466,17 @@ async fn wag_grant_rules_are_enforced() {
 }
 
 #[tokio::test]
-async fn wag_conditions_map_platform_agents() {
+async fn wag_conditions_narrow_which_platform_agents_sign_in() {
     let w = World::start().await;
-    let (org, _, agent) = w.workspace("acme").await;
-    let other = call(
-        &w.app,
-        "POST",
-        "/v1/agents",
-        Some(org),
-        Some(json!({"name": "triage"})),
-    )
-    .await;
-    assert_eq!(other.status, StatusCode::CREATED, "{}", other.raw);
-    let triage =
-        w.pg.internal_id(other.body["agent"]["id"].as_str().unwrap())
-            .await;
+    let (org, _, _) = w.workspace("acme").await;
     w.register(
         org,
-        triage,
         "triage",
         json!([{"claim": "agent_id", "op": "eq", "value": "agent_T"}]),
     )
     .await;
     w.register(
         org,
-        agent,
         "reports",
         json!([{"claim": "agent_id", "op": "eq", "value": "agent_R"}]),
     )
@@ -482,29 +485,24 @@ async fn wag_conditions_map_platform_agents() {
     let jwks = call(&w.app, "GET", "/v1/oauth/jwks.json", None, None).await;
     let set: JwkSet = serde_json::from_value(jwks.body).unwrap();
     let key = set.keys[0].verifying_key().unwrap();
-    let r = present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_T"))).await;
-    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    assert_eq!(
+    let agent_of = |r: &Reply| {
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
         verify(r.body["access_token"].as_str().unwrap(), &key)
             .unwrap()
-            .sub,
-        triage
-    );
-    let r = present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_R"))).await;
-    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    assert_eq!(
-        verify(r.body["access_token"].as_str().unwrap(), &key)
-            .unwrap()
-            .sub,
-        agent
-    );
+            .sub
+    };
+    let t = agent_of(&present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_T"))).await);
+    let r = agent_of(&present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_R"))).await);
+    assert_ne!(t, r);
+    assert_eq!(w.platform_agent_of(t).await.as_deref(), Some("agent_T"));
+    assert_eq!(w.platform_agent_of(r).await.as_deref(), Some("agent_R"));
 
     // A platform agent no registration admits.
-    let r = present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_X"))).await;
-    assert_eq!(r.body["error"], "invalid_grant", "{}", r.raw);
+    let x = present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_X"))).await;
+    assert_eq!(x.body["error"], "invalid_grant", "{}", x.raw);
 
     // Two registrations admitting the same agent: refused as ambiguous.
-    w.register(org, agent, "everyone", json!([])).await;
+    w.register(org, "everyone", json!([])).await;
     let r = present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_T"))).await;
     assert_eq!(r.body["error"], "invalid_grant", "{}", r.raw);
     assert!(r.raw.contains("more than one"), "{}", r.raw);
@@ -513,10 +511,10 @@ async fn wag_conditions_map_platform_agents() {
 #[tokio::test]
 async fn wag_two_workspaces_need_aud_tenant() {
     let w = World::start().await;
-    let (a, a_public, a_agent) = w.workspace("acme").await;
-    let (b, _, b_agent) = w.workspace("bravo").await;
-    w.register(a, a_agent, "claude", json!([])).await;
-    w.register(b, b_agent, "claude", json!([])).await;
+    let (a, a_public, _) = w.workspace("acme").await;
+    let (b, _, _) = w.workspace("bravo").await;
+    w.register(a, "claude", json!([])).await;
+    w.register(b, "claude", json!([])).await;
 
     let r = present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_1"))).await;
     assert_eq!(r.body["error"], "invalid_grant", "{}", r.raw);
@@ -533,7 +531,7 @@ async fn wag_two_workspaces_need_aud_tenant() {
         &set.keys[0].verifying_key().unwrap(),
     )
     .unwrap();
-    assert_eq!((claims.sub, claims.org), (a_agent, a));
+    assert_eq!(claims.org, a);
 
     let mut c = grant_claims(&w.iss(), "agent_1");
     c["aud_tenant"] = json!("org_AAAAAAAAAAAAAA");
@@ -541,10 +539,35 @@ async fn wag_two_workspaces_need_aud_tenant() {
     assert_eq!(r.body["error"], "invalid_grant", "{}", r.raw);
 }
 
+/// A new project and environment of `org`: their public ids.
+async fn project(w: &World, org: Uuid, name: &str) -> (String, String) {
+    let p = call(
+        &w.app,
+        "POST",
+        "/v1/projects",
+        Some(org),
+        Some(json!({ "name": name })),
+    )
+    .await;
+    assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
+    let project = p.body["id"].as_str().unwrap().to_owned();
+    let e = call(
+        &w.app,
+        "POST",
+        &format!("/v1/projects/{project}/environments"),
+        Some(org),
+        Some(json!({"name": "dev"})),
+    )
+    .await;
+    assert_eq!(e.status, StatusCode::CREATED, "{}", e.raw);
+    (project, e.body["id"].as_str().unwrap().to_owned())
+}
+
 #[tokio::test]
 async fn wag_identity_from_the_api_and_not_at_workload_tokens() {
     let w = World::start().await;
     let (org, _, agent) = w.workspace("acme").await;
+    let (project, env) = project(&w, org, "shop").await;
     let r = call(
         &w.app,
         "POST",
@@ -554,7 +577,7 @@ async fn wag_identity_from_the_api_and_not_at_workload_tokens() {
             "name": "Claude agents",
             "issuer_kind": "wag",
             "issuer": "https://127.0.0.1:9/issuers/iss_a",
-            "agent_id": w.pg.public_id("agents", agent).await,
+            "access": [{"project_id": project}, {"project_id": project, "environment_id": env}],
         })),
     )
     .await;
@@ -562,7 +585,30 @@ async fn wag_identity_from_the_api_and_not_at_workload_tokens() {
     let policy = w.pg.internal_id(r.body["id"].as_str().unwrap()).await;
     assert_eq!(r.body["issuer_kind"], "wag");
     assert_eq!(r.body["audience"], ISSUER);
+    assert_eq!(r.body["agent_id"], Value::Null);
     assert_eq!(r.body["conditions"], json!([]));
+    assert_eq!(
+        r.body["access"],
+        json!([
+            {"project_id": project, "environment_id": null},
+            {"project_id": project, "environment_id": env}
+        ])
+    );
+
+    // A platform names no agent.
+    let r = call(
+        &w.app,
+        "POST",
+        "/v1/workload-identities",
+        Some(org),
+        Some(json!({
+            "name": "with agent", "issuer_kind": "wag",
+            "issuer": "https://127.0.0.1:9/issuers/iss_b",
+            "agent_id": w.pg.public_id("agents", agent).await,
+        })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
 
     // A wag registration is only usable as a grant at /v1/oauth/token.
     let grant = w.key.wag(&grant_claims(
@@ -579,7 +625,7 @@ async fn wag_identity_from_the_api_and_not_at_workload_tokens() {
     .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
 
-    // The other kinds still need a subject pin.
+    // The other kinds still need a subject pin, and an agent.
     let r = call(
         &w.app,
         "POST",
@@ -592,4 +638,89 @@ async fn wag_identity_from_the_api_and_not_at_workload_tokens() {
     )
     .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.raw);
+}
+
+/// Slice W3: every platform agent is an agent of its own, created on its first grant with the
+/// platform's starting access, and reused afterwards.
+#[tokio::test]
+async fn wag_each_platform_agent_is_an_agent_with_the_platform_access() {
+    let w = World::start().await;
+    let (org, _, _) = w.workspace("acme").await;
+    let (project, _) = project(&w, org, "shop").await;
+    let project_id = w.pg.internal_id(&project).await;
+    let policy = w.register(org, "claude", json!([])).await;
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "INSERT INTO platform_access (org_id, workload_identity_id, project_id) VALUES ($1, $2, $3)",
+    )
+    .bind(org)
+    .bind(policy)
+    .bind(project_id)
+    .execute(&mut c)
+    .await
+    .unwrap();
+
+    let jwks = call(&w.app, "GET", "/v1/oauth/jwks.json", None, None).await;
+    let set: JwkSet = serde_json::from_value(jwks.body).unwrap();
+    let key = set.keys[0].verifying_key().unwrap();
+    let sign_in = |agent: &'static str, nickname: &'static str| {
+        let mut claims = grant_claims(&w.iss(), agent);
+        claims["nickname"] = json!(nickname);
+        w.key.wag(&claims)
+    };
+    let agent_of = |r: &Reply| {
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        verify(r.body["access_token"].as_str().unwrap(), &key)
+            .unwrap()
+            .sub
+    };
+
+    let triage = agent_of(&present(&w.app, &sign_in("agent_T", "Ticket triage")).await);
+    let reports = agent_of(&present(&w.app, &sign_in("agent_R", "Reports")).await);
+    let again = agent_of(&present(&w.app, &sign_in("agent_T", "Ticket triage")).await);
+    assert_ne!(triage, reports);
+    assert_eq!(triage, again, "the same platform agent keeps its agent");
+
+    let rows: Vec<(Uuid, String, Option<String>, Option<String>)> = sql::query_as(
+        "SELECT a.id, a.name, p.platform_agent_id, p.nickname FROM platform_agents p \
+         JOIN agents a ON a.id = p.agent_id WHERE p.org_id = $1 ORDER BY p.created_at",
+    )
+    .bind(org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    let s = |v: &str| Some(v.to_owned());
+    assert_eq!(
+        rows,
+        [
+            (
+                triage,
+                "Ticket triage".to_owned(),
+                s("agent_T"),
+                s("Ticket triage")
+            ),
+            (reports, "Reports".to_owned(), s("agent_R"), s("Reports")),
+        ]
+    );
+    // Each starts with the platform's access: a project grant.
+    let mut granted: Vec<(Uuid, Uuid, Option<Uuid>)> = sql::query_as(
+        "SELECT agent_id, project_id, environment_id FROM agent_scope_grants WHERE org_id = $1",
+    )
+    .bind(org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    granted.sort();
+    let mut want = vec![(triage, project_id, None), (reports, project_id, None)];
+    want.sort();
+    assert_eq!(granted, want);
+    c.close().await.unwrap();
+
+    let ledger = w.ledger(org).await;
+    let created = ledger
+        .iter()
+        .filter(|(k, _, _)| k == "agent.created")
+        .count();
+    // The workspace's own agent plus the two platform agents.
+    assert_eq!(created, 3, "{ledger:?}");
 }

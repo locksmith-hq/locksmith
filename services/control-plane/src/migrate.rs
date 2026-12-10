@@ -322,6 +322,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "password resets",
         include_str!("../migrations/0063_password_resets.sql"),
     ),
+    (
+        64,
+        "platform agents",
+        include_str!("../migrations/0064_platform_agents.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

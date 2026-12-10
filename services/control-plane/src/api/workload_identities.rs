@@ -35,6 +35,17 @@ pub struct ConditionView {
     pub pattern: String,
 }
 
+/// A project, or one environment of it, that every new agent of a `wag` platform starts with
+/// (a project grant).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlatformAccess {
+    pub project_id: Uuid,
+    /// Absent: every environment of the project, new ones included.
+    #[serde(default)]
+    pub environment_id: Option<Uuid>,
+}
+
 /// A trust policy. The `handle` is the non-secret routing value a workload sends to the
 /// exchange route.
 #[derive(Debug, Serialize, ToSchema)]
@@ -45,8 +56,12 @@ pub struct WorkloadIdentity {
     pub issuer_kind: String,
     pub issuer: String,
     pub audience: String,
-    pub agent_id: Uuid,
+    /// The agent the workload signs in as. `null` for `wag`: an agent platform names no agent,
+    /// each of its agents is an agent of its own.
+    pub agent_id: Option<Uuid>,
     pub conditions: Vec<ConditionView>,
+    /// `wag` only: what every new agent of the platform starts with. Empty for the other kinds.
+    pub access: Vec<PlatformAccess>,
     /// `lsw_...`: names the org and this policy. Not a secret.
     pub handle: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -72,20 +87,34 @@ pub struct NewWorkloadIdentity {
     /// always the authorization server's issuer, so omit it.
     #[serde(default)]
     pub audience: String,
-    /// The existing agent whose token the workload receives (same org).
-    pub agent_id: Uuid,
+    /// The existing agent whose token the workload receives (same org). Required for `github`
+    /// and `oidc`; not allowed for `wag`, whose agents are agents of their own.
+    #[serde(default)]
+    pub agent_id: Option<Uuid>,
     /// ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must
     /// pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. Optional for
     /// `wag`, where they narrow which platform agents map to this agent (`agent_id`,
     /// `workspace`, `sub`).
     #[serde(default)]
     pub conditions: Vec<ConditionView>,
+    /// `wag` only: projects, or environments of a project, that every new agent of the platform
+    /// starts with. Changing them later does not change agents that already exist.
+    #[serde(default)]
+    pub access: Vec<PlatformAccess>,
 }
+
+/// Most entries in a platform's starting access.
+const MAX_ACCESS: usize = 64;
 
 macro_rules! cols {
     () => {
         "id, org_id, name, issuer_kind, issuer, audience, agent_id, \
-         conditions::text AS conditions, created_at, last_used_at"
+         conditions::text AS conditions, created_at, last_used_at, \
+         COALESCE((SELECT jsonb_agg(jsonb_build_object('project_id', a.project_id, \
+                                                      'environment_id', a.environment_id) \
+                                    ORDER BY a.created_at, a.id) \
+                   FROM platform_access a WHERE a.workload_identity_id = workload_identities.id), \
+                  '[]')::text AS access"
     };
 }
 
@@ -112,6 +141,8 @@ fn view(r: &sql::PgRow) -> sql::Result<WorkloadIdentity> {
         audience: r.try_get("audience")?,
         agent_id: r.try_get("agent_id")?,
         conditions,
+        access: serde_json::from_str(r.try_get::<&str, _>("access")?)
+            .map_err(|e| sql::Error::Decode(e.into()))?,
         handle: workload::encode_handle(org_id, id),
         created_at: utc(r, "created_at")?,
         last_used_at: super::agents::optional_utc(r, "last_used_at")?,
@@ -165,6 +196,27 @@ pub async fn create(
     } else {
         input.audience
     };
+    let agent_id = match (kind, input.agent_id) {
+        (IssuerKind::Wag, None) => None,
+        (IssuerKind::Wag, Some(_)) => {
+            return Err(ApiError::validation(
+                "a `wag` identity names no agent: each platform agent is an agent of its own",
+            ));
+        }
+        (_, Some(id)) => Some(id),
+        (_, None) => return Err(ApiError::validation("`agent_id` is required")),
+    };
+    let access = input.access;
+    if kind != IssuerKind::Wag && !access.is_empty() {
+        return Err(ApiError::validation(
+            "`access` applies to `wag` identities only",
+        ));
+    }
+    if access.len() > MAX_ACCESS {
+        return Err(ApiError::validation(format!(
+            "`access` has at most {MAX_ACCESS} entries"
+        )));
+    }
     let inputs: Vec<ConditionInput> = input
         .conditions
         .into_iter()
@@ -192,16 +244,18 @@ pub async fn create(
     }
     let stored =
         serde_json::to_string(&policy.conditions).map_err(|_| ApiError::bare(Kind::Internal))?;
-    let (name, agent_id, id) = (input.name, input.agent_id, Uuid::now_v7());
+    let (name, id) = (input.name, Uuid::now_v7());
     let created_row = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                exists_or_404(
-                    &mut *c,
-                    sql::query_scalar("SELECT 1 FROM agents WHERE id = $1").bind(agent_id),
-                )
-                .await?;
+                if let Some(agent_id) = agent_id {
+                    exists_or_404(
+                        &mut *c,
+                        sql::query_scalar("SELECT 1 FROM agents WHERE id = $1").bind(agent_id),
+                    )
+                    .await?;
+                }
                 plans::room(c, org.org_id, Counted::WorkloadIdentities).await?;
                 let row = sql::query(concat!(
                     "INSERT INTO workload_identities \
@@ -220,7 +274,41 @@ pub async fn create(
                 .fetch_one(&mut *c)
                 .await
                 .map_err(name_conflict)?;
-                let out = view(&row)?;
+                let mut out = view(&row)?;
+                for a in &access {
+                    exists_or_404(
+                        &mut *c,
+                        sql::query_scalar(
+                            "SELECT 1 FROM projects WHERE id = $1 AND ($2::uuid IS NULL OR EXISTS \
+                             (SELECT 1 FROM environments e WHERE e.id = $2 AND e.project_id = $1))",
+                        )
+                        .bind(a.project_id)
+                        .bind(a.environment_id),
+                    )
+                    .await?;
+                    sql::query(
+                        "INSERT INTO platform_access \
+                         (org_id, workload_identity_id, project_id, environment_id) \
+                         VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+                    )
+                    .bind(org.org_id)
+                    .bind(id)
+                    .bind(a.project_id)
+                    .bind(a.environment_id)
+                    .execute(&mut *c)
+                    .await?;
+                }
+                if !access.is_empty() {
+                    let row = sql::query(concat!(
+                        "SELECT ",
+                        cols!(),
+                        " FROM workload_identities WHERE id = $1"
+                    ))
+                    .bind(id)
+                    .fetch_one(&mut *c)
+                    .await?;
+                    out = view(&row)?;
+                }
                 audit::append(
                     c,
                     org.org_id,
@@ -231,7 +319,7 @@ pub async fn create(
             })
         })
         .await?;
-    tracing::info!(policy.id = %id, agent.id = %agent_id, "workload identity created");
+    tracing::info!(policy.id = %id, "workload identity created");
     Ok(created(
         format!("/v1/workload-identities/{id}"),
         created_row,
@@ -345,7 +433,7 @@ pub async fn delete(
                         .bind(id)
                         .fetch_optional(&mut *c)
                         .await?;
-                let agent_id: Uuid = match row {
+                let agent_id: Option<Uuid> = match row {
                     Some(r) => r.try_get("agent_id")?,
                     None => return Err(ApiError::not_found()),
                 };

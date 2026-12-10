@@ -3438,8 +3438,16 @@ export interface components {
             secret?: components["schemas"]["SharedSecret"] | null;
         };
         NewWorkloadIdentity: {
-            /** @description The existing agent whose token the workload receives (same org). */
-            agent_id: string;
+            /**
+             * @description `wag` only: projects, or environments of a project, that every new agent of the platform
+             *     starts with. Changing them later does not change agents that already exist.
+             */
+            access?: components["schemas"]["PlatformAccess"][];
+            /**
+             * @description The existing agent whose token the workload receives (same org). Required for `github`
+             *     and `oidc`; not allowed for `wag`, whose agents are agents of their own.
+             */
+            agent_id?: string | null;
             /**
              * @description The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is
              *     always the authorization server's issuer, so omit it.
@@ -3834,7 +3842,13 @@ export interface components {
         /** @description One page of a list. `next` is absent on the last page. */
         Paged_WorkloadIdentity: {
             items: {
-                agent_id: string;
+                /** @description `wag` only: what every new agent of the platform starts with. Empty for the other kinds. */
+                access: components["schemas"]["PlatformAccess"][];
+                /**
+                 * @description The agent the workload signs in as. `null` for `wag`: an agent platform names no agent,
+                 *     each of its agents is an agent of its own.
+                 */
+                agent_id?: string | null;
                 audience: string;
                 conditions: components["schemas"]["ConditionView"][];
                 /** Format: date-time */
@@ -3957,6 +3971,15 @@ export interface components {
              * @description Higher includes more.
              */
             rank: number;
+        };
+        /**
+         * @description A project, or one environment of it, that every new agent of a `wag` platform starts with
+         *     (a project grant).
+         */
+        PlatformAccess: {
+            /** @description Absent: every environment of the project, new ones included. */
+            environment_id?: string | null;
+            project_id: string;
         };
         Policies: {
             items: components["schemas"]["Policy"][];
@@ -4518,7 +4541,13 @@ export interface components {
          *     exchange route.
          */
         WorkloadIdentity: {
-            agent_id: string;
+            /** @description `wag` only: what every new agent of the platform starts with. Empty for the other kinds. */
+            access: components["schemas"]["PlatformAccess"][];
+            /**
+             * @description The agent the workload signs in as. `null` for `wag`: an agent platform names no agent,
+             *     each of its agents is an agent of its own.
+             */
+            agent_id?: string | null;
             audience: string;
             conditions: components["schemas"]["ConditionView"][];
             /** Format: date-time */

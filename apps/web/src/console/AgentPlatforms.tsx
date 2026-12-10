@@ -5,10 +5,10 @@ import { useState } from "react";
 import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
-import { Checkbox } from "@locksmith-hq/ui/checkbox";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@locksmith-hq/ui/command";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
-import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from "@locksmith-hq/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import {
@@ -23,7 +23,8 @@ import {
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { GATEWAY_PLACEHOLDER, agentAddresses } from "./agentLogin";
 import { projects } from "./data";
-import { Empty, Head, Icon, ago, plural, warn } from "./kit";
+import { Picked, TargetRow, describe, everyWord, targetFrom } from "./Grants";
+import { Empty, Head, Icon, ago, warn } from "./kit";
 import { agentPlatforms, isLive, platformAccessNames, send, workloadIdentities } from "./live";
 
 /** A trusted agent platform as the page shows it. `access` items are "project" or "project/environment". */
@@ -86,8 +87,10 @@ export function checkPlatform(
   return null;
 }
 
-/** "Everything in acme-api", "acme-api/staging" or "Nothing": what a platform's new agents start with. */
-const accessText = (a: string) => (a.includes("/") ? a : `Everything in ${a}`);
+/** A platform's default access item in words: "All of acme-api" or "acme-api / staging". */
+const accessText = (a: string) => (a.includes("/") ? a.replace("/", " / ") : `All of ${a}`);
+/** The picker's value for a default access item ("project:<p>" or "env:<p>/<e>"), and back. */
+const pickOf = (a: string) => (a.includes("/") ? `env:${a}` : `project:${a}`);
 const isProd = (a: string) => {
   const [project, env] = a.split("/");
   const p = projects.find((x) => x.id === project);
@@ -126,7 +129,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
         ))}
       </span>
     ) : (
-      <span className="text-muted-foreground">Nothing: give each agent access after it signs in</span>
+      <span className="text-muted-foreground">None</span>
     ),
     workspace: p.workspace ? (
       <span className="mono small">{p.workspace}</span>
@@ -140,7 +143,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
     <section>
       <Head
         title="Agent platforms"
-        sub="Platforms whose agents sign in with a short-lived grant the platform signs. Nothing is stored for them. Each agent on a platform becomes an agent here the first time it signs in, with the starting access you set."
+        sub="Platforms whose agents sign in with a short-lived grant the platform signs. Nothing is stored for them. Each agent on a platform becomes an agent here the first time it signs in, with the default access you set."
       >
         <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
@@ -156,7 +159,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
           <DataTable
             columns={[
               { key: "platform", label: "Platform" },
-              { key: "access", label: "New agents start with" },
+              { key: "access", label: "Default access" },
               { key: "workspace", label: "Platform workspace" },
               { key: "last", label: "Last sign-in" },
               { key: "actions", label: "", num: true },
@@ -234,13 +237,22 @@ function AddPlatform({
   const [access, setAccess] = useState<string[]>([]);
   const [error, setError] = useState<{ field: "name" | "issuer"; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const toggle = (a: string, on: boolean) =>
-    setAccess((l) => {
-      const project = a.split("/")[0]!;
-      // A whole project covers its environments, so picking it clears them.
-      const rest = a.includes("/") ? l : l.filter((x) => !x.startsWith(`${project}/`));
-      return on ? [...rest.filter((x) => x !== a), a] : rest.filter((x) => x !== a);
-    });
+  const envs = projects.flatMap((p) => p.envs.map((e) => `${p.id}/${e}`));
+  // A whole project covers its environments, so picking it drops them.
+  const pick = (a: string) =>
+    setAccess((l) => [...l.filter((x) => x !== a && (a.includes("/") || !x.startsWith(`${a}/`))), a]);
+  const drop = (a: string) => setAccess((l) => l.filter((x) => x !== a));
+  const free = (a: string) => !access.includes(a) && !access.includes(a.split("/")[0]!);
+  const option = (a: string, keywords: string) => {
+    const t = targetFrom(pickOf(a), []);
+    return (
+      t && (
+        <CommandItem key={a} value={a} keywords={[keywords]} onSelect={() => pick(a)} className="gap-3">
+          <TargetRow t={t} />
+        </CommandItem>
+      )
+    );
+  };
   const submit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const bad = checkPlatform({ name, issuer }, taken);
@@ -314,49 +326,54 @@ function AddPlatform({
               />
               <FieldDescription>Only agents of this workspace on the platform may sign in.</FieldDescription>
             </Field>
-            <FieldSet>
-              <FieldLegend>New agents start with</FieldLegend>
+            <Field>
+              <FieldLabel id="platform-access">Default access{access.length > 0 && ` (${access.length})`}</FieldLabel>
               <FieldDescription>
-                Every agent of this platform gets this access when it first signs in. Change an agent's access on its
-                own page later.
+                Each agent from this platform gets this access the first time it signs in. You can change an agent's
+                access later on the Grants page.
               </FieldDescription>
-              <div className="grid gap-3" role="group" aria-label="New agents start with">
-                {projects.map((p) => {
-                  const whole = access.includes(p.id);
-                  return (
-                    <div key={p.id} className="grid gap-1.5">
-                      <label className="flex items-center gap-2 text-sm font-medium">
-                        <Checkbox checked={whole} onCheckedChange={(v) => toggle(p.id, v === true)} />
-                        Everything in {p.id}
-                      </label>
-                      <div className="ml-6 flex flex-wrap gap-x-4 gap-y-1.5">
-                        {p.envs.map((env) => {
-                          const a = `${p.id}/${env}`;
-                          return (
-                            <label key={env} className="flex items-center gap-2 text-sm">
-                              <Checkbox
-                                checked={whole || access.includes(a)}
-                                disabled={whole}
-                                onCheckedChange={(v) => toggle(a, v === true)}
-                              />
-                              {env}
-                              {p.prod.includes(env) && env !== "production" && (
-                                <Badge className="tag-prod">Production</Badge>
-                              )}
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              <p className="small text-muted-foreground">
-                {access.length
-                  ? `${plural(access.length, "item")} picked.`
-                  : "Nothing picked: new agents start with no access."}
-              </p>
-            </FieldSet>
+              {access.length > 0 && (
+                <div className="grid gap-1.5" role="list" aria-label="Chosen projects and environments">
+                  {access.map((a) => {
+                    const t = targetFrom(pickOf(a), []);
+                    return (
+                      t && (
+                        <div role="listitem" key={a}>
+                          <Picked label={`Remove ${describe(t)}`} onRemove={() => drop(a)}>
+                            <TargetRow t={t} />
+                          </Picked>
+                        </div>
+                      )
+                    );
+                  })}
+                </div>
+              )}
+              <Command
+                label="Search projects and environments"
+                filter={everyWord}
+                className="h-auto rounded-md border shadow-none"
+              >
+                <CommandInput placeholder="Search projects and environments" />
+                <CommandList className="max-h-64">
+                  <CommandEmpty>Nothing matches.</CommandEmpty>
+                  {projects.some((p) => free(p.id)) && (
+                    <CommandGroup heading="Whole projects">
+                      {projects
+                        .filter((p) => free(p.id))
+                        .map((p) => option(p.id, `${p.id} all secrets every environment project`))}
+                    </CommandGroup>
+                  )}
+                  {envs.some(free) && (
+                    <CommandGroup heading="Environments">
+                      {envs.filter(free).map((e) => option(e, `${e.replace("/", " ")} all secrets environment`))}
+                    </CommandGroup>
+                  )}
+                </CommandList>
+              </Command>
+              {access.length === 0 && (
+                <FieldDescription>None picked: new agents get no access until you give it.</FieldDescription>
+              )}
+            </Field>
           </SheetBody>
           <SheetFooter className="flex-row border-t">
             <Button type="submit" disabled={busy}>

@@ -990,7 +990,15 @@ function TypeBadge({ kind }: { kind: "user" | "agent" }) {
 }
 
 /** A picked user, agent or target as one row, with a way to take it out again. */
-function Picked({ children, onRemove, label }: { children: React.ReactNode; onRemove: () => void; label: string }) {
+export function Picked({
+  children,
+  onRemove,
+  label,
+}: {
+  children: React.ReactNode;
+  onRemove: () => void;
+  label: string;
+}) {
   return (
     <Item variant="outline" size="sm" className="flex-nowrap gap-3 px-3 py-2">
       {children}
@@ -1004,7 +1012,7 @@ function Picked({ children, onRemove, label }: { children: React.ReactNode; onRe
 }
 
 /** What a grant can cover: one key, every secret of one environment, or every secret of a whole project. */
-interface Target {
+export interface Target {
   /** `key:<secret id>`, `env:<project>/<env>` or `project:<project>`. */
   value: string;
   project: string;
@@ -1013,7 +1021,7 @@ interface Target {
 }
 
 /** A target from its value, or null when it names nothing the console knows. */
-function targetFrom(value: string, secrets: Secret[]): Target | null {
+export function targetFrom(value: string, secrets: Secret[]): Target | null {
   if (value.startsWith("key:")) {
     const s = secrets.find((x) => x.id === value.slice(4));
     return s ? { value, project: s.project, env: s.env, secret: s } : null;
@@ -1030,7 +1038,7 @@ function targetFrom(value: string, secrets: Secret[]): Target | null {
 }
 
 /** A target in words, for the summary: "STRIPE_KEY in api/production", "all secrets in production of api". */
-function describe(t: Target) {
+export function describe(t: Target) {
   if (t.secret) return `${t.secret.name} in ${t.project}/${t.env}`;
   if (t.env) return `all secrets in ${t.env} of ${t.project}`;
   return `all secrets in ${t.project}`;
@@ -1041,7 +1049,7 @@ const touchesProduction = (t: Target) =>
   t.env ? isProduction(t.project, t.env) : (projects.find((p) => p.id === t.project)?.prod.length ?? 0) > 0;
 
 /** The key, environment or project a grant would cover, as one row: icon, name and where it lives. */
-function TargetRow({ t }: { t: Target }) {
+export function TargetRow({ t }: { t: Target }) {
   const prod = touchesProduction(t);
   return (
     <>
@@ -1072,7 +1080,7 @@ function TargetRow({ t }: { t: Target }) {
 }
 
 /** Search that matches only when every typed word is in the row's words (the default fuzzy match is too loose here). */
-const everyWord = (value: string, search: string, keywords?: string[]) => {
+export const everyWord = (value: string, search: string, keywords?: string[]) => {
   const hay = `${value} ${(keywords ?? []).join(" ")}`.toLowerCase();
   return search
     .toLowerCase()

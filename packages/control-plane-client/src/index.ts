@@ -90,6 +90,16 @@ export type Share = components["schemas"]["Share"];
 export type NewShare = components["schemas"]["NewShare"];
 /** What the link's page opens with the link key: ciphertext and a sealed data key. */
 export type OpenedShare = components["schemas"]["OpenedShare"];
+/** A system Locksmith can sync to, with the fields a connection and a sync ask for. */
+export type IntegrationProvider = components["schemas"]["ProviderInfo"];
+/** A project's sign-in to another system. Secret sign-in fields name secrets of the project, never a value. */
+export type Connection = components["schemas"]["Connection"];
+export type NewConnection = components["schemas"]["NewConnection"];
+export type ConnectionUpdate = components["schemas"]["ConnectionUpdate"];
+/** One environment copied to a place in a connected system, with its last run. */
+export type Sync = components["schemas"]["Sync"];
+export type NewSync = components["schemas"]["NewSync"];
+export type SyncUpdate = components["schemas"]["SyncUpdate"];
 /** The bound workspace's plan, its paid features, its limits (null is unlimited) and what it uses (T12). */
 export type Entitlements = Json<paths["/v1/entitlements"]["get"]["responses"][200]>;
 export type DefaultEnvironment = Json<
@@ -376,6 +386,21 @@ export interface Client {
   revokeShare(shareId: string): Promise<void>;
   /** The link's page: counts a view (no sign-in needed). */
   openShare(lookup: string): Promise<OpenedShare>;
+  /** The systems Locksmith can connect to. */
+  listIntegrationProviders(): Promise<IntegrationProvider[]>;
+  /** A project's connections (those who manage the project). */
+  listConnections(projectId: string): Promise<Connection[]>;
+  createConnection(body: NewConnection): Promise<Connection>;
+  updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection>;
+  /** Removes the connection and its syncs; what they wrote stays in the other system. */
+  deleteConnection(connectionId: string): Promise<void>;
+  /** A project's syncs with their last run (those who manage the project). */
+  listSyncs(projectId: string): Promise<Sync[]>;
+  createSync(body: NewSync): Promise<Sync>;
+  updateSync(syncId: string, body: SyncUpdate): Promise<Sync>;
+  deleteSync(syncId: string): Promise<void>;
+  /** Runs a sync now through the gateway; the answer carries the run's state and counts. */
+  runSync(syncId: string): Promise<Sync>;
   /** Restrict a secret, or open it to its project again (workspace owners and admins, project admins). */
   setSecretRestricted(projectId: string, envId: string, secretId: string, restricted: boolean): Promise<void>;
   /** Restrict every secret of an environment, or open them again. */
@@ -631,6 +656,23 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       await run(c.DELETE("/v1/shares/{share_id}", { params: { path: { share_id } } }));
     },
     openShare: (lookup) => run(c.POST("/v1/shares/open", { body: { lookup } })),
+    listIntegrationProviders: async () => (await run(c.GET("/v1/integrations/providers"))).items,
+    listConnections: async (project_id) =>
+      (await run(c.GET("/v1/projects/{project_id}/connections", { params: { path: { project_id } } }))).items,
+    createConnection: (body) => run(c.POST("/v1/connections", { body })),
+    updateConnection: (connection_id, body) =>
+      run(c.PATCH("/v1/connections/{connection_id}", { params: { path: { connection_id } }, body })),
+    deleteConnection: async (connection_id) => {
+      await run(c.DELETE("/v1/connections/{connection_id}", { params: { path: { connection_id } } }));
+    },
+    listSyncs: async (project_id) =>
+      (await run(c.GET("/v1/projects/{project_id}/syncs", { params: { path: { project_id } } }))).items,
+    createSync: (body) => run(c.POST("/v1/syncs", { body })),
+    updateSync: (sync_id, body) => run(c.PATCH("/v1/syncs/{sync_id}", { params: { path: { sync_id } }, body })),
+    deleteSync: async (sync_id) => {
+      await run(c.DELETE("/v1/syncs/{sync_id}", { params: { path: { sync_id } } }));
+    },
+    runSync: (sync_id) => run(c.POST("/v1/syncs/{sync_id}/run", { params: { path: { sync_id } } })),
     setSecretRestricted: async (project_id, environment_id, secret_id, restricted) => {
       await run(
         c.PUT("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/restricted", {

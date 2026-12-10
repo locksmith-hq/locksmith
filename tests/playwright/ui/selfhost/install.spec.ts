@@ -120,7 +120,7 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   const reset = page.getByRole("group", { name: "Password reset" });
   await reset.getByRole("button", { name: "Make a reset link" }).click();
   await page.getByRole("button", { name: "Make link" }).click();
-  const resetLink = (await reset.getByLabel("Reset link").textContent()) ?? "";
+  const resetLink = (await reset.getByLabel("Reset link", { exact: true }).textContent()) ?? "";
   expect(resetLink).toMatch(/\/#\/reset\/[A-Za-z0-9_-]{43}$/);
   const NEW_PASSWORD = `new-password-${stamp}`;
   const chooser = await freshPage(browser);

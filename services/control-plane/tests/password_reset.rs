@@ -456,3 +456,55 @@ async fn the_server_command_makes_a_link_for_a_lone_owner() {
             .unwrap_err();
     assert!(missing.to_string().contains("no member"), "{missing}");
 }
+
+#[tokio::test]
+async fn one_person_does_not_both_reset_and_pass_a_member_and_the_member_hears_of_it() {
+    let t = Install::new(true).await;
+    let mia = t.public_id("mia").await;
+    let pass = format!("/v1/orgs/current/members/{mia}/sign-in-pass");
+
+    // Ben makes Mia a reset link; he cannot then also let her in without a code, but Ada can.
+    let made = t.link("ben", "mia").await.expect(StatusCode::CREATED);
+    let r =
+        t.w.as_("ben")
+            .org(t.workspace)
+            .post(&pass, json!({}))
+            .await
+            .expect(StatusCode::CONFLICT);
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("another owner or admin")
+    );
+    t.w.as_("ada")
+        .org(t.workspace)
+        .post(&pass, json!({}))
+        .await
+        .expect(StatusCode::CREATED);
+    // Ada gave the pass, so she cannot make the next reset link; Ben still can.
+    t.link("ada", "mia").await.expect(StatusCode::CONFLICT);
+
+    // Using the link emails Mia that her password changed (and she was told of the pass).
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": made.body["token"], "password": "correct horse battery" }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let sent = t.sent(2).await;
+    let to_mia: Vec<&str> = sent
+        .iter()
+        .filter(|m| m.to == "mia@acme.test")
+        .map(|m| m.subject.as_str())
+        .collect();
+    assert!(
+        to_mia.contains(&"You can sign in without a code"),
+        "{to_mia:?}"
+    );
+    assert!(
+        to_mia.contains(&"Your Locksmith password was changed"),
+        "{to_mia:?}"
+    );
+}

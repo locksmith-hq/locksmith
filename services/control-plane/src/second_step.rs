@@ -453,6 +453,76 @@ pub async fn give_pass(
     .await
 }
 
+/// Whether `by` made `member` a password reset link in the last 24 hours (`password_resets.made_by`), inside the
+/// caller's transaction (bound to `org_id`).
+pub async fn made_reset_recently(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    by: Uuid,
+    member: Uuid,
+) -> sql::Result<bool> {
+    sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM password_resets WHERE org_id = $1 AND user_id = $2 AND made_by = $3 \
+         AND created_at > now() - interval '24 hours')",
+    )
+    .bind(org_id)
+    .bind(member)
+    .bind(by)
+    .fetch_one(c)
+    .await
+}
+
+/// Whether `by` gave `member` a sign-in pass in the last 24 hours, inside the caller's transaction (bound to
+/// `org_id`).
+pub async fn gave_pass_recently(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    by: Uuid,
+    member: Uuid,
+) -> sql::Result<bool> {
+    sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sign_in_passes WHERE org_id = $1 AND user_id = $2 AND given_by = $3 \
+         AND given_at > now() - interval '24 hours')",
+    )
+    .bind(org_id)
+    .bind(member)
+    .bind(by)
+    .fetch_one(c)
+    .await
+}
+
+const PASS_FOOTER: &str = "Locksmith sent this because an owner or admin of your workspace gave you a sign-in pass. \
+                           If you did not ask for one, tell your workspace owner.";
+
+/// The email that tells a member they were given a sign-in pass.
+pub fn pass_mail(to: &str, member: Uuid) -> OutboundMail {
+    let hours = PASS_LIFE.whole_hours();
+    let title = "You can sign in without a code".to_owned();
+    let body = format!(
+        "An owner or admin of your Locksmith workspace let you sign in to it without an email code for the next \
+         {hours} hours."
+    );
+    let html = email::html(&Content {
+        workspace: "Locksmith".to_owned(),
+        product: "Sign-in pass".to_owned(),
+        tone: Tone::Brand,
+        title: title.clone(),
+        body: body.clone(),
+        rows: Vec::new(),
+        href: None,
+        footer: PASS_FOOTER.to_owned(),
+    });
+    let text = format!("Locksmith · Sign-in pass\n\n{title}\n\n{body}\n\n--\n{PASS_FOOTER}\n");
+    OutboundMail {
+        to: to.to_owned(),
+        subject: title,
+        html,
+        text,
+        idempotency_key: format!("sign-in-pass-{member}-{}", Uuid::now_v7()),
+        inline: email::inline_images(),
+    }
+}
+
 const FOOTER: &str = "Locksmith sent this because someone signed in with your account or changed a setting \
                       that needs a code. If it was not you, change your password and tell your workspace admin.";
 
@@ -477,7 +547,7 @@ fn mail(to: &str, code: &str, id: Uuid) -> OutboundMail {
     let text = format!("Locksmith · Security code\n\n{title}\n\n{body}\n\n--\n{FOOTER}\n");
     OutboundMail {
         to: to.to_owned(),
-        subject: format!("{code} is your Locksmith code"),
+        subject: "Your Locksmith code".to_owned(),
         html,
         text,
         idempotency_key: format!("email-code-{id}"),

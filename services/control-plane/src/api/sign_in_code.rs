@@ -400,7 +400,7 @@ pub struct SignInPass {
     operation_id = "give_sign_in_pass",
     tag = "members",
     summary = "Let a member sign in without a code for 24 hours",
-    description = "For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin). The pass covers this workspace only and ends after 24 hours; it is audited and the owners are notified.",
+    description = "For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.",
     params(("user_id" = String, Path, description = "The member's user public id")),
     responses((status = 201, description = "Given", body = SignInPass), WriteErrors),
 )]
@@ -422,25 +422,45 @@ pub async fn give_pass(
         ));
     }
     let org_id = org.org_id;
-    let expires_at = state
+    let caller_is_owner = org.role == Some(crate::auth::OrgRole::Owner);
+    let (expires_at, email) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let is_member: bool = crate::db::sql::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM memberships WHERE org_id = $1 AND user_id = $2)",
+                let row: Option<(String, Option<String>)> = crate::db::sql::query_as(
+                    "SELECT m.role, u.email FROM memberships m JOIN users u ON u.id = m.user_id \
+                     WHERE m.org_id = $1 AND m.user_id = $2",
                 )
                 .bind(org_id)
                 .bind(member)
-                .fetch_one(&mut *c)
+                .fetch_optional(&mut *c)
                 .await?;
-                if !is_member {
+                let Some((role, email)) = row else {
                     return Err(ApiError::not_found());
+                };
+                // Only an owner lets an owner in without a code: an admin must not lower an owner's second step.
+                if role == "owner" && !caller_is_owner {
+                    return Err(ApiError::forbidden());
+                }
+                // One person must not both choose a member's password (a reset link they made) and skip their code.
+                if second_step::made_reset_recently(c, org_id, me, member).await? {
+                    return Err(ApiError::conflict(
+                        "You made a password reset link for this member in the last 24 hours. Ask another owner or \
+                         admin to give the sign-in pass.",
+                    ));
                 }
                 let expires_at = second_step::give_pass(c, org_id, me, member).await?;
                 audit::append(c, org_id, &audit::sign_in_pass_given(me, org_id, member)).await?;
-                Ok(expires_at)
+                Ok((expires_at, email))
             })
         })
         .await?;
+    // The member hears of it too, so a pass they did not ask for does not go unnoticed.
+    if let (Some(mailer), Some(to)) = (state.mailer().cloned(), email) {
+        let mail = second_step::pass_mail(&to, member);
+        if mailer.send(&mail).await.is_err() {
+            tracing::warn!("sign-in pass email not sent");
+        }
+    }
     Ok((StatusCode::CREATED, Json(SignInPass { expires_at })))
 }

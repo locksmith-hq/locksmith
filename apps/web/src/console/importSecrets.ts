@@ -94,7 +94,9 @@ export function parseDotenv(text: string): { entries: Entry[]; problems: string[
         body = lines[++i]!;
       }
       if (!closed) {
+        // Go back to the line after the opening one, so one stray quote does not swallow the rest of the file.
         problems.push(`${source} (line ${start}) has no closing quote, so it was skipped.`);
+        i = start - 1;
         continue;
       }
       entries.push({ source, value, line: start });
@@ -108,12 +110,27 @@ export function parseDotenv(text: string): { entries: Entry[]; problems: string[
   return { entries, problems };
 }
 
+/** A JSON number as its source text (`1.10`, long ids), so a secret is never rewritten by float parsing. */
+function keepNumberText(_key: string, v: unknown, context?: { source?: string }): unknown {
+  if (typeof v !== "number") return v;
+  if (context?.source !== undefined) return context.source;
+  // Without source access, only numbers that survive the round trip are safe to keep.
+  if (Number.isSafeInteger(v)) return String(v);
+  throw new UnsafeNumber();
+}
+
+class UnsafeNumber extends Error {}
+
 /** JSON or YAML: a flat object of names to values. Nested objects and lists are kept as JSON text. */
 function parseObject(text: string, format: "json" | "yaml"): { entries: Entry[]; problems: string[] } {
   let data: unknown;
   try {
-    data = format === "json" ? JSON.parse(text) : parseYaml(text);
-  } catch {
+    // Values stay as written: YAML's failsafe schema keeps every scalar a string (`012` stays `012`, `1.10` stays
+    // `1.10`), and JSON numbers keep their source text where the browser gives it.
+    data = format === "json" ? JSON.parse(text, keepNumberText) : parseYaml(text, { schema: "failsafe" });
+  } catch (e) {
+    if (e instanceof UnsafeNumber)
+      return { entries: [], problems: ["A number in this file is too long to read exactly. Put it in quotes."] };
     return { entries: [], problems: [`This is not valid ${format === "json" ? "JSON" : "YAML"}.`] };
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) {

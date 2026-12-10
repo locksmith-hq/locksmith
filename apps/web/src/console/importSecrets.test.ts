@@ -32,6 +32,12 @@ describe("parseDotenv", () => {
     expect(problems).toEqual(["Line 12 is not KEY=value, so it was skipped."]);
   });
 
+  it("goes on after an unclosed quote", () => {
+    const { entries, problems } = parseDotenv('A=1\nB="never closed\nC=3\nD=4');
+    expect(entries.map((e) => e.source)).toEqual(["A", "C", "D"]);
+    expect(problems).toEqual(["B (line 2) has no closing quote, so it was skipped."]);
+  });
+
   it("reports an unclosed quote by name and line, never the value", () => {
     const { entries, problems } = parseDotenv('A=1\nB="never closed s3cr3t');
     expect(entries.map((e) => e.source)).toEqual(["A"]);
@@ -52,7 +58,7 @@ describe("JSON and YAML", () => {
       ["A", "x"],
       ["N", "5"],
       ["B", "true"],
-      ["O", '{"k":1}'],
+      ["O", '{"k":"1"}'],
     ]);
     expect(p.problems).toEqual(["Z has no value, so it was skipped."]);
   });
@@ -65,6 +71,13 @@ describe("JSON and YAML", () => {
       ["PORT", "5432"],
       ["MULTI", "a\nb\n"],
     ]);
+  });
+
+  it("keeps numbers exactly as written", () => {
+    const y = parseSecrets("ACCOUNT_ID: 012345678901\nVERSION: 1.10\nMASK: 0x1F\nPIN: 1e3\nON: yes\n", "s.yaml");
+    expect(y.entries.map((e) => e.value)).toEqual(["012345678901", "1.10", "0x1F", "1e3", "yes"]);
+    const j = parseSecrets('{"ID": 12345678901234567890, "V": 1.10}');
+    expect(j.entries.map((e) => e.value)).toEqual(["12345678901234567890", "1.10"]);
   });
 
   it("says so when the text is not valid, without echoing it", () => {

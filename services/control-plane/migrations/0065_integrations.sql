@@ -61,25 +61,27 @@ CREATE UNIQUE INDEX integration_syncs_public_id_key ON integration_syncs (public
 CREATE INDEX integration_syncs_environment_idx ON integration_syncs (org_id, environment_id);
 CREATE INDEX integration_syncs_connection_idx ON integration_syncs (org_id, connection_id);
 
-DO $$
-DECLARE
-    t text;
-BEGIN
-    FOREACH t IN ARRAY ARRAY['integration_connections', 'integration_syncs'] LOOP
-        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
-        EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
-        EXECUTE format(
-            'CREATE POLICY tenant_isolation ON %I USING (org_id = current_org_id()) '
-            'WITH CHECK (org_id = current_org_id())', t);
-        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I TO locksmith_app', t);
-        EXECUTE format(
-            'CREATE TRIGGER keep_deleted_row BEFORE DELETE ON %I FOR EACH ROW EXECUTE FUNCTION keep_deleted_row()', t);
-        EXECUTE format(
-            'CREATE TRIGGER register_public_id AFTER INSERT ON %I FOR EACH ROW EXECUTE FUNCTION register_public_id()',
-            t);
-    END LOOP;
-END
-$$;
+ALTER TABLE integration_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integration_connections FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON integration_connections
+    USING (org_id = current_org_id())
+    WITH CHECK (org_id = current_org_id());
+GRANT SELECT, INSERT, UPDATE, DELETE ON integration_connections TO locksmith_app;
+CREATE TRIGGER keep_deleted_row BEFORE DELETE ON integration_connections
+    FOR EACH ROW EXECUTE FUNCTION keep_deleted_row();
+CREATE TRIGGER register_public_id AFTER INSERT ON integration_connections
+    FOR EACH ROW EXECUTE FUNCTION register_public_id();
+
+ALTER TABLE integration_syncs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integration_syncs FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON integration_syncs
+    USING (org_id = current_org_id())
+    WITH CHECK (org_id = current_org_id());
+GRANT SELECT, INSERT, UPDATE, DELETE ON integration_syncs TO locksmith_app;
+CREATE TRIGGER keep_deleted_row BEFORE DELETE ON integration_syncs
+    FOR EACH ROW EXECUTE FUNCTION keep_deleted_row();
+CREATE TRIGGER register_public_id AFTER INSERT ON integration_syncs
+    FOR EACH ROW EXECUTE FUNCTION register_public_id();
 
 -- A new value, or a deleted secret, makes the environment's syncs stale.
 CREATE FUNCTION mark_syncs_stale() RETURNS trigger

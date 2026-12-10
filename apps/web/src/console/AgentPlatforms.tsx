@@ -19,7 +19,8 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@locksmith-hq/ui/sheet";
-import { agentAddresses } from "./agentLogin";
+import { CopyButton } from "@locksmith-hq/ui/copy-button";
+import { GATEWAY_PLACEHOLDER, agentAddresses } from "./agentLogin";
 import { projects } from "./data";
 import { Empty, Head, Icon, ago, plural, warn } from "./kit";
 import { agentPlatforms, isLive, platformAccessNames, send } from "./live";
@@ -42,8 +43,9 @@ const fromApi = (): Platform[] =>
     last: w.last_used_at ? Math.floor(Date.parse(w.last_used_at) / 1000) : null,
   }));
 
-/** The MCP server address a platform's agents connect to. */
-export const mcpAddress = (gateway = agentAddresses().gateway) => `${gateway}/mcp`;
+/** The MCP server address a platform's agents connect to, or null when the console does not know the gateway's. */
+export const mcpAddress = (gateway = agentAddresses().gateway) =>
+  gateway === GATEWAY_PLACEHOLDER ? null : `${gateway}/mcp`;
 
 /** Checks the add form. Answers the field to fix and why, or null when it can be sent. */
 export function checkPlatform(
@@ -138,7 +140,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
           />
         </div>
       )}
-      {list.length > 0 && <Connect say={say} />}
+      {list.length > 0 && <Connect />}
       {adding && (
         <AddPlatform
           taken={list.map((p) => p.name)}
@@ -166,25 +168,27 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
 }
 
 /** What to set on the platform's side: the MCP server address of this gateway. */
-function Connect({ say }: { say: (m: string) => void }) {
+function Connect() {
   const address = mcpAddress();
   return (
     <div className="mt-6 grid gap-2">
       <h2 className="text-base font-semibold">Connect from the platform</h2>
-      <p className="small text-muted-foreground">
-        On the platform, add this MCP server with its workload identity credential. Nothing else is needed.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <code className="mono rounded border px-2 py-1">{address}</code>
-        <Button
-          variant="outline"
-          size="sm"
-          type="button"
-          onClick={() => navigator.clipboard.writeText(address).then(() => say("Copied the MCP server address"), warn)}
-        >
-          Copy
-        </Button>
-      </div>
+      {address ? (
+        <>
+          <p className="small text-muted-foreground">
+            On the platform, add this MCP server with its workload identity credential. Nothing else is needed.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="mono rounded border px-2 py-1">{address}</code>
+            <CopyButton value={address} label="MCP server address" />
+          </div>
+        </>
+      ) : (
+        <p className="small text-muted-foreground">
+          This console does not know the gateway's address, so it cannot show the MCP server to add on the platform. Ask
+          whoever runs this install for the gateway address, and add /mcp to it.
+        </p>
+      )}
     </div>
   );
 }

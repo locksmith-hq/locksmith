@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { checkPlatform, mcpAddress } from "./AgentPlatforms";
+import { GATEWAY_PLACEHOLDER } from "./agentLogin";
 
 test("the add form wants a free name and an https issuer", () => {
   const ok = { name: "Claude agents", issuer: "https://identity.example.com/issuers/iss_1" };
@@ -14,4 +15,8 @@ test("the add form wants a free name and an https issuer", () => {
 
 test("agents connect to the gateway's MCP endpoint", () => {
   expect(mcpAddress("https://gw.example.com")).toBe("https://gw.example.com/mcp");
+});
+
+test("no address to copy when the console does not know the gateway's", () => {
+  expect(mcpAddress(GATEWAY_PLACEHOLDER)).toBeNull();
 });

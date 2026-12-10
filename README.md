@@ -7,34 +7,76 @@
 
 # Locksmith
 
-**Give AI agents the power to act, never the key.**
+### Give AI agents the power to act. Never the key.
 
-An open-source secrets manager and credential gateway for AI coding agents. Your agents call APIs, push to Git, query databases and use AWS without ever holding a credential.
+**The open-source secrets platform and credential gateway built for AI coding agents.**<br>
+Your agents call APIs, push to Git, query Postgres and use AWS, and not one credential ever enters their context.<br>
+Sealed in your browser. Opened only at the gateway. Signed into a tamper-evident log. Post-quantum from end to end.
 
 [![Release](https://img.shields.io/github/v/release/locksmith-hq/locksmith?include_prereleases&sort=semver&label=release)](https://github.com/locksmith-hq/locksmith/releases)
 [![ci](https://github.com/locksmith-hq/locksmith/actions/workflows/ci.yml/badge.svg)](https://github.com/locksmith-hq/locksmith/actions/workflows/ci.yml)
 [![adversarial](https://github.com/locksmith-hq/locksmith/actions/workflows/adversarial.yml/badge.svg)](https://github.com/locksmith-hq/locksmith/actions/workflows/adversarial.yml)
-[![License: AGPL-3.0 / Apache-2.0](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Apache--2.0-blue)](#licences)
+[![Post-quantum: ML-KEM + ML-DSA](https://img.shields.io/badge/post--quantum-ML--KEM%20%2B%20ML--DSA-7c3aed)](#post-quantum-today-not-someday)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)](rust-toolchain.toml)
+[![License: AGPL-3.0 / Apache-2.0](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Apache--2.0-blue)](#licences)
 
-[Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Documentation](#documentation) · [Security](#security) · [Contributing](#contributing)
+[**Install**](#install) · [Why](#the-problem) · [Post-quantum](#post-quantum-today-not-someday) · [Features](#features) · [How it works](#how-it-works) · [Docs](#documentation) · [Security](#security)
 
 </div>
 
 ---
 
+```sh
+# Your agent gets to work. Your keys stay home.
+smith session start --ttl 2h --scope run --scope http -- claude   # bounded, revocable agent session
+smith gh -- pr create --fill                                     # GitHub CLI with a token only it sees
+smith relay --secret-id STRIPE_KEY https://api.stripe.com/v1/charges   # the gateway attaches the key
+smith revoke --all                                               # every agent, cut off, right now
+smith audit verify                                               # prove the log was never rewritten
+```
+
+## The problem
+
+AI agents now write, ship and operate software, and every one of those actions needs a credential. Today that credential is a token pasted into `.env`. From there it leaks into the agent's context, its shell history, its transcripts, its logs and every tool it calls, and it stays valid until someone happens to notice. An agent reads everything it can reach, and it can be talked into printing it.
+
+Secrets managers were built for humans and servers. **Locksmith is built for the agent.**
+
+## What makes Locksmith different
+
+🔑 **Agents act, they never hold.** The agent asks; Locksmith signs, relays or injects the credential for it. The key never enters the agent's process, so there is nothing to leak, nothing to log and nothing to prompt-inject out of it.
+
+🙈 **The server is blind.** Every value is sealed in your browser or on your machine before it is sent. The API and the database store ciphertext only. The gateway is the one place a key is opened, and only to make a call an agent was granted.
+
+⚛️ **Post-quantum today, not someday.** Every key that protects a secret or proves an identity is hybrid post-quantum, built on the NIST standards ML-KEM and ML-DSA. Data harvested today stays sealed when quantum computers arrive. [More below.](#post-quantum-today-not-someday)
+
+📜 **A log that cannot lie.** Every use of every secret lands in an append-only, hash-chained audit log with signed checkpoints. `smith audit verify` proves nothing was edited, reordered or removed.
+
+🛑 **A kill switch in seconds.** Sessions are scoped, short-lived and revocable. Revoke one, revoke them all, or block every agent of a user, from the console, the desktop app or one command.
+
+⚔️ **Attacked on every pull request.** Scripted extraction attempts hit the gateway on every change, live agents try to break it nightly, and a leak scan hunts every encoding of a canary secret through the database, logs, traces and transcripts.
+
+🦀 **Rust where it matters.** Everything that touches a secret is Rust. Secrets live only in `secrecy`/`zeroize` types with no `Debug`, `Display` or `Clone`, and are wiped from memory when dropped.
+
+🏠 **Yours to run.** Open source, self-hosted with one Docker Compose file, and never held hostage: unlock, export, read and write never depend on a plan, a bill or a licence check.
+
+## Post-quantum, today, not someday
+
+Encrypted data can be recorded now and decrypted later, once a large quantum computer exists. Secrets live for years, so Locksmith protects them against that today. Every use is **hybrid**: a NIST post-quantum algorithm paired with a proven classical one, so an attacker has to break both.
+
+| Where | Classical | Post-quantum | Combined as |
+|---|---|---|---|
+| TLS between every part | X25519 | ML-KEM-768 | `X25519MLKEM768`, offered first |
+| Sealing secret values | X25519 | ML-KEM-768 | X-Wing |
+| Share links | X25519 | ML-KEM-768 | X-Wing |
+| Signatures on environment keys | Ed25519 | ML-DSA-65 | both signatures, both checked |
+| Audit log checkpoints | Ed25519 | ML-DSA-65 | both signatures, both checked |
+| Agent tokens | Ed25519 | ML-DSA-44 | composite `ML-DSA-44-Ed25519` |
+
+ML-KEM is FIPS 203 and ML-DSA is FIPS 204. Values sealed before the switch are re-sealed to the hybrid key in the background, without touching their ciphertext. Details: [Post-quantum cryptography](apps/docs/content/security/post-quantum.md).
+
 > [!NOTE]
-> Locksmith is in beta. Releases are betas below 1.0 (marked as pre-releases on GitHub) and you can self-host them today. The hosted service, Locksmith Cloud, is not open yet. Do not rely on Locksmith to protect production credentials yet.
+> Locksmith is in beta. Releases are betas below 1.0 (pre-releases on GitHub), and you can self-host them today. The hosted service, Locksmith Cloud, is not open yet. The post-quantum implementations are not yet independently audited, which is why every one is paired with a classical algorithm.
 
-## Why Locksmith
-
-AI agents now write, ship and operate software, and every action needs a credential. Today that is a token pasted into `.env`, where it leaks into the agent's context, shell history, transcripts and logs, and stays valid until someone notices.
-
-Locksmith is built around that new user:
-
-- **Delegation, not handover.** The agent asks Locksmith to act. Locksmith signs, relays or injects the credential for it. The key never enters the agent's process.
-- **The server can't read your secrets.** Values are sealed in your browser or on your machine before they are sent. The server stores only ciphertext, and only the gateway decrypts, to make a call an agent was granted.
-- **Every use is accountable.** Agent access is scoped, short-lived and revocable in seconds. Every use lands in a tamper-evident, hash-chained audit log.
 
 ## Install
 
@@ -128,7 +170,7 @@ just down     # stop the stack
 | 🧑‍💼 **Control** | Web console and desktop app (macOS and Linux): agents, grants, sessions and activity. Revoke one session or block every agent of a user. Secret values never render. |
 | 👥 **Teams** | Sign-in with email and password, Google or GitHub, with sign-in codes by email. Users, roles, invites, production environments only managers can change, and notifications. |
 | 📜 **Audit** | An append-only, hash-chained audit log per workspace, with verification and export. |
-| 🛡️ **Post-quantum** | Post-quantum TLS, and hybrid post-quantum keys and signatures for sealed values. |
+| ⚛️ **Post-quantum** | Hybrid ML-KEM and ML-DSA for TLS, sealed values, share links, agent tokens and audit checkpoints. |
 | 🏠 **Run it anywhere** | Self-host with one Docker Compose bundle or Helm, or run `smith` on your machine only. |
 
 ## How it works

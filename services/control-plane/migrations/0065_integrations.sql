@@ -102,6 +102,19 @@ BEGIN
     RETURN NULL;
 END
 $$;
+-- A rename (or a move) changes what a sync writes: the old name goes, the new one comes.
+CREATE FUNCTION mark_syncs_stale_on_rename() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    UPDATE integration_syncs SET stale = true
+     WHERE org_id = NEW.org_id AND environment_id IN (OLD.environment_id, NEW.environment_id) AND NOT stale;
+    RETURN NULL;
+END
+$$;
+CREATE TRIGGER mark_syncs_stale_on_rename AFTER UPDATE OF name, environment_id ON secrets
+    FOR EACH ROW WHEN (OLD.name IS DISTINCT FROM NEW.name OR OLD.environment_id IS DISTINCT FROM NEW.environment_id)
+    EXECUTE FUNCTION mark_syncs_stale_on_rename();
 CREATE TRIGGER mark_syncs_stale AFTER DELETE ON secrets
     FOR EACH ROW EXECUTE FUNCTION mark_syncs_stale();
 CREATE TRIGGER mark_syncs_stale AFTER INSERT ON secret_versions

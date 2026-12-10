@@ -322,6 +322,26 @@ async fn a_sync_runs_in_the_gateway_and_keeps_its_result() {
             .body;
     assert_eq!(list["items"][0]["stale"], true);
 
+    // So does a rename, once a run has cleared it.
+    sql::query("UPDATE integration_syncs SET stale = false WHERE id = $1")
+        .bind(sync)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    sql::query("UPDATE secrets SET name = 'RENAMED_KEY' WHERE id = $1")
+        .bind(s.value_secret)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let list =
+        s.w.anonymous()
+            .dev(s.org)
+            .get(&format!("/v1/projects/{}/syncs", s.project))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    assert_eq!(list["items"][0]["stale"], true);
+
     // A failed run keeps what it managed and records a short code.
     *s.gw.next.lock().unwrap() = Some(Ok(RunReport {
         error: Some("auth".into()),

@@ -113,8 +113,9 @@ impl GatewaySyncRunner {
         let client = ls_http::builder()
             .map_err(|_| RunError::Setup)?
             .connect_timeout(Duration::from_secs(3))
-            // A run writes every key of an environment, one call each, with retries on rate limits.
-            .timeout(Duration::from_secs(25))
+            // The gateway answers within 50 s (its RUN_LIMIT: writes stop at 35 s, each call at most 10 s), so a timeout
+            // here means the gateway is gone, not that it is still writing.
+            .timeout(Duration::from_secs(60))
             .build()
             .map_err(|_| RunError::Setup)?;
         let base = Url::parse(url).map_err(|_| RunError::Setup)?;

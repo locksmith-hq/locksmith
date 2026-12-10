@@ -63,6 +63,7 @@ fn fast() -> Retry {
         attempts: 3,
         base: Duration::from_millis(1),
         max_wait: Duration::from_millis(5),
+        deadline: None,
     }
 }
 
@@ -410,4 +411,78 @@ async fn an_import_that_gives_one_key_twice_keeps_the_first() {
     let actions: Vec<Action> = plan.iter().map(|i| i.step.action).collect();
     assert_eq!(actions, [Action::Create, Action::SkipDuplicate]);
     assert!(plan[1].value.is_none());
+}
+
+#[tokio::test]
+async fn a_run_out_of_time_writes_nothing_more_and_reports_the_rest() {
+    let p = MemoryProvider::new(manifest(""));
+    let m = p.manifest().clone();
+    let want = d(&[("A", "1"), ("B", "2")]);
+    let (keys, vals) = snapshot(&p).await;
+    let plan = runtime::plan_sync(
+        &m,
+        &SyncOptions::default(),
+        &SyncNames::default(),
+        &want,
+        &keys,
+        Some(&vals),
+        &BTreeSet::new(),
+    )
+    .unwrap();
+    let late = Retry {
+        deadline: Some(tokio::time::Instant::now()),
+        ..fast()
+    };
+    let r = runtime::apply_sync(&p, &Scope::new(), &plan, &want, &BTreeSet::new(), late)
+        .await
+        .unwrap();
+    assert_eq!(r.created, 0);
+    assert!(r.managed.is_empty());
+    assert_eq!(
+        r.failed,
+        vec![
+            ("A".to_owned(), ProviderError::Transient),
+            ("B".to_owned(), ProviderError::Transient)
+        ]
+    );
+    assert!(p.names().is_empty());
+}
+
+#[tokio::test]
+async fn a_retry_never_waits_past_the_deadline() {
+    let p = MemoryProvider::new(manifest(""));
+    p.fail_next(
+        ProviderError::RateLimited {
+            retry_after: Some(Duration::from_secs(60)),
+        },
+        1,
+    );
+    let m = p.manifest().clone();
+    let want = d(&[("A", "1")]);
+    let plan = runtime::plan_sync(
+        &m,
+        &SyncOptions::default(),
+        &SyncNames::default(),
+        &want,
+        &[],
+        Some(&BTreeMap::new()),
+        &BTreeSet::new(),
+    )
+    .unwrap();
+    let r = runtime::apply_sync(
+        &p,
+        &Scope::new(),
+        &plan,
+        &want,
+        &BTreeSet::new(),
+        Retry {
+            max_wait: Duration::from_secs(60),
+            deadline: Some(tokio::time::Instant::now() + Duration::from_secs(5)),
+            ..fast()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.failed.len(), 1);
+    assert!(matches!(r.failed[0].1, ProviderError::RateLimited { .. }));
 }

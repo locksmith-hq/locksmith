@@ -314,6 +314,9 @@ pub struct Retry {
     pub attempts: u32,
     pub base: Duration,
     pub max_wait: Duration,
+    /// When set, no call starts and no retry waits past it: the keys left are reported as failed (`transient`), so a
+    /// caller with its own time limit always gets a report of what was written.
+    pub deadline: Option<tokio::time::Instant>,
 }
 
 impl Default for Retry {
@@ -322,7 +325,16 @@ impl Default for Retry {
             attempts: 4,
             base: Duration::from_millis(500),
             max_wait: Duration::from_secs(30),
+            deadline: None,
         }
+    }
+}
+
+impl Retry {
+    /// Whether waiting `d` from now would pass the deadline.
+    fn past(&self, d: Duration) -> bool {
+        self.deadline
+            .is_some_and(|end| tokio::time::Instant::now() + d >= end)
     }
 }
 
@@ -342,7 +354,11 @@ where
                     } => d,
                     _ => backoff,
                 };
-                tokio::time::sleep(wait.min(retry.max_wait)).await;
+                let wait = wait.min(retry.max_wait);
+                if retry.past(wait) {
+                    return Err(e);
+                }
+                tokio::time::sleep(wait).await;
                 n += 1;
             }
             r => return r,
@@ -370,6 +386,11 @@ pub async fn apply_sync(
         ..Report::default()
     };
     for s in &plan.steps {
+        if (s.action.writes() || s.action == Action::Delete) && retry.past(Duration::ZERO) {
+            // Out of time: this key is not touched, and the next run picks it up.
+            r.failed.push((s.remote.clone(), ProviderError::Transient));
+            continue;
+        }
         match s.action {
             a if a.writes() => {
                 // An update needs the entry's id where the provider updates by id; without it a create would make

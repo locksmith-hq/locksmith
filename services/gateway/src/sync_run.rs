@@ -171,7 +171,12 @@ async fn run(
     if state.fixed_org.is_some_and(|fixed| fixed != org) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let report = match carry_out(&state, org, sync_id).await {
+    // The control plane waits `RUN_LIMIT` plus a margin. Writes stop at `WRITE_DEADLINE` and report the keys left, so a
+    // run nearly always answers with what it wrote; the outer limit only catches a listing that hangs.
+    let outcome = tokio::time::timeout(RUN_LIMIT, carry_out(&state, org, sync_id))
+        .await
+        .unwrap_or(Err("transient"));
+    let report = match outcome {
         Ok(r) => r,
         Err(code) => RunReport {
             sync_id,
@@ -215,7 +220,7 @@ fn client(allow_private: bool) -> Result<reqwest::Client, &'static str> {
     ls_http::builder()
         .map_err(|_| "setup")?
         .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(20))
+        .timeout(CALL_LIMIT)
         .dns_resolver(PublicOnly { allow_private })
         .build()
         .map_err(|_| "setup")
@@ -242,7 +247,15 @@ fn text(v: SecretBytes) -> Result<Zeroizing<String>, &'static str> {
         .map_err(|_| "invalid")
 }
 
+/// One provider call at most.
+const CALL_LIMIT: Duration = Duration::from_secs(10);
+/// No write starts after this, counted from the start of the run.
+const WRITE_DEADLINE: Duration = Duration::from_secs(35);
+/// The whole run; the control plane waits longer than this (`ls_control_plane::sync_run`).
+const RUN_LIMIT: Duration = Duration::from_secs(50);
+
 async fn carry_out(state: &SyncState, org: Uuid, sync_id: Uuid) -> Result<RunReport, &'static str> {
+    let started = tokio::time::Instant::now();
     let cp = Arc::new(state.control_plane.for_org(org));
     let body = cp
         .internal_get(&format!("internal/v1/syncs/{sync_id}/spec"), MAX_SPEC)
@@ -328,7 +341,11 @@ async fn carry_out(state: &SyncState, org: Uuid, sync_id: Uuid) -> Result<RunRep
         &plan,
         &desired,
         &managed,
-        Retry::default(),
+        Retry {
+            max_wait: CALL_LIMIT,
+            deadline: Some(started + WRITE_DEADLINE),
+            ..Retry::default()
+        },
     )
     .await
     .map_err(|e| e.slug())?;

@@ -20,7 +20,7 @@ Sealed in your browser. Opened only at the gateway. Signed into a tamper-evident
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)](rust-toolchain.toml)
 [![License: AGPL-3.0 / Apache-2.0](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Apache--2.0-blue)](#licences)
 
-[**Install**](#install) · [Self-host](#self-host-with-docker-compose) · [Post-quantum](#post-quantum-today-not-someday) · [Features](#features) · [Docs](#documentation) · [Security](#security) · [Releases](https://github.com/locksmith-hq/locksmith/releases)
+[**Website**](https://www.withlocksmith.com) · [**Docs**](https://docs.withlocksmith.com) · [Install](#install) · [Self-host](#self-host-with-docker-compose) · [Post-quantum](#post-quantum-today-not-someday) · [Features](#features) · [Docs](#documentation) · [Security](#security) · [Releases](https://github.com/locksmith-hq/locksmith/releases)
 
 <br>
 
@@ -206,7 +206,7 @@ flowchart LR
 
 ## Documentation
 
-The documentation lives in [`apps/docs/content`](apps/docs/content) until the docs site is published. Run it locally with `npm run dev -w @locksmith/docs`.
+The documentation is at **[docs.withlocksmith.com](https://docs.withlocksmith.com)**. Its source is [`apps/docs/content`](apps/docs/content); run it locally with `npm run dev -w @locksmith/docs`.
 
 - Get started: [introduction](apps/docs/content/get-started/introduction.md), [concepts](apps/docs/content/get-started/concepts.md), [cloud and self-hosted](apps/docs/content/get-started/cloud-and-self-hosted.md)
 - Secrets: [add and edit](apps/docs/content/secrets/add-and-edit-secrets.md), [projects and environments](apps/docs/content/secrets/projects-and-environments.md), [run with secrets](apps/docs/content/secrets/run-with-secrets.md), [share links](apps/docs/content/secrets/share-links.md)

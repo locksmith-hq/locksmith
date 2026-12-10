@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://locksmith.dev/schemas/doctor.v1.json",
+  "$id": "https://docs.withlocksmith.com/schemas/doctor.v1.json",
   "title": "smith doctor report",
   "type": "object",
   "required": ["schema", "version", "platform", "checks"],

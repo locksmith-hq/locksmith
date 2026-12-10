@@ -6,6 +6,7 @@
 // are made up for the picture. They follow the desktop app's own demo data in apps/desktop/src/mock.ts.
 
 export const REPO = "https://github.com/locksmith-hq/locksmith";
+export const DOCS = "https://docs.withlocksmith.com/";
 
 /** The one action of the page, worded the same wherever it shows. */
 export const ACTION = "Join the waiting list";

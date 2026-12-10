@@ -1,6 +1,8 @@
 // Fixed facts about the site.
 
 export const REPO = "https://github.com/locksmith-hq/locksmith";
+/** The landing page, where the waiting list and the product pages live. */
+export const HOME = "https://www.withlocksmith.com/";
 export const EDIT_BASE = `${REPO}/edit/main/apps/docs/content/`;
 export const RELEASES = `${REPO}/releases`;
 

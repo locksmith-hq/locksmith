@@ -24,7 +24,7 @@ import { Toc } from "./components/toc";
 import { Markdown } from "./markdown";
 import { pageAt } from "./pages";
 import { SECTIONS, locate, readingOrder } from "./nav";
-import { EDIT_BASE, REPO, href } from "./site";
+import { EDIT_BASE, HOME, REPO, href } from "./site";
 import type { PageMeta } from "./types";
 
 export const NOT_FOUND = "/404/";
@@ -197,6 +197,7 @@ function SiteFooter() {
     <footer className="doc-site-footer">
       <Wordmark size={13} variant="plain" />
       <nav aria-label="Footer">
+        <a href={HOME}>withlocksmith.com</a>
         <a href={REPO} rel="noopener noreferrer">
           GitHub
         </a>

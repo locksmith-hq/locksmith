@@ -24,7 +24,7 @@ sed -i.bak -E "s/^    \"version\": \"$o\"$/    \"version\": \"$new\"/" services/
 sed -i.bak -E "s/^  \"version\": \"$o\",$/  \"version\": \"$new\",/" integrations/claude-code/.claude-plugin/plugin.json
 # The docs: the latest release in apps/docs/src/site.ts and on the Releases page, and the `VERSION=<old>` lines of
 # its install and upgrade pages.
-sed -i.bak -E "s/^export const LATEST = \"$o\";$/export const LATEST = \"$new\";/" apps/docs/src/site.ts
+sed -i.bak -E "s/^const LATEST = \"$o\";$/const LATEST = \"$new\";/" apps/docs/src/site.ts
 grep -rlE "VERSION=$o( |$|\`)" apps/docs/content | xargs -r sed -i.bak -E "s/VERSION=$o( |$|\`)/VERSION=$new\1/g"
 sed -i.bak -E "s/^The latest release is \`$o\`\./The latest release is \`$new\`./" apps/docs/content/reference/releases.md
 find crates services apps integrations -name '*.bak' -delete
@@ -39,6 +39,6 @@ left=$(grep -lE "^version = \"$o\"|version = \"$o\", path = " Cargo.toml crates/
   apps/desktop/src-tauri/Cargo.toml 2>/dev/null || true)
 grep -qE "^    \"version\": \"$o\"$" services/control-plane/openapi.json && left="$left openapi.json"
 grep -qE "^  \"version\": \"$o\",$" integrations/claude-code/.claude-plugin/plugin.json && left="$left plugin.json"
-grep -qE "^export const LATEST = \"$o\";$" apps/docs/src/site.ts && left="$left site.ts"
+grep -qE "^const LATEST = \"$o\";$" apps/docs/src/site.ts && left="$left site.ts"
 [ -z "${left// }" ] || { echo "still $old in: $left" >&2; exit 1; }
 echo "$old -> $new"

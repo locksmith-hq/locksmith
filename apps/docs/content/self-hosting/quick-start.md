@@ -25,7 +25,7 @@ The install has four containers:
 
    ```sh
    mkdir locksmith && cd locksmith
-   VERSION=x.y.z   # the release you want
+   VERSION=0.1.0-beta.4   # the latest release
    curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/compose.yaml"
    curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/env.example"
    ```

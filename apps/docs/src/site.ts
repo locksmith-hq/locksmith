@@ -6,8 +6,11 @@ export const HOME = "https://www.withlocksmith.com/";
 export const EDIT_BASE = `${REPO}/edit/main/apps/docs/content/`;
 export const RELEASES = `${REPO}/releases`;
 
+/** The latest release. scripts/set-version.sh rewrites it, and the `VERSION=` lines in content/, at each release. */
+const LATEST = "0.1.0-beta.4";
+
 /** The docs versions. Pages under content/ are the current one; older ones will be built from release tags. */
-export const VERSIONS = [{ id: "0.1", label: "0.1 beta", current: true }] as const;
+export const VERSIONS = [{ id: "0.1", label: LATEST, current: true }] as const;
 
 /** The path the site is served under, with a trailing slash. */
 export const BASE: string = import.meta.env.BASE_URL;

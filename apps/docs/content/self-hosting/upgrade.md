@@ -11,7 +11,7 @@ it starts, so an upgrade is a pull and a restart.
 1. [Back up](backup.md) the database and the `data` volume.
 2. Read the release notes of every release between yours and the new one.
 3. Point the install at the new release, in one of two ways:
-   - set `LOCKSMITH_VERSION` in `.env` to the new version (for example `LOCKSMITH_VERSION=1.4.0`), or
+   - set `LOCKSMITH_VERSION` in `.env` to the new version (for example `LOCKSMITH_VERSION=0.1.0-beta.4`), or
    - download `compose.yaml` from the new release over the old one, and leave `LOCKSMITH_VERSION` unset.
 4. Pull and restart:
 

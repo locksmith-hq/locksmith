@@ -9,7 +9,7 @@ Locksmith Cloud is the hosted Locksmith: the console, the API, the agent gateway
 nothing for you to install or keep up. It is still being built and is not open yet.
 
 > [!WAITLIST]
-> Leave your email. We will ask you to confirm it, then send you one message when Locksmith Cloud opens.
+> Leave your email, and we will send you one message when Locksmith Cloud opens.
 
 ## What you can use today
 
@@ -23,7 +23,7 @@ grants and the audit log. See [Cloud and self-hosted](cloud-and-self-hosted.md) 
 
 ## What the waiting list does with your email
 
-- **Two emails at most.** One to confirm your address, then one when Locksmith Cloud opens. Nothing else.
+- **Two emails at most.** At most one to confirm your address, then one when Locksmith Cloud opens. Nothing else.
 - **Only your address.** The list keeps your email, when you joined and which page you joined from. No IP address
   and no tracking.
 - **Leave any time.** Every email has an unsubscribe link. One click takes you off the list, and you get nothing

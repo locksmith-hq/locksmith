@@ -15,7 +15,7 @@ export const HERO = {
   title: "Secret management, built for AI agents",
   // The count is the agent plugins in integrations/.
   lead: "One console for every secret, from one developer to a whole organization. Agents push to Git, call APIs and use AWS, and the key never leaves Locksmith. Open source, with plugins for 9 coding agents.",
-  note: "One email to confirm, one when Locksmith opens. Nothing else, and you can unsubscribe any time.",
+  note: "We email you when Locksmith Cloud opens. Nothing else, and you can unsubscribe any time.",
   /** AGENTS.md: anything that touches plaintext secrets, keys or proxies is Rust, secrets in zeroizing types. */
   rust: {
     name: "Built with Rust",
@@ -379,22 +379,45 @@ export const PRODUCTS = {
 } as const;
 
 /**
- * The plans, from crates/ls-entitlements: Free is the whole open core with no caps; the paid plans add the
- * features in its `Feature` enum, none shipped yet and no price set. Core operations are never behind a plan.
+ * The plans, from crates/ls-entitlements: Free is the whole open core with no caps, self-hosted, in public beta
+ * (the releases on GitHub). Locksmith Cloud, the hosted service, is in development behind the waiting list. The paid
+ * plans add the features in its `Feature` enum, none shipped yet and no price set. Core operations are never behind
+ * a plan. `state` is the pill: Beta (can be used today), In development, Planned.
  */
 export const PRICING = {
   title: "Free to run. Plans when your organization needs more",
   plans: [
     {
       name: "Free",
+      state: "Beta",
       price: "$0",
-      note: "Open source, self-hosted",
-      items: ["All eight products", "Plugins for 9 coding agents", "Relay and revoke", "The full activity trail"],
+      note: "Open source, on your own servers. Public beta.",
+      items: [
+        "Every product in the open repository",
+        "Plugins for 9 coding agents",
+        "Relay and revoke",
+        "The full activity trail",
+      ],
+      action: { label: "Install the beta", href: `${DOCS}self-hosting/quick-start/` },
+    },
+    {
+      name: "Locksmith Cloud",
+      state: "In development",
+      price: "Not open yet",
+      note: "The same product, run by us. In development.",
+      items: [
+        "Nothing to install or keep up",
+        "Values sealed in your browser, as on your servers",
+        "One email when it opens",
+      ],
+      action: { label: ACTION, href: "#join" },
     },
     {
       name: "Team and Enterprise",
+      state: "Planned",
       price: "No price yet",
       note: "Planned, on top of Free",
+      action: { label: ACTION, href: "#join" },
       items: [
         "SAML single sign-on and SCIM",
         "Secret rotation and dynamic secrets",
@@ -433,11 +456,19 @@ export const OPEN = {
   ],
   source: "Read the source on GitHub",
   phases: [
-    { name: "Harness", text: "Local stack, leak scanning, data and cloud foundations.", state: "Done" },
-    { name: "First slice", text: "Control plane, envelope encryption, HTTP gateway, audit ledger.", state: "Done" },
+    { name: "Foundations", text: "Control plane, envelope encryption, HTTP gateway, audit ledger.", state: "Done" },
     { name: "Team product", text: "Sign-in, web console, sessions and revoke, organizations.", state: "In progress" },
     { name: "Delegation beyond HTTP", text: "Git, AWS, Postgres and workload identity.", state: "In progress" },
-    { name: "Deployable", text: "One-command self-hosting, signed releases and SDKs.", state: "In progress" },
+    {
+      name: "Deployable",
+      text: "Self-hosting and signed releases are in public beta. SDKs are next.",
+      state: "In progress",
+    },
+    {
+      name: "Locksmith Cloud",
+      text: "The hosted service, run by us. In development, with a waiting list.",
+      state: "In progress",
+    },
     { name: "General availability", text: "Rotation, syncs, SAML and SCIM, a penetration test.", state: "Planned" },
   ] satisfies { name: string; text: string; state: PhaseState }[],
 } as const;
@@ -451,7 +482,7 @@ export const QUESTIONS = {
     },
     {
       q: "When can I use Locksmith?",
-      a: "The open-source core is in the repository today and is pre-release. The hosted service is not open yet. The waiting list gets one email when it is.",
+      a: "Today, on your own servers: the open-source core is in public beta. Locksmith Cloud, the hosted service, is in development. The waiting list gets one email when it opens.",
     },
     {
       q: "What does the agent hold?",
@@ -469,7 +500,7 @@ export const QUESTIONS = {
     },
     {
       q: "What is the price?",
-      a: "The core is free and open source. Team and Enterprise plans are planned and have no price yet.",
+      a: "The core is free and open source. Locksmith Cloud is in development and Team and Enterprise plans are planned. Neither has a price yet.",
     },
   ],
 } as const;
@@ -482,11 +513,11 @@ export const CLOSE = {
     { name: "Free to start", text: "The core is free and open source, with no caps." },
     {
       name: "On your own servers",
-      text: "Run it yourself from the open repository. One-command self-hosting is in progress.",
+      text: "Run it yourself with Docker Compose. Self-hosting is in public beta.",
     },
     {
       name: "Or in the cloud",
-      text: "The hosted service is not open yet. The waiting list gets one email when it is.",
+      text: "Locksmith Cloud is in development. The waiting list gets one email when it opens.",
     },
   ],
 } as const;

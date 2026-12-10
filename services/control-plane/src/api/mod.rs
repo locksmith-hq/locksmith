@@ -96,6 +96,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(members::invite, members::invites))
         .routes(routes!(members::revoke))
         .routes(routes!(members::accept))
+        .routes(routes!(members::preview))
         .routes(routes!(setup::claim))
         .routes(routes!(orgs::get_one, orgs::rename, orgs::delete))
         .routes(routes!(

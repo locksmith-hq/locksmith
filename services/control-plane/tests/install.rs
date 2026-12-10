@@ -385,3 +385,48 @@ async fn install_someone_let_in_through_a_personal_org_is_refused_everywhere() {
         .await
         .expect(StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn install_an_invite_link_shows_its_address_until_it_is_used() {
+    let (w, token) = install().await;
+    let done = w
+        .as_("ada")
+        .post(SETUP, json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    let workspace = w.internal_id(done.body["org_id"].as_str().unwrap()).await;
+    let invite = w
+        .as_("ada")
+        .org(workspace)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "Bob@Acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let link = invite.body["token"].as_str().unwrap().to_owned();
+
+    // No sign-in needed: the sign-in page asks before anyone has an account.
+    let seen = w
+        .anonymous()
+        .post("/v1/invites/preview", json!({ "token": link }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(seen.body, json!({ "email": "bob@acme.test" }));
+    for wrong in ["A".repeat(43), "short".into()] {
+        w.anonymous()
+            .post("/v1/invites/preview", json!({ "token": wrong }))
+            .await
+            .expect(StatusCode::NOT_FOUND);
+    }
+
+    // Once used, the link shows nothing.
+    w.as_("bob")
+        .post("/v1/invites/accept", json!({ "token": link }))
+        .await
+        .expect(StatusCode::OK);
+    w.anonymous()
+        .post("/v1/invites/preview", json!({ "token": link }))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}

@@ -59,12 +59,13 @@ export interface AuthService {
   providers?: Provider[];
   /** Handles a redirect callback if the URL carries one, then reports the state. */
   start(): Promise<void>;
-  signIn(provider: Provider): Promise<void>;
+  /** `loginHint` (OIDC `login_hint`) fills in the issuer's email field, such as an invite's address. */
+  signIn(provider: Provider, loginHint?: string): Promise<void>;
   /**
    * Opens the issuer's sign-up page instead of its sign-in page (OIDC `prompt=create`). Absent when the issuer
    * has no self sign-up: the Cognito pool is invite-only (admin-created users).
    */
-  signUp?: () => Promise<void>;
+  signUp?: (loginHint?: string) => Promise<void>;
   signOut(): Promise<void>;
   /** Current access token, or undefined when signed out or expired. */
   token(): string | undefined;
@@ -244,11 +245,15 @@ export function createAuth(cfg: AuthConfig): AuthService {
       cache: "no-store",
     });
 
-  const go = async (provider: Provider) => {
+  const go = async (provider: Provider, loginHint?: string) => {
     const hint = host ? COGNITO_IDPS[provider] : IDP_HINTS[provider];
     await mgr.redirectToSignin({
       state: { returnTo: here(), provider },
-      extraQueryParams: { ...(hint ? { [host ? "identity_provider" : "kc_idp_hint"]: hint } : {}), ...look() },
+      extraQueryParams: {
+        ...(hint ? { [host ? "identity_provider" : "kc_idp_hint"]: hint } : {}),
+        ...look(),
+        ...(loginHint ? { login_hint: loginHint } : {}),
+      },
     });
   };
 
@@ -308,16 +313,16 @@ export function createAuth(cfg: AuthConfig): AuthService {
         set({ status: "signed-out", notice: "Sign-in failed. Try again." });
       }
     },
-    signIn: go,
+    signIn: (p, loginHint) => go(p, loginHint),
     // Keycloak opens registration on `prompt=create`; Cognito's managed login serves it at /signup, which takes
     // the same query as /oauth2/authorize. The return path is kept, so an invite link survives sign-up.
     signUp:
       (cfg.signUp ?? !host)
-        ? async () => {
+        ? async (loginHint?: string) => {
             await mgr.redirectToSignin(
               {
                 state: { returnTo: here(), provider: "email" },
-                extraQueryParams: look(),
+                extraQueryParams: { ...look(), ...(loginHint ? { login_hint: loginHint } : {}) },
                 ...(host ? {} : { prompt: "create" }),
               },
               host ? (u) => u.replace(`${host}/oauth2/authorize`, `${host}/signup`) : undefined,

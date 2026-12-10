@@ -82,7 +82,15 @@ export async function invite(page: Page, email: string): Promise<string> {
 export async function acceptInvite(browser: Browser, link: string, email: string, lastName?: string): Promise<Page> {
   const member = await freshPage(browser);
   await member.goto(link);
-  await signUpHere(member, email, lastName);
+  // The link's page names the invited address and hands it to the sign-up page, which fills it in.
+  await expect(member.getByText(email, { exact: true })).toBeVisible();
+  await member.getByRole("button", { name: "Create an account" }).click();
+  await expect(member.locator("#email")).toHaveValue(email);
+  await member.locator("#firstName").fill("Test");
+  await member.locator("#lastName").fill(lastName ?? "Test");
+  await member.locator("#password").fill(PASSWORD);
+  await member.locator("#password-confirm").fill(PASSWORD);
+  await member.locator("#kc-register").click();
   await expect(consoleHome(member)).toBeVisible();
   await expect(member.getByRole("banner", { name: "Workspace" })).toContainText("Locksmith");
   return member;

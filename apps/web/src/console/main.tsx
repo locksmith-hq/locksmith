@@ -38,6 +38,22 @@ const clientId: string | undefined = setting("VITE_OIDC_CLIENT_ID");
 if (import.meta.env.VITE_API_SIGNED_ORIGIN === "1")
   globalThis.fetch = signedOriginFetch(globalThis.fetch.bind(globalThis), "/v1");
 
+/** The address an open invite is for, or undefined (unknown, used or expired link, or the API is unreachable). */
+async function previewInvite(base: string, token: string): Promise<string | undefined> {
+  try {
+    const r = await fetch(`${base}/v1/invites/preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token }),
+      cache: "no-store",
+    });
+    const email = r.ok ? ((await r.json()) as { email?: unknown }).email : undefined;
+    return typeof email === "string" ? email : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Reads the control plane when one is configured. False when the person has to sign in first. */
 async function open(): Promise<boolean> {
   // Unset or empty (an unset repository variable reaches the build as "") means sample data; "/" means this origin.
@@ -59,7 +75,15 @@ async function open(): Promise<boolean> {
     apiBase: base,
     providers: parseProviders(setting("VITE_OIDC_PROVIDERS")),
   });
-  const page = (notice?: string) => root.render(<SignIn auth={auth} notice={notice} />);
+  // An invite link's page names the address it is for and hands it to the issuer's page (no sign-in needed to ask).
+  const inviteToken = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
+  const invitedEmail = inviteToken ? previewInvite(base, inviteToken) : Promise.resolve(undefined);
+  const page = (notice?: string) => {
+    root.render(<SignIn auth={auth} notice={notice} />);
+    void invitedEmail.then(
+      (email) => email && root.render(<SignIn auth={auth} notice={notice} invitedEmail={email} />),
+    );
+  };
   root.render(<Loader fill label="Signing in" />);
   await auth.start();
   const s = auth.getState();

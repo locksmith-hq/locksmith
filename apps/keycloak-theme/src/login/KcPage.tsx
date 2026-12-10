@@ -87,6 +87,9 @@ function Login({ kc }: { kc: Page<"login.ftl"> }) {
 }
 
 const REGISTER_FIELDS = ["email", "firstName", "lastName", "password", "password-confirm"];
+// The console sends `login_hint` (an invite's address) on the authorize URL, which serves the first registration
+// page. Keycloak fills the sign-in page from it by itself, the registration page only through this.
+const loginHint = () => new URLSearchParams(location.search).get("login_hint") ?? "";
 
 function Register({ kc }: { kc: Page<"register.ftl"> }) {
   const { url, messagesPerField: m, profile } = kc;
@@ -116,7 +119,7 @@ function Register({ kc }: { kc: Page<"register.ftl"> }) {
           autoComplete="email"
           autoFocus
           required
-          defaultValue={value("email")}
+          defaultValue={value("email") || loginHint()}
           error={error("email")}
         />
         <div className="grid grid-cols-2 gap-3">

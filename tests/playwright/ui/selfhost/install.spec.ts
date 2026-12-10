@@ -113,6 +113,9 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   await forgot.getByRole("button", { name: "Send reset link" }).click();
   await expect(forgot.getByText(/Ask a workspace owner or admin for a password reset link/)).toBeVisible();
 
+  // The owner's page loaded the users while the invite was still open: reload so the member shows as joined.
+  await page.reload();
+  await expect(consoleHome(page)).toBeVisible();
   await open(page, `#/members/user/${encodeURIComponent(MEMBER)}`);
   const reset = page.getByRole("group", { name: "Password reset" });
   await reset.getByRole("button", { name: "Make a reset link" }).click();

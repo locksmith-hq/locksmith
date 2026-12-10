@@ -150,7 +150,10 @@ async fn serve(part: Part, build: impl FnOnce(AppState) -> axum::Router) -> Exit
     match part {
         Part::Api => crate::self_hosted::serve(Mode::Api, lookup, build).await,
         Part::All => crate::self_hosted::serve(Mode::All, lookup, build).await,
-        Part::Gateway => ls_gateway::server::run_with_lookup(move |k| lookup(k)).await,
+        Part::Gateway => {
+            let lookup = crate::self_hosted::gateway_defaults(lookup);
+            ls_gateway::server::run_with_lookup(move |k| lookup(k)).await
+        }
     }
 }
 

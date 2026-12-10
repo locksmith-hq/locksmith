@@ -440,6 +440,22 @@ impl RelayMethod {
     }
 }
 
+/// Which network a relayed call went to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayNetwork {
+    /// One of the self-hosted install's internal hosts (`LOCKSMITH_GATEWAY_INTERNAL_HOSTS`).
+    Internal,
+}
+
+impl RelayNetwork {
+    fn code(self) -> Code {
+        match self {
+            Self::Internal => Code::new("internal"),
+        }
+    }
+}
+
 /// One relay event from the gateway. Ids, codes, a host and numbers only: there is no field
 /// for a URL, path, query string, header, body or value.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -486,6 +502,9 @@ pub struct NewRelayEvent {
     /// The verified agent token's `jti`, so the event is tagged with the session it belongs to
     /// (`session_id`). Never stored: the ledger gets the session's id only.
     pub token_jti: Option<Uuid>,
+    /// `internal` when the upstream is one of a self-hosted install's internal hosts. Only with
+    /// `host`.
+    pub network: Option<RelayNetwork>,
 }
 
 impl RelayEventKind {
@@ -625,6 +644,7 @@ impl NewRelayEvent {
             // Binding, region, duration and outcome only.
             if self.version.is_some()
                 || self.method.is_some()
+                || self.network.is_some()
                 || self.host.is_some()
                 || self.port.is_some()
                 || self.status.is_some()
@@ -680,6 +700,12 @@ impl NewRelayEvent {
         }
         if let Some(m) = self.method {
             attrs = attrs.code(attr::METHOD, m.code());
+        }
+        if self.network.is_some() && self.host.is_none() {
+            return Err(ApiError::validation("`network` needs `host`"));
+        }
+        if let Some(n) = self.network {
+            attrs = attrs.code(attr::NETWORK, n.code());
         }
         if let Some(h) = self.host {
             // The error never echoes the value.

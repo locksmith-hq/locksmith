@@ -3279,6 +3279,17 @@
               }
             ]
           },
+          "network": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RelayNetwork",
+                "description": "`internal` when the upstream is one of a self-hosted install's internal hosts. Only with\n`host`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "outcome": {
             "$ref": "#/components/schemas/RelayOutcome"
           },
@@ -5747,6 +5758,13 @@
           "PATCH",
           "DELETE",
           "OPTIONS"
+        ],
+        "type": "string"
+      },
+      "RelayNetwork": {
+        "description": "Which network a relayed call went to.",
+        "enum": [
+          "internal"
         ],
         "type": "string"
       },

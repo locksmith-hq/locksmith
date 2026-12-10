@@ -55,6 +55,10 @@ api:
 # the API's pod and reads the keys (the local key-encryption key and the gateway service token) from the same data
 # volume, as the compose bundle's two services do.
 gateway:
+  # Internal services the gateway may call for your agents (Git server, internal APIs, MCP servers on private
+  # addresses): host names (git.corp.example, *.corp.example), addresses or private networks (10.20.0.0/16).
+  # Empty: public addresses only. Cloud metadata addresses stay blocked whatever is listed.
+  internalHosts: []
   resources: {}
   extraEnv: []
 

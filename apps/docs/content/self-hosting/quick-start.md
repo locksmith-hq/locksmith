@@ -90,6 +90,17 @@ an agent runs on, from the same [release](https://github.com/locksmith-hq/locksm
 each platform. Then create an agent in the console (Agents, New agent): it shows the `smith login --agent` command with
 this install's addresses filled in.
 
+## Use internal services
+
+The gateway calls only public addresses until you list your internal ones. To let agents use a Git server, an
+internal API or an MCP server on your network, list them in `.env` and run `docker compose up -d`:
+
+```sh
+LOCKSMITH_INTERNAL_HOSTS=git.corp.example, 10.20.0.0/16
+```
+
+See [Internal services](internal-services.md) for what an entry can be and what stays blocked.
+
 ## Keys
 
 On the first start the server makes the install's keys in the `data` volume (`/data/keys`). The log says so once:

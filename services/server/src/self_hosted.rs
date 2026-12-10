@@ -111,6 +111,15 @@ fn with_defaults(lookup: Lookup) -> Lookup {
     })
 }
 
+/// The defaults of `locksmith serve gateway`: the gateway of a single-workspace install, so it accepts the install's
+/// internal hosts (`LOCKSMITH_GATEWAY_INTERNAL_HOSTS`). The hosted service runs its own gateway binary, which never
+/// gets this default.
+pub fn gateway_defaults(lookup: Lookup) -> Lookup {
+    Arc::new(move |k: &str| {
+        lookup(k).or_else(|| (k == ls_gateway::config::ENV_INSTALL).then(|| "single".to_owned()))
+    })
+}
+
 /// One companion that ends when either ends.
 fn join(a: Option<Companion>, b: Companion) -> Companion {
     match a {
@@ -148,6 +157,20 @@ mod tests {
         assert_eq!(
             with_defaults(bound)(ls_gateway::config::ENV_CONTROL_PLANE_URL).as_deref(),
             Some("http://127.0.0.1:9000")
+        );
+    }
+
+    #[test]
+    fn the_gateway_of_this_command_is_a_single_workspace_install() {
+        let none: Lookup = Arc::new(|_: &str| None);
+        assert_eq!(
+            gateway_defaults(none)(ls_gateway::config::ENV_INSTALL).as_deref(),
+            Some("single")
+        );
+        // The same name the API reads.
+        assert_eq!(
+            ls_gateway::config::ENV_INSTALL,
+            ls_control_plane::install::ENV_INSTALL
         );
     }
 }

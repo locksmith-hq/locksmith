@@ -60,6 +60,9 @@ services:
     command: ["serve", "gateway"]
     environment:
       LOCKSMITH_CONTROL_PLANE_URL: http://locksmith:8080
+      # Internal services the gateway may call for your agents (Git server, internal APIs, MCP servers on private
+      # addresses): host names, addresses or networks, separated by commas. Empty: public addresses only.
+      LOCKSMITH_GATEWAY_INTERNAL_HOSTS: ${LOCKSMITH_INTERNAL_HOSTS:-}
     ports: ["${LOCKSMITH_GATEWAY_PORT:-127.0.0.1:8081}:8081"]
     healthcheck:
       test: ["CMD", "/usr/local/bin/locksmith", "healthcheck", "http://127.0.0.1:8081/healthz"]

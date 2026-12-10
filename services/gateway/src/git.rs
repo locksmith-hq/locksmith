@@ -424,6 +424,7 @@ fn git_event(
         status,
         attempt_id: None,
         issued: None,
+        internal: false,
     }
 }
 
@@ -448,6 +449,8 @@ struct Call<'a> {
     binding: &'a GitBinding,
     service: GitService,
     post: bool,
+    /// The Git server is one of the install's internal hosts.
+    internal: bool,
 }
 
 impl Call<'_> {
@@ -458,7 +461,8 @@ impl Call<'_> {
             GitService::Fetch => EventKind::GitFetch(outcome),
             GitService::Push => EventKind::GitPush(outcome),
         };
-        let ev = git_event(kind, &self.agent, self.binding, self.post, status);
+        let mut ev = git_event(kind, &self.agent, self.binding, self.post, status);
+        ev.internal = self.internal;
         let ok = crate::relay::append_outcome(self.relay, ev).await;
         if !ok {
             tracing::error!(git.service = self.service.event(), "git event not appended");
@@ -598,12 +602,13 @@ async fn handle(
     relay
         .auth()
         .touch(&agent, "git", binding.secret_id.to_string());
-    let call = Call {
+    let mut call = Call {
         relay: &relay,
         agent,
         binding,
         service: target.service,
         post,
+        internal: false,
     };
 
     // Egress: origin and address guard; the client is pinned to the checked addresses.
@@ -618,8 +623,21 @@ async fn handle(
     let Ok(base) = Url::parse(&format!("{}/", binding.origin())) else {
         return fail(StatusCode::INTERNAL_SERVER_ERROR, "internal", &request_id);
     };
-    let checked = match egress::check(&egress_binding, &base, relay.resolver()).await {
-        Ok(t) => t,
+    let checked = match egress::check_with(
+        &egress_binding,
+        &base,
+        relay.resolver(),
+        relay.internal_hosts(),
+    )
+    .await
+    {
+        Ok(t) => {
+            if t.internal() {
+                call.internal = true;
+                tracing::info!(upstream.internal = true, "git call to an internal host");
+            }
+            t
+        }
         Err(EgressError::HostNotAllowed) => {
             call.deny(Outcome::Denied).await;
             return fail(StatusCode::FORBIDDEN, "denied", &request_id);

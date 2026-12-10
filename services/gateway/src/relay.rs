@@ -63,6 +63,7 @@ use crate::config::{Binding, Bindings};
 use crate::decrypt::{DecryptError, Decryptor, MaterialError};
 use crate::egress::{self, EgressError, Resolver};
 use crate::grants::{GrantSource, allows_relay};
+use crate::internal_hosts::InternalHosts;
 
 /// Label in redaction markers: `[REDACTED:SECRET]`.
 pub const REDACTION_LABEL: &str = "SECRET";
@@ -148,6 +149,8 @@ pub struct Relay {
     pinned: std::sync::Mutex<std::collections::HashMap<Uuid, Binding>>,
     /// Tokens of `oauth_client` bindings, until shortly before they expire.
     tokens: crate::http_auth::TokenCache,
+    /// The install's internal hosts: reachable through a binding, never through a first-use pin.
+    internal_hosts: Arc<InternalHosts>,
 }
 
 impl Relay {
@@ -176,7 +179,18 @@ impl Relay {
             pinner: None,
             pinned: Default::default(),
             tokens: Default::default(),
+            internal_hosts: Default::default(),
         }
+    }
+
+    /// Let bindings reach the install's internal hosts ([`crate::internal_hosts`]).
+    pub fn with_internal_hosts(mut self, hosts: Arc<InternalHosts>) -> Self {
+        self.internal_hosts = hosts;
+        self
+    }
+
+    pub(crate) fn internal_hosts(&self) -> &InternalHosts {
+        &self.internal_hosts
     }
 
     /// Pin a granted secret with no binding to the `https` origin of its first relay (GW-2).
@@ -483,6 +497,8 @@ struct CallAudit {
     method: Option<Method>,
     host: Option<String>,
     port: Option<u16>,
+    /// Set once the target passed the address guard as one of the install's internal hosts.
+    internal: std::sync::atomic::AtomicBool,
 }
 
 impl CallAudit {
@@ -510,6 +526,7 @@ impl CallAudit {
             attempt_id,
             issued: None,
             token_jti: self.token_jti,
+            internal: host_ok && self.internal.load(std::sync::atomic::Ordering::Relaxed),
         }
     }
 }
@@ -714,6 +731,7 @@ async fn handle_scoped(
         method: Method::from_http(&req.method),
         host: req.url.host_str().map(str::to_owned),
         port: req.url.port(),
+        internal: Default::default(),
     };
 
     async move {
@@ -888,8 +906,16 @@ async fn run(
         versions.push((id, newest));
     }
     drop(grants);
-    // 5. Address guard (resolves once; the client is pinned to the result).
-    let target = egress::check(&binding, &req.url, relay.resolver.as_ref())
+    // 5. Address guard (resolves once; the client is pinned to the result). The install's
+    // internal hosts are reachable through a binding someone saved, never through a first-use pin:
+    // not while pinning, and not later, when the pinned host may resolve somewhere else.
+    let no_internal = InternalHosts::default();
+    let internal = if first_use || binding.first_use {
+        &no_internal
+    } else {
+        relay.internal_hosts()
+    };
+    let target = egress::check_with(&binding, &req.url, relay.resolver.as_ref(), internal)
         .await
         .map_err(|e| match e {
             EgressError::HostNotAllowed => denied(),
@@ -904,6 +930,11 @@ async fn run(
                 "upstream_unreachable",
             ),
         })?;
+    if target.internal() {
+        call.internal
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        tracing::info!(upstream.internal = true, "relay to an internal host");
+    }
     let client = target
         .client(relay.options.connect_timeout, relay.options.timeout)
         .map_err(|_| {
@@ -1215,7 +1246,13 @@ async fn oauth_token(
         allow_private_hosts: binding.allow_private_hosts,
         ..Binding::default()
     };
-    let target = egress::check(&via, &token_url, relay.resolver.as_ref())
+    let no_internal = InternalHosts::default();
+    let internal = if binding.first_use {
+        &no_internal
+    } else {
+        relay.internal_hosts()
+    };
+    let target = egress::check_with(&via, &token_url, relay.resolver.as_ref(), internal)
         .await
         .map_err(|_| token_unavailable())?;
     let client = target
@@ -1519,6 +1556,8 @@ mod tests {
         /// Replaces [`SECRET`]'s header binding: given its origin and the upstream's, the binding
         /// the SB-1 tests need (Basic, query, OAuth client).
         secret_binding: Option<fn(String, String) -> Binding>,
+        /// The install's internal hosts (`LOCKSMITH_GATEWAY_INTERNAL_HOSTS`); none by default.
+        internal_hosts: &'static str,
     }
 
     impl Default for Setup {
@@ -1536,6 +1575,7 @@ mod tests {
                 clients: None,
                 pinner: None,
                 secret_binding: None,
+                internal_hosts: "",
                 options: RelayOptions {
                     connect_timeout: Duration::from_secs(2),
                     timeout: Duration::from_millis(1500),
@@ -1705,6 +1745,9 @@ mod tests {
         if let Some(pinner) = setup.pinner {
             relay = relay.with_pinner(pinner);
         }
+        relay = relay.with_internal_hosts(Arc::new(
+            InternalHosts::parse(setup.internal_hosts).unwrap(),
+        ));
         let relay = Arc::new(relay);
         let app = app::build(
             AppState::new(Arc::new(ReadyFlag::new(true)))
@@ -1906,6 +1949,7 @@ mod tests {
                 attempt_id: None,
                 issued: None,
                 token_jti: attempt.token_jti,
+                internal: false,
             }
         );
         assert_eq!(
@@ -3421,6 +3465,7 @@ mod tests {
             attempt_id: None,
             issued: None,
             token_jti: Some(Uuid::from_u128(9)),
+            internal: false,
         };
         let attempt = sink.append(base.clone()).await.unwrap();
         let outcome = RelayEvent {
@@ -3503,6 +3548,67 @@ mod tests {
         }
     }
 
+    /// The admin listed the host's address as internal: a binding to it relays without
+    /// `allow_private_hosts`, and both ledger events say so.
+    #[tokio::test]
+    async fn a_binding_reaches_a_listed_internal_host_and_the_ledger_marks_it() {
+        // SECRET's binding, without `allow_private_hosts`: its host resolves to loopback.
+        let h = harness(Setup {
+            internal_hosts: "127.0.0.1",
+            secret_binding: Some(|origin, _| binding(SECRET, origin, false)),
+            ..Setup::default()
+        })
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/repos"))
+            .and(has_header("authorization", injected().as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
+            .expect(1)
+            .mount(&h.upstream)
+            .await;
+        let (status, raw) = h
+            .relay_get(SECRET, &format!("{}/v1/repos", h.origin()))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&raw));
+        let ev = h.audit.stored();
+        assert_eq!(ev.len(), 2);
+        assert!(matches!(ev[0].1.kind, EventKind::Attempt));
+        assert!(matches!(ev[1].1.kind, EventKind::Outcome(Outcome::Ok)));
+        assert!(ev.iter().all(|(_, e)| e.internal), "both events marked");
+        h.assert_audit_clean();
+        // Without the setting the same binding is refused (the default).
+        let h = harness(Setup {
+            secret_binding: Some(|origin, _| binding(SECRET, origin, false)),
+            ..Setup::default()
+        })
+        .await;
+        let (status, raw) = h
+            .relay_get(SECRET, &format!("{}/v1/repos", h.origin()))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(String::from_utf8_lossy(&raw).contains("denied_address"));
+    }
+
+    /// A listed name never reaches loopback, and an unlisted internal address stays refused.
+    #[tokio::test]
+    async fn internal_hosts_do_not_open_what_they_do_not_list() {
+        for listed in ["internal.test", "10.0.0.0/8"] {
+            let h = harness(Setup {
+                internal_hosts: listed,
+                ..Setup::default()
+            })
+            .await;
+            let port = h.upstream.address().port();
+            let (status, raw) = h
+                .relay_get(INTERNAL, &format!("http://internal.test:{port}/x"))
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{listed}");
+            assert!(String::from_utf8_lossy(&raw).contains("denied_address"));
+            assert_eq!(Harness::hits(&h.upstream).await, 0);
+            assert_eq!(h.kms_calls().await, 0);
+        }
+    }
+
     fn pin_setup(pinner: Arc<StubPinner>) -> Setup {
         Setup {
             pinner: Some(pinner),
@@ -3541,6 +3647,65 @@ mod tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(String::from_utf8_lossy(&raw).contains("\"denied\""));
         assert_eq!(pinner.calls().len(), 1);
+    }
+
+    /// Internal hosts are reached through a binding someone saved, never through a first-use pin.
+    #[tokio::test]
+    async fn first_use_never_pins_an_internal_host() {
+        let pinner = StubPinner::new(PinAnswer::Echo);
+        let h = harness(Setup {
+            internal_hosts: "127.0.0.1",
+            ..pin_setup(pinner.clone())
+        })
+        .await;
+        let (status, raw) = h.relay_get(UNBOUND, "https://internal.test/x").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(String::from_utf8_lossy(&raw).contains("denied_address"));
+        assert!(pinner.calls().is_empty());
+        assert_eq!(h.kms_calls().await, 0);
+    }
+
+    /// A pinned host that later resolves into a listed network stays refused: a pin is not a
+    /// binding someone saved, on its first call or any later one.
+    #[tokio::test]
+    async fn a_pinned_host_rebound_into_an_internal_network_is_refused() {
+        let pinner = StubPinner::new(PinAnswer::Echo);
+        let h = harness(Setup {
+            internal_hosts: "10.0.0.0/8",
+            ..pin_setup(pinner.clone())
+        })
+        .await;
+        // Pinned on a public address (TEST-NET-3 never answers; the outcome does not matter).
+        let _ = h.relay_get(UNBOUND, "https://pin.test/x").await;
+        assert_eq!(pinner.calls().len(), 1);
+        let kms = h.kms_calls().await;
+        // The record now points into the listed network.
+        h.resolver
+            .change("pin.test", &["10.0.0.5".parse().unwrap()]);
+        let (status, raw) = h.relay_get(UNBOUND, "https://pin.test/x").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(String::from_utf8_lossy(&raw).contains("denied_address"));
+        assert_eq!(h.kms_calls().await, kms, "nothing decrypted");
+    }
+
+    /// A first-use binding as the control plane serves it after the app reloads: same rule.
+    #[tokio::test]
+    async fn a_served_first_use_binding_never_reaches_internal_hosts() {
+        let h = harness(Setup {
+            internal_hosts: "127.0.0.1",
+            secret_binding: Some(|origin, _| Binding {
+                first_use: true,
+                ..binding(SECRET, origin, false)
+            }),
+            ..Setup::default()
+        })
+        .await;
+        let (status, raw) = h
+            .relay_get(SECRET, &format!("{}/v1/repos", h.origin()))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(String::from_utf8_lossy(&raw).contains("denied_address"));
+        assert_eq!(Harness::hits(&h.upstream).await, 0);
     }
 
     #[tokio::test]

@@ -35,6 +35,7 @@ Set these in `.env` next to `compose.yaml`. The compose file passes them to the 
 | `LOCKSMITH_URL` | `http://localhost:8080` | The address users open: the web console and the API, on one origin. Becomes the server's `LOCKSMITH_CONSOLE_URL`, starts the setup link, and is written into the sign-in realm on the first start. |
 | `LOCKSMITH_AUTH_URL` | `http://localhost:8180` | The address of the sign-in service as the browser reaches it. Becomes Keycloak's hostname and the issuer the server checks tokens against. |
 | `LOCKSMITH_GATEWAY_URL` | `http://localhost:8081` | The gateway's address as agents and MCP clients reach it. The console shows it in the command that connects an agent. The server calls the gateway at `LOCKSMITH_GATEWAY_INTERNAL_URL` instead when that is set (compose sets it to `http://gateway:8081`). |
+| `LOCKSMITH_INTERNAL_HOSTS` | empty: public addresses only | Internal services agents may use through the gateway, separated by commas: host names (`git.corp.example`, or `*.corp.example` for every name under it), addresses (`10.0.4.12`) or private networks (`10.20.0.0/16`). Becomes the gateway's `LOCKSMITH_GATEWAY_INTERNAL_HOSTS`. See [Internal services](internal-services.md). |
 | `LOCKSMITH_WORKSPACE_NAME` | `Locksmith` | The workspace's name when the owner sets the install up. It can be renamed later in the console. |
 | `LOCKSMITH_PORT` | `127.0.0.1:8080` | Host address and port of the console and API. Published on this machine only by default; `0.0.0.0:8080` publishes it on every interface. Change `LOCKSMITH_URL` with the port. |
 | `LOCKSMITH_AUTH_PORT` | `127.0.0.1:8180` | Host address and port of the sign-in service, as above. Change `LOCKSMITH_AUTH_URL` with the port. |
@@ -115,6 +116,7 @@ Read by `locksmith serve gateway` (the `gateway` service). Set them in `compose.
 | `LOCKSMITH_GATEWAY_BIND` | *image*: `0.0.0.0:8081` | Address and port the gateway listens on inside the container. |
 | `LOCKSMITH_CONTROL_PLANE_URL` | *compose*: `http://locksmith:8080` | Where the gateway reaches the server. |
 | `LOCKSMITH_GATEWAY_ORG_MODE` | *image*: `token` | `token`: each request acts in the workspace of the agent token it carries. Leave it as it is. |
+| `LOCKSMITH_GATEWAY_INTERNAL_HOSTS` | *compose*: `LOCKSMITH_INTERNAL_HOSTS`; otherwise empty | The internal hosts and networks bindings may reach (see `LOCKSMITH_INTERNAL_HOSTS`). A wrong entry stops the gateway at start, naming this setting. |
 | `LOCKSMITH_GATEWAY_PUBLIC_URL` | unset | The gateway's public `https` URL. Set, MCP clients that call the gateway's `/mcp` are told where to sign in. |
 | `LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER` | the gateway forwards `/v1/oauth` to the server | The agent sign-in issuer MCP clients should use, when they reach the server's `/v1/oauth` directly. Needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. |
 | `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS` | loopback only | Public host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header. Add the gateway's public host name when agents use its MCP endpoint. |

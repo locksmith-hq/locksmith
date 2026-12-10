@@ -3365,6 +3365,7 @@ dependencies = [
  "bytes",
  "getrandom 0.2.17",
  "http-body-util",
+ "ipnet",
  "ls-agent-token",
  "ls-audit",
  "ls-control-plane",

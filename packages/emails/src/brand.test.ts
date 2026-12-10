@@ -34,14 +34,22 @@ describe("brand", () => {
     expect(html).toContain("prefers-color-scheme: dark");
     // Outlook.com and its apps darken the email themselves: they get the light-on-dark logo too.
     expect(html).toContain("[data-ogsc] .ls-logo-dark");
+    // The Gmail apps say nothing: they get the one-colour logo that the blend flips against their background.
+    expect(html).toContain("u + .body img.ls-logo-mono { mix-blend-mode: difference; }");
+    expect(html).toMatch(/<body[^>]*class="ls-body body"/);
     expect(html).toContain(brand.dark.background);
     expect(html).toContain(brand.light.destructiveText);
     expect(html).toContain("Body &lt;b&gt;text&lt;/b&gt;");
     expect(html).toContain('href="https://console.example.test/#/access/agents"');
   });
 
-  it("ships both logos as PNGs", () => {
+  it("ships the three logos as PNGs, the mono one all white", () => {
     for (const img of LOGO_IMAGES) expect(Buffer.from(img.content, "base64").subarray(1, 4).toString()).toBe("PNG");
+    expect(LOGO_IMAGES.map((i) => i.contentId)).toEqual([
+      "locksmith-logo-light",
+      "locksmith-logo-dark",
+      "locksmith-logo-mono",
+    ]);
   });
 });
 

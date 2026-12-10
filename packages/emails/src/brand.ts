@@ -6,8 +6,10 @@
 // Email clients take inline styles, which are the light theme. Dark mode is a <style> block for the clients that
 // honour prefers-color-scheme (Apple Mail, iOS, Outlook for Mac); the others show light, or invert it themselves.
 // The logo is sent inline with the email (cid: images), so it shows with no hosting and no remote-image prompt.
-// The light logo carries a plate in the page colour, so it still reads where a client inverts the HTML but not
-// the image (the Gmail apps); clients that say they are dark (the block below, Outlook.com) get the light-on-dark logo.
+// Clients that say they are dark (the block below, Outlook.com) get the light-on-dark logo. The Gmail apps darken the
+// HTML but never the images and never say so, so Gmail (found by `u + .body`) gets the one-colour mono logo with
+// mix-blend-mode: difference instead: near-black on the light page, white on the dark one Gmail paints, no plate.
+// Elsewhere the light logo carries a plate in the page colour, for the other clients that invert the HTML only.
 import { Body, Button, Container, Head, Html, Img, Preview, Section, Text } from "@react-email/components";
 import { createElement as h, type CSSProperties, type ReactNode } from "react";
 import { LOGO } from "./logo.js";
@@ -117,7 +119,10 @@ const DARK_CSS = `
   .ls-logo-dark { display: block !important; max-height: none !important; overflow: visible !important; }
 }
 [data-ogsc] .ls-logo-light { display: none !important; }
-[data-ogsc] .ls-logo-dark { display: block !important; max-height: none !important; overflow: visible !important; }`;
+[data-ogsc] .ls-logo-dark { display: block !important; max-height: none !important; overflow: visible !important; }
+u + .body .ls-logo-light { display: none !important; }
+u + .body .ls-logo-mono { display: block !important; max-height: none !important; overflow: visible !important; }
+u + .body img.ls-logo-mono { mix-blend-mode: difference; }`;
 
 /** The logo images, sent inline with every email that uses the layout. Give these to the mailer as attachments. */
 export interface InlineImage {
@@ -128,7 +133,7 @@ export interface InlineImage {
   /** What the HTML names as `cid:<contentId>`. */
   contentId: string;
 }
-export const LOGO_IMAGES: readonly InlineImage[] = (["light", "dark"] as const).map((t) => ({
+export const LOGO_IMAGES: readonly InlineImage[] = (["light", "dark", "mono"] as const).map((t) => ({
   filename: `locksmith-${t}.png`,
   contentType: "image/png",
   content: LOGO[t].png,
@@ -145,7 +150,7 @@ export interface LayoutProps {
   children?: ReactNode;
 }
 
-const logo = (t: "light" | "dark", style: CSSProperties) =>
+const logo = (t: "light" | "dark" | "mono", style: CSSProperties) =>
   h(Img, {
     src: `cid:locksmith-logo-${t}`,
     width: LOGO[t].width,
@@ -171,7 +176,8 @@ export function Layout({ preview, tag, footer, children }: LayoutProps) {
     h(
       Body,
       {
-        className: "ls-body",
+        // `body` is what Gmail keeps on the div it puts in place of <body>, after a <u>: see the mono logo.
+        className: "ls-body body",
         style: { margin: 0, padding: "32px 0", backgroundColor: c.background, fontFamily: font, color: c.foreground },
       },
       h(
@@ -190,6 +196,15 @@ export function Layout({ preview, tag, footer, children }: LayoutProps) {
               style: { display: "none", maxHeight: 0, overflow: "hidden", msoHide: "all" } as CSSProperties,
             },
             logo("dark", {}),
+          ),
+          // Gmail only (the `u + .body` rule): white pixels the blend turns into the opposite of the page.
+          h(
+            "div",
+            {
+              className: "ls-logo-mono",
+              style: { display: "none", maxHeight: 0, overflow: "hidden", msoHide: "all" } as CSSProperties,
+            },
+            logo("mono", {}),
           ),
           tag
             ? h(

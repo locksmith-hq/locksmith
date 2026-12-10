@@ -504,11 +504,14 @@ export const remote = {
     }
     reopen();
   },
-  /** Returns the invite's token. It is shown once, in a link, and kept nowhere else. */
+  /**
+   * Returns the invite's token, shown once in a link and kept nowhere else, and whether the server also emailed the
+   * link (a self-hosted install that sends email).
+   */
   async invite(email: string, role: string) {
     const made = await api!.createInvite(email, orgRole(role));
     ids.invite.set(email, made.invite.id);
-    return made.token;
+    return { token: made.token, emailed: made.emailed };
   },
   async cancelInvite(email: string) {
     await api!.revokeInvite(id("invite", email));

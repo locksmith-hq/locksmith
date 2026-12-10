@@ -547,7 +547,7 @@ test("write calls the API with the API's ids and changes the page only when the 
   let token: string | undefined;
   write(
     (r) => r.invite("zoe@real.example", "Member"),
-    (t) => void (token = t),
+    (t) => void (token = t?.token),
     (m) => said.push(m),
   );
   write(

@@ -141,6 +141,8 @@ impl Install {
                 .expect(StatusCode::CREATED);
             w.as_(who).get("/v1/orgs").await.expect(StatusCode::OK);
         }
+        // The invites above were emailed; each test counts only its own emails.
+        outbox.0.lock().unwrap().clear();
         Self {
             w,
             workspace,
@@ -507,4 +509,44 @@ async fn one_person_does_not_both_reset_and_pass_a_member_and_the_member_hears_o
         to_mia.contains(&"Your Locksmith password was changed"),
         "{to_mia:?}"
     );
+}
+
+#[tokio::test]
+async fn an_install_that_sends_email_mails_the_invite_link() {
+    let t = Install::new(true).await;
+    let r =
+        t.w.as_("ada")
+            .org(t.workspace)
+            .post(
+                "/v1/orgs/current/invites",
+                json!({ "email": "zoe@acme.test", "role": "member" }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+    assert_eq!(r.body["emailed"], json!(true));
+    let token = r.body["token"].as_str().unwrap().to_owned();
+    let sent = t.sent(1).await;
+    let mail = sent
+        .iter()
+        .find(|m| m.to == "zoe@acme.test")
+        .expect("an invite email");
+    assert!(
+        mail.text.contains(&format!("/#/invite/{token}")),
+        "{}",
+        mail.text
+    );
+
+    // Without email, nothing is sent and the answer says so.
+    let quiet = Install::new(false).await;
+    let r = quiet
+        .w
+        .as_("ada")
+        .org(quiet.workspace)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "zoe@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(r.body["emailed"], json!(false));
 }

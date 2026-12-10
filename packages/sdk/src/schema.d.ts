@@ -1560,7 +1560,7 @@ export interface paths {
         put?: never;
         /**
          * Make a password reset link for a member
-         * @description Self-hosted installs with the bundled sign-in only (`409` elsewhere). Owners and admins, for another member (`409` for yourself: use Forgot your password, or ask another owner or admin); admins cannot make one for an owner. The link works once, for 24 hours, and ends older links for the same member. Audited.
+         * @description Self-hosted installs with the bundled sign-in only (`409` elsewhere). Owners and admins, for another member (`409` for yourself: use Forgot your password, or ask another owner or admin); admins cannot make one for an owner, and nobody makes one for a member they gave a sign-in pass in the last 24 hours (`409`). The link works once, for 24 hours, and ends older links for the same member. Audited.
          */
         post: operations["make_password_reset_link"];
         delete?: never;
@@ -1580,7 +1580,7 @@ export interface paths {
         put?: never;
         /**
          * Let a member sign in without a code for 24 hours
-         * @description For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin). The pass covers this workspace only and ends after 24 hours; it is audited and the owners are notified.
+         * @description For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.
          */
         post: operations["give_sign_in_pass"];
         delete?: never;
@@ -1664,7 +1664,7 @@ export interface paths {
         put?: never;
         /**
          * Choose a new password with a reset link
-         * @description No sign-in needed: the link's token is the proof. The password must have at least 12 characters, and the sign-in service's own rules apply too (`422`). Spends the link, signs the person out everywhere, and is audited. `404` for a link that is wrong, used or expired.
+         * @description No sign-in needed: the link's token is the proof. The password must have at least 12 characters, and the sign-in service's own rules apply too (`422`). Spends the link, signs the person out everywhere, emails them that it changed (when the server sends email), and is audited. `404` for a link that is wrong, used or expired.
          */
         post: operations["reset_password"];
         delete?: never;
@@ -2842,6 +2842,11 @@ export interface components {
          *     `Debug`: it carries the token.
          */
         InviteCreated: {
+            /**
+             * @description The link was emailed to the invited address (a self-hosted install that sends email). The inviter can still
+             *     pass it on themselves.
+             */
+            emailed: boolean;
             invite: components["schemas"]["Invite"];
             /**
              * Format: password

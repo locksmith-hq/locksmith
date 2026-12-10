@@ -619,7 +619,7 @@ async fn an_invite_token_is_returned_once_and_stored_only_as_its_sha256() {
     );
     let mut keys: Vec<_> = res.body.as_object().unwrap().keys().cloned().collect();
     keys.sort();
-    assert_eq!(keys, ["invite", "token"]);
+    assert_eq!(keys, ["emailed", "invite", "token"]);
     let created = &res.body["invite"];
     assert_eq!(created["email"], "bob@acme.test");
     assert_eq!(created["role"], "member");

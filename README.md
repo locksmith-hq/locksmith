@@ -63,7 +63,7 @@ The fix is not a better place to store the key. It is never giving the agent the
 
 ⚔️ **Attacked on every pull request.** Scripted extraction attempts hit the gateway on every change, live agents try to break it nightly, and a leak scan hunts every encoding of a canary secret through the database, logs, traces and transcripts.
 
-🦀 **Rust where it matters.** Everything that touches a secret is Rust. Secrets live only in `secrecy`/`zeroize` types with no `Debug`, `Display` or `Clone`, and are wiped from memory when dropped.
+🦀 **Built with Rust.** The API, the gateway, the server, the `smith` CLI, the local daemon and all the crypto are Rust, from end to end. Secrets live only in `secrecy`/`zeroize` types with no `Debug`, `Display` or `Clone`, and are wiped from memory when dropped.
 
 🏠 **Yours to run.** Open source, self-hosted with one Docker Compose file, and never held hostage: unlock, export, read and write never depend on a plan, a bill or a licence check.
 
@@ -222,7 +222,7 @@ The documentation lives in [`apps/docs/content`](apps/docs/content) until the do
   - **Containment**: a leaked token is scoped, short-lived and revocable.
   - **Detection**: redaction and the tamper-evident audit log show what happened.
 - Unlock, export, read and write never depend on a plan, a bill or a licence check.
-- Everything that touches a secret is written in Rust; secrets live only in `secrecy`/`zeroize` types and are never printed, logged or serialised.
+- The backend, the CLI and everything that touches a secret are written in Rust; secrets live only in `secrecy`/`zeroize` types and are never printed, logged or serialised.
 - Scripted extraction attempts run against the gateway on every pull request, and live-agent attempts nightly.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).

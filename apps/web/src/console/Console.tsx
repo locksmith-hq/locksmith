@@ -1,4 +1,5 @@
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
+import { ImportSecrets } from "./ImportSecrets";
 import {
   SidebarGroupLabel,
   SidebarMenu,
@@ -2902,6 +2903,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   const [open, setOpen] = useState<string | null>(null);
   // What the row's menu asked the open detail to start with; `n` remounts it when the same row is picked again.
   const [start, setStart] = useState<{ step?: DetailStep; n: number }>({ n: 0 });
+  const [importing, setImporting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<Secret | null>(null);
@@ -3099,6 +3101,26 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         </label>
         <Button
           type="button"
+          variant="outline"
+          className="push"
+          onClick={() => {
+            setImporting(true);
+            warmSeal(id, env);
+          }}
+          disabled={importing || !canEdit || prodLocked}
+          title={
+            role === "Viewer"
+              ? "Viewers cannot import secrets"
+              : prodLocked
+                ? `${env} is a production environment. The workspace owner or the project's admin can give you production access.`
+                : undefined
+          }
+        >
+          <Icon name="upload" />
+          Import
+        </Button>
+        <Button
+          type="button"
           onClick={() => {
             setAdding(true);
             warmSeal(id, env);
@@ -3117,6 +3139,40 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         </Button>
       </div>
 
+      <ImportSecrets
+        open={importing}
+        onClose={() => setImporting(false)}
+        project={id}
+        env={env}
+        existing={
+          new Map(
+            db.secrets
+              .filter((s) => s.project === id && s.env === env)
+              .map((s) => [s.name, { id: s.id, version: s.version }]),
+          )
+        }
+        onImported={(done) =>
+          db.setSecrets((ss) => {
+            const next = ss.map((s) => {
+              const d = done.find((x) => !x.isNew && x.id === s.id);
+              return d ? { ...s, version: d.version, updated: NOW } : s;
+            });
+            const added = done
+              .filter((x) => x.isNew)
+              .map((x, n) => ({
+                id: x.id ?? `sec_new_${ss.length + n}`,
+                project: id,
+                env,
+                name: x.name,
+                version: 1,
+                updated: NOW,
+                lastUsed: null,
+                grants: [],
+              }));
+            return [...added, ...next];
+          })
+        }
+      />
       {adding && (
         <Card variant="panel" className="panel form mb-4">
           <form className="contents" onSubmit={add} aria-label="Add secret" aria-busy={saving}>

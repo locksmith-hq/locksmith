@@ -8,6 +8,8 @@
 # Settings (environment):
 #   LOCKSMITH_VERSION   the release to install, such as 0.1.0-beta.3 (default: the newest release, betas included)
 #   LOCKSMITH_BIN_DIR   where to put smith (default: /usr/local/bin if writable, else ~/.local/bin)
+#   LOCKSMITH_DOWNLOAD_BASE  where releases are downloaded from (default: this repository's GitHub releases; for
+#                       mirrors and scripts/install.test.sh)
 #
 # The script checks the binary's SHA-256 against the release's manifest.json. When minisign is installed it also
 # checks the manifest's signature, and refuses to install if either check fails.
@@ -47,7 +49,7 @@ case "$version" in
   *[!A-Za-z0-9.+-]*) die "unexpected version: $version" ;;
 esac
 
-base="https://github.com/$REPO/releases/download/v$version"
+base="${LOCKSMITH_DOWNLOAD_BASE:-https://github.com/$REPO/releases/download}/v$version"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
@@ -64,9 +66,11 @@ else
   say "minisign not found: checking the SHA-256 only (install minisign to check the signature too)"
 fi
 
-# Read the target's SHA-256 from manifest.json without needing jq.
-want="$(tr -d ' \n' <"$tmp/manifest.json" |
-  sed -n "s/.*\"$target\":{\"name\":\"[^\"]*\",\"sha256\":\"\([0-9a-f]\{64\}\)\".*/\1/p")"
+# Read the target's SHA-256 from manifest.json without needing jq: take the target's object, whatever the whitespace
+# or the order of its fields, then its sha256.
+want="$(tr -d ' \t\r\n' <"$tmp/manifest.json" |
+  sed -n "s/.*\"$target\":{\([^}]*\)}.*/\1/p" |
+  sed -n 's/.*"sha256":"\([0-9a-f]\{64\}\)".*/\1/p')"
 [ -n "$want" ] || die "manifest.json has no entry for $target"
 if command -v sha256sum >/dev/null 2>&1; then
   got="$(sha256sum "$tmp/smith" | cut -d ' ' -f 1)"

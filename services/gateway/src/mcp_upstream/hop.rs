@@ -205,7 +205,10 @@ async fn run(
             EgressError::Unresolvable => HopError::Unreachable,
         })?;
     if target.internal() {
-        tracing::info!(upstream.internal = true, "mcp upstream call to an internal host");
+        tracing::info!(
+            upstream.internal = true,
+            "mcp upstream call to an internal host"
+        );
     }
     let client = target
         .client(deps.connect_timeout, TIMEOUT)

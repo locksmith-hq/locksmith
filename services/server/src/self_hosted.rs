@@ -116,9 +116,7 @@ fn with_defaults(lookup: Lookup) -> Lookup {
 /// gets this default.
 pub fn gateway_defaults(lookup: Lookup) -> Lookup {
     Arc::new(move |k: &str| {
-        lookup(k).or_else(|| {
-            (k == ls_gateway::config::ENV_INSTALL).then(|| "single".to_owned())
-        })
+        lookup(k).or_else(|| (k == ls_gateway::config::ENV_INSTALL).then(|| "single".to_owned()))
     })
 }
 

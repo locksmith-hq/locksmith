@@ -3564,7 +3564,9 @@ mod tests {
             .expect(1)
             .mount(&h.upstream)
             .await;
-        let (status, raw) = h.relay_get(SECRET, &format!("{}/v1/repos", h.origin())).await;
+        let (status, raw) = h
+            .relay_get(SECRET, &format!("{}/v1/repos", h.origin()))
+            .await;
         assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&raw));
         let ev = h.audit.stored();
         assert_eq!(ev.len(), 2);
@@ -3578,7 +3580,9 @@ mod tests {
             ..Setup::default()
         })
         .await;
-        let (status, raw) = h.relay_get(SECRET, &format!("{}/v1/repos", h.origin())).await;
+        let (status, raw) = h
+            .relay_get(SECRET, &format!("{}/v1/repos", h.origin()))
+            .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(String::from_utf8_lossy(&raw).contains("denied_address"));
     }

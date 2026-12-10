@@ -170,7 +170,9 @@ fn parse_name(entry: &str) -> Option<Name> {
             && !l.ends_with('-')
     };
     // A name that parses as a number-only label sequence is a malformed address, not a name.
-    let all_numeric = name.split('.').all(|l| l.bytes().all(|b| b.is_ascii_digit()));
+    let all_numeric = name
+        .split('.')
+        .all(|l| l.bytes().all(|b| b.is_ascii_digit()));
     if name.is_empty() || name.len() > 253 || all_numeric || !name.split('.').all(label_ok) {
         return None;
     }
@@ -225,10 +227,16 @@ mod tests {
         assert!(h.permits(Some("api.svc.corp"), ip("192.168.0.9")));
         assert!(h.permits(Some("a.b.svc.corp"), ip("100.64.0.1")));
         assert!(h.permits(Some("gitlab"), ip("fd12::1")));
-        assert!(!h.permits(Some("svc.corp"), ip("10.0.0.5")), "apex not under *.");
+        assert!(
+            !h.permits(Some("svc.corp"), ip("10.0.0.5")),
+            "apex not under *."
+        );
         assert!(!h.permits(Some("evilsvc.corp"), ip("10.0.0.5")));
         assert!(!h.permits(Some("other.corp.example"), ip("10.0.0.5")));
-        assert!(!h.permits(None, ip("10.0.0.5")), "an IP literal is not a name");
+        assert!(
+            !h.permits(None, ip("10.0.0.5")),
+            "an IP literal is not a name"
+        );
         // A listed name that resolves to loopback or link-local is still refused.
         assert!(!h.permits(Some("git.corp.example"), ip("127.0.0.1")));
         assert!(!h.permits(Some("git.corp.example"), ip("169.254.10.1")));

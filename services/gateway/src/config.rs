@@ -850,8 +850,8 @@ impl Config {
         let internal_hosts = match get(ENV_INTERNAL_HOSTS).filter(|v| !v.trim().is_empty()) {
             None => crate::internal_hosts::InternalHosts::default(),
             Some(v) => {
-                let single = get(ENV_INSTALL)
-                    .is_some_and(|m| m.trim().eq_ignore_ascii_case("single"));
+                let single =
+                    get(ENV_INSTALL).is_some_and(|m| m.trim().eq_ignore_ascii_case("single"));
                 if org_mode == OrgMode::Token && !single {
                     return Err(ConfigError::Invalid(ENV_INTERNAL_HOSTS));
                 }
@@ -975,7 +975,10 @@ mod tests {
         let mut e = env();
         e.insert(ENV_INTERNAL_HOSTS, "git.corp, 10.0.0.0/8".to_owned());
         let c = load(&e, &toml).unwrap();
-        assert!(c.internal_hosts.permits(Some("git.corp"), "10.1.2.3".parse().unwrap()));
+        assert!(
+            c.internal_hosts
+                .permits(Some("git.corp"), "10.1.2.3".parse().unwrap())
+        );
         // The shared gateway: only with LOCKSMITH_INSTALL=single (the hosted service refuses).
         e.remove(ENV_BINDINGS);
         e.insert(ENV_ORG_MODE, "token".to_owned());

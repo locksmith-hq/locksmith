@@ -515,7 +515,9 @@ mod tests {
         .await
         .err();
         assert_eq!(got, Some(EgressError::AddressNotAllowed));
-        let pg = check_host("git.corp", 5432, false, &internal, &r).await.err();
+        let pg = check_host("git.corp", 5432, false, &internal, &r)
+            .await
+            .err();
         assert_eq!(pg, Some(EgressError::AddressNotAllowed));
         let ok = check_host("10.0.0.5", 5432, false, &internal, &r).await;
         assert_eq!(ok.err(), Some(EgressError::AddressNotAllowed), "names only");

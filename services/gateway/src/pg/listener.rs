@@ -524,7 +524,10 @@ impl PgListener {
         {
             Ok((a, internal)) => {
                 if internal {
-                    tracing::info!(upstream.internal = true, "postgres session to an internal host");
+                    tracing::info!(
+                        upstream.internal = true,
+                        "postgres session to an internal host"
+                    );
                 }
                 a
             }

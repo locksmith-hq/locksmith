@@ -9,7 +9,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export const WAITLIST_URL: string | undefined = import.meta.env.VITE_WAITLIST_URL || undefined;
 
-export const validEmail = (email: string) => email.length <= 254 && EMAIL.test(email);
+const validEmail = (email: string) => email.length <= 254 && EMAIL.test(email);
 
 export const MESSAGES: Record<Exclude<JoinResult, "joined" | "check">, string> = {
   invalid: "Enter an email address, such as you@example.com.",

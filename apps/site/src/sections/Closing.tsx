@@ -1,7 +1,7 @@
 import { Cloud, Gift, Server } from "lucide-react";
 import { Link } from "@locksmith-hq/ui/link";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
-import { CLOSE, REPO } from "../content";
+import { CLOSE, DOCS, REPO } from "../content";
 import { Waitlist } from "../Waitlist";
 import type { WaitlistProps } from "../Waitlist";
 
@@ -13,6 +13,7 @@ const GROUPS = [
     [
       ["Products", "/products/"],
       ["Pricing", "/pricing/"],
+      ["Docs", DOCS],
     ],
   ],
   [

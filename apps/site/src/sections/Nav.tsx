@@ -11,7 +11,7 @@ import {
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@locksmith-hq/ui/sheet";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { AppearanceToggle } from "../appearance";
-import { ACTION, PRODUCTS } from "../content";
+import { ACTION, DOCS, PRODUCTS } from "../content";
 
 // Sections of the home page, then the pages of their own. Every link starts at the root so it works from any page.
 const LINKS = [
@@ -22,6 +22,7 @@ const LINKS = [
   ["Open source", "/#open"],
   ["Products", "/products/"],
   ["Pricing", "/pricing/"],
+  ["Docs", DOCS],
 ] as const;
 
 /** The email field of the hero's form: the page's one action leads to it. */

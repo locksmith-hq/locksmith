@@ -111,7 +111,8 @@ test("a rejected sign-in call leaves the user signed out", async () => {
 });
 
 test("an invite-only install's refusal shows its own words", async () => {
-  const detail = "This Locksmith lets in invited users only. Ask an admin to invite your email address.";
+  const detail =
+    "This Locksmith lets in invited users only. If you were invited, open the invite link you were sent; otherwise ask an admin to invite your email address.";
   signInStatus = 403;
   signInBody = { type: "urn:locksmith:problem:not-invited", detail };
   const auth = mk();

@@ -20,10 +20,16 @@ impl Outbox {
         self.0.lock().unwrap().clone()
     }
 
-    /// The code in the last email, read from its subject.
+    /// The code in the last email, read from its text (the subject leaves it out, so it does not show on a lock
+    /// screen).
     fn last_code(&self) -> String {
         let mail = self.sent().pop().expect("an email was sent");
-        mail.subject[..6].to_owned()
+        assert!(
+            !mail.subject.bytes().any(|b| b.is_ascii_digit()),
+            "no code in the subject"
+        );
+        let at = mail.text.find("Enter ").expect("the code sentence") + "Enter ".len();
+        mail.text[at..at + 6].to_owned()
     }
 }
 
@@ -623,4 +629,50 @@ async fn the_server_reset_turns_every_rule_and_setting_off() {
         .await
         .unwrap();
     assert_eq!((again.workspaces, again.users), (0, 0));
+}
+
+#[tokio::test]
+async fn a_pass_never_lowers_an_owner_or_a_users_own_code() {
+    let (w, outbox) = world().await;
+    let (_, org) = team(&w).await;
+    let alice = w.person("alice").await;
+    let bob = w.person("bob").await;
+    let carol = w.person("carol").await;
+    w.plant(org, carol.id, "admin").await;
+    require_code(&w, &outbox, org, 1).await;
+    let alice_public = w.user_public(alice.id).await;
+    let bob_public = w.user_public(bob.id).await;
+    let path = |p: &str| format!("/v1/orgs/current/members/{p}/sign-in-pass");
+
+    // An admin cannot let an owner in without a code.
+    prove(&w, &outbox, "carol", 2).await;
+    w.as_with("carol", sid(2))
+        .org(org)
+        .post(&path(&alice_public), json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    // Bob turns codes on for himself; a pass from an admin does not stand in for them.
+    prove(&w, &outbox, "bob", 3).await;
+    w.as_with("bob", sid(3))
+        .put(
+            "/v1/me/sign-in-code/setting",
+            json!({ "ask_every_sign_in": true }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let before = outbox.sent().len();
+    w.as_with("carol", sid(2))
+        .org(org)
+        .post(&path(&bob_public), json!({}))
+        .await
+        .expect(StatusCode::CREATED);
+    let sent = outbox.sent();
+    assert_eq!(sent.len(), before + 1, "the member is emailed");
+    assert_eq!(sent.last().unwrap().to, "bob@acme.test");
+    w.as_with("bob", sid(4))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
 }

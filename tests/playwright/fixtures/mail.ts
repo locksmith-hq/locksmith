@@ -15,10 +15,11 @@ async function newest(to: string, after: number): Promise<{ ID: string; Subject:
   return undefined;
 }
 
-/** The sign-in code in the newest email the API sent to `to` ("123456 is your Locksmith code"). */
+/** The sign-in code in the newest email the API sent to `to` ("Enter 123456 in Locksmith…"; not in the subject). */
 export async function mailedCode(to: string, after: number): Promise<string> {
   const m = await newest(to, after);
-  const code = m && /^(\d{6}) is your Locksmith code/.exec(m.Subject)?.[1];
+  const text = m && ((await (await fetch(`${DEV.mail}/message/${m.ID}`)).json()) as { Text: string }).Text;
+  const code = text && /Enter (\d{6}) in Locksmith/.exec(text)?.[1];
   if (!code) throw new Error(`No sign-in code reached ${to}`);
   return code;
 }

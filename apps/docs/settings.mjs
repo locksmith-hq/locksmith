@@ -93,23 +93,21 @@ export const settings = [
   {
     name: "LOCKSMITH_PORT",
     group: "compose",
-    default: "`8080`",
+    default: "`127.0.0.1:8080`",
     meaning:
-      "Host port of the console and API, or `127.0.0.1:8080` to publish it on this machine only. Change `LOCKSMITH_URL` with the port.",
+      "Host address and port of the console and API. Published on this machine only by default; `0.0.0.0:8080` publishes it on every interface. Change `LOCKSMITH_URL` with the port.",
   },
   {
     name: "LOCKSMITH_AUTH_PORT",
     group: "compose",
-    default: "`8180`",
-    meaning:
-      "Host port of the sign-in service, optionally with an address as above. Change `LOCKSMITH_AUTH_URL` with the port.",
+    default: "`127.0.0.1:8180`",
+    meaning: "Host address and port of the sign-in service, as above. Change `LOCKSMITH_AUTH_URL` with the port.",
   },
   {
     name: "LOCKSMITH_GATEWAY_PORT",
     group: "compose",
-    default: "`8081`",
-    meaning:
-      "Host port of the gateway, optionally with an address as above. Change `LOCKSMITH_GATEWAY_URL` with the port.",
+    default: "`127.0.0.1:8081`",
+    meaning: "Host address and port of the gateway, as above. Change `LOCKSMITH_GATEWAY_URL` with the port.",
   },
 
   // Server

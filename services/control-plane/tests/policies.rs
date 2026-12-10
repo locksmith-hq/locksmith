@@ -400,9 +400,13 @@ async fn only_production_managers_tag_or_untag_production_and_every_change_is_in
     t.secret("bob", t.prod_env, "BOB_PROD")
         .await
         .expect(StatusCode::FORBIDDEN);
-    // Nor can a member delete the production environment.
+    // Nor can a member delete or rename the production environment.
     as_("bob")
         .delete(&env(t.prod_env))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    as_("bob")
+        .patch(&env(t.prod_env), json!({ "name": "prod-old" }))
         .await
         .expect(StatusCode::FORBIDDEN);
     // Nor a production secret: deleting is writing.

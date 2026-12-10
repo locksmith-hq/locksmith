@@ -300,7 +300,9 @@ pub async fn patch(
                 .await?;
                 let before = before.ok_or_else(ApiError::not_found)?;
                 let tag = input.production.filter(|p| *p != before);
-                if tag.is_some() {
+                // The tag, and a production environment's name (which agents, `smith` and deployments use), need the
+                // right to manage production.
+                if tag.is_some() || (before && input.name.is_some()) {
                     manages_production(&access, c, project_id).await?;
                 }
                 let row = sql::query(concat!(

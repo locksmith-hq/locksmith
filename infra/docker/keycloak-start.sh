@@ -12,6 +12,7 @@
 #   * gives the console client its address (`baseUrl`), where that link goes,
 #   * creates or updates `locksmith-server`, allowed only to manage users and given the admin API's scope (the Locksmith
 #     server sets a password from a reset link with it).
+# It also keeps the settings every install needs (keep_realm_settings: password policy, no account console).
 # Every start then deletes its one-time admin client, and any left by an earlier start that was killed, whether or not
 # the realm needed an update. Nothing here prints a secret.
 set -uo pipefail
@@ -99,6 +100,23 @@ bring_realm_up_to_date() {
   [ -n "$scope" ] && kcadm update "clients/$server/default-client-scopes/$scope" -r locksmith >/dev/null
 }
 
+# Settings every install gets, checked at each start (cheap, and idempotent):
+#   * a password policy (at least 12 characters, as the console's reset page asks, and not the email itself);
+#   * Keycloak's own account console off: names come from the console and the email from the invite, so it would only
+#     be a second, unbranded settings page.
+PASSWORD_POLICY='length(12) and maxLength(128) and notUsername and notEmail'
+keep_realm_settings() {
+  local policy
+  policy=$(kcadm get realms/locksmith --fields passwordPolicy --format csv --noquotes 2>/dev/null | head -n1)
+  if [ "$policy" != "$PASSWORD_POLICY" ]; then
+    kcadm update realms/locksmith -s "passwordPolicy=$PASSWORD_POLICY" >/dev/null && log "password policy set" ||
+      log "could not set the password policy"
+  fi
+  local account
+  account=$(client_id locksmith account-console)
+  [ -n "$account" ] && { kcadm update "clients/$account" -r locksmith -s enabled=false >/dev/null || log "could not turn off the account console"; }
+}
+
 # Delete every one-time admin client in the master realm: earlier starts' leftovers first, this start's own last.
 remove_setup_clients() {
   local id client
@@ -143,6 +161,7 @@ if wait_ready; then
     if [ -n "$manage" ] && [ -z "$current" ]; then
       bring_realm_up_to_date
     fi
+    keep_realm_settings
     remove_setup_clients
     rm -f "$ADMIN_CONFIG"
     if [ -n "$manage" ] && [ -z "$current" ]; then

@@ -34,6 +34,8 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-
 # The console's public settings (`/config.json`) and files.
 base64 = "0.22"
 bytes = "1"
+# The console's Content-Security-Policy hashes its inline script.
+sha2 = "0.10"
 secrecy = "0.10"
 # Keys made on first start (`keys.rs`).
 getrandom = "0.2"

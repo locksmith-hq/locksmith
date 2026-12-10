@@ -32,12 +32,11 @@ Set them in `.env` before the first start:
 LOCKSMITH_URL=https://locksmith.example.com
 LOCKSMITH_AUTH_URL=https://auth.example.com
 LOCKSMITH_GATEWAY_URL=https://gateway.example.com
-
-# Publish the plain ports on this machine only, so they are reached through the proxy alone.
-LOCKSMITH_PORT=127.0.0.1:8080
-LOCKSMITH_AUTH_PORT=127.0.0.1:8180
-LOCKSMITH_GATEWAY_PORT=127.0.0.1:8081
 ```
+
+The plain ports are published on this machine only (`127.0.0.1`) by default, so they are reached through the proxy
+alone. If the proxy runs on another machine, publish them where it can reach them, for example
+`LOCKSMITH_PORT=10.0.0.5:8080`, and keep them off the internet.
 
 Then run `docker compose up -d`.
 

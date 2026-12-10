@@ -1,0 +1,51 @@
+//! Secrets-provider integrations (design: locksmith-roadmap `docs/design/secrets-provider-integrations.md`).
+//!
+//! Every integration is the same four operations on a flat map of key to value inside a scope on the provider's
+//! side, plus capability flags that say which of them the provider supports:
+//!
+//! - [`Manifest`]: one TOML file per provider (identity, auth methods, capabilities, naming rules, scope fields and,
+//!   for REST providers, the HTTP calls). A REST provider is a manifest and nothing else.
+//! - [`Provider`]: the four-method trait. [`HttpProvider`] implements it from a manifest; a provider that needs
+//!   request signing or an SDK implements it in a small native adapter.
+//! - [`runtime`]: everything else, written once: the plan (create, update, unchanged, delete, skip), naming,
+//!   granularity, the policies for keys Locksmith does not manage and for deletions, retries and the report.
+//!
+//! Where it runs: on the user's machine (`smith`) or in the gateway, which already opens values at use. Never in the
+//! API. Values travel only in [`SecretBytes`] / zeroized strings; errors are fixed kinds with no provider text; no
+//! type that holds a value or a credential implements `Debug`, `Display` or `Clone`.
+
+pub mod error;
+pub mod http;
+pub mod manifest;
+pub mod model;
+pub mod registry;
+pub mod runtime;
+pub mod template;
+#[cfg(feature = "testing")]
+pub mod testing;
+
+use async_trait::async_trait;
+
+pub use error::{ManifestError, ProviderError};
+pub use http::HttpProvider;
+pub use manifest::Manifest;
+pub use model::{AuthContext, Item, PutResult, RemoteKey, Scope, SecretBytes};
+
+/// One provider, bound to one connection's credential.
+#[async_trait]
+pub trait Provider: Send + Sync {
+    /// The manifest this provider was built from (capabilities, naming, limits).
+    fn manifest(&self) -> &Manifest;
+
+    /// Keys in the scope, with their remote ids and metadata. No values.
+    async fn list(&self, scope: &Scope) -> Result<Vec<RemoteKey>, ProviderError>;
+
+    /// Values of the given keys. Keys the provider no longer has are left out of the answer.
+    async fn get(&self, scope: &Scope, keys: &[RemoteKey]) -> Result<Vec<Item>, ProviderError>;
+
+    /// Create or update each item. The runtime has already applied naming, granularity and the plan.
+    async fn put(&self, scope: &Scope, items: Vec<Item>) -> Result<Vec<PutResult>, ProviderError>;
+
+    /// Remove keys. Only called when the manifest's `capabilities.delete` is set.
+    async fn delete(&self, scope: &Scope, keys: &[RemoteKey]) -> Result<(), ProviderError>;
+}

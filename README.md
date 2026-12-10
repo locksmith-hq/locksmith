@@ -41,9 +41,13 @@ That installs `smith`, the Locksmith command line, for macOS or Linux, after che
 
 ## The problem
 
-AI agents now write, ship and operate software, and every one of those actions needs a credential. Today that credential is a token pasted into `.env`. From there it leaks into the agent's context, its shell history, its transcripts, its logs and every tool it calls, and it stays valid until someone happens to notice. An agent reads everything it can reach, and it can be talked into printing it.
+AI agents now write, ship and operate software, and every one of those actions needs a credential. So the agent asks for one, and the usual answer is to **hand it the real value**: read out of a secrets manager into its environment, or pasted into `.env`.
 
-Secrets managers were built for humans and servers. **Locksmith is built for the agent.**
+From that moment the secret is out of your control. The agent writes it to `.env`, a config file or a script so it can use it again. It lands in the model's context, where every later prompt and tool call can see it. It ends up in shell history, transcripts, logs, commits and the tools the agent calls. A single prompt injection in a web page, an issue or a dependency can talk the agent into printing it or sending it somewhere. And it stays valid until someone happens to notice.
+
+Vaults keep secrets safe at rest. The moment an agent reads one, that protection is gone. Secrets managers were built for humans and servers that are trusted with the value. **Locksmith is built for the agent, which never should be.**
+
+The fix is not a better place to store the key. It is never giving the agent the key at all.
 
 ## What makes Locksmith different
 
@@ -59,7 +63,7 @@ Secrets managers were built for humans and servers. **Locksmith is built for the
 
 ⚔️ **Attacked on every pull request.** Scripted extraction attempts hit the gateway on every change, live agents try to break it nightly, and a leak scan hunts every encoding of a canary secret through the database, logs, traces and transcripts.
 
-🦀 **Rust where it matters.** Everything that touches a secret is Rust. Secrets live only in `secrecy`/`zeroize` types with no `Debug`, `Display` or `Clone`, and are wiped from memory when dropped.
+🦀 **Built with Rust.** The API, the gateway, the server, the `smith` CLI, the local daemon and all the crypto are Rust, from end to end. Secrets live only in `secrecy`/`zeroize` types with no `Debug`, `Display` or `Clone`, and are wiped from memory when dropped.
 
 🏠 **Yours to run.** Open source, self-hosted with one Docker Compose file, and never held hostage: unlock, export, read and write never depend on a plan, a bill or a licence check.
 
@@ -218,7 +222,7 @@ The documentation lives in [`apps/docs/content`](apps/docs/content) until the do
   - **Containment**: a leaked token is scoped, short-lived and revocable.
   - **Detection**: redaction and the tamper-evident audit log show what happened.
 - Unlock, export, read and write never depend on a plan, a bill or a licence check.
-- Everything that touches a secret is written in Rust; secrets live only in `secrecy`/`zeroize` types and are never printed, logged or serialised.
+- The backend, the CLI and everything that touches a secret are written in Rust; secrets live only in `secrecy`/`zeroize` types and are never printed, logged or serialised.
 - Scripted extraction attempts run against the gateway on every pull request, and live-agent attempts nightly.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).

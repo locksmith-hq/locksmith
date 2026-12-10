@@ -168,7 +168,7 @@ async fn a_pause_reaches_the_owners_inbox_and_email_with_the_same_words_and_nobo
     let mail = &sent[0];
     assert_eq!(mail.subject, "Action needed: All agents are paused");
     assert!(mail.html.contains("All agents are paused"));
-    assert!(mail.html.contains("cid:locksmith-logo-light"));
+    assert!(mail.html.contains("cid:locksmith-logo"));
     assert!(
         mail.text
             .contains("https://console.example.test/#/access/agents")

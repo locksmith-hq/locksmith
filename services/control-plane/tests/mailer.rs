@@ -262,7 +262,7 @@ async fn the_queue_mailer_puts_one_message_with_the_rendered_email_on_the_queue(
     );
     assert_eq!(inline[0]["content_type"], "image/png");
     assert!(inline[0]["content"].as_str().unwrap().starts_with("iVBOR"));
-    assert_eq!(inline[0]["filename"], "locksmith-light.png");
+    assert_eq!(inline[0]["filename"], "locksmith.png");
 }
 
 #[tokio::test]

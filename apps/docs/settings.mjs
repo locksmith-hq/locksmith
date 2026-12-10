@@ -217,9 +217,15 @@ export const settings = [
     name: "LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET",
     group: "server",
     secret: true,
-    default: "*compose*: `POSTGRES_PASSWORD`",
+    default: "*Helm*: a random secret made on install",
+    meaning: "That client's secret. Set this or `LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE`.",
+  },
+  {
+    name: "LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE",
+    group: "server",
+    default: "*compose*: `/run/locksmith-issuer/client-secret`",
     meaning:
-      "That client's secret. The bundled sign-in service gives the client the database password as its secret, so change both together.",
+      "A file that holds that client's secret. The server makes it with a new random secret when it is missing, and the bundled sign-in service reads the same file from a shared volume.",
   },
   {
     name: "LOCKSMITH_CONSOLE_OIDC_ISSUER",

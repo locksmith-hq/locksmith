@@ -172,7 +172,7 @@
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
-      "secret": "${KC_DB_PASSWORD}",
+      "secret": "${LOCKSMITH_SERVER_SECRET}",
       "protocol": "openid-connect",
       "standardFlowEnabled": false,
       "implicitFlowEnabled": false,

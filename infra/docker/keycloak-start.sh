@@ -3,8 +3,9 @@
 #
 # A new install gets everything from the realm file (keycloak-realm.json). An install made by an older release keeps
 # its realm, because a realm import never changes a realm that exists. So once the server is up, this script signs in
-# as the realm's `locksmith-server` client (its secret is the database password, which this container already holds).
-# If that fails (an older realm, or a changed database password), it stops the server, adds a one-time admin service
+# as the realm's `locksmith-server` client. Its secret is random and made by the Locksmith server: compose shares it
+# as a file (LOCKSMITH_SERVER_SECRET_FILE), Helm as a Kubernetes secret (LOCKSMITH_SERVER_SECRET). If signing in fails
+# (an older realm, or a new secret), it stops the server, adds a one-time admin service
 # account with Keycloak's own `bootstrap-admin` command, starts again, and with it:
 #   * lets "Forgot your password?" show on the sign-in page (`resetPasswordAllowed`),
 #   * gives the console client its address (`baseUrl`), where that link goes,
@@ -47,8 +48,23 @@ stop() {
 
 kcadm() { "$KC/kcadm.sh" "$@" --config "$ADMIN_CONFIG"; }
 
+# The `locksmith-server` client's secret: given, or read from the file the Locksmith server makes on its first start.
+server_secret() {
+  [ -n "${LOCKSMITH_SERVER_SECRET:-}" ] && return 0
+  local file=${LOCKSMITH_SERVER_SECRET_FILE:-}
+  [ -n "$file" ] || return 1
+  for _ in $(seq 1 60); do
+    if [ -s "$file" ]; then
+      LOCKSMITH_SERVER_SECRET=$(tr -d '\r\n' <"$file")
+      [ "${#LOCKSMITH_SERVER_SECRET}" -ge 32 ] && return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
 signs_in() {
-  kcadm config credentials --server http://127.0.0.1:8080 --realm "$1" --client "$2" --secret "$KC_DB_PASSWORD" \
+  kcadm config credentials --server http://127.0.0.1:8080 --realm "$1" --client "$2" --secret "$LOCKSMITH_SERVER_SECRET" \
     >/dev/null 2>&1
 }
 
@@ -58,7 +74,7 @@ bring_realm_up_to_date() {
   log "updating the sign-in realm for this release"
   stop
   LS_SETUP_CLIENT=locksmith-setup "$KC/kc.sh" bootstrap-admin service --optimized --no-prompt \
-    --client-id:env LS_SETUP_CLIENT --client-secret:env KC_DB_PASSWORD >/dev/null 2>&1 ||
+    --client-id:env LS_SETUP_CLIENT --client-secret:env LOCKSMITH_SERVER_SECRET >/dev/null 2>&1 ||
     log "a one-time admin account exists already; using it"
   start "$@"
   wait_ready || { log "the sign-in service did not start again"; return 1; }
@@ -74,9 +90,9 @@ bring_realm_up_to_date() {
   if [ -z "$server" ]; then
     kcadm create clients -r locksmith -s clientId=locksmith-server -s enabled=true -s publicClient=false \
       -s serviceAccountsEnabled=true -s standardFlowEnabled=false -s directAccessGrantsEnabled=false \
-      -s "secret=$KC_DB_PASSWORD" >/dev/null
+      -s "secret=$LOCKSMITH_SERVER_SECRET" >/dev/null
   else
-    kcadm update "clients/$server" -r locksmith -s serviceAccountsEnabled=true -s "secret=$KC_DB_PASSWORD" >/dev/null
+    kcadm update "clients/$server" -r locksmith -s serviceAccountsEnabled=true -s "secret=$LOCKSMITH_SERVER_SECRET" >/dev/null
   fi
   kcadm add-roles -r locksmith --uusername service-account-locksmith-server --cclientid realm-management \
     --rolename manage-users >/dev/null
@@ -95,8 +111,19 @@ bring_realm_up_to_date() {
 }
 
 trap 'stop; exit 143' TERM INT
+if server_secret; then
+  export LOCKSMITH_SERVER_SECRET
+  manage=1
+else
+  # No secret from the Locksmith server: the realm file still needs one, so it gets a random secret nobody holds, and
+  # password reset stays off.
+  log "no secret for the locksmith-server client; password reset stays off"
+  LOCKSMITH_SERVER_SECRET=$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n')
+  export LOCKSMITH_SERVER_SECRET
+  manage=
+fi
 start "$@"
-if wait_ready; then
+if [ -n "$manage" ] && wait_ready; then
   if signs_in locksmith locksmith-server; then
     rm -f "$ADMIN_CONFIG"
   else

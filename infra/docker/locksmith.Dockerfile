@@ -47,6 +47,8 @@ COPY LICENSE /usr/share/locksmith/LICENSE
 COPY --from=server /locksmith /usr/local/bin/locksmith
 COPY --from=console /console /usr/share/locksmith/console
 COPY --from=server --chown=65532:65532 /data-empty /data
+# Where the server keeps the sign-in service's admin client secret, on a volume compose shares with that service.
+COPY --from=server --chown=65532:65532 /data-empty /run/locksmith-issuer
 ENV LOCKSMITH_DATA_DIR=/data \
     LOCKSMITH_BIND=0.0.0.0:8080 \
     LOCKSMITH_GATEWAY_BIND=0.0.0.0:8081 \

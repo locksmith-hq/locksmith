@@ -68,7 +68,7 @@ spec:
             - name: LOCKSMITH_CONSOLE_OIDC_CLIENT_ID
               value: locksmith-web
             # Password reset: the server sets a new password through Keycloak's admin API as its `locksmith-server`
-            # client (allowed only to manage users). Its secret is the database password.
+            # client (allowed only to manage users), with a random secret made on install.
             - name: LOCKSMITH_ISSUER_ADMIN_URL
               value: http://{{ $fullname }}-keycloak:{{ .Values.service.authPort }}
             - name: LOCKSMITH_ISSUER_ADMIN_REALM
@@ -76,7 +76,10 @@ spec:
             - name: LOCKSMITH_ISSUER_ADMIN_CLIENT_ID
               value: locksmith-server
             - name: LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET
-              value: $(LOCKSMITH_DB_PASSWORD)
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}-issuer-admin
+                  key: client-secret
             {{- if $smtp.host }}
             # Notification email (off unless host, port and from are all set).
             - name: SMTP_HOST

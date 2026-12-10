@@ -129,6 +129,10 @@ pub const ENV_ISSUER_ADMIN_REALM: &str = "LOCKSMITH_ISSUER_ADMIN_REALM";
 pub const ENV_ISSUER_ADMIN_CLIENT_ID: &str = "LOCKSMITH_ISSUER_ADMIN_CLIENT_ID";
 /// That client's secret. Secret value: never logged.
 pub const ENV_ISSUER_ADMIN_CLIENT_SECRET: &str = "LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET";
+/// Instead of [`ENV_ISSUER_ADMIN_CLIENT_SECRET`]: a file that holds it. The server makes the file with a new
+/// random secret when it is missing, so a self-hosted install needs no setting for it: the bundled sign-in service
+/// reads the same file (compose shares it through a volume) and gives its `locksmith-server` client that secret.
+pub const ENV_ISSUER_ADMIN_CLIENT_SECRET_FILE: &str = "LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE";
 
 /// Shortest accepted gateway service token, in bytes (a 256-bit random token in hex or base64
 /// is longer). Shorter values are rejected rather than accepted as a guessable credential.
@@ -677,11 +681,41 @@ fn issuer_admin_from(
         realm: value(ENV_ISSUER_ADMIN_REALM).ok_or(ConfigError::Missing(ENV_ISSUER_ADMIN_REALM))?,
         client_id: value(ENV_ISSUER_ADMIN_CLIENT_ID)
             .ok_or(ConfigError::Missing(ENV_ISSUER_ADMIN_CLIENT_ID))?,
-        client_secret: SecretString::from(
-            value(ENV_ISSUER_ADMIN_CLIENT_SECRET)
-                .ok_or(ConfigError::Missing(ENV_ISSUER_ADMIN_CLIENT_SECRET))?,
-        ),
+        client_secret: match (
+            value(ENV_ISSUER_ADMIN_CLIENT_SECRET),
+            value(ENV_ISSUER_ADMIN_CLIENT_SECRET_FILE),
+        ) {
+            (Some(secret), _) => SecretString::from(secret),
+            (None, Some(file)) => secret_file(std::path::Path::new(&file))
+                .ok_or(ConfigError::Invalid(ENV_ISSUER_ADMIN_CLIENT_SECRET_FILE))?,
+            (None, None) => return Err(ConfigError::Missing(ENV_ISSUER_ADMIN_CLIENT_SECRET)),
+        },
     }))
+}
+
+/// The secret in `path`, after making the file with a new random one (256 bits, base64url) when it is missing.
+/// `None` when it cannot be read or made, or holds less than 32 characters.
+fn secret_file(path: &std::path::Path) -> Option<SecretString> {
+    use base64::Engine as _;
+    use std::io::Write as _;
+    if !path.exists() {
+        let random = ls_crypto::SecretKey32::random().ok()?;
+        let text = zeroize::Zeroizing::new(
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random.expose()),
+        );
+        // `create_new`: when two starts race, the second reads the first one's file.
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            f.write_all(text.as_bytes()).ok()?;
+            f.sync_all().ok()?;
+        }
+    }
+    let text = zeroize::Zeroizing::new(std::fs::read_to_string(path).ok()?);
+    let secret = text.trim();
+    (secret.len() >= 32).then(|| SecretString::from(secret.to_owned()))
 }
 
 /// `scheme://host[:port]` with an http(s) scheme and nothing after the authority.
@@ -1045,6 +1079,22 @@ mod tests {
         bad.push((ENV_ISSUER_ADMIN_URL, "not a url"));
         let err = Config::from_lookup(lookup(&with(&bad))).err().unwrap();
         assert_eq!(err, ConfigError::Invalid(ENV_ISSUER_ADMIN_URL));
+    }
+
+    #[test]
+    fn the_issuer_admin_secret_file_is_made_once_and_then_read() {
+        use secrecy::ExposeSecret as _;
+        let dir = std::env::temp_dir().join(format!("ls-issuer-secret-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("secret");
+        let first = secret_file(&path).expect("made");
+        assert!(first.expose_secret().len() >= 43);
+        let again = secret_file(&path).expect("read");
+        assert_eq!(first.expose_secret(), again.expose_secret());
+        std::fs::write(&path, "short\n").unwrap();
+        assert!(secret_file(&path).is_none(), "a short secret is refused");
+        assert!(secret_file(&dir.join("no-such-dir/secret")).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -37,11 +37,12 @@ services:
       LOCKSMITH_OIDC_JWKS_URL: http://keycloak:8080/realms/locksmith/protocol/openid-connect/certs
       LOCKSMITH_CONSOLE_OIDC_CLIENT_ID: locksmith-web
       # Password reset: the server sets a new password through the sign-in service's admin API, as its
-      # `locksmith-server` client (allowed only to manage users). Its secret is the database password.
+      # `locksmith-server` client (allowed only to manage users). The server makes that client's random secret on
+      # first start, in the `issuer` volume, and the sign-in service reads it from there.
       LOCKSMITH_ISSUER_ADMIN_URL: http://keycloak:8080
       LOCKSMITH_ISSUER_ADMIN_REALM: locksmith
       LOCKSMITH_ISSUER_ADMIN_CLIENT_ID: locksmith-server
-      LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE: /run/locksmith-issuer/client-secret
       # Notification email through an SMTP relay: off unless SMTP_HOST, SMTP_PORT and SMTP_FROM are set in .env.
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
@@ -50,6 +51,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     ports: ["${LOCKSMITH_PORT:-8080}:8080"]
+    volumes: ["data:/data", "issuer:/run/locksmith-issuer"]
     depends_on:
       postgres: {condition: service_healthy}
 
@@ -79,9 +81,14 @@ services:
       KC_PROXY_HEADERS: xforwarded
       # The console's address, for the realm's redirect rules.
       LOCKSMITH_URL: ${LOCKSMITH_URL:-http://localhost:8080}
+      # The `locksmith-server` client's secret, made by the server (see LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE).
+      LOCKSMITH_SERVER_SECRET_FILE: /run/locksmith-issuer/client-secret
     ports: ["${LOCKSMITH_AUTH_PORT:-8180}:8080"]
+    volumes: ["issuer:/run/locksmith-issuer:ro"]
     depends_on:
       postgres: {condition: service_healthy}
+      # Started first, so the shared volume takes the server's ownership and the server can write its secret there.
+      locksmith: {condition: service_started}
     healthcheck:
       # No curl in the image: speak HTTP over bash's /dev/tcp to the management port.
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -m1 '\"status\"' <&3 | grep -q UP"]
@@ -114,4 +121,5 @@ configs:
 
 volumes:
   data:
+  issuer:
   db:

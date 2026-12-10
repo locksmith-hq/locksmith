@@ -62,7 +62,8 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_ISSUER_ADMIN_URL` | *compose*: Keycloak inside the compose network | Where the server reaches the sign-in service's admin API, to set a new password from a reset link. Unset: no password reset. |
 | `LOCKSMITH_ISSUER_ADMIN_REALM` | *compose*: `locksmith` | The realm the server sets passwords in. |
 | `LOCKSMITH_ISSUER_ADMIN_CLIENT_ID` | *compose*: `locksmith-server` | The server's admin client at the sign-in service. It may only manage users. |
-| `LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET` *secret* | *compose*: `POSTGRES_PASSWORD` | That client's secret. The bundled sign-in service gives the client the database password as its secret, so change both together. |
+| `LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET` *secret* | *Helm*: a random secret made on install | That client's secret. Set this or `LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE`. |
+| `LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE` | *compose*: `/run/locksmith-issuer/client-secret` | A file that holds that client's secret. The server makes it with a new random secret when it is missing, and the bundled sign-in service reads the same file from a shared volume. |
 | `LOCKSMITH_CONSOLE_OIDC_ISSUER` | `LOCKSMITH_OIDC_ISSUER` | The issuer as the browser reaches it, when that differs from the one the server checks. |
 | `LOCKSMITH_CONSOLE_OIDC_CLIENT_ID` | *compose*: `locksmith-web` | The console's client id at the issuer. |
 | `LOCKSMITH_CONSOLE_OIDC_RESOURCE` | unset | The `resource` the console asks the issuer for, when the issuer needs one to put the API in the audience. |

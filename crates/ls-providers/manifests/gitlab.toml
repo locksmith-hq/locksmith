@@ -1,0 +1,56 @@
+# GitLab: a project's CI/CD variables, on gitlab.com or a self-managed instance
+# (https://docs.gitlab.com/api/project_level_variables/). The listing reads one page of 100 and shows every
+# environment scope: a key that exists only in another scope fails on update and is reported, never overwritten.
+id = "gitlab"
+name = "GitLab"
+category = "ci"
+docs = "https://docs.gitlab.com/api/project_level_variables/"
+egress = ["gitlab.com", "config:instance_url"]
+base_url = "{{config.instance_url}}/api/v4"
+
+[capabilities]
+import = true
+sync_out = true
+delete = true
+
+[naming]
+allowed = "^[A-Za-z0-9_]+$"
+max_len = 255
+
+[[auth]]
+method = "api-key"
+label = "Access token"
+fields = [{ name = "token", label = "Project or personal access token", secret = true, help = "Settings > Access tokens, with the api scope and the Maintainer role." }]
+headers = { PRIVATE-TOKEN = "{{auth.token}}" }
+
+[[config]]
+name = "instance_url"
+label = "GitLab URL"
+default = "https://gitlab.com"
+pattern = "https://[A-Za-z0-9.-]+(:[0-9]+)?"
+
+[scope]
+fields = [
+  { name = "project_id", label = "Project ID", pattern = "[0-9]+", example = "4815162342" },
+  { name = "environment", label = "Environment scope", default = "*" },
+]
+
+[ops.list]
+request = { path = "/projects/{{scope.project_id}}/variables", query = { per_page = "100" } }
+items = "$[*]"
+key = "$.key"
+value = "$.value"
+# Variables are addressed by key: the key is the id an update needs.
+remote_id = "$.key"
+
+[ops.create]
+request = { method = "POST", path = "/projects/{{scope.project_id}}/variables", body = { key = "{{key}}", value = "{{value}}", environment_scope = "{{scope.environment}}", raw = true } }
+
+[ops.update]
+request = { method = "PUT", path = "/projects/{{scope.project_id}}/variables/{{remote_id}}", query = { "filter[environment_scope]" = "{{scope.environment}}" }, body = { value = "{{value}}", raw = true } }
+
+[ops.delete]
+request = { method = "DELETE", path = "/projects/{{scope.project_id}}/variables/{{remote_id}}", query = { "filter[environment_scope]" = "{{scope.environment}}" } }
+
+[limits]
+rps = 5

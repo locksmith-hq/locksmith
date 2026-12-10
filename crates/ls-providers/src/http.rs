@@ -196,16 +196,17 @@ impl HttpProvider {
         };
         let method =
             Method::from_bytes(req.method.as_bytes()).map_err(|_| ProviderError::Invalid)?;
-        let mut rb = self
-            .client
-            .request(method, url)
-            .headers(self.headers(req, ctx)?);
+        let headers = self.headers(req, ctx)?;
+        // A manifest may name its own media type (JSON:API's `application/vnd.api+json`); the body's is the default.
+        let own_type = headers.contains_key(reqwest::header::CONTENT_TYPE);
+        let mut rb = self.client.request(method, url).headers(headers);
         if let Some((mut bytes, ct)) = self.body(req, ctx)? {
+            if !own_type {
+                rb = rb.header(reqwest::header::CONTENT_TYPE, ct);
+            }
             // reqwest owns the body it sends and never wipes it: that one copy is known. Moving the buffer out
             // leaves no second copy here.
-            rb = rb
-                .header(reqwest::header::CONTENT_TYPE, ct)
-                .body(std::mem::take(&mut *bytes));
+            rb = rb.body(std::mem::take(&mut *bytes));
         }
         self.pace().await;
         let mut resp = rb.send().await.map_err(|_| ProviderError::Transient)?;

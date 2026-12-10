@@ -1,0 +1,44 @@
+# CircleCI: a project's environment variables (https://circleci.com/docs/api/v2/).
+id = "circleci"
+name = "CircleCI"
+category = "ci"
+docs = "https://circleci.com/docs/api/v2/"
+egress = ["circleci.com"]
+base_url = "https://circleci.com/api/v2"
+
+[capabilities]
+sync_out = true
+delete = true
+# Values come back masked.
+write_only = true
+
+[naming]
+allowed = "^[A-Za-z_][A-Za-z0-9_]*$"
+
+[[auth]]
+method = "api-key"
+label = "Personal API token"
+fields = [{ name = "token", label = "API token", secret = true, help = "User Settings > Personal API Tokens." }]
+headers = { Circle-Token = "{{auth.token}}" }
+
+[scope]
+fields = [
+  { name = "vcs", label = "Code host", enum = ["gh", "bb", "circleci"], default = "gh" },
+  { name = "org", label = "Organization", example = "acme" },
+  { name = "repo", label = "Project", example = "web" },
+]
+
+[ops.list]
+request = { path = "/project/{{scope.vcs}}/{{scope.org}}/{{scope.repo}}/envvar" }
+items = "$.items[*]"
+key = "$.name"
+paginate = { next = "$.next_page_token", param = "page-token" }
+
+[ops.put]
+request = { method = "POST", path = "/project/{{scope.vcs}}/{{scope.org}}/{{scope.repo}}/envvar", body = { name = "{{key}}", value = "{{value}}" } }
+
+[ops.delete]
+request = { method = "DELETE", path = "/project/{{scope.vcs}}/{{scope.org}}/{{scope.repo}}/envvar/{{key}}" }
+
+[limits]
+rps = 5

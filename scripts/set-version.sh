@@ -2,7 +2,7 @@
 # Set the release version everywhere it is written down:
 #   scripts/set-version.sh 0.1.0-beta.4
 # [workspace.package] in Cargo.toml, the crates that pin a sibling by version, the desktop app, the OpenAPI contract,
-# the Claude Code plugin, and both lockfiles. The cut-release workflow runs it; it is also fine by hand.
+# the Claude Code plugin, the docs site's latest release, and both lockfiles. The cut-release workflow runs it; it is also fine by hand.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 new=${1:?usage: scripts/set-version.sh <version>}
@@ -22,6 +22,11 @@ grep -rlE "version = \"$o\", path = " --include=Cargo.toml crates services apps 
 sed -i.bak -E "0,/^version = \"$o\"/s//version = \"$new\"/" apps/desktop/src-tauri/Cargo.toml
 sed -i.bak -E "s/^    \"version\": \"$o\"$/    \"version\": \"$new\"/" services/control-plane/openapi.json
 sed -i.bak -E "s/^  \"version\": \"$o\",$/  \"version\": \"$new\",/" integrations/claude-code/.claude-plugin/plugin.json
+# The docs: the latest release in apps/docs/src/site.ts and on the Releases page, and the `VERSION=<old>` lines of
+# its install and upgrade pages.
+sed -i.bak -E "s/^export const LATEST = \"$o\";$/export const LATEST = \"$new\";/" apps/docs/src/site.ts
+grep -rlE "VERSION=$o( |$|\`)" apps/docs/content | xargs -r sed -i.bak -E "s/VERSION=$o( |$|\`)/VERSION=$new\1/g"
+sed -i.bak -E "s/^The latest release is \`$o\`\./The latest release is \`$new\`./" apps/docs/content/reference/releases.md
 find crates services apps integrations -name '*.bak' -delete
 rm -f services/control-plane/openapi.json.bak
 
@@ -34,5 +39,6 @@ left=$(grep -lE "^version = \"$o\"|version = \"$o\", path = " Cargo.toml crates/
   apps/desktop/src-tauri/Cargo.toml 2>/dev/null || true)
 grep -qE "^    \"version\": \"$o\"$" services/control-plane/openapi.json && left="$left openapi.json"
 grep -qE "^  \"version\": \"$o\",$" integrations/claude-code/.claude-plugin/plugin.json && left="$left plugin.json"
+grep -qE "^export const LATEST = \"$o\";$" apps/docs/src/site.ts && left="$left site.ts"
 [ -z "${left// }" ] || { echo "still $old in: $left" >&2; exit 1; }
 echo "$old -> $new"

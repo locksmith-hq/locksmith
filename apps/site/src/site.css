@@ -535,6 +535,7 @@
   .plans { display: grid; gap: 16px; }
   .plan { display: grid; grid-template-rows: auto auto auto 1fr auto; gap: 8px; padding: 28px; }
   .plan-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .plan-head [data-slot="pill"] { flex: none; white-space: nowrap; }
   .plan h3 { font-size: 24px; line-height: 30px; font-weight: 500; letter-spacing: -0.01em; }
   .plan-price { margin-top: 12px; font-size: 48px; line-height: 52px; font-weight: 500; letter-spacing: -0.03em; }
   .plan[data-paid] .plan-price { font-size: 32px; color: var(--ink-soft); }
@@ -546,7 +547,10 @@
   .plan-ops li { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); font: 500 14px/20px var(--font-mono); }
   @media (min-width: 1024px) {
     .plans { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
-    .plan-never { padding-inline: 16px 0; }
+    /* Under the three plans, across the page: the text on the left, the four operations in a row beside it. */
+    .plan-never { grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.4fr); grid-template-rows: none; align-items: center; column-gap: 24px; padding: 28px 0 0; }
+    .plan-never .plan-ops { grid-column: 3; grid-row: 1 / span 2; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 0; }
+    .plan-never-icon { grid-row: 1 / span 2; }
   }
 
   /* Points in a row across the page, over a rule: what is built, or how a protection is labelled. */

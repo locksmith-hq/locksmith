@@ -7,8 +7,7 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 
 import { join, MESSAGES, WAITLIST_URL } from "../waitlist";
 
-const NOTE =
-  "One email to confirm your address, one when Locksmith Cloud opens. Nothing else, and every email has an unsubscribe link.";
+const NOTE = "We email you when Locksmith Cloud opens. Nothing else, and every email has an unsubscribe link.";
 
 /** The email field and button. Shown only when the site was built with the waiting list's address. */
 function Form({ url }: { url: string }) {

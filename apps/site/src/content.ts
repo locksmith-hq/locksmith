@@ -15,7 +15,7 @@ export const HERO = {
   title: "Secret management, built for AI agents",
   // The count is the agent plugins in integrations/.
   lead: "One console for every secret, from one developer to a whole organization. Agents push to Git, call APIs and use AWS, and the key never leaves Locksmith. Open source, with plugins for 9 coding agents.",
-  note: "One email to confirm, one when Locksmith opens. Nothing else, and you can unsubscribe any time.",
+  note: "We email you when Locksmith Cloud opens. Nothing else, and you can unsubscribe any time.",
   /** AGENTS.md: anything that touches plaintext secrets, keys or proxies is Rust, secrets in zeroizing types. */
   rust: {
     name: "Built with Rust",
@@ -392,7 +392,12 @@ export const PRICING = {
       state: "Beta",
       price: "$0",
       note: "Open source, on your own servers. Public beta.",
-      items: ["All eight products", "Plugins for 9 coding agents", "Relay and revoke", "The full activity trail"],
+      items: [
+        "Every product in the open repository",
+        "Plugins for 9 coding agents",
+        "Relay and revoke",
+        "The full activity trail",
+      ],
       action: { label: "Install the beta", href: `${DOCS}self-hosting/quick-start/` },
     },
     {

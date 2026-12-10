@@ -453,8 +453,25 @@ pub async fn give_pass(
     .await
 }
 
-/// Whether `by` made `member` a password reset link in the last 24 hours (`password_resets.made_by`), inside the
-/// caller's transaction (bound to `org_id`).
+/// How long one person may not both choose a member's password (a reset link they made) and let the member skip
+/// the code (a sign-in pass they gave). A password set through a link stays until the member changes it, and a pass
+/// leaves a proven sign-in behind, so this is much longer than either lasts.
+pub const TAKEOVER_WINDOW_DAYS: i32 = 30;
+
+/// Hold, until the caller's transaction ends, the lock that makes the reset-link and sign-in-pass checks for one
+/// member run one at a time: two requests at the same moment can not both find "nothing recent".
+pub async fn lock_member(c: &mut PgConnection, org_id: Uuid, member: Uuid) -> sql::Result<()> {
+    sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 7))")
+        .bind(org_id)
+        .bind(member)
+        .execute(c)
+        .await
+        .map(|_| ())
+}
+
+/// Whether `by` made `member` a password reset link that was made or used in the last [`TAKEOVER_WINDOW_DAYS`],
+/// inside the caller's transaction (bound to `org_id`). A used link counts from its use: that is when the password
+/// became one `by` may know.
 pub async fn made_reset_recently(
     c: &mut PgConnection,
     org_id: Uuid,
@@ -463,17 +480,18 @@ pub async fn made_reset_recently(
 ) -> sql::Result<bool> {
     sql::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM password_resets WHERE org_id = $1 AND user_id = $2 AND made_by = $3 \
-         AND created_at > now() - interval '24 hours')",
+         AND COALESCE(used_at, created_at) > now() - make_interval(days => $4))",
     )
     .bind(org_id)
     .bind(member)
     .bind(by)
+    .bind(TAKEOVER_WINDOW_DAYS)
     .fetch_one(c)
     .await
 }
 
-/// Whether `by` gave `member` a sign-in pass in the last 24 hours, inside the caller's transaction (bound to
-/// `org_id`).
+/// Whether `by` gave `member` a sign-in pass in the last [`TAKEOVER_WINDOW_DAYS`], inside the caller's transaction
+/// (bound to `org_id`).
 pub async fn gave_pass_recently(
     c: &mut PgConnection,
     org_id: Uuid,
@@ -482,11 +500,12 @@ pub async fn gave_pass_recently(
 ) -> sql::Result<bool> {
     sql::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM sign_in_passes WHERE org_id = $1 AND user_id = $2 AND given_by = $3 \
-         AND given_at > now() - interval '24 hours')",
+         AND given_at > now() - make_interval(days => $4))",
     )
     .bind(org_id)
     .bind(member)
     .bind(by)
+    .bind(TAKEOVER_WINDOW_DAYS)
     .fetch_one(c)
     .await
 }

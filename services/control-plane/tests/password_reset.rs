@@ -501,6 +501,27 @@ async fn one_person_does_not_both_reset_and_pass_a_member_and_the_member_hears_o
         .await
         .expect(StatusCode::NO_CONTENT);
     let sent = t.sent(2).await;
+    // A link made long ago but used now still counts: the password it set is one Ben may know.
+    t.w.exec(
+        "UPDATE password_resets SET created_at = now() - interval '40 days', used_at = now() \
+         WHERE user_id = $1",
+        &[t.w.internal_id(&mia).await],
+    )
+    .await;
+    let r =
+        t.w.as_("ben")
+            .org(t.workspace)
+            .post(&pass, json!({}))
+            .await
+            .expect(StatusCode::CONFLICT);
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("password reset link"),
+        "{}",
+        r.body
+    );
     let to_mia: Vec<&str> = sent
         .iter()
         .filter(|m| m.to == "mia@acme.test")

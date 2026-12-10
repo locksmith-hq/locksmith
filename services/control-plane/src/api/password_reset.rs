@@ -201,9 +201,10 @@ pub async fn make_link(
         .with_org(org, move |c| {
             Box::pin(async move {
                 // One person must not both choose a member's password and let them skip their code.
+                crate::second_step::lock_member(c, org_id, member).await?;
                 if crate::second_step::gave_pass_recently(c, org_id, me, member).await? {
                     return Err(ApiError::conflict(
-                        "You gave this member a sign-in pass in the last 24 hours. Ask another owner or admin to \
+                        "You gave this member a sign-in pass in the last 30 days. Ask another owner or admin to \
                          make the reset link.",
                     ));
                 }

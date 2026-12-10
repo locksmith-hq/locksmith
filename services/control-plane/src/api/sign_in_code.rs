@@ -443,9 +443,10 @@ pub async fn give_pass(
                     return Err(ApiError::forbidden());
                 }
                 // One person must not both choose a member's password (a reset link they made) and skip their code.
+                second_step::lock_member(c, org_id, member).await?;
                 if second_step::made_reset_recently(c, org_id, me, member).await? {
                     return Err(ApiError::conflict(
-                        "You made a password reset link for this member in the last 24 hours. Ask another owner or \
+                        "You made a password reset link for this member in the last 30 days. Ask another owner or \
                          admin to give the sign-in pass.",
                     ));
                 }

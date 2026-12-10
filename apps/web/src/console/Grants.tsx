@@ -1012,7 +1012,7 @@ export function Picked({
 }
 
 /** What a grant can cover: one key, every secret of one environment, or every secret of a whole project. */
-export interface Target {
+interface Target {
   /** `key:<secret id>`, `env:<project>/<env>` or `project:<project>`. */
   value: string;
   project: string;

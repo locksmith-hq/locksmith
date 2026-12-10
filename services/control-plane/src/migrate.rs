@@ -317,6 +317,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "secret last used",
         include_str!("../migrations/0062_secret_last_used.sql"),
     ),
+    (
+        63,
+        "password resets",
+        include_str!("../migrations/0063_password_resets.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

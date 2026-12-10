@@ -37,6 +37,8 @@ LABEL org.opencontainers.image.title="Locksmith sign-in" \
       org.opencontainers.image.version="${VERSION}"
 COPY --from=build /opt/keycloak/ /opt/keycloak/
 COPY infra/docker/keycloak-realm.json /opt/keycloak/data/import/locksmith.json
+# Starts Keycloak and brings the realm of an install made by an older release up to date (password reset).
+COPY --chmod=755 infra/docker/keycloak-start.sh /opt/keycloak/bin/locksmith-start.sh
 ENV KC_DB=postgres KC_HEALTH_ENABLED=true KC_HTTP_ENABLED=true KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true
-ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]
+ENTRYPOINT ["/opt/keycloak/bin/locksmith-start.sh"]
 CMD ["start", "--optimized", "--import-realm"]

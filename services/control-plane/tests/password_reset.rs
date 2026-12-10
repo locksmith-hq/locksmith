@@ -418,3 +418,41 @@ async fn removing_a_member_ends_their_link() {
         .expect(StatusCode::NOT_FOUND);
     assert!(t.set().is_empty(), "no password was set");
 }
+
+#[tokio::test]
+async fn the_server_command_makes_a_link_for_a_lone_owner() {
+    let t = Install::new(false).await;
+    let link = ls_control_plane::reset_link::run(
+        t.w.pg.bootstrap(),
+        " Ada@acme.test ",
+        "https://vault.acme.test/",
+    )
+    .await
+    .unwrap();
+    let token = link
+        .strip_prefix("https://vault.acme.test/#/reset/")
+        .expect("a console link");
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": token, "password": "correct horse battery" }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(
+        t.set(),
+        vec![("ada".to_owned(), "correct horse battery".to_owned())]
+    );
+    let ledger = t.w.ledger(t.workspace).await;
+    let made = ledger
+        .iter()
+        .find(|e| e.0 == "auth.password_reset.link_made")
+        .expect("audited");
+    assert!(made.1.contains("server_command"), "{made:?}");
+
+    let missing =
+        ls_control_plane::reset_link::run(t.w.pg.bootstrap(), "nobody@acme.test", "https://x")
+            .await
+            .unwrap_err();
+    assert!(missing.to_string().contains("no member"), "{missing}");
+}

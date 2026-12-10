@@ -9,7 +9,7 @@
   "loginWithEmailAllowed": true,
   "duplicateEmailsAllowed": false,
   "verifyEmail": false,
-  "resetPasswordAllowed": false,
+  "resetPasswordAllowed": true,
   "rememberMe": false,
   "editUsernameAllowed": false,
   "bruteForceProtected": true,
@@ -19,6 +19,7 @@
       "clientId": "locksmith-web",
       "name": "Locksmith web console",
       "enabled": true,
+      "baseUrl": "${LOCKSMITH_URL}",
       "publicClient": true,
       "protocol": "openid-connect",
       "standardFlowEnabled": true,
@@ -164,6 +165,34 @@
         "email",
         "roles"
       ]
+    },
+    {
+      "clientId": "locksmith-server",
+      "name": "Locksmith server (sets a password from a reset link)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${LOCKSMITH_SERVER_SECRET}",
+      "protocol": "openid-connect",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "redirectUris": [],
+      "webOrigins": [],
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-locksmith-server",
+      "enabled": true,
+      "serviceAccountClientId": "locksmith-server",
+      "clientRoles": {
+        "realm-management": ["manage-users"]
+      }
     }
   ]
 }

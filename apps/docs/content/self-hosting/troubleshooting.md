@@ -43,6 +43,20 @@ Wait until `docker compose ps` shows `keycloak` as `healthy`, then reload the pa
 docker compose logs -f keycloak
 ```
 
+## A user forgot their password
+
+- **The install sends email** (`SMTP_*` set, see [Settings](settings.md)): they click **Forgot your password?** on the
+  sign-in page and enter their email. The link in the email works once, for an hour.
+- **No email:** an owner or admin opens **Users**, then the user, and clicks **Make a reset link**. They send the link
+  to the user themselves; it works once, for 24 hours. Admins cannot make one for an owner.
+- **The only owner forgot theirs, and there is no email:** make the link on the server:
+
+  ```sh
+  docker compose exec locksmith locksmith password-reset-link you@example.com
+  ```
+
+Choosing a new password signs the user out everywhere. Each link is in Activity.
+
 ## A port is already in use
 
 `docker compose up` fails with an error such as `port is already allocated` or `address already in use` when another

@@ -43,6 +43,12 @@ spec:
             # The console's address, for the realm's redirect rules.
             - name: LOCKSMITH_URL
               value: {{ .Values.urls.console | quote }}
+            # The `locksmith-server` client's secret (password reset), shared with the server.
+            - name: LOCKSMITH_SERVER_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "locksmith.fullname" . }}-issuer-admin
+                  key: client-secret
             {{- with .Values.keycloak.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

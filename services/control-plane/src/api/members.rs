@@ -784,6 +784,53 @@ pub async fn revoke(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What an invite link's page may show before its person signs in.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InvitePreview {
+    /// The address the invite was sent to: the sign-in page fills it in.
+    pub email: String,
+}
+
+/// `POST /v1/invites/preview`: the address an open invite is for, so the sign-in page can fill it
+/// in. No sign-in needed: the link's token is the proof, and it shows only what its own invite
+/// email already told its holder. Every failure is the same `404`, as for accept.
+#[utoipa::path(
+    post,
+    path = "/v1/invites/preview",
+    operation_id = "preview_invite",
+    tag = "members",
+    summary = "Read the address an invite link is for",
+    description = "No sign-in needed. The token travels in the body. `404` for a token that is malformed, unknown, expired, revoked or used.",
+    request_body = AcceptInvite,
+    responses((status = 200, description = "The invite", body = InvitePreview), ReadErrors),
+)]
+pub async fn preview(
+    State(state): State<AppState>,
+    ApiJson(input): ApiJson<AcceptInvite>,
+) -> Result<Response, ApiError> {
+    let token_hash = input.token.hash().ok_or_else(ApiError::not_found)?;
+    let email: Option<String> = state
+        .db()
+        .without_org(move |c| {
+            Box::pin(async move {
+                sql::query("SELECT set_config('app.invite_hash', $1, true)")
+                    .bind(hex::encode(token_hash))
+                    .execute(&mut *c)
+                    .await?;
+                sql::query_scalar(
+                    "SELECT email FROM invites WHERE token_hash = $1 \
+                     AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()",
+                )
+                .bind(token_hash.as_slice())
+                .fetch_optional(&mut *c)
+                .await
+            })
+        })
+        .await?;
+    let email = email.ok_or_else(ApiError::not_found)?;
+    Ok(no_store(Json(InvitePreview { email }).into_response()))
+}
+
 /// `POST /v1/invites/accept`. The invite belongs to another org than the one bound, so it is
 /// reached through the transaction-local `app.invite_hash` and `app.login_user` settings
 /// (migration 0023), which show exactly that invite and allow exactly one membership for the

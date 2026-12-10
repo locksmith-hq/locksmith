@@ -1992,6 +1992,19 @@
         ],
         "type": "object"
       },
+      "InvitePreview": {
+        "description": "What an invite link's page may show before its person signs in.",
+        "properties": {
+          "email": {
+            "description": "The address the invite was sent to: the sign-in page fills it in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
       "Jwk": {
         "description": "One public key in the JWKS: a composite `AKP` key (draft-ietf-jose-pq-composite-sigs).",
         "properties": {
@@ -11828,6 +11841,78 @@
           }
         ],
         "summary": "Accept an invite",
+        "tags": [
+          "members"
+        ]
+      }
+    },
+    "/v1/invites/preview": {
+      "post": {
+        "description": "No sign-in needed. The token travels in the body. `404` for a token that is malformed, unknown, expired, revoked or used.",
+        "operationId": "preview_invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitePreview"
+                }
+              }
+            },
+            "description": "The invite"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "Read the address an invite link is for",
         "tags": [
           "members"
         ]

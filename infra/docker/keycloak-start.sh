@@ -1,0 +1,157 @@
+#!/bin/bash
+# Starts the bundled sign-in service (Keycloak), then makes sure the realm has what this release needs.
+#
+# A new install gets everything from the realm file (keycloak-realm.json). An install made by an older release keeps
+# its realm, because a realm import never changes a realm that exists. So once the server is up, this script signs in
+# as the realm's `locksmith-server` client. Its secret is random and made by the Locksmith server: compose shares it
+# as a file (LOCKSMITH_SERVER_SECRET_FILE), Helm as a Kubernetes secret (LOCKSMITH_SERVER_SECRET). If signing in fails
+# (an older realm, or a new secret), it updates the realm as a one-time admin client of the master realm, made before
+# the server starts with a new random secret known only to this script. The server is never restarted, so health
+# probes see one ordinary start. With that admin client it:
+#   * lets "Forgot your password?" show on the sign-in page (`resetPasswordAllowed`),
+#   * gives the console client its address (`baseUrl`), where that link goes,
+#   * creates or updates `locksmith-server`, allowed only to manage users and given the admin API's scope (the Locksmith
+#     server sets a password from a reset link with it).
+# Every start then deletes its one-time admin client, and any left by an earlier start that was killed, whether or not
+# the realm needed an update. Nothing here prints a secret.
+set -uo pipefail
+
+KC=/opt/keycloak/bin
+ADMIN_CONFIG=/tmp/kcadm.config
+pid=
+
+log() { echo "locksmith: $*" >&2; }
+
+# Ready when the overall status (the first "status" in the answer) is UP: each check has a status of its own, and
+# one of them is UP while the server still starts.
+ready() {
+  (exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\r\n\r\n' >&3 &&
+    grep -m1 '"status"' <&3 | grep -q '"UP"') 2>/dev/null
+}
+
+wait_ready() {
+  for _ in $(seq 1 150); do
+    ready && return 0
+    kill -0 "$pid" 2>/dev/null || return 1
+    sleep 2
+  done
+  return 1
+}
+
+start() {
+  "$KC/kc.sh" "$@" &
+  pid=$!
+}
+
+stop() {
+  kill -TERM "$pid" 2>/dev/null
+  wait "$pid"
+}
+
+kcadm() { "$KC/kcadm.sh" "$@" --config "$ADMIN_CONFIG"; }
+
+# The `locksmith-server` client's secret: given, or read from the file the Locksmith server makes on its first start.
+server_secret() {
+  [ -n "${LOCKSMITH_SERVER_SECRET:-}" ] && return 0
+  local file=${LOCKSMITH_SERVER_SECRET_FILE:-}
+  [ -n "$file" ] || return 1
+  for _ in $(seq 1 60); do
+    if [ -s "$file" ]; then
+      LOCKSMITH_SERVER_SECRET=$(tr -d '\r\n' <"$file")
+      [ "${#LOCKSMITH_SERVER_SECRET}" -ge 32 ] && return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+signs_in() {
+  kcadm config credentials --server http://127.0.0.1:8080 --realm "$1" --client "$2" --secret "$LOCKSMITH_SERVER_SECRET" \
+    >/dev/null 2>&1
+}
+
+client_id() { kcadm get clients -r "$1" -q "clientId=$2" --fields id --format csv --noquotes 2>/dev/null | head -n1; }
+
+SETUP_PREFIX=locksmith-setup-
+
+bring_realm_up_to_date() {
+  log "updating the sign-in realm for this release"
+  kcadm update realms/locksmith -s resetPasswordAllowed=true >/dev/null || log "could not turn on Forgot your password"
+  local web
+  web=$(client_id locksmith locksmith-web)
+  [ -n "$web" ] && [ -n "${LOCKSMITH_URL:-}" ] && { kcadm update "clients/$web" -r locksmith -s "baseUrl=$LOCKSMITH_URL" >/dev/null || log "could not set the console's address"; }
+
+  local server
+  server=$(client_id locksmith locksmith-server)
+  if [ -z "$server" ]; then
+    kcadm create clients -r locksmith -s clientId=locksmith-server -s enabled=true -s publicClient=false \
+      -s serviceAccountsEnabled=true -s standardFlowEnabled=false -s directAccessGrantsEnabled=false \
+      -s "secret=$LOCKSMITH_SERVER_SECRET" >/dev/null
+  else
+    kcadm update "clients/$server" -r locksmith -s serviceAccountsEnabled=true -s "secret=$LOCKSMITH_SERVER_SECRET" >/dev/null
+  fi
+  kcadm add-roles -r locksmith --uusername service-account-locksmith-server --cclientid realm-management \
+    --rolename manage-users >/dev/null
+  # The admin API takes only tokens with the `kc-admin-api` scope (and its audience).
+  server=$(client_id locksmith locksmith-server)
+  local scope
+  scope=$(kcadm get client-scopes -r locksmith --fields id,name --format csv --noquotes 2>/dev/null | grep ',kc-admin-api$' | cut -d, -f1)
+  [ -n "$scope" ] && kcadm update "clients/$server/default-client-scopes/$scope" -r locksmith >/dev/null
+}
+
+# Delete every one-time admin client in the master realm: earlier starts' leftovers first, this start's own last.
+remove_setup_clients() {
+  local id client
+  while IFS=, read -r id client; do
+    [ "$client" = "$SETUP_CLIENT" ] || kcadm delete "clients/$id" -r master >/dev/null
+  done < <(kcadm get clients -r master --fields id,clientId --format csv --noquotes 2>/dev/null | grep ",$SETUP_PREFIX")
+  id=$(client_id master "$SETUP_CLIENT")
+  [ -n "$id" ] && kcadm delete "clients/$id" -r master >/dev/null
+}
+
+trap 'stop; exit 143' TERM INT
+if server_secret; then
+  export LOCKSMITH_SERVER_SECRET
+  manage=1
+else
+  # No secret from the Locksmith server: the realm file still needs one, so it gets a random secret nobody holds, and
+  # password reset stays off.
+  log "no secret for the locksmith-server client; password reset stays off"
+  LOCKSMITH_SERVER_SECRET=$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n')
+  export LOCKSMITH_SERVER_SECRET
+  manage=
+fi
+# This start's one-time admin client. On a new install Keycloak makes it with the master realm, from the
+# KC_BOOTSTRAP_ADMIN_CLIENT_* variables; on an existing one Keycloak's `bootstrap-admin` command makes it before the
+# server starts (it fails on a new install, which has no database yet).
+SETUP_CLIENT=$SETUP_PREFIX$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
+KC_BOOTSTRAP_ADMIN_CLIENT_ID=$SETUP_CLIENT
+KC_BOOTSTRAP_ADMIN_CLIENT_SECRET=$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n')
+export KC_BOOTSTRAP_ADMIN_CLIENT_ID KC_BOOTSTRAP_ADMIN_CLIENT_SECRET
+if [ -n "$manage" ]; then
+  "$KC/kc.sh" bootstrap-admin service --optimized --no-prompt --client-id:env KC_BOOTSTRAP_ADMIN_CLIENT_ID \
+    --client-secret:env KC_BOOTSTRAP_ADMIN_CLIENT_SECRET >/dev/null 2>&1 || true
+fi
+start "$@"
+unset KC_BOOTSTRAP_ADMIN_CLIENT_ID
+if wait_ready; then
+  current=
+  if [ -n "$manage" ] && signs_in locksmith locksmith-server; then current=1; fi
+  rm -f "$ADMIN_CONFIG"
+  if kcadm config credentials --server http://127.0.0.1:8080 --realm master --client "$SETUP_CLIENT" \
+    --secret "$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET" >/dev/null 2>&1; then
+    if [ -n "$manage" ] && [ -z "$current" ]; then
+      bring_realm_up_to_date
+    fi
+    remove_setup_clients
+    rm -f "$ADMIN_CONFIG"
+    if [ -n "$manage" ] && [ -z "$current" ]; then
+      if signs_in locksmith locksmith-server; then log "the sign-in realm is up to date"; else log "the realm update did not take"; fi
+      rm -f "$ADMIN_CONFIG"
+    fi
+  elif [ -n "$manage" ] && [ -z "$current" ]; then
+    log "WARNING: could not sign in as this start's one-time admin client, so the sign-in realm was not updated and password reset stays off"
+  fi
+fi
+unset KC_BOOTSTRAP_ADMIN_CLIENT_SECRET
+wait "$pid"

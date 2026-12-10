@@ -416,3 +416,19 @@ test("the sign-in page of a Cognito deployment offers Google and email only", ()
   expect(screen.queryByRole("button", { name: "Create an account" })).toBeNull();
   expect(screen.getByText("Access is invite-only.")).toBeInTheDocument();
 });
+
+test("an invite's address goes to the issuer as login_hint, on sign-in and sign-up", async () => {
+  window.history.replaceState(null, "", "/#/invite/abc-123");
+  render(<SignIn auth={mk()} invitedEmail="bob@acme.test" />);
+  expect(screen.getByText("bob@acme.test")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue with email" }));
+  await vi.waitFor(() => expect(nav).toHaveLength(2));
+  const [up, inn] = nav.map((u) => new URL(u));
+  expect(up!.searchParams.get("prompt")).toBe("create");
+  for (const url of [up!, inn!]) expect(url.searchParams.get("login_hint")).toBe("bob@acme.test");
+  window.history.replaceState(null, "", "/");
+  nav.length = 0;
+  await mk().signIn("email");
+  expect(new URL(nav[0]!).searchParams.has("login_hint")).toBe(false);
+});

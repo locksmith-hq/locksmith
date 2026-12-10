@@ -72,7 +72,16 @@ export function linkPurpose(hash: string): { title: string; text: string } | und
   return undefined;
 }
 
-export function SignIn({ auth, notice }: { auth: AuthService; notice?: string }) {
+export function SignIn({
+  auth,
+  notice,
+  invitedEmail,
+}: {
+  auth: AuthService;
+  notice?: string;
+  /** The address an invite link in the address bar is for, when the API told it: the issuer's page fills it in. */
+  invitedEmail?: string;
+}) {
   const providers = auth.providers ?? ["github", "google", "email"];
   const purpose = linkPurpose(location.hash);
   const linkFirst = !!purpose && !!auth.signUp;
@@ -91,7 +100,16 @@ export function SignIn({ auth, notice }: { auth: AuthService; notice?: string })
         {purpose ? (
           <>
             <h2 className="m-0 text-lg font-semibold">{purpose.title}</h2>
-            <p className="m-0 mb-1.5 text-[15px] leading-[22px] text-muted-foreground">{purpose.text}</p>
+            <p className="m-0 mb-1.5 text-[15px] leading-[22px] text-muted-foreground">
+              {invitedEmail ? (
+                <>
+                  You were invited as <strong className="text-foreground">{invitedEmail}</strong>. Sign in or create an
+                  account with that address.
+                </>
+              ) : (
+                purpose.text
+              )}
+            </p>
           </>
         ) : (
           <p className="m-0 mb-1.5 text-[15px] leading-[22px] text-muted-foreground">
@@ -106,7 +124,7 @@ export function SignIn({ auth, notice }: { auth: AuthService; notice?: string })
         <section aria-label="Sign in" className="flex w-full flex-col gap-2.5">
           {/* A setup or invite link is mostly opened by someone with no account yet: that comes first. */}
           {linkFirst && (
-            <Button size="lg" className="w-full" onClick={() => void auth.signUp?.()}>
+            <Button size="lg" className="w-full" onClick={() => void auth.signUp?.(invitedEmail)}>
               Create an account
             </Button>
           )}
@@ -116,7 +134,7 @@ export function SignIn({ auth, notice }: { auth: AuthService; notice?: string })
               variant={i === 0 && !linkFirst ? "default" : "outline"}
               size="lg"
               className="w-full"
-              onClick={() => void auth.signIn(p)}
+              onClick={() => void auth.signIn(p, invitedEmail)}
             >
               {ICONS[p]}
               {CHOICES[p]}

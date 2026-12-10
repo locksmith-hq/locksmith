@@ -195,6 +195,39 @@ export const settings = [
     meaning: "Where the server fetches the issuer's signing keys. An `http` or `https` URL the container can reach.",
   },
   {
+    name: "LOCKSMITH_ISSUER_ADMIN_URL",
+    group: "server",
+    default: "*compose*: Keycloak inside the compose network",
+    meaning:
+      "Where the server reaches the sign-in service's admin API, to set a new password from a reset link. Unset: no password reset.",
+  },
+  {
+    name: "LOCKSMITH_ISSUER_ADMIN_REALM",
+    group: "server",
+    default: "*compose*: `locksmith`",
+    meaning: "The realm the server sets passwords in.",
+  },
+  {
+    name: "LOCKSMITH_ISSUER_ADMIN_CLIENT_ID",
+    group: "server",
+    default: "*compose*: `locksmith-server`",
+    meaning: "The server's admin client at the sign-in service. It may only manage users.",
+  },
+  {
+    name: "LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET",
+    group: "server",
+    secret: true,
+    default: "*Helm*: a random secret made on install",
+    meaning: "That client's secret. Set this or `LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE`.",
+  },
+  {
+    name: "LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE",
+    group: "server",
+    default: "*compose*: `/run/locksmith-issuer/client-secret`",
+    meaning:
+      "A file that holds that client's secret. The server makes it with a new random secret when it is missing, and the bundled sign-in service reads the same file from a shared volume.",
+  },
+  {
     name: "LOCKSMITH_CONSOLE_OIDC_ISSUER",
     group: "server",
     default: "`LOCKSMITH_OIDC_ISSUER`",
@@ -449,10 +482,6 @@ export const notForSelfHosting = {
   LOCKSMITH_GATEWAY_CONTROL_PLANE_SIGV4: "the hosted server sits behind an AWS-signed endpoint",
   LOCKSMITH_GATEWAY_UPKEEP: "`request` is for hosts that freeze the process between requests",
   LOCKSMITH_GATEWAY_MCP_STATELESS: "for several gateway instances behind one address",
-  LOCKSMITH_ISSUER_ADMIN_URL: "a Keycloak admin client, not set up by the compose bundle",
-  LOCKSMITH_ISSUER_ADMIN_REALM: "a Keycloak admin client, not set up by the compose bundle",
-  LOCKSMITH_ISSUER_ADMIN_CLIENT_ID: "a Keycloak admin client, not set up by the compose bundle",
-  LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET: "a Keycloak admin client, not set up by the compose bundle",
   // The core runs inside the server process and takes the server's settings.
   LOCKSMITH_CORE_BIND: "the core runs inside the server and needs no listener",
   LOCKSMITH_CORE_SERVICE_TOKEN: "the core runs inside the server and needs no listener",

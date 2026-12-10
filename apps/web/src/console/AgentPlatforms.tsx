@@ -23,7 +23,7 @@ import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { GATEWAY_PLACEHOLDER, agentAddresses } from "./agentLogin";
 import { projects } from "./data";
 import { Empty, Head, Icon, ago, plural, warn } from "./kit";
-import { agentPlatforms, isLive, platformAccessNames, send } from "./live";
+import { agentPlatforms, isLive, platformAccessNames, send, workloadIdentities } from "./live";
 
 /** A trusted agent platform as the page shows it. `access` items are "project" or "project/environment". */
 export interface Platform {
@@ -53,7 +53,8 @@ export function checkPlatform(
   taken: readonly string[],
 ): { field: "name" | "issuer"; message: string } | null {
   if (!f.name.trim()) return { field: "name", message: "Give the platform a name" };
-  if (taken.includes(f.name.trim())) return { field: "name", message: `A platform called ${f.name.trim()} exists` };
+  if (taken.includes(f.name.trim()))
+    return { field: "name", message: `${f.name.trim()} is taken by a platform or a machine. Pick another name` };
   let url: URL;
   try {
     url = new URL(f.issuer.trim());
@@ -143,7 +144,8 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
       {list.length > 0 && <Connect />}
       {adding && (
         <AddPlatform
-          taken={list.map((p) => p.name)}
+          // Platforms and machines share one list of names on the control plane.
+          taken={[...new Set([...list.map((p) => p.name), ...workloadIdentities().map((w) => w.name)])]}
           onClose={() => setAdding(false)}
           onAdded={(p) => {
             setList((l) => [...l, p]);

@@ -17,7 +17,7 @@ import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import type { Client } from "@locksmith/control-plane-client";
 
 /** The shortest password the API accepts; the sign-in service's own rules apply on top. */
-export const MIN_PASSWORD = 12;
+const MIN_PASSWORD = 12;
 
 /** Why a password cannot be sent yet, or undefined when it can. */
 export function passwordProblem(password: string, again: string): string | undefined {

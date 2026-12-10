@@ -1,0 +1,420 @@
+//! Password reset links on a self-hosted install (migration 0063, `api/password_reset.rs`): made by an owner or admin,
+//! or emailed on request, spent once to set a new password at the sign-in service (a wiremock admin API here). Needs
+//! a Docker daemon (throwaway `postgres:18`).
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use axum::http::StatusCode;
+use common::people::World;
+use ls_control_plane::app::AgentOAuth;
+use ls_control_plane::db::sql::Row as _;
+use ls_control_plane::install::SingleWorkspace;
+use ls_control_plane::issuer_admin::{IssuerAdmin, IssuerAdminConfig};
+use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use serde_json::{Value, json};
+use uuid::Uuid;
+use wiremock::matchers::{method, path, path_regex};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+/// The issuer the test people sign in with (`common::people`).
+const ISSUER: &str = "https://id.example.test/realms/acme";
+const SETUP: &str = "/v1/setup";
+const RESET: &str = "/v1/password-reset";
+const REQUEST: &str = "/v1/password-reset/request";
+
+#[derive(Default)]
+struct Outbox(Mutex<Vec<OutboundMail>>);
+
+impl Mailer for Outbox {
+    fn kind(&self) -> &'static str {
+        "test"
+    }
+
+    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(mail.clone());
+            Ok(())
+        })
+    }
+}
+
+impl Outbox {
+    fn sent(&self) -> Vec<OutboundMail> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// The sign-in service's admin API: hands out a token, takes new passwords (refusing any with "weak" in it) and keeps
+/// them, and ends sessions.
+#[derive(Clone, Default)]
+struct Passwords(Arc<Mutex<Vec<(String, String)>>>);
+
+impl Respond for Passwords {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        let value = body["value"].as_str().unwrap().to_owned();
+        assert_eq!(body["temporary"], json!(false));
+        if value.contains("weak") {
+            return ResponseTemplate::new(400)
+                .set_body_json(json!({ "error": "invalidPasswordMessage" }));
+        }
+        let sub = req.url.path().split('/').nth(5).unwrap().to_owned();
+        self.0.lock().unwrap().push((sub, value));
+        ResponseTemplate::new(204)
+    }
+}
+
+struct Install {
+    w: World,
+    workspace: Uuid,
+    outbox: Arc<Outbox>,
+    passwords: Passwords,
+    _issuer: MockServer,
+}
+
+impl Install {
+    /// Ada owns the install, Ben is an admin and Mia a member. `mail`: whether the server sends email.
+    async fn new(mail: bool) -> Self {
+        let issuer = MockServer::start().await;
+        let passwords = Passwords::default();
+        Mock::given(method("POST"))
+            .and(path("/realms/acme/protocol/openid-connect/token"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "access_token": "admin-token" })),
+            )
+            .mount(&issuer)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path_regex(
+                r"^/admin/realms/acme/users/[a-z]+/reset-password$",
+            ))
+            .respond_with(passwords.clone())
+            .mount(&issuer)
+            .await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/admin/realms/acme/users/[a-z]+/logout$"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&issuer)
+            .await;
+        let admin = IssuerAdmin::new(
+            &IssuerAdminConfig {
+                url: issuer.uri(),
+                realm: "acme".into(),
+                client_id: "locksmith-api".into(),
+                client_secret: "s3cret".into(),
+            },
+            ISSUER,
+        )
+        .unwrap();
+        let single = Arc::new(SingleWorkspace::new("Acme vault".into()));
+        let setup = serde_json::to_value(single.open_setup().unwrap())
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let outbox = Arc::new(Outbox::default());
+        let mailer: Arc<dyn Mailer> = outbox.clone();
+        let w = World::start_with(move |s| {
+            let s = s
+                .with_single_workspace(single)
+                .with_issuer_admin(admin)
+                .with_agent_oauth(AgentOAuth::new("https://vault.acme.test", None));
+            if mail { s.with_mailer(mailer) } else { s }
+        })
+        .await;
+        let done = w
+            .as_("ada")
+            .post(SETUP, json!({ "token": setup }))
+            .await
+            .expect(StatusCode::OK);
+        let workspace = w.internal_id(done.body["org_id"].as_str().unwrap()).await;
+        for (who, role) in [("ben", "admin"), ("mia", "member")] {
+            w.as_("ada")
+                .org(workspace)
+                .post(
+                    "/v1/orgs/current/invites",
+                    json!({ "email": format!("{who}@acme.test"), "role": role }),
+                )
+                .await
+                .expect(StatusCode::CREATED);
+            w.as_(who).get("/v1/orgs").await.expect(StatusCode::OK);
+        }
+        Self {
+            w,
+            workspace,
+            outbox,
+            passwords,
+            _issuer: issuer,
+        }
+    }
+
+    async fn public_id(&self, who: &str) -> String {
+        self.w
+            .row("SELECT public_id FROM users WHERE subject = $1", who)
+            .await
+            .get("public_id")
+    }
+
+    async fn link(&self, by: &str, of: &str) -> common::people::Reply {
+        let id = self.public_id(of).await;
+        self.w
+            .as_(by)
+            .org(self.workspace)
+            .post(
+                &format!("/v1/orgs/current/members/{id}/password-reset-link"),
+                json!({}),
+            )
+            .await
+    }
+
+    async fn kinds(&self) -> Vec<String> {
+        self.w
+            .ledger(self.workspace)
+            .await
+            .into_iter()
+            .map(|e| e.0)
+            .collect()
+    }
+
+    fn set(&self) -> Vec<(String, String)> {
+        self.passwords.0.lock().unwrap().clone()
+    }
+
+    /// The emails sent once `n` are out (the server sends them after it answers), and a moment more for any extra.
+    async fn sent(&self, n: usize) -> Vec<OutboundMail> {
+        for _ in 0..100 {
+            if self.outbox.sent().len() >= n {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        self.outbox.sent()
+    }
+
+    async fn user_id(&self, who: &str) -> Uuid {
+        self.w
+            .row("SELECT id FROM users WHERE subject = $1", who)
+            .await
+            .get("id")
+    }
+}
+
+#[tokio::test]
+async fn an_owner_makes_a_link_and_it_sets_the_password_once() {
+    let t = Install::new(false).await;
+
+    // A member makes none, nobody makes one for themselves, and an admin makes none for an owner.
+    t.link("mia", "ben").await.expect(StatusCode::FORBIDDEN);
+    t.link("ada", "ada").await.expect(StatusCode::CONFLICT);
+    t.link("ben", "ada").await.expect(StatusCode::FORBIDDEN);
+
+    let made = t.link("ada", "mia").await.expect(StatusCode::CREATED);
+    let token = made.body["token"].as_str().unwrap().to_owned();
+    assert_eq!(token.len(), 43);
+    assert!(made.body["expires_at"].is_string());
+
+    // Anyone holding the link sets the password, with no sign-in; too short is refused before the sign-in service.
+    let r =
+        t.w.anonymous()
+            .post(RESET, json!({ "token": token, "password": "short" }))
+            .await
+            .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        r.body["detail"].as_str().unwrap().contains("12"),
+        "{}",
+        r.body
+    );
+    // The sign-in service's own refusal leaves the link working.
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": token, "password": "weak but long enough" }),
+        )
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": token, "password": "correct horse battery" }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(
+        t.set(),
+        vec![("mia".to_owned(), "correct horse battery".to_owned())]
+    );
+    // Spent.
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": token, "password": "another long password" }),
+        )
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    // A wrong or malformed token is the same 404.
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": "x".repeat(43), "password": "another long password" }),
+        )
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    // An admin may make one for a member; a newer link ends the older one.
+    let first = t.link("ben", "mia").await.expect(StatusCode::CREATED);
+    let second = t.link("ada", "mia").await.expect(StatusCode::CREATED);
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": first.body["token"], "password": "another long password" }),
+        )
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": second.body["token"], "password": "another long password" }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+
+    let kinds = t.kinds().await;
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| *k == "auth.password_reset.link_made")
+            .count(),
+        3,
+        "{kinds:?}"
+    );
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| *k == "auth.password_reset.done")
+            .count(),
+        2,
+        "{kinds:?}"
+    );
+
+    // Without email, asking for a link by email says to ask an owner or admin.
+    let r =
+        t.w.anonymous()
+            .post(REQUEST, json!({ "email": "mia@acme.test" }))
+            .await
+            .expect(StatusCode::CONFLICT);
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("owner or admin")
+    );
+}
+
+#[tokio::test]
+async fn forgot_password_emails_a_link_to_members_only_and_not_too_often() {
+    let t = Install::new(true).await;
+
+    // An address with no account gets the same answer and no email.
+    t.w.anonymous()
+        .post(REQUEST, json!({ "email": "nobody@acme.test" }))
+        .await
+        .expect(StatusCode::ACCEPTED);
+    t.w.anonymous()
+        .post(REQUEST, json!({ "email": "Mia@Acme.test" }))
+        .await
+        .expect(StatusCode::ACCEPTED);
+    // Asking again at once sends nothing more.
+    t.w.anonymous()
+        .post(REQUEST, json!({ "email": "mia@acme.test" }))
+        .await
+        .expect(StatusCode::ACCEPTED);
+    let sent = t.sent(1).await;
+    assert_eq!(sent.len(), 1, "one email, to Mia");
+    assert_eq!(sent[0].to, "mia@acme.test");
+    let link = sent[0]
+        .text
+        .split_whitespace()
+        .find(|w| w.starts_with("https://vault.acme.test/#/reset/"))
+        .expect("the link is in the email");
+    let token = link.rsplit('/').next().unwrap();
+
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": token, "password": "correct horse battery" }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(
+        t.set(),
+        vec![("mia".to_owned(), "correct horse battery".to_owned())]
+    );
+    let kinds = t.kinds().await;
+    assert!(
+        kinds.contains(&"auth.password_reset.emailed".to_owned()),
+        "{kinds:?}"
+    );
+    assert!(
+        kinds.contains(&"auth.password_reset.done".to_owned()),
+        "{kinds:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_shared_install_has_no_password_reset() {
+    let w = World::start_with(|s| s).await;
+    w.anonymous()
+        .post(REQUEST, json!({ "email": "mia@acme.test" }))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": "x".repeat(43), "password": "correct horse battery" }),
+        )
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_unproven_address_gets_no_link() {
+    let t = Install::new(true).await;
+    let mia = t.user_id("mia").await;
+    t.w.exec(
+        "UPDATE users SET email_verified = false WHERE id = $1",
+        &[mia],
+    )
+    .await;
+    t.w.anonymous()
+        .post(REQUEST, json!({ "email": "mia@acme.test" }))
+        .await
+        .expect(StatusCode::ACCEPTED);
+    assert!(
+        t.sent(1).await.is_empty(),
+        "no email to an unproven address"
+    );
+}
+
+#[tokio::test]
+async fn removing_a_member_ends_their_link() {
+    let t = Install::new(false).await;
+    let made = t.link("ada", "mia").await.expect(StatusCode::CREATED);
+    let token = made.body["token"].as_str().unwrap().to_owned();
+    let mia = t.public_id("mia").await;
+    t.w.as_("ada")
+        .org(t.workspace)
+        .delete(&format!("/v1/orgs/current/members/{mia}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": token, "password": "correct horse battery" }),
+        )
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    assert!(t.set().is_empty(), "no password was set");
+}

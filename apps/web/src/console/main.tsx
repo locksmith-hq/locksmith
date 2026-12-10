@@ -225,6 +225,9 @@ async function open(): Promise<boolean> {
 
 /** A share link is #/s/<key>: it opens for anyone who has it, signed in or not, and never loads the console. */
 const shareKey = /^#\/s\/([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1];
+/** Password reset (self-hosted): #/forgot and #/reset/<token> open without signing in, like a share link. */
+const forgot = location.hash === "#/forgot";
+const reset = /^#\/reset\/([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1];
 
 try {
   if (settingsFailed) throw settingsFailed;
@@ -235,6 +238,14 @@ try {
       <StrictMode>
         <SharedLinkPage client={url ? createClient("", url.replace(/\/$/, "")) : undefined} linkKey={shareKey} />
         <Toaster />
+      </StrictMode>,
+    );
+  } else if (forgot || reset) {
+    const { ForgotPasswordPage, ResetPasswordPage } = await import("./PasswordReset");
+    const client = url ? createClient("", url.replace(/\/$/, "")) : undefined;
+    root.render(
+      <StrictMode>
+        {reset ? <ResetPasswordPage client={client} token={reset} /> : <ForgotPasswordPage client={client} />}
       </StrictMode>,
     );
   } else if (await open()) {

@@ -26,6 +26,15 @@ const Form = ({ action, children }: { action: string; children: ReactNode }) => 
   </form>
 );
 
+/** Where "Forgot your password?" goes: the console's reset page when the client names the console's address. */
+function forgotUrl(kc: Page<"login.ftl">) {
+  // Keycloak sends the client's base URL on every page; the login page's types leave it out.
+  const console = (kc.client as { baseUrl?: string } | undefined)?.baseUrl;
+  return console && /^https?:\/\//.test(console)
+    ? `${console.replace(/[#/]*$/, "")}/#/forgot`
+    : kc.url.loginResetCredentialsUrl;
+}
+
 function Login({ kc }: { kc: Page<"login.ftl"> }) {
   const { realm, url, login, messagesPerField } = kc;
   const invalid = messagesPerField.existsError("username", "password");
@@ -64,7 +73,9 @@ function Login({ kc }: { kc: Page<"login.ftl"> }) {
           aria-invalid={invalid || undefined}
         />
         {realm.resetPasswordAllowed && (
-          <Link href={url.loginResetCredentialsUrl} className="-mt-2 self-end text-sm">
+          // A self-hosted install resets passwords in the console (#/forgot), which sends the link with the server's
+          // own email; elsewhere the sign-in service's own reset page.
+          <Link href={forgotUrl(kc)} className="-mt-2 self-end text-sm">
             Forgot your password?
           </Link>
         )}

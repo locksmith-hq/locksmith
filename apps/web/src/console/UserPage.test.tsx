@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import * as seed from "./data";
 import { UserPage, userHref } from "./UserPage";
 
@@ -45,4 +45,27 @@ test("an owner or admin can give another member a sign-in pass, and nobody else 
   again();
   render(<UserPage email={me} pm={seed.projectMembers} agents={[]} sessions={[]} canManage viewerEmail={me} />);
   expect(screen.queryByRole("group", { name: "Sign-in pass" })).toBeNull();
+});
+
+test("on a self-hosted install an owner makes a password reset link for a member, and only there", async () => {
+  const me = seed.members[0]!.email;
+  const { unmount } = render(
+    <UserPage email={lea.email} pm={seed.projectMembers} agents={[]} sessions={[]} canManage viewerEmail={me} />,
+  );
+  expect(screen.queryByRole("group", { name: "Password reset" })).toBeNull();
+  unmount();
+
+  vi.stubEnv("VITE_SINGLE_WORKSPACE", "1");
+  try {
+    render(
+      <UserPage email={lea.email} pm={seed.projectMembers} agents={[]} sessions={[]} canManage viewerEmail={me} />,
+    );
+    const reset = screen.getByRole("group", { name: "Password reset" });
+    fireEvent.click(within(reset).getByRole("button", { name: "Make a reset link" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make link" }));
+    expect(await within(reset).findByText(/Send this link to/)).toBeTruthy();
+    expect(within(reset).getByLabelText("Reset link").textContent).toMatch(/#\/reset\//);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

@@ -7,6 +7,7 @@ import { codeApi, type CodeApi, type CodeStatus } from "./EmailCode";
 import { selfHosted, setting } from "./runtimeSettings";
 import { detectService } from "@locksmith/service-catalog";
 import {
+  buildAgentPlatform,
   buildWorkloadIdentity,
   type AccessGrant,
   type AgentGrant,
@@ -124,6 +125,15 @@ const grantKind = new Map<string, GrantKind>();
 let identities: WorkloadIdentity[] = [];
 /** The organization's workload identities. The Machines page reads them once per project it opens. */
 export const workloadIdentities = (): readonly WorkloadIdentity[] => identities;
+/** The trusted agent platforms: workload identities of kind `wag`, which name no agent. */
+export const agentPlatforms = (): readonly WorkloadIdentity[] => identities.filter((w) => w.issuer_kind === "wag");
+/** "project" or "project/environment" for a platform's starting access, as the console names them. */
+export const platformAccessNames = (w: WorkloadIdentity): string[] =>
+  (w.access ?? []).map((a) => {
+    const project = nameOf(ids.project, a.project_id) ?? a.project_id;
+    const env = envName(project, a.environment_id);
+    return env ? `${project}/${env}` : project;
+  });
 /** The agents the console knows on the control plane, including those created since the page loaded. */
 export const agentNames = () => [...ids.agent.keys()];
 /** The console's name for an agent id, or the id itself for an agent it does not know. */
@@ -522,6 +532,28 @@ export const remote = {
   async addMachine(f: Omit<WorkloadForm, "agentId"> & { agent: string }) {
     const { agent, ...form } = f;
     const made = await api!.createWorkloadIdentity(buildWorkloadIdentity({ ...form, agentId: id("agent", agent) }));
+    ids.machine.set(made.name, made.id);
+    identities = [...identities, made];
+    return made;
+  },
+  /**
+   * A trusted agent platform. Each `access` item is a project name, or "project/environment" for one environment.
+   * Its agents become agents of their own when they first sign in, starting with that access.
+   */
+  async addPlatform(f: { name: string; issuer: string; workspace?: string; access: string[] }) {
+    const made = await api!.createWorkloadIdentity(
+      buildAgentPlatform({
+        name: f.name,
+        issuer: f.issuer,
+        workspace: f.workspace,
+        access: f.access.map((a) => {
+          const [project, ...env] = a.split("/");
+          return env.length
+            ? { projectId: id("project", project!), environmentId: id("env", a) }
+            : { projectId: id("project", project!) };
+        }),
+      }),
+    );
     ids.machine.set(made.name, made.id);
     identities = [...identities, made];
     return made;

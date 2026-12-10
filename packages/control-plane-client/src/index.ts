@@ -239,6 +239,34 @@ export function buildWorkloadIdentity(f: WorkloadForm): NewWorkloadIdentity {
   };
 }
 
+/** A trusted agent platform as the console's form gives it. */
+export interface AgentPlatformForm {
+  name: string;
+  /** The platform's https issuer URL, the `iss` of the grants it signs. */
+  issuer: string;
+  /** Optional: only agents of this platform workspace may sign in (the grant's `workspace` claim). */
+  workspace?: string;
+  /** What every new agent of the platform starts with: a whole project (`environmentId` absent) or one environment. */
+  access: { projectId: string; environmentId?: string }[];
+}
+
+/**
+ * Builds the create request for a trusted agent platform (`wag`). It names no agent: each agent of the platform becomes
+ * an agent of its own on its first sign-in, with `access` as its starting grants. No audience: the API sets it.
+ */
+export function buildAgentPlatform(f: AgentPlatformForm): NewWorkloadIdentity {
+  const workspace = f.workspace?.trim();
+  return {
+    name: f.name.trim(),
+    issuer_kind: "wag",
+    issuer: f.issuer.trim(),
+    conditions: workspace ? [{ claim: "workspace", pattern: workspace }] : [],
+    access: f.access.map((a) =>
+      a.environmentId ? { project_id: a.projectId, environment_id: a.environmentId } : { project_id: a.projectId },
+    ),
+  };
+}
+
 export class ApiError extends LocksmithError {
   /** `type` is the problem's type URN (`urn:locksmith:problem:<slug>`), when the API sent one. */
   constructor(status: number, message: string, type?: string) {

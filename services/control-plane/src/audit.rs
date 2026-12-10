@@ -614,6 +614,27 @@ pub fn sign_in_pass_given(user: Uuid, org_id: Uuid, member: Uuid) -> Event {
     membership(kind::AUTH_SIGN_IN_PASS_GIVEN, user, org_id, attrs)
 }
 
+/// `auth.password_reset.link_made`: an owner or admin made a password reset link for `member`.
+pub fn password_reset_link_made(user: Uuid, org_id: Uuid, member: Uuid) -> Event {
+    let attrs = Attrs::new().id(attr::MEMBER_ID, member);
+    membership(kind::AUTH_PASSWORD_RESET_LINK_MADE, user, org_id, attrs)
+}
+
+/// `auth.password_reset.emailed`: a reset link went to the user's own address.
+pub fn password_reset_emailed(user: Uuid, org_id: Uuid) -> Event {
+    membership(
+        kind::AUTH_PASSWORD_RESET_EMAILED,
+        user,
+        org_id,
+        Attrs::new(),
+    )
+}
+
+/// `auth.password_reset.done`: the user chose a new password with a reset link.
+pub fn password_reset_done(user: Uuid, org_id: Uuid) -> Event {
+    membership(kind::AUTH_PASSWORD_RESET_DONE, user, org_id, Attrs::new())
+}
+
 /// `org.sign_in_rules_reset`: `locksmith sign-in-rules reset` turned every method back on and stopped requiring a
 /// code.
 pub fn org_sign_in_rules_reset(org_id: Uuid) -> Event {

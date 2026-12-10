@@ -275,7 +275,7 @@ fn no_secret_field_in_any_response_schema() {
         );
     }
 
-    const ALLOWED: [(&str, &str); 5] = [
+    const ALLOWED: [(&str, &str); 6] = [
         ("AgentEnrollment", "enrollment_secret"),
         ("AgentToken", "access_token"),
         // The agent sign-in's token response (RFC 6749): the agent token and its refresh token.
@@ -283,6 +283,8 @@ fn no_secret_field_in_any_response_schema() {
         ("OAuthToken", "refresh_token"),
         // The one-time invite token, returned once when the invite is created (stored as a hash).
         ("InviteCreated", "token"),
+        // The one-time password reset link's token, returned once to the owner or admin who made it (stored as a hash).
+        ("PasswordResetLink", "token"),
     ];
     // Names that match the patterns below but carry no credential.
     const BENIGN: [(&str, &str); 6] = [

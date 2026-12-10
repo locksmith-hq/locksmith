@@ -148,3 +148,18 @@ test.describe("on a phone", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 });
+
+test("Locksmith Cloud says it is not open yet and points to the waiting list", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/get-started/cloud-and-self-hosted/");
+  await page.getByRole("link", { name: "Join the waiting list" }).click();
+  await expect(page).toHaveURL(/\/get-started\/locksmith-cloud\/$/);
+  const notice = page.getByRole("region", { name: "Locksmith Cloud is on its way" });
+  await expect(notice).toBeVisible();
+  // The e2e build has no waiting list address, so the notice shows without a form that would go nowhere.
+  await expect(notice.getByText("The waiting list opens here soon.")).toBeVisible();
+  await expect(notice.getByRole("textbox")).toHaveCount(0);
+  await page.goto("/");
+  await expect(page.getByRole("region", { name: "Locksmith Cloud is on its way" })).toBeVisible();
+  expect(errors).toEqual([]);
+});

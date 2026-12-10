@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { join, validEmail } from "./join";
 
-const answer = (status: number) => vi.fn(async () => new Response("{}", { status })) as unknown as typeof fetch;
+const answer = (status: number, body = "{}") =>
+  vi.fn(async () => new Response(body, { status })) as unknown as typeof fetch;
 
 describe("validEmail", () => {
   it("accepts an address and refuses the rest", () => {
@@ -19,6 +20,12 @@ describe("join", () => {
       "https://list.example/join",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ email: "dana@example.com", source: "site" }) }),
     );
+  });
+
+  it("reports check when a confirmation email is on its way", async () => {
+    const send = answer(200, JSON.stringify({ ok: true, confirm: true }));
+    expect(await join("dana@example.com", "", "https://list.example/join", send)).toBe("check");
+    expect(await join("dana@example.com", "", "https://list.example/join", answer(200, "not json"))).toBe("joined");
   });
 
   it("sends nothing for a bad address, a filled trap or a missing endpoint", async () => {

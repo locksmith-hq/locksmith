@@ -126,6 +126,12 @@ pub mod kind {
     /// An owner or admin let a member sign in without a code for 24 hours (`member_id`), for a
     /// member who cannot reach their email.
     pub const AUTH_SIGN_IN_PASS_GIVEN: Code = Code::new("auth.sign_in_pass.given");
+    /// An owner or admin made a password reset link for a member (`member_id`), on a self-hosted install.
+    pub const AUTH_PASSWORD_RESET_LINK_MADE: Code = Code::new("auth.password_reset.link_made");
+    /// A user asked for a password reset link by email, and it was sent.
+    pub const AUTH_PASSWORD_RESET_EMAILED: Code = Code::new("auth.password_reset.emailed");
+    /// A user chose a new password with a reset link; their sessions at the sign-in service ended.
+    pub const AUTH_PASSWORD_RESET_DONE: Code = Code::new("auth.password_reset.done");
     /// A first sign-in created the user's personal org.
     pub const ORG_PERSONAL_CREATED: Code = Code::new("org.personal_created");
     /// A signed-in user created a team org and became its owner (T6).
@@ -288,6 +294,9 @@ pub mod kind {
         AUTH_EMAIL_CODE_FAILED,
         AUTH_EMAIL_CODE_SWITCHED,
         AUTH_SIGN_IN_PASS_GIVEN,
+        AUTH_PASSWORD_RESET_LINK_MADE,
+        AUTH_PASSWORD_RESET_EMAILED,
+        AUTH_PASSWORD_RESET_DONE,
         ORG_PERSONAL_CREATED,
         ORG_CREATED,
         ORG_RENAMED,

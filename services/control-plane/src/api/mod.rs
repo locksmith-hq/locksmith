@@ -30,6 +30,7 @@ mod notifications;
 mod oauth;
 mod oauth_wag;
 mod orgs;
+mod password_reset;
 pub(crate) mod policies;
 pub(crate) mod projects;
 mod reseal;
@@ -191,6 +192,9 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(sign_in_code::set))
         .routes(routes!(sign_in_code::get_rules, sign_in_code::set_rules))
         .routes(routes!(sign_in_code::give_pass))
+        .routes(routes!(password_reset::make_link))
+        .routes(routes!(password_reset::request))
+        .routes(routes!(password_reset::reset))
         .routes(routes!(audit::list_events))
         .routes(routes!(audit::status))
         .routes(routes!(bindings::list))

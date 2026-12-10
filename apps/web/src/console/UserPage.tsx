@@ -27,6 +27,7 @@ import * as seed from "./data";
 import { Crumbs, Head, ago } from "./kit";
 import { emailOfUser, isLive, remote, userIdOf } from "./live";
 import { offersUpgrade, useLocked } from "./plans";
+import { selfHosted } from "./runtimeSettings";
 import { personOf } from "./Sessions";
 
 /**
@@ -118,6 +119,79 @@ function SignInPass({ name, userId }: { name: string; userId?: string }) {
       >
         For the next 24 hours they get into this workspace without the code we email. Their password or sign-in account
         is still needed. The owners are told, and it is in Activity.
+        {problem && (
+          <Alert variant="destructive" className="mt-3">
+            <AlertDescription>{problem}</AlertDescription>
+          </Alert>
+        )}
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+/**
+ * Self-hosted: for a member who forgot their password, an owner or admin makes a one-time link to choose a new one and
+ * passes it on. The API audits it; a newer link ends the older one.
+ */
+function PasswordReset({ name, userId }: { name: string; userId?: string }) {
+  const [open, setOpen] = useState(false);
+  const [link, setLink] = useState<{ url: string; ends: string }>();
+  const [problem, setProblem] = useState<string>();
+  const make = async () => {
+    setProblem(undefined);
+    try {
+      const r =
+        isLive() && userId
+          ? await remote.makePasswordResetLink(userId)
+          : {
+              token: "sample-link-made-by-the-sample-data-000000000",
+              expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
+            };
+      setLink({ url: `${location.origin}${location.pathname}#/reset/${r.token}`, ends: r.expires_at });
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+      throw e;
+    }
+  };
+  return (
+    <div className="mt-4 border-t pt-4" role="group" aria-label="Password reset">
+      <h3 className="m-0 text-sm font-semibold">Password reset</h3>
+      {link ? (
+        <>
+          <p className="mt-1 mb-2 text-sm text-muted-foreground" role="status">
+            Send this link to {name}. It works once, until {until(link.ends)}, and is shown only now.
+          </p>
+          <div className="flex min-w-0 items-center gap-2">
+            <code className="min-w-0 flex-1 truncate text-xs" aria-label="Reset link">
+              {link.url}
+            </code>
+            <CopyButton value={link.url} label="reset link" />
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="mt-1 mb-3 text-sm text-muted-foreground">
+            If they forgot their password, make a link for them to choose a new one.
+          </p>
+          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+            Make a reset link
+          </Button>
+        </>
+      )}
+      {problem && !open && (
+        <Alert variant="destructive" className="mt-3">
+          <AlertDescription>{problem}</AlertDescription>
+        </Alert>
+      )}
+      <ConfirmDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        onConfirm={make}
+        title={`Make a password reset link for ${name}?`}
+        confirmLabel="Make link"
+      >
+        Whoever opens the link can set {name}&apos;s password, so send it only to them. It works once, for 24 hours, and
+        ends any older link. It is in Activity.
         {problem && (
           <Alert variant="destructive" className="mt-3">
             <AlertDescription>{problem}</AlertDescription>
@@ -397,6 +471,13 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
           {canManage && !u.invited && u.email !== viewerEmail && !seed.signInRules.personal && (
             <SignInPass name={u.name} userId={u.id} />
           )}
+          {canManage &&
+            selfHosted() &&
+            !u.invited &&
+            u.email !== viewerEmail &&
+            (u.role !== "Owner" || seed.members.find((m) => m.email === viewerEmail)?.role === "Owner") && (
+              <PasswordReset name={u.name} userId={u.id} />
+            )}
         </Panel>
         <div className="grid min-w-0 gap-5">
           <Panel title="Projects" sub="The projects this user can open, and their role on each">

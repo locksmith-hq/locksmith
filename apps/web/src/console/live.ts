@@ -847,6 +847,14 @@ export const remote = {
       {},
     );
   },
+  /** Owners and admins, self-hosted: a one-time link for a member to choose a new password (24 hours). */
+  async makePasswordResetLink(userId: string) {
+    return api!.send<{ token: string; expires_at: string }>(
+      "POST",
+      `/v1/orgs/current/members/${encodeURIComponent(userId)}/password-reset-link`,
+      {},
+    );
+  },
   /** Ask for a code by email at every sign-in, or stop. Needs this sign-in proven first. */
   async setAskEverySignIn(on: boolean) {
     return api!.send<CodeStatus>("PUT", "/v1/me/sign-in-code/setting", { ask_every_sign_in: on });

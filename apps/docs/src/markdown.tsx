@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Marked, type Token, type Tokens } from "marked";
 
 import { CALLOUTS, frontMatter, langOf, plain, resolveLink, slugger, tabOf, titleOf } from "../lib/core.mjs";
+import { Waitlist } from "./components/waitlist";
 import { Callout, type CalloutKind } from "./components/callout";
 import { Code, CodeTabs } from "./components/code";
 import { href } from "./site";
@@ -140,6 +141,13 @@ function render(tokens: Token[], ctx: Ctx): ReactNode[] {
     if (t.type === "blockquote") {
       const b = t as Tokens.Blockquote;
       const m = /^\[!([A-Z-]+)\][ \t]*\n?/.exec(b.text);
+      if (m?.[1] === "WAITLIST") {
+        // `> [!WAITLIST]`: the Locksmith Cloud notice with the waiting list form; the quote's text is the notice.
+        flush();
+        const inner = ctx.marked.lexer(b.text.slice(m[0].length));
+        out.push(<Waitlist key={ctx.key++}>{render(inner, { ...ctx, skipTitle: false })}</Waitlist>);
+        continue;
+      }
       if (m && (CALLOUTS as readonly string[]).includes(m[1]!)) {
         flush();
         const inner = ctx.marked.lexer(b.text.slice(m[0].length));

@@ -40,6 +40,10 @@ pub enum IssuerAdminError {
     Token,
     /// The consent delete failed (network or a status other than 204 or 404).
     Delete,
+    /// The issuer refused the new password (its password policy): `400`.
+    PasswordRefused,
+    /// Setting the password failed (network, the user is gone, or another status).
+    Password,
 }
 
 impl IssuerAdminError {
@@ -50,6 +54,8 @@ impl IssuerAdminError {
             Self::ForeignPrincipal => "issuer_admin_foreign_principal",
             Self::Token => "issuer_admin_token",
             Self::Delete => "issuer_admin_delete",
+            Self::PasswordRefused => "issuer_admin_password_refused",
+            Self::Password => "issuer_admin_password",
         }
     }
 }
@@ -134,10 +140,7 @@ impl IssuerAdmin {
         principal: &str,
         oauth_client: &str,
     ) -> Result<(), IssuerAdminError> {
-        let sub = principal
-            .strip_prefix(&self.principal_prefix)
-            .filter(|s| !s.is_empty())
-            .ok_or(IssuerAdminError::ForeignPrincipal)?;
+        let sub = self.subject(principal)?;
         let url = self.url(&[
             "admin",
             "realms",
@@ -159,5 +162,77 @@ impl IssuerAdmin {
             StatusCode::NO_CONTENT | StatusCode::OK | StatusCode::NOT_FOUND => Ok(()),
             _ => Err(IssuerAdminError::Delete),
         }
+    }
+
+    /// Whether `principal` (`{issuer}|{sub}`) is a user of this issuer, so its password is kept there.
+    pub fn owns(&self, principal: &str) -> bool {
+        self.subject(principal).is_ok()
+    }
+
+    /// The issuer's user id in a stored `{issuer}|{sub}` principal.
+    fn subject<'a>(&self, principal: &'a str) -> Result<&'a str, IssuerAdminError> {
+        principal
+            .strip_prefix(&self.principal_prefix)
+            .filter(|s| !s.is_empty())
+            .ok_or(IssuerAdminError::ForeignPrincipal)
+    }
+
+    /// Set the person's password (not temporary), then end their sessions at the issuer so every device signs in
+    /// again with it. A password the issuer's policy refuses is [`IssuerAdminError::PasswordRefused`]; the policy's
+    /// text is not returned. Ending the sessions is best effort: the password is already changed.
+    pub async fn set_password(
+        &self,
+        principal: &str,
+        password: &SecretString,
+    ) -> Result<(), IssuerAdminError> {
+        let sub = self.subject(principal)?;
+        let url = self.url(&[
+            "admin",
+            "realms",
+            &self.realm,
+            "users",
+            sub,
+            "reset-password",
+        ])?;
+        let token = self.token().await?;
+        #[derive(serde::Serialize)]
+        struct Credential<'a> {
+            r#type: &'static str,
+            value: &'a str,
+            temporary: bool,
+        }
+        // The request body holds the password: wiped once sent (the HTTP client's own buffers are its own).
+        let mut body = zeroize::Zeroizing::new(
+            serde_json::to_vec(&Credential {
+                r#type: "password",
+                value: password.expose_secret(),
+                temporary: false,
+            })
+            .map_err(|_| IssuerAdminError::Setup)?,
+        );
+        let resp = self
+            .client
+            .put(url)
+            .bearer_auth(token.expose_secret())
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            // Moved, not copied: the only other copy is the client's own.
+            .body(std::mem::take(&mut *body))
+            .send()
+            .await
+            .map_err(|_| IssuerAdminError::Password)?;
+        match resp.status() {
+            StatusCode::NO_CONTENT | StatusCode::OK => {}
+            StatusCode::BAD_REQUEST => return Err(IssuerAdminError::PasswordRefused),
+            _ => return Err(IssuerAdminError::Password),
+        }
+        if let Ok(url) = self.url(&["admin", "realms", &self.realm, "users", sub, "logout"]) {
+            let _ = self
+                .client
+                .post(url)
+                .bearer_auth(token.expose_secret())
+                .send()
+                .await;
+        }
+        Ok(())
     }
 }

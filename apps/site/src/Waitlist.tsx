@@ -10,9 +10,15 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { ACTION, HERO } from "./content";
 import { join, MESSAGES } from "./join";
 
+/** Who joined, and whether they still have to confirm from their inbox. */
+export interface Joined {
+  email: string;
+  check: boolean;
+}
+
 export interface WaitlistProps {
-  joined: string | null;
-  onJoined: (email: string) => void;
+  joined: Joined | null;
+  onJoined: (joined: Joined) => void;
   /** The id of the email field, when something outside the form needs to focus it. */
   field?: string;
   /** `stack` puts the button under the field (the hero's narrow column); `row` puts them side by side. */
@@ -32,8 +38,17 @@ export function Waitlist({ joined, onJoined, field, layout = "row" }: WaitlistPr
       <div className="joined" role="status">
         <Mark small size={34} open />
         <p>
-          <strong>You are on the waiting list.</strong>
-          <span>We will email {joined} when Locksmith opens, and for nothing else.</span>
+          {joined.check ? (
+            <>
+              <strong>Check your inbox.</strong>
+              <span>We sent a link to {joined.email}. Confirm, and we will email you once, when Locksmith opens.</span>
+            </>
+          ) : (
+            <>
+              <strong>You are on the waiting list.</strong>
+              <span>We will email {joined.email} when Locksmith opens, and for nothing else.</span>
+            </>
+          )}
         </p>
       </div>
     );
@@ -50,7 +65,7 @@ export function Waitlist({ joined, onJoined, field, layout = "row" }: WaitlistPr
         setError(null);
         const result = await join(email, trap);
         setBusy(false);
-        if (result === "joined") onJoined(email.trim());
+        if (result === "joined" || result === "check") onJoined({ email: email.trim(), check: result === "check" });
         else setError(MESSAGES[result]);
       }}
     >

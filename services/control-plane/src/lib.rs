@@ -38,6 +38,7 @@ pub mod server;
 pub mod service_catalog;
 pub mod share_rewrap;
 pub mod sign_in_reset;
+pub mod sync_run;
 pub mod users;
 
 // Moved to `ls-service` (shared with the gateway); re-exported so paths stay the same.

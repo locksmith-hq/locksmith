@@ -7,7 +7,7 @@ use crate::error::ManifestError;
 use crate::manifest::Manifest;
 
 /// `(id, manifest source)`. Kept sorted by id.
-pub const BUILTIN: &[(&str, &str)] = &[];
+pub const BUILTIN: &[(&str, &str)] = &[("render", include_str!("../manifests/render.toml"))];
 
 /// Every built-in manifest, parsed and checked once.
 pub fn builtin() -> Result<&'static [Arc<Manifest>], ManifestError> {

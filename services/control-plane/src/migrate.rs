@@ -327,6 +327,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "platform agents",
         include_str!("../migrations/0064_platform_agents.sql"),
     ),
+    (
+        65,
+        "integrations",
+        include_str!("../migrations/0065_integrations.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

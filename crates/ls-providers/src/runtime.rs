@@ -21,7 +21,8 @@ use crate::manifest::{Case, Granularity, Manifest};
 use crate::model::{Item, RemoteKey, Scope, SecretBytes};
 
 /// What to do with a key the provider already has but Locksmith does not manage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Existing {
     /// Leave it, and report it in the plan (default, IN-7).
     #[default]
@@ -33,7 +34,8 @@ pub enum Existing {
 }
 
 /// What to do with a managed key that was removed in Locksmith.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Deletion {
     /// Delete it on the provider (default, IN-8), when the provider can delete.
     #[default]

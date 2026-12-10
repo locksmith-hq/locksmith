@@ -440,6 +440,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/syncs/{sync_id}/spec": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A running sync, for the gateway to carry out (gateway only) */
+        get: operations["get_sync_spec"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/readyz": {
         parameters: {
             query?: never;
@@ -881,6 +898,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Connect a project to another system (those who manage the project) */
+        post: operations["create_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/connections/{connection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a connection and its syncs; what they wrote stays in the other system (those who manage the project) */
+        delete: operations["delete_connection"];
+        options?: never;
+        head?: never;
+        /** Rename a connection or change its settings or sign-in (those who manage the project) */
+        patch: operations["update_connection"];
+        trace?: never;
+    };
     "/v1/entitlements": {
         parameters: {
             query?: never;
@@ -948,6 +1000,23 @@ export interface paths {
          * @description Each user and agent gets each target. A whole environment or project includes secrets added later (for a project, environments too). All or nothing: if one grant is refused, nothing is given. Each grant is its own ledger event. An agent that already holds relay use of a key is left as it is (`unchanged`); a user's grant or an agent's environment or project grant given again is replaced.
          */
         post: operations["give_grants"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The systems Locksmith can connect to, with the fields a connection and a sync ask for */
+        get: operations["list_integration_providers"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1781,6 +1850,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's connections to other systems (those who manage the project) */
+        get: operations["list_connections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/environments": {
         parameters: {
             query?: never;
@@ -1985,6 +2071,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/syncs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's syncs to other systems, with their last run (those who manage the project) */
+        get: operations["list_syncs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/setup": {
         parameters: {
             query?: never;
@@ -2049,6 +2152,58 @@ export interface paths {
         post?: never;
         /** Revoke a share link at once and drop its key (its maker, a workspace owner or admin, or the project's admin) */
         delete: operations["revoke_share"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/syncs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync an environment to a place in a connected system (those who manage the project). Run it with `POST /v1/syncs/{sync_id}/run`. */
+        post: operations["create_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/syncs/{sync_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a sync; what it wrote stays in the other system (those who manage the project) */
+        delete: operations["delete_sync"];
+        options?: never;
+        head?: never;
+        /** Rename a sync or change where and how it writes (those who manage the project) */
+        patch: operations["update_sync"];
+        trace?: never;
+    };
+    "/v1/syncs/{sync_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a sync now: the gateway writes the environment's values to the other system (those who manage the project) */
+        post: operations["run_sync"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2676,6 +2831,50 @@ export interface components {
             id: string;
             name: string;
         };
+        Connection: {
+            auth_method: string;
+            /** @description The provider's settings (not secret). */
+            config: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            created_at: string;
+            /** @description Sign-in fields: secrets by id, plain values for fields that are not secret. */
+            credentials: {
+                [key: string]: components["schemas"]["CredentialRef"];
+            };
+            id: string;
+            name: string;
+            project_id: string;
+            provider: string;
+            /**
+             * Format: int64
+             * @description How many syncs use it.
+             */
+            syncs: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ConnectionList: {
+            items: components["schemas"]["Connection"][];
+        };
+        /** @description Only the fields given change; `config` and `credentials` are replaced as a whole. */
+        ConnectionUpdate: {
+            config?: {
+                [key: string]: string;
+            } | null;
+            credentials?: {
+                [key: string]: components["schemas"]["CredentialRef"];
+            } | null;
+            name?: string | null;
+        };
+        /** @description One sign-in field of a connection: a secret of the project, or a plain value for a field that is not secret. */
+        CredentialRef: {
+            /** @description A secret of the same project whose current value is the field (for a secret field). */
+            secret_id?: string | null;
+            /** @description The field itself, for a field that is not secret (a user name, an account id). */
+            text?: string | null;
+        };
         /** @description One environment a new project starts with. */
         DefaultEnvironment: {
             name: string;
@@ -3166,6 +3365,21 @@ export interface components {
              */
             avatar: string;
         };
+        NewConnection: {
+            /** @description One of the provider's sign-in methods. */
+            auth_method: string;
+            config?: {
+                [key: string]: string;
+            };
+            credentials?: {
+                [key: string]: components["schemas"]["CredentialRef"];
+            };
+            /** @description 1 to 100 characters, unique in the project. */
+            name: string;
+            project_id: string;
+            /** @description A provider id from `GET /v1/integrations/providers`. */
+            provider: string;
+        };
         NewDefaultEnvironment: {
             name: string;
             production?: boolean;
@@ -3461,6 +3675,20 @@ export interface components {
             max_views: number;
             pasted?: components["schemas"]["PastedValue"] | null;
             secret?: components["schemas"]["SharedSecret"] | null;
+        };
+        NewSync: {
+            auto_sync?: boolean;
+            /** @description A connection of the same project. */
+            connection_id: string;
+            /** @description The environment to copy. */
+            environment_id: string;
+            /** @description 1 to 100 characters, unique in the project. */
+            name: string;
+            options?: components["schemas"]["SyncSettings"];
+            project_id: string;
+            scope?: {
+                [key: string]: string;
+            };
         };
         NewWorkloadIdentity: {
             /**
@@ -4151,6 +4379,54 @@ export interface components {
             everywhere: components["schemas"]["ProjectRole"] | null;
             projects: components["schemas"]["ProjectRoleOn"][];
         };
+        ProviderAuth: {
+            fields: components["schemas"]["ProviderField"][];
+            label?: string | null;
+            /** @description `api-key`, `basic`, `oauth2`, `github-app`, `aws-role`, ... */
+            method: string;
+        };
+        ProviderCapabilities: {
+            delete: boolean;
+            /** @description `per-key` and/or `json-blob`. */
+            granularity: string[];
+            import: boolean;
+            sync_out: boolean;
+            write_only: boolean;
+        };
+        /** @description One form field of a provider: a sign-in field, a setting or a scope choice. */
+        ProviderField: {
+            /** @description The only values allowed, when the field is a choice. */
+            choices?: string[] | null;
+            default?: string | null;
+            example?: string | null;
+            help?: string | null;
+            label: string;
+            name: string;
+            /** @description A regex the value must match. */
+            pattern?: string | null;
+            required: boolean;
+            /** @description A sign-in secret: the connection names a secret of the project for it. */
+            sealed: boolean;
+        };
+        ProviderInfo: {
+            auth: components["schemas"]["ProviderAuth"][];
+            /** @description The gateway can run syncs for it today. */
+            available: boolean;
+            capabilities: components["schemas"]["ProviderCapabilities"];
+            /** @description `cloud`, `ci`, `hosting`, `vault`, `database`, `platform` or `other`. */
+            category: string;
+            /** @description Settings of a connection that are not secret (an instance URL, a region). */
+            config: components["schemas"]["ProviderField"][];
+            docs?: string | null;
+            /** @description The provider's id (`github`, `vercel`, ...). */
+            id: string;
+            name: string;
+            /** @description What a sync picks on the provider's side (a repository, an app, a path). */
+            scope: components["schemas"]["ProviderField"][];
+        };
+        ProviderList: {
+            items: components["schemas"]["ProviderInfo"][];
+        };
         /**
          * @description One binding as the gateway publishes it: the [`BindingSummary`] fields plus, for `aws` only,
          *     the binding's base-credential secret id. That id is stored as the join key to the org's
@@ -4528,6 +4804,105 @@ export interface components {
          * @enum {string}
          */
         Source: "default" | "assigned" | "trial" | "billing";
+        /** @description A sign-in field as the gateway gets it: the secret and its current version, or a plain value. */
+        SpecCredential: {
+            field: string;
+            /** Format: uuid */
+            secret_id?: string | null;
+            text?: string | null;
+            /** Format: int32 */
+            version?: number | null;
+        };
+        /** @description A secret of the environment to write: its name and current version. Never a value. */
+        SpecSecret: {
+            name: string;
+            /** Format: uuid */
+            secret_id: string;
+            /** Format: int32 */
+            version: number;
+        };
+        Sync: {
+            /** @description Run by itself when a value of the environment changes. */
+            auto_sync: boolean;
+            connection_id: string;
+            /** Format: date-time */
+            created_at: string;
+            environment_id: string;
+            id: string;
+            /** @description A short code when the last run failed (`auth`, `egress_denied`, `rate_limited`, ...). */
+            last_error?: string | null;
+            /** @description The last run's counts and the names it could not write. */
+            last_report?: Record<string, never> | null;
+            /** Format: date-time */
+            last_run_at?: string | null;
+            /**
+             * Format: int64
+             * @description How many entries this sync manages on the other side.
+             */
+            managed: number;
+            name: string;
+            options: components["schemas"]["SyncSettings"];
+            project_id: string;
+            provider: string;
+            /** @description Where on the provider's side (a repository, an app, a path). */
+            scope: {
+                [key: string]: string;
+            };
+            /** @description A value changed, or the sync changed, after the last run started. */
+            stale: boolean;
+            /** @description `pending` (never ran), `running`, `ok` or `failed`. */
+            state: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SyncList: {
+            items: components["schemas"]["Sync"][];
+        };
+        /** @description How a sync names and writes entries on the other side. */
+        SyncSettings: {
+            /** @description The entry's name for `json-blob`. */
+            blob_name?: string | null;
+            /** @description A key removed from the environment: `delete-managed` (default) deletes what this sync wrote, `keep` leaves it. */
+            deletion?: string;
+            /** @description An entry already there that this sync did not write: `skip` (default), `take-over` or `fail`. */
+            existing?: string;
+            /** @description `per-key` (default) or `json-blob` (the whole environment as one JSON entry), as the provider offers. */
+            granularity?: string | null;
+            /** @description Put before every key name. `{env}` and `{project}` stand for the environment's and project's names. */
+            prefix?: string;
+            /** @description Put after every key name, the same way. */
+            suffix?: string;
+        };
+        /** @description What the gateway needs to run a sync. Ids, names and settings only. */
+        SyncSpec: {
+            auth_method: string;
+            config: {
+                [key: string]: string;
+            };
+            credentials: components["schemas"]["SpecCredential"][];
+            /** @description The environment's keys to write, by secret id and version. */
+            entries: components["schemas"]["SpecSecret"][];
+            environment_name: string;
+            /** @description Remote names the sync wrote before. */
+            managed: string[];
+            options: components["schemas"]["SyncSettings"];
+            project_name: string;
+            provider: string;
+            scope: {
+                [key: string]: string;
+            };
+            /** Format: uuid */
+            sync_id: string;
+        };
+        /** @description Only the fields given change. */
+        SyncUpdate: {
+            auto_sync?: boolean | null;
+            name?: string | null;
+            options?: components["schemas"]["SyncSettings"] | null;
+            scope?: {
+                [key: string]: string;
+            } | null;
+        };
         /** @enum {string} */
         TestState: "queued" | "unavailable";
         /**
@@ -6088,6 +6463,39 @@ export interface operations {
                 };
             };
             /** @description No such share waiting for its data key in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_sync_spec: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Sync id */
+                sync_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What to write and where */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncSpec"];
+                };
+            };
+            /** @description No such sync running in this org */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -8060,6 +8468,222 @@ export interface operations {
             };
         };
     };
+    create_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewConnection"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_entitlements: {
         parameters: {
             query?: never;
@@ -8441,6 +9065,71 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_integration_providers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sorted by id */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12686,6 +13375,74 @@ export interface operations {
             };
         };
     };
+    list_connections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_environments: {
         parameters: {
             query?: {
@@ -14135,6 +14892,74 @@ export interface operations {
             };
         };
     };
+    list_syncs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     claim_setup: {
         parameters: {
             query?: never;
@@ -14435,6 +15260,288 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSync"];
+            };
+        };
+        responses: {
+            /** @description Created; it has not run yet */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sync"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sync id */
+                sync_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sync id */
+                sync_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncUpdate"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sync"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sync id */
+                sync_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It ran; `state` and `last_report` say how it went */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sync"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It is already running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Service unavailable */
             503: {

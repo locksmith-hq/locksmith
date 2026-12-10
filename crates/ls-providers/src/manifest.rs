@@ -5,13 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{ManifestError, bad};
 use crate::template::{Names, Place, Template};
 
 /// What kind of system a provider is (groups the console's list).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Category {
     Cloud,
@@ -24,7 +24,7 @@ pub enum Category {
 }
 
 /// How values map to the provider's entries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Granularity {
     /// One entry per key.
@@ -105,7 +105,7 @@ fn yes() -> bool {
 }
 
 /// The auth modes every provider is built from (see the design doc's "common protocol for connections").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AuthMode {
     ApiKey,

@@ -1,0 +1,1622 @@
+//! Secrets-provider integrations (roadmap docs/design/secrets-provider-integrations.md, slices IN3 and IN4).
+//!
+//! - `GET /v1/integrations/providers`: the built-in providers (`ls_providers::registry`), with the fields a
+//!   connection and a sync ask for. Anyone signed in may read it.
+//! - Connections: how Locksmith signs in to another system for one project. A secret sign-in field names a secret of
+//!   the same project (`{"secret_id": ...}`); the value stays sealed and only the gateway opens it when a sync runs.
+//!   Fields that are not secret are plain (`{"text": ...}`), like the provider's settings (`config`).
+//! - Syncs: one environment of the project copied one way to a place in that system (`scope`). The gateway runs
+//!   them ([`crate::sync_run`]); this API records the result: a state, a short error code and counts.
+//!
+//! Only those who manage the project (workspace owners and admins, the project's admins) see and change a project's
+//! connections and syncs, and run them. Nothing here reads, logs or returns a value; the ledger gets
+//! `integration.*` events with ids and the provider only.
+
+use std::collections::BTreeMap;
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::Response;
+use ls_providers::Manifest;
+use ls_providers::manifest::{Adapter, Field, Granularity};
+use ls_providers::runtime::{Deletion, Existing};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx_core::sql_str::AssertSqlSafe;
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::extract::{ApiJson, ApiPath};
+use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors, WriteErrors};
+use super::{created, utc};
+use crate::app::AppState;
+use crate::audit::{self, IntegrationFacts, RunCounts};
+use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::db::sql::{self, PgConnection, PgRow, Row};
+use crate::policy;
+use crate::problem::{ApiError, Kind};
+use crate::project_access::Access;
+use crate::sync_run::RunReport;
+
+const MAX_NAME_CHARS: usize = 100;
+const MAX_FIELD_CHARS: usize = 2000;
+const MAX_AFFIX_CHARS: usize = 64;
+/// How long the gateway may take to read a run's spec after the run started.
+const RUN_WINDOW_SECS: f64 = 120.0;
+/// Most entries a sync's report keeps by name.
+const MAX_REPORT_NAMES: usize = 200;
+
+// ---- providers ----
+
+/// One form field of a provider: a sign-in field, a setting or a scope choice.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProviderField {
+    pub name: String,
+    pub label: String,
+    /// A sign-in secret: the connection names a secret of the project for it.
+    pub sealed: bool,
+    pub required: bool,
+    pub default: Option<String>,
+    /// A regex the value must match.
+    pub pattern: Option<String>,
+    /// The only values allowed, when the field is a choice.
+    pub choices: Option<Vec<String>>,
+    pub example: Option<String>,
+    pub help: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProviderAuth {
+    /// `api-key`, `basic`, `oauth2`, `github-app`, `aws-role`, ...
+    pub method: String,
+    pub label: Option<String>,
+    pub fields: Vec<ProviderField>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProviderCapabilities {
+    pub import: bool,
+    pub sync_out: bool,
+    pub delete: bool,
+    pub write_only: bool,
+    /// `per-key` and/or `json-blob`.
+    pub granularity: Vec<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProviderInfo {
+    /// The provider's id (`github`, `vercel`, ...).
+    pub id: String,
+    pub name: String,
+    /// `cloud`, `ci`, `hosting`, `vault`, `database`, `platform` or `other`.
+    pub category: String,
+    pub docs: Option<String>,
+    pub capabilities: ProviderCapabilities,
+    pub auth: Vec<ProviderAuth>,
+    /// Settings of a connection that are not secret (an instance URL, a region).
+    pub config: Vec<ProviderField>,
+    /// What a sync picks on the provider's side (a repository, an app, a path).
+    pub scope: Vec<ProviderField>,
+    /// The gateway can run syncs for it today.
+    pub available: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProviderList {
+    pub items: Vec<ProviderInfo>,
+}
+
+fn field_info(f: &Field) -> ProviderField {
+    ProviderField {
+        name: f.name.clone(),
+        label: f.label.clone(),
+        sealed: f.secret,
+        required: f.required,
+        default: f.default.clone(),
+        pattern: f.pattern.clone(),
+        choices: f.choices.clone(),
+        example: f.example.clone(),
+        help: f.help.clone(),
+    }
+}
+
+fn wire<T: Serialize>(v: T) -> String {
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn provider_info(m: &Manifest) -> ProviderInfo {
+    ProviderInfo {
+        id: m.id.clone(),
+        name: m.name.clone(),
+        category: wire(m.category),
+        docs: m.docs.clone(),
+        capabilities: ProviderCapabilities {
+            import: m.capabilities.import,
+            sync_out: m.capabilities.sync_out,
+            delete: m.capabilities.delete,
+            write_only: m.capabilities.write_only,
+            granularity: m
+                .capabilities
+                .granularity
+                .iter()
+                .map(|g| wire(*g))
+                .collect(),
+        },
+        auth: m
+            .auth
+            .iter()
+            .map(|a| ProviderAuth {
+                method: a.method.as_str().to_owned(),
+                label: a.label.clone(),
+                fields: a.fields.iter().map(field_info).collect(),
+            })
+            .collect(),
+        config: m.config.iter().map(field_info).collect(),
+        scope: m.scope.fields.iter().map(field_info).collect(),
+        available: m.adapter == Adapter::Http,
+    }
+}
+
+fn manifest(provider: &str) -> Result<std::sync::Arc<Manifest>, ApiError> {
+    ls_providers::registry::find(provider)
+        .ok_or_else(|| ApiError::validation("`provider` is not a provider Locksmith knows"))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/integrations/providers",
+    operation_id = "list_integration_providers",
+    tag = "integrations",
+    summary = "The systems Locksmith can connect to, with the fields a connection and a sync ask for",
+    responses(
+        (status = 200, description = "Sorted by id", body = ProviderList),
+        ListErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn providers(_org: OrgBinding) -> Result<Json<ProviderList>, ApiError> {
+    let all = ls_providers::registry::builtin().map_err(|_| {
+        tracing::error!("a built-in provider manifest does not parse");
+        ApiError::new(Kind::Internal, "the provider list is unavailable")
+    })?;
+    Ok(Json(ProviderList {
+        items: all.iter().map(|m| provider_info(m)).collect(),
+    }))
+}
+
+// ---- checks shared by connections and syncs ----
+
+/// A field's value: required, pattern, choices and length.
+fn check_value(f: &Field, v: &str, what: &str) -> Result<(), ApiError> {
+    if v.chars().count() > MAX_FIELD_CHARS {
+        return Err(ApiError::validation(format!(
+            "`{what}.{}` is too long",
+            f.name
+        )));
+    }
+    if let Some(p) = &f.pattern {
+        let re =
+            Regex::new(&format!("^(?:{p})$")).map_err(|_| ApiError::validation("bad pattern"))?;
+        if !re.is_match(v) {
+            return Err(ApiError::validation(format!(
+                "`{what}.{}` does not have the expected form",
+                f.name
+            )));
+        }
+    }
+    if let Some(choices) = &f.choices
+        && !choices.iter().any(|c| c == v)
+    {
+        return Err(ApiError::validation(format!(
+            "`{what}.{}` must be one of: {}",
+            f.name,
+            choices.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+/// Plain values for `fields`: unknown names refused, defaults filled in, required ones present.
+fn check_plain(
+    fields: &[Field],
+    given: &BTreeMap<String, String>,
+    what: &str,
+) -> Result<BTreeMap<String, String>, ApiError> {
+    if let Some(k) = given.keys().find(|k| !fields.iter().any(|f| &f.name == *k)) {
+        return Err(ApiError::validation(format!(
+            "`{what}.{k}` is not a field of this provider"
+        )));
+    }
+    let mut out = BTreeMap::new();
+    for f in fields {
+        let v = given
+            .get(&f.name)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .or_else(|| f.default.clone());
+        match v {
+            Some(v) => {
+                check_value(f, &v, what)?;
+                out.insert(f.name.clone(), v);
+            }
+            None if f.required => {
+                return Err(ApiError::validation(format!(
+                    "`{what}.{}` is required",
+                    f.name
+                )));
+            }
+            None => {}
+        }
+    }
+    Ok(out)
+}
+
+/// One sign-in field of a connection: a secret of the project, or a plain value for a field that is not secret.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialRef {
+    /// A secret of the same project whose current value is the field (for a secret field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_id: Option<Uuid>,
+    /// The field itself, for a field that is not secret (a user name, an account id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// The connection's sign-in fields against the auth method's.
+fn check_credentials(
+    m: &Manifest,
+    method: &str,
+    given: &BTreeMap<String, CredentialRef>,
+) -> Result<BTreeMap<String, CredentialRef>, ApiError> {
+    let auth = m
+        .auth
+        .iter()
+        .find(|a| a.method.as_str() == method)
+        .ok_or_else(|| ApiError::validation("`auth_method` is not offered by this provider"))?;
+    if !matches!(m.adapter, Adapter::Http) && auth.fields.is_empty() {
+        // Keyless sign-in (cloud federation) has nothing to check here.
+        return Ok(BTreeMap::new());
+    }
+    if let Some(k) = given
+        .keys()
+        .find(|k| !auth.fields.iter().any(|f| &f.name == *k))
+    {
+        return Err(ApiError::validation(format!(
+            "`credentials.{k}` is not a sign-in field of this method"
+        )));
+    }
+    let mut out = BTreeMap::new();
+    for f in &auth.fields {
+        match given.get(&f.name) {
+            None if f.required => {
+                return Err(ApiError::validation(format!(
+                    "`credentials.{}` is required",
+                    f.name
+                )));
+            }
+            None => {}
+            Some(c) => {
+                let c = match (f.secret, &c.secret_id, &c.text) {
+                    (true, Some(id), None) => CredentialRef {
+                        secret_id: Some(*id),
+                        text: None,
+                    },
+                    (true, _, _) => {
+                        return Err(ApiError::validation(format!(
+                            "`credentials.{}` is secret: give `secret_id`, a secret of the project",
+                            f.name
+                        )));
+                    }
+                    (false, None, Some(v)) => {
+                        check_value(f, v.trim(), "credentials")?;
+                        CredentialRef {
+                            secret_id: None,
+                            text: Some(v.trim().to_owned()),
+                        }
+                    }
+                    (false, _, _) => {
+                        return Err(ApiError::validation(format!(
+                            "`credentials.{}` takes `text`",
+                            f.name
+                        )));
+                    }
+                };
+                out.insert(f.name.clone(), c);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn check_name(name: &str) -> Result<String, ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+        return Err(ApiError::validation("`name` must be 1 to 100 characters"));
+    }
+    Ok(name.to_owned())
+}
+
+/// `404` unless the caller may open the project; `PolicyDenied` unless they manage it.
+async fn require_manager(
+    c: &mut PgConnection,
+    access: &Access,
+    project_id: Uuid,
+) -> Result<(), ApiError> {
+    let reach = access.require_open(c, project_id).await?;
+    if !policy::manages_production(&access.caller(), &reach.scope, project_id) {
+        return Err(ApiError::new(
+            Kind::PolicyDenied,
+            "Only the workspace owner or admins, or the project's admins, manage its integrations.",
+        ));
+    }
+    Ok(())
+}
+
+/// Every secret a credential names is a secret of `project_id`.
+async fn check_credential_secrets(
+    c: &mut PgConnection,
+    project_id: Uuid,
+    creds: &BTreeMap<String, CredentialRef>,
+) -> Result<(), ApiError> {
+    let ids: Vec<Uuid> = creds.values().filter_map(|c| c.secret_id).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let found: i64 =
+        sql::query_scalar("SELECT count(*) FROM secrets WHERE project_id = $1 AND id = ANY($2)")
+            .bind(project_id)
+            .bind(&ids)
+            .fetch_one(&mut *c)
+            .await?;
+    let mut unique = ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    if usize::try_from(found).unwrap_or_default() != unique.len() {
+        return Err(ApiError::validation(
+            "a `secret_id` in `credentials` is not a secret of this project",
+        ));
+    }
+    Ok(())
+}
+
+/// JSON text for a `jsonb` column (bound as text, cast in SQL).
+fn to_json<T: Serialize>(v: &T) -> Result<String, ApiError> {
+    serde_json::to_string(v)
+        .map_err(|_| ApiError::new(Kind::Internal, "could not store the settings"))
+}
+
+/// A `jsonb` column read as text (`col::text`).
+fn from_json<T: for<'de> Deserialize<'de> + Default>(v: Option<String>) -> T {
+    v.and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+// ---- connections ----
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Connection {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub name: String,
+    pub provider: String,
+    pub auth_method: String,
+    /// The provider's settings (not secret).
+    pub config: BTreeMap<String, String>,
+    /// Sign-in fields: secrets by id, plain values for fields that are not secret.
+    pub credentials: BTreeMap<String, CredentialRef>,
+    /// How many syncs use it.
+    pub syncs: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ConnectionList {
+    pub items: Vec<Connection>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewConnection {
+    pub project_id: Uuid,
+    /// 1 to 100 characters, unique in the project.
+    pub name: String,
+    /// A provider id from `GET /v1/integrations/providers`.
+    pub provider: String,
+    /// One of the provider's sign-in methods.
+    pub auth_method: String,
+    #[serde(default)]
+    pub config: BTreeMap<String, String>,
+    #[serde(default)]
+    pub credentials: BTreeMap<String, CredentialRef>,
+}
+
+/// Only the fields given change; `config` and `credentials` are replaced as a whole.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub config: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub credentials: Option<BTreeMap<String, CredentialRef>>,
+}
+
+const CONNECTION_COLS: &str = "c.id, c.project_id, c.name, c.provider, c.auth_method, c.config::text AS config, \
+     c.credentials::text AS credentials, \
+     c.created_at, c.updated_at, \
+     (SELECT count(*) FROM integration_syncs y WHERE y.org_id = c.org_id AND y.connection_id = c.id) AS syncs \
+     FROM integration_connections c";
+
+fn connection_row(r: &PgRow) -> sql::Result<Connection> {
+    Ok(Connection {
+        id: r.try_get("id")?,
+        project_id: r.try_get("project_id")?,
+        name: r.try_get("name")?,
+        provider: r.try_get("provider")?,
+        auth_method: r.try_get("auth_method")?,
+        config: from_json(r.try_get("config")?),
+        credentials: from_json(r.try_get("credentials")?),
+        syncs: r.try_get("syncs")?,
+        created_at: utc(r, "created_at")?,
+        updated_at: utc(r, "updated_at")?,
+    })
+}
+
+async fn read_connection(c: &mut PgConnection, id: Uuid) -> Result<Connection, ApiError> {
+    let row = sql::query(AssertSqlSafe(format!(
+        "SELECT {CONNECTION_COLS} WHERE c.id = $1"
+    )))
+    .bind(id)
+    .fetch_optional(&mut *c)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok(connection_row(&row)?)
+}
+
+fn connection_facts(org_id: Uuid, c: &Connection) -> IntegrationFacts {
+    IntegrationFacts {
+        org_id,
+        project_id: c.project_id,
+        connection_id: c.id,
+        provider: c.provider.clone(),
+        sync: None,
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/projects/{project_id}/connections",
+    operation_id = "list_connections",
+    tag = "integrations",
+    summary = "A project's connections to other systems (those who manage the project)",
+    params(("project_id" = Uuid, Path, description = "Project id")),
+    responses(
+        (status = 200, description = "By name", body = ConnectionList),
+        ListErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn list_connections(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(project_id): ApiPath<Uuid>,
+) -> Result<Json<ConnectionList>, ApiError> {
+    let access = state.access(org);
+    let items = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                require_manager(c, &access, project_id).await?;
+                let rows = sql::query(AssertSqlSafe(format!(
+                    "SELECT {CONNECTION_COLS} WHERE c.project_id = $1 ORDER BY lower(c.name), c.id"
+                )))
+                .bind(project_id)
+                .fetch_all(&mut *c)
+                .await?;
+                rows.iter()
+                    .map(connection_row)
+                    .collect::<sql::Result<Vec<_>>>()
+                    .map_err(ApiError::from)
+            })
+        })
+        .await?;
+    Ok(Json(ConnectionList { items }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/connections",
+    operation_id = "create_connection",
+    tag = "integrations",
+    summary = "Connect a project to another system (those who manage the project)",
+    request_body = NewConnection,
+    responses(
+        (status = 201, description = "Created", body = Connection),
+        CreateErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn create_connection(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiJson(input): ApiJson<NewConnection>,
+) -> Result<Response, ApiError> {
+    let m = manifest(&input.provider)?;
+    let name = check_name(&input.name)?;
+    let config = check_plain(&m.config, &input.config, "config")?;
+    let creds = check_credentials(&m, &input.auth_method, &input.credentials)?;
+    let (config, creds_json) = (to_json(&config)?, to_json(&creds)?);
+    let org_id = org.org_id;
+    let actor = org.actor();
+    let me = org.user;
+    let access = state.access(org);
+    let conn = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                require_manager(c, &access, input.project_id).await?;
+                check_credential_secrets(c, input.project_id, &creds).await?;
+                let id: Uuid = sql::query_scalar(
+                    "INSERT INTO integration_connections \
+                         (org_id, project_id, name, provider, auth_method, config, credentials, created_by) \
+                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8) RETURNING id",
+                )
+                .bind(org_id)
+                .bind(input.project_id)
+                .bind(&name)
+                .bind(&input.provider)
+                .bind(&input.auth_method)
+                .bind(&config)
+                .bind(&creds_json)
+                .bind(me)
+                .fetch_one(&mut *c)
+                .await?;
+                let conn = read_connection(c, id).await?;
+                audit::append(
+                    c,
+                    org_id,
+                    &audit::integration_event(
+                        ls_audit::kind::INTEGRATION_CONNECTION_CREATED,
+                        actor,
+                        &connection_facts(org_id, &conn),
+                    ),
+                )
+                .await?;
+                Ok::<_, ApiError>(conn)
+            })
+        })
+        .await?;
+    Ok(created(format!("/v1/connections/{}", conn.id), conn))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/v1/connections/{connection_id}",
+    operation_id = "update_connection",
+    tag = "integrations",
+    summary = "Rename a connection or change its settings or sign-in (those who manage the project)",
+    params(("connection_id" = Uuid, Path, description = "Connection id")),
+    request_body = ConnectionUpdate,
+    responses(
+        (status = 200, description = "Changed", body = Connection),
+        WriteErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn update_connection(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(connection_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<ConnectionUpdate>,
+) -> Result<Json<Connection>, ApiError> {
+    let org_id = org.org_id;
+    let actor = org.actor();
+    let access = state.access(org);
+    let conn = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let current = read_connection(c, connection_id).await?;
+                require_manager(c, &access, current.project_id).await?;
+                let m = manifest(&current.provider)?;
+                let name = match &input.name {
+                    Some(n) => check_name(n)?,
+                    None => current.name.clone(),
+                };
+                let config = match &input.config {
+                    Some(cfg) => check_plain(&m.config, cfg, "config")?,
+                    None => current.config.clone(),
+                };
+                let creds = match &input.credentials {
+                    Some(cr) => check_credentials(&m, &current.auth_method, cr)?,
+                    None => current.credentials.clone(),
+                };
+                check_credential_secrets(c, current.project_id, &creds).await?;
+                sql::query(
+                    "UPDATE integration_connections SET name = $2, config = $3::jsonb, credentials = $4::jsonb, updated_at = now() \
+                     WHERE id = $1",
+                )
+                .bind(connection_id)
+                .bind(&name)
+                .bind(to_json(&config)?)
+                .bind(to_json(&creds)?)
+                .execute(&mut *c)
+                .await?;
+                // New sign-in or settings: every sync of the connection should run again.
+                sql::query("UPDATE integration_syncs SET stale = true WHERE connection_id = $1")
+                    .bind(connection_id)
+                    .execute(&mut *c)
+                    .await?;
+                let conn = read_connection(c, connection_id).await?;
+                audit::append(
+                    c,
+                    org_id,
+                    &audit::integration_event(
+                        ls_audit::kind::INTEGRATION_CONNECTION_CHANGED,
+                        actor,
+                        &connection_facts(org_id, &conn),
+                    ),
+                )
+                .await?;
+                Ok::<_, ApiError>(conn)
+            })
+        })
+        .await?;
+    Ok(Json(conn))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v1/connections/{connection_id}",
+    operation_id = "delete_connection",
+    tag = "integrations",
+    summary = "Remove a connection and its syncs; what they wrote stays in the other system (those who manage the project)",
+    params(("connection_id" = Uuid, Path, description = "Connection id")),
+    responses(
+        (status = 204, description = "Removed"),
+        DeleteErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn delete_connection(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(connection_id): ApiPath<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let org_id = org.org_id;
+    let actor = org.actor();
+    let access = state.access(org);
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let conn = read_connection(c, connection_id).await?;
+                require_manager(c, &access, conn.project_id).await?;
+                sql::query("DELETE FROM integration_connections WHERE id = $1")
+                    .bind(connection_id)
+                    .execute(&mut *c)
+                    .await?;
+                audit::append(
+                    c,
+                    org_id,
+                    &audit::integration_event(
+                        ls_audit::kind::INTEGRATION_CONNECTION_DELETED,
+                        actor,
+                        &connection_facts(org_id, &conn),
+                    ),
+                )
+                .await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---- syncs ----
+
+/// How a sync names and writes entries on the other side.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncSettings {
+    /// Put before every key name. `{env}` and `{project}` stand for the environment's and project's names.
+    #[serde(default)]
+    pub prefix: String,
+    /// Put after every key name, the same way.
+    #[serde(default)]
+    pub suffix: String,
+    /// `per-key` (default) or `json-blob` (the whole environment as one JSON entry), as the provider offers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    pub granularity: Option<Granularity>,
+    /// The entry's name for `json-blob`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob_name: Option<String>,
+    /// An entry already there that this sync did not write: `skip` (default), `take-over` or `fail`.
+    #[serde(default)]
+    #[schema(value_type = String)]
+    pub existing: Existing,
+    /// A key removed from the environment: `delete-managed` (default) deletes what this sync wrote, `keep` leaves it.
+    #[serde(default)]
+    #[schema(value_type = String)]
+    pub deletion: Deletion,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Sync {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub environment_id: Uuid,
+    pub connection_id: Uuid,
+    pub name: String,
+    pub provider: String,
+    /// Where on the provider's side (a repository, an app, a path).
+    pub scope: BTreeMap<String, String>,
+    pub options: SyncSettings,
+    /// Run by itself when a value of the environment changes.
+    pub auto_sync: bool,
+    /// `pending` (never ran), `running`, `ok` or `failed`.
+    pub state: String,
+    /// A value changed, or the sync changed, after the last run started.
+    pub stale: bool,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub last_run_at: Option<OffsetDateTime>,
+    /// A short code when the last run failed (`auth`, `egress_denied`, `rate_limited`, ...).
+    pub last_error: Option<String>,
+    /// The last run's counts and the names it could not write.
+    #[schema(value_type = Option<Object>)]
+    pub last_report: Option<Value>,
+    /// How many entries this sync manages on the other side.
+    pub managed: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SyncList {
+    pub items: Vec<Sync>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewSync {
+    pub project_id: Uuid,
+    /// The environment to copy.
+    pub environment_id: Uuid,
+    /// A connection of the same project.
+    pub connection_id: Uuid,
+    /// 1 to 100 characters, unique in the project.
+    pub name: String,
+    #[serde(default)]
+    pub scope: BTreeMap<String, String>,
+    #[serde(default)]
+    pub options: SyncSettings,
+    #[serde(default = "yes")]
+    pub auto_sync: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Only the fields given change.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub scope: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub options: Option<SyncSettings>,
+    #[serde(default)]
+    pub auto_sync: Option<bool>,
+}
+
+fn check_affix(s: &str, what: &str) -> Result<(), ApiError> {
+    let ok = s.chars().count() <= MAX_AFFIX_CHARS
+        && s.chars().all(|ch| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '{' | '}')
+        });
+    if !ok {
+        return Err(ApiError::validation(format!(
+            "`options.{what}` takes at most 64 letters, digits, `_ - . /`, `{{env}}` and `{{project}}`"
+        )));
+    }
+    Ok(())
+}
+
+fn check_settings(m: &Manifest, o: &SyncSettings) -> Result<(), ApiError> {
+    if !m.capabilities.sync_out {
+        return Err(ApiError::validation("this provider cannot be synced to"));
+    }
+    check_affix(&o.prefix, "prefix")?;
+    check_affix(&o.suffix, "suffix")?;
+    let g = o.granularity.unwrap_or(Granularity::PerKey);
+    if !m.capabilities.granularity.contains(&g) {
+        return Err(ApiError::validation(
+            "`options.granularity` is not offered by this provider",
+        ));
+    }
+    match (g, &o.blob_name) {
+        (Granularity::JsonBlob, None) => Err(ApiError::validation(
+            "`options.blob_name` is required for `json-blob`",
+        )),
+        (Granularity::JsonBlob, Some(n)) if n.trim().is_empty() || n.len() > 200 => Err(
+            ApiError::validation("`options.blob_name` must be 1 to 200 characters"),
+        ),
+        (Granularity::PerKey, Some(_)) => Err(ApiError::validation(
+            "`options.blob_name` is only for `json-blob`",
+        )),
+        _ => Ok(()),
+    }
+}
+
+const SYNC_COLS: &str = "y.id, y.project_id, y.environment_id, y.connection_id, y.name, c.provider, \
+     y.scope::text AS scope, y.options::text AS options, y.auto_sync, y.state, y.stale, y.last_run_at, y.last_error, \
+     y.last_report::text AS last_report, \
+     jsonb_array_length(y.managed)::bigint AS managed, y.created_at, y.updated_at \
+     FROM integration_syncs y JOIN integration_connections c ON c.org_id = y.org_id AND c.id = y.connection_id";
+
+fn sync_row(r: &PgRow) -> sql::Result<Sync> {
+    Ok(Sync {
+        id: r.try_get("id")?,
+        project_id: r.try_get("project_id")?,
+        environment_id: r.try_get("environment_id")?,
+        connection_id: r.try_get("connection_id")?,
+        name: r.try_get("name")?,
+        provider: r.try_get("provider")?,
+        scope: from_json(r.try_get("scope")?),
+        options: from_json(r.try_get("options")?),
+        auto_sync: r.try_get("auto_sync")?,
+        state: r.try_get("state")?,
+        stale: r.try_get("stale")?,
+        last_run_at: r
+            .try_get::<Option<OffsetDateTime>, _>("last_run_at")?
+            .map(|t| t.to_offset(time::UtcOffset::UTC)),
+        last_error: r.try_get("last_error")?,
+        last_report: r
+            .try_get::<Option<String>, _>("last_report")?
+            .and_then(|t| serde_json::from_str(&t).ok()),
+        managed: r.try_get("managed")?,
+        created_at: utc(r, "created_at")?,
+        updated_at: utc(r, "updated_at")?,
+    })
+}
+
+async fn read_sync(c: &mut PgConnection, id: Uuid) -> Result<Sync, ApiError> {
+    let row = sql::query(AssertSqlSafe(format!("SELECT {SYNC_COLS} WHERE y.id = $1")))
+        .bind(id)
+        .fetch_optional(&mut *c)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(sync_row(&row)?)
+}
+
+fn sync_facts(org_id: Uuid, s: &Sync) -> IntegrationFacts {
+    IntegrationFacts {
+        org_id,
+        project_id: s.project_id,
+        connection_id: s.connection_id,
+        provider: s.provider.clone(),
+        sync: Some((s.environment_id, s.id)),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/projects/{project_id}/syncs",
+    operation_id = "list_syncs",
+    tag = "integrations",
+    summary = "A project's syncs to other systems, with their last run (those who manage the project)",
+    params(("project_id" = Uuid, Path, description = "Project id")),
+    responses(
+        (status = 200, description = "By name", body = SyncList),
+        ListErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn list_syncs(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(project_id): ApiPath<Uuid>,
+) -> Result<Json<SyncList>, ApiError> {
+    let access = state.access(org);
+    let items = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                require_manager(c, &access, project_id).await?;
+                let rows = sql::query(AssertSqlSafe(format!(
+                    "SELECT {SYNC_COLS} WHERE y.project_id = $1 ORDER BY lower(y.name), y.id"
+                )))
+                .bind(project_id)
+                .fetch_all(&mut *c)
+                .await?;
+                rows.iter()
+                    .map(sync_row)
+                    .collect::<sql::Result<Vec<_>>>()
+                    .map_err(ApiError::from)
+            })
+        })
+        .await?;
+    Ok(Json(SyncList { items }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/syncs",
+    operation_id = "create_sync",
+    tag = "integrations",
+    summary = "Sync an environment to a place in a connected system (those who manage the project). Run it with `POST /v1/syncs/{sync_id}/run`.",
+    request_body = NewSync,
+    responses(
+        (status = 201, description = "Created; it has not run yet", body = Sync),
+        CreateErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn create_sync(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiJson(input): ApiJson<NewSync>,
+) -> Result<Response, ApiError> {
+    let name = check_name(&input.name)?;
+    let org_id = org.org_id;
+    let actor = org.actor();
+    let me = org.user;
+    let access = state.access(org);
+    let sync = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                require_manager(c, &access, input.project_id).await?;
+                let conn = read_connection(c, input.connection_id)
+                    .await
+                    .ok()
+                    .filter(|x| x.project_id == input.project_id)
+                    .ok_or_else(|| ApiError::validation("`connection_id` is not a connection of this project"))?;
+                let env: Option<Uuid> =
+                    sql::query_scalar("SELECT id FROM environments WHERE project_id = $1 AND id = $2")
+                        .bind(input.project_id)
+                        .bind(input.environment_id)
+                        .fetch_optional(&mut *c)
+                        .await?;
+                if env.is_none() {
+                    return Err(ApiError::validation("`environment_id` is not an environment of this project"));
+                }
+                let m = manifest(&conn.provider)?;
+                let scope = check_plain(&m.scope.fields, &input.scope, "scope")?;
+                check_settings(&m, &input.options)?;
+                let id: Uuid = sql::query_scalar(
+                    "INSERT INTO integration_syncs \
+                         (org_id, project_id, environment_id, connection_id, name, scope, options, auto_sync, created_by) \
+                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9) RETURNING id",
+                )
+                .bind(org_id)
+                .bind(input.project_id)
+                .bind(input.environment_id)
+                .bind(input.connection_id)
+                .bind(&name)
+                .bind(to_json(&scope)?)
+                .bind(to_json(&input.options)?)
+                .bind(input.auto_sync)
+                .bind(me)
+                .fetch_one(&mut *c)
+                .await?;
+                let sync = read_sync(c, id).await?;
+                audit::append(
+                    c,
+                    org_id,
+                    &audit::integration_event(
+                        ls_audit::kind::INTEGRATION_SYNC_CREATED,
+                        actor,
+                        &sync_facts(org_id, &sync),
+                    ),
+                )
+                .await?;
+                Ok::<_, ApiError>(sync)
+            })
+        })
+        .await?;
+    Ok(created(format!("/v1/syncs/{}", sync.id), sync))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/v1/syncs/{sync_id}",
+    operation_id = "update_sync",
+    tag = "integrations",
+    summary = "Rename a sync or change where and how it writes (those who manage the project)",
+    params(("sync_id" = Uuid, Path, description = "Sync id")),
+    request_body = SyncUpdate,
+    responses(
+        (status = 200, description = "Changed", body = Sync),
+        WriteErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn update_sync(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(sync_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<SyncUpdate>,
+) -> Result<Json<Sync>, ApiError> {
+    let org_id = org.org_id;
+    let actor = org.actor();
+    let access = state.access(org);
+    let sync = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let current = read_sync(c, sync_id).await?;
+                require_manager(c, &access, current.project_id).await?;
+                let m = manifest(&current.provider)?;
+                let name = match &input.name {
+                    Some(n) => check_name(n)?,
+                    None => current.name.clone(),
+                };
+                let scope = match &input.scope {
+                    Some(s) => check_plain(&m.scope.fields, s, "scope")?,
+                    None => current.scope.clone(),
+                };
+                let options = input.options.clone().unwrap_or(current.options.clone());
+                check_settings(&m, &options)?;
+                // A new place: what the sync wrote before is no longer its to manage.
+                let moved = scope != current.scope;
+                sql::query(
+                    "UPDATE integration_syncs SET name = $2, scope = $3::jsonb, options = $4::jsonb, auto_sync = $5, \
+                         stale = true, updated_at = now(), \
+                         managed = CASE WHEN $6 THEN '[]'::jsonb ELSE managed END \
+                     WHERE id = $1",
+                )
+                .bind(sync_id)
+                .bind(&name)
+                .bind(to_json(&scope)?)
+                .bind(to_json(&options)?)
+                .bind(input.auto_sync.unwrap_or(current.auto_sync))
+                .bind(moved)
+                .execute(&mut *c)
+                .await?;
+                let sync = read_sync(c, sync_id).await?;
+                audit::append(
+                    c,
+                    org_id,
+                    &audit::integration_event(
+                        ls_audit::kind::INTEGRATION_SYNC_CHANGED,
+                        actor,
+                        &sync_facts(org_id, &sync),
+                    ),
+                )
+                .await?;
+                Ok::<_, ApiError>(sync)
+            })
+        })
+        .await?;
+    Ok(Json(sync))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v1/syncs/{sync_id}",
+    operation_id = "delete_sync",
+    tag = "integrations",
+    summary = "Remove a sync; what it wrote stays in the other system (those who manage the project)",
+    params(("sync_id" = Uuid, Path, description = "Sync id")),
+    responses(
+        (status = 204, description = "Removed"),
+        DeleteErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn delete_sync(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(sync_id): ApiPath<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let org_id = org.org_id;
+    let actor = org.actor();
+    let access = state.access(org);
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let sync = read_sync(c, sync_id).await?;
+                require_manager(c, &access, sync.project_id).await?;
+                sql::query("DELETE FROM integration_syncs WHERE id = $1")
+                    .bind(sync_id)
+                    .execute(&mut *c)
+                    .await?;
+                audit::append(
+                    c,
+                    org_id,
+                    &audit::integration_event(
+                        ls_audit::kind::INTEGRATION_SYNC_DELETED,
+                        actor,
+                        &sync_facts(org_id, &sync),
+                    ),
+                )
+                .await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The report kept on the sync: counts, and at most 200 names that failed with their codes.
+fn stored_report(r: &RunReport) -> Value {
+    serde_json::json!({
+        "created": r.created,
+        "updated": r.updated,
+        "deleted": r.deleted,
+        "unchanged": r.unchanged,
+        "skipped": r.skipped,
+        "failed": r.failed.iter().take(MAX_REPORT_NAMES).collect::<Vec<_>>(),
+        "failed_count": r.failed.len(),
+    })
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/syncs/{sync_id}/run",
+    operation_id = "run_sync",
+    tag = "integrations",
+    summary = "Run a sync now: the gateway writes the environment's values to the other system (those who manage the project)",
+    params(("sync_id" = Uuid, Path, description = "Sync id")),
+    responses(
+        (status = 200, description = "It ran; `state` and `last_report` say how it went", body = Sync),
+        (status = 409, description = "It is already running"),
+        (status = 503, description = "This server is not connected to a gateway"),
+        ReadErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn run_sync(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(sync_id): ApiPath<Uuid>,
+) -> Result<Json<Sync>, ApiError> {
+    let Some(runner) = state.sync_runner().cloned() else {
+        return Err(ApiError::new(
+            Kind::Unavailable,
+            "Running a sync needs the gateway, and this server is not connected to one.",
+        ));
+    };
+    let org_id = org.org_id;
+    let actor = org.actor();
+    let access = state.access(org);
+    // 1. Mark it running (a run that has not finished in the window may be started again).
+    let facts = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let sync = read_sync(c, sync_id).await?;
+                require_manager(c, &access, sync.project_id).await?;
+                let n = sql::query(
+                    "UPDATE integration_syncs SET state = 'running', stale = false, last_run_at = now() \
+                     WHERE id = $1 AND (state <> 'running' OR last_run_at < now() - make_interval(secs => $2))",
+                )
+                .bind(sync_id)
+                .bind(RUN_WINDOW_SECS)
+                .execute(&mut *c)
+                .await?
+                .rows_affected();
+                if n == 0 {
+                    return Err(ApiError::conflict("this sync is already running"));
+                }
+                Ok::<_, ApiError>(sync_facts(org_id, &sync))
+            })
+        })
+        .await?;
+
+    // 2. The gateway runs it (it reads the spec back from us).
+    let outcome = runner.run(org_id, sync_id).await;
+
+    // 3. Record the result.
+    let sync = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                let (state_code, error, report, managed): (&str, Option<String>, Option<String>, Option<String>) =
+                    match &outcome {
+                        Ok(r) => (
+                            if r.error.is_some() || !r.failed.is_empty() {
+                                "failed"
+                            } else {
+                                "ok"
+                            },
+                            r.error
+                                .clone()
+                                .or_else(|| (!r.failed.is_empty()).then(|| "some_keys_failed".to_owned())),
+                            Some(stored_report(r).to_string()),
+                            r.error.is_none().then(|| serde_json::json!(r.managed).to_string()),
+                        ),
+                        Err(e) => {
+                            tracing::warn!(reason = e.reason(), sync.id = %sync_id, "sync run failed");
+                            ("failed", Some(e.reason().to_owned()), None, None)
+                        }
+                    };
+                sql::query(
+                    "UPDATE integration_syncs SET state = $2, last_error = $3, \
+                         last_report = coalesce($4::jsonb, last_report), managed = coalesce($5::jsonb, managed) \
+                     WHERE id = $1",
+                )
+                .bind(sync_id)
+                .bind(state_code)
+                .bind(&error)
+                .bind(&report)
+                .bind(&managed)
+                .execute(&mut *c)
+                .await?;
+                let counts = match &outcome {
+                    Ok(r) => RunCounts {
+                        created: r.created.into(),
+                        updated: r.updated.into(),
+                        deleted: r.deleted.into(),
+                        failed: r.failed.len().try_into().unwrap_or(i64::MAX),
+                    },
+                    Err(_) => RunCounts::default(),
+                };
+                let failure = error.as_deref().map(static_code);
+                audit::append(c, org_id, &audit::integration_sync_ran(actor, &facts, counts, failure)).await?;
+                read_sync(c, sync_id).await
+            })
+        })
+        .await?;
+    Ok(Json(sync))
+}
+
+/// The ledger takes static codes only: the known failure codes, anything else `error`.
+fn static_code(s: &str) -> ls_audit::Code {
+    const KNOWN: &[&str] = &[
+        "auth",
+        "not_found",
+        "rate_limited",
+        "conflict",
+        "invalid",
+        "transient",
+        "unsupported",
+        "egress_denied",
+        "decrypt",
+        "spec",
+        "some_keys_failed",
+        "gateway_setup",
+        "gateway_unavailable",
+        "gateway_malformed",
+    ];
+    KNOWN
+        .iter()
+        .find(|k| **k == s)
+        .map_or(ls_audit::Code::new("error"), |k| ls_audit::Code::new(k))
+}
+
+// ---- the gateway's read ----
+
+/// A sign-in field as the gateway gets it: the secret and its current version, or a plain value.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SpecCredential {
+    pub field: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secret_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// A secret of the environment to write: its name and current version. Never a value.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SpecSecret {
+    pub name: String,
+    pub secret_id: Uuid,
+    pub version: u32,
+}
+
+/// What the gateway needs to run a sync. Ids, names and settings only.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SyncSpec {
+    pub sync_id: Uuid,
+    pub provider: String,
+    pub auth_method: String,
+    pub config: BTreeMap<String, String>,
+    pub credentials: Vec<SpecCredential>,
+    pub scope: BTreeMap<String, String>,
+    pub options: SyncSettings,
+    pub environment_name: String,
+    pub project_name: String,
+    /// The environment's keys to write, by secret id and version.
+    pub entries: Vec<SpecSecret>,
+    /// Remote names the sync wrote before.
+    pub managed: Vec<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/internal/v1/syncs/{sync_id}/spec",
+    operation_id = "get_sync_spec",
+    tag = "internal",
+    summary = "A running sync, for the gateway to carry out (gateway only)",
+    params(
+        ("sync_id" = Uuid, Path, description = "Sync id"),
+        ("X-Locksmith-Org" = Uuid, Header, description = "The org the gateway acts for"),
+    ),
+    responses(
+        (status = 200, description = "What to write and where", body = SyncSpec),
+        (status = 404, description = "No such sync running in this org"),
+    ),
+    security(("service_token" = []))
+)]
+pub async fn sync_spec(
+    State(state): State<AppState>,
+    org: ServiceOrgBinding,
+    ApiPath(sync_id): ApiPath<Uuid>,
+) -> Result<Json<SyncSpec>, ApiError> {
+    let org_id = org.org_id;
+    let spec = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                let row = sql::query(
+                    "SELECT y.environment_id, y.scope::text AS scope, y.options::text AS options, \
+                         y.managed::text AS managed, c.provider, c.auth_method, c.config::text AS config, \
+                         c.credentials::text AS credentials, e.name AS environment_name, p.name AS project_name \
+                     FROM integration_syncs y \
+                     JOIN integration_connections c ON c.org_id = y.org_id AND c.id = y.connection_id \
+                     JOIN environments e ON e.org_id = y.org_id AND e.id = y.environment_id \
+                     JOIN projects p ON p.org_id = y.org_id AND p.id = y.project_id \
+                     WHERE y.id = $1 AND y.org_id = $2 AND y.state = 'running' \
+                       AND y.last_run_at > now() - make_interval(secs => $3)",
+                )
+                .bind(sync_id)
+                .bind(org_id)
+                .bind(RUN_WINDOW_SECS)
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+                let environment_id: Uuid = row.try_get("environment_id")?;
+                let creds: BTreeMap<String, CredentialRef> = from_json(row.try_get("credentials")?);
+                let cred_ids: Vec<Uuid> = creds.values().filter_map(|c| c.secret_id).collect();
+                let versions: Vec<(Uuid, i32)> = sql::query_as(
+                    "SELECT s.id, max(v.version) FROM secrets s \
+                     JOIN secret_versions v ON v.org_id = s.org_id AND v.secret_id = s.id \
+                     WHERE s.id = ANY($1) GROUP BY s.id",
+                )
+                .bind(&cred_ids)
+                .fetch_all(&mut *c)
+                .await?;
+                let version_of = |id: Uuid| {
+                    versions
+                        .iter()
+                        .find(|(s, _)| *s == id)
+                        .and_then(|(_, v)| u32::try_from(*v).ok())
+                };
+                let mut credentials = Vec::new();
+                for (field, cr) in &creds {
+                    match (cr.secret_id, &cr.text) {
+                        (Some(id), _) => credentials.push(SpecCredential {
+                            field: field.clone(),
+                            secret_id: Some(id),
+                            // A sign-in secret with no value (or since deleted) cannot run.
+                            version: Some(version_of(id).ok_or_else(|| {
+                                ApiError::unprocessable("a sign-in secret of this connection has no value")
+                            })?),
+                            text: None,
+                        }),
+                        (None, Some(v)) => credentials.push(SpecCredential {
+                            field: field.clone(),
+                            secret_id: None,
+                            version: None,
+                            text: Some(v.clone()),
+                        }),
+                        (None, None) => {}
+                    }
+                }
+                // Every secret of the environment with a value, except the connection's own sign-in secrets.
+                let secrets: Vec<(String, Uuid, i32)> = sql::query_as(
+                    "SELECT s.name, s.id, max(v.version) FROM secrets s \
+                     JOIN secret_versions v ON v.org_id = s.org_id AND v.secret_id = s.id \
+                     WHERE s.environment_id = $1 AND NOT (s.id = ANY($2)) \
+                     GROUP BY s.id, s.name ORDER BY s.name",
+                )
+                .bind(environment_id)
+                .bind(&cred_ids)
+                .fetch_all(&mut *c)
+                .await?;
+                Ok::<_, ApiError>(SyncSpec {
+                    sync_id,
+                    provider: row.try_get("provider")?,
+                    auth_method: row.try_get("auth_method")?,
+                    config: from_json(row.try_get("config")?),
+                    credentials,
+                    scope: from_json(row.try_get("scope")?),
+                    options: from_json(row.try_get("options")?),
+                    environment_name: row.try_get("environment_name")?,
+                    project_name: row.try_get("project_name")?,
+                    entries: secrets
+                        .into_iter()
+                        .filter_map(|(name, secret_id, v)| {
+                            Some(SpecSecret {
+                                name,
+                                secret_id,
+                                version: u32::try_from(v).ok()?,
+                            })
+                        })
+                        .collect(),
+                    managed: from_json(row.try_get("managed")?),
+                })
+            })
+        })
+        .await?;
+    tracing::info!(sync.id = %sync_id, entries = spec.entries.len(), "sync spec served");
+    Ok(Json(spec))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MANIFEST: &str = r#"
+id = "demo"
+name = "Demo"
+category = "hosting"
+egress = ["api.demo.test"]
+base_url = "https://api.demo.test"
+
+[capabilities]
+sync_out = true
+delete = true
+write_only = true
+granularity = ["per-key", "json-blob"]
+
+[[auth]]
+method = "api-key"
+fields = [
+  { name = "token", label = "Token", secret = true },
+  { name = "team", label = "Team", required = false, pattern = "[a-z]+" },
+]
+headers = { Authorization = "Bearer {{auth.token}}" }
+
+[[config]]
+name = "region"
+label = "Region"
+enum = ["eu", "us"]
+default = "eu"
+
+[scope]
+fields = [{ name = "app", label = "App" }]
+
+[ops.put]
+request = { method = "PUT", path = "/apps/{{scope.app}}/env/{{key}}", body = { value = "{{value}}" } }
+
+[ops.list]
+request = { path = "/apps/{{scope.app}}/env" }
+items = "$.items[*]"
+key = "$.name"
+
+[ops.delete]
+request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
+"#;
+
+    fn m() -> Manifest {
+        Manifest::parse(MANIFEST).unwrap()
+    }
+
+    fn secret(id: u128) -> CredentialRef {
+        CredentialRef {
+            secret_id: Some(Uuid::from_u128(id)),
+            text: None,
+        }
+    }
+
+    #[test]
+    fn config_gets_defaults_and_refuses_unknown_or_bad_values() {
+        let m = m();
+        let out = check_plain(&m.config, &BTreeMap::new(), "config").unwrap();
+        assert_eq!(out["region"], "eu");
+        let bad = BTreeMap::from([("region".to_owned(), "mars".to_owned())]);
+        assert!(check_plain(&m.config, &bad, "config").is_err());
+        let unknown = BTreeMap::from([("zone".to_owned(), "x".to_owned())]);
+        assert!(check_plain(&m.config, &unknown, "config").is_err());
+        assert!(check_plain(&m.scope.fields, &BTreeMap::new(), "scope").is_err());
+    }
+
+    #[test]
+    fn secret_fields_take_a_secret_and_plain_fields_a_value() {
+        let m = m();
+        let ok = BTreeMap::from([
+            ("token".to_owned(), secret(1)),
+            (
+                "team".to_owned(),
+                CredentialRef {
+                    secret_id: None,
+                    text: Some("acme".into()),
+                },
+            ),
+        ]);
+        assert_eq!(check_credentials(&m, "api-key", &ok).unwrap().len(), 2);
+        let pasted = BTreeMap::from([(
+            "token".to_owned(),
+            CredentialRef {
+                secret_id: None,
+                text: Some("not-allowed".into()),
+            },
+        )]);
+        assert!(check_credentials(&m, "api-key", &pasted).is_err());
+        assert!(check_credentials(&m, "api-key", &BTreeMap::new()).is_err());
+        assert!(check_credentials(&m, "basic", &ok).is_err());
+        let bad_team = BTreeMap::from([
+            ("token".to_owned(), secret(1)),
+            (
+                "team".to_owned(),
+                CredentialRef {
+                    secret_id: None,
+                    text: Some("ACME!".into()),
+                },
+            ),
+        ]);
+        assert!(check_credentials(&m, "api-key", &bad_team).is_err());
+    }
+
+    #[test]
+    fn settings_follow_the_providers_capabilities() {
+        let m = m();
+        assert!(check_settings(&m, &SyncSettings::default()).is_ok());
+        let blob = SyncSettings {
+            granularity: Some(Granularity::JsonBlob),
+            blob_name: Some("ENV_JSON".into()),
+            ..SyncSettings::default()
+        };
+        assert!(check_settings(&m, &blob).is_ok());
+        let no_name = SyncSettings {
+            granularity: Some(Granularity::JsonBlob),
+            ..SyncSettings::default()
+        };
+        assert!(check_settings(&m, &no_name).is_err());
+        let affix = SyncSettings {
+            prefix: "APP_{env}_".into(),
+            ..SyncSettings::default()
+        };
+        assert!(check_settings(&m, &affix).is_ok());
+        let bad = SyncSettings {
+            prefix: "has space".into(),
+            ..SyncSettings::default()
+        };
+        assert!(check_settings(&m, &bad).is_err());
+    }
+
+    #[test]
+    fn settings_round_trip_in_the_wire_format() {
+        let s: SyncSettings = serde_json::from_value(
+            serde_json::json!({ "existing": "take-over", "deletion": "keep" }),
+        )
+        .unwrap();
+        assert_eq!(
+            (s.existing, s.deletion),
+            (Existing::TakeOver, Deletion::Keep)
+        );
+        let back = serde_json::to_value(&s).unwrap();
+        assert_eq!(back["existing"], "take-over");
+        assert!(crate::sync_run::is_code("some_keys_failed"));
+        assert_eq!(static_code("auth").as_str(), "auth");
+        assert_eq!(static_code("whatever").as_str(), "error");
+    }
+}

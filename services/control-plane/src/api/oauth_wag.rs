@@ -459,11 +459,16 @@ async fn platform_agent(
                     .await?;
                     return Ok(agent_id);
                 }
-                if plans::room(c, org_id, Counted::Agents).await.is_err() {
-                    return Err(Failure::Refused(grant(
-                        "agent_limit",
-                        "the Locksmith workspace has reached its plan's agent limit; an owner removes agents or upgrades",
-                    )));
+                match plans::room(c, org_id, Counted::Agents).await {
+                    Ok(()) => {}
+                    Err(e) if e.kind == crate::problem::Kind::PlanLimit => {
+                        return Err(Failure::Refused(grant(
+                            "agent_limit",
+                            "the Locksmith workspace has reached its plan's agent limit; an owner removes agents or upgrades",
+                        )));
+                    }
+                    // Anything else (a database error) is an outage, not the owner's to fix.
+                    Err(e) => return Err(Failure::Api(e)),
                 }
                 let base = nickname
                     .clone()

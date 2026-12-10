@@ -86,9 +86,7 @@ export const toMachine = (w: WorkloadIdentity, project: string): Mach => {
   const agent = w.agent_id ? agentNameOf(w.agent_id) : "";
   const order = envsOf(project);
   const envs = new Set(
-    secrets
-      .filter((s) => agent && s.project === project && s.grants.some((g) => g.agent === agent))
-      .map((s) => s.env),
+    secrets.filter((s) => agent && s.project === project && s.grants.some((g) => g.agent === agent)).map((s) => s.env),
   );
   return {
     name: w.name,

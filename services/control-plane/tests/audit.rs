@@ -1188,9 +1188,6 @@ async fn admin_events_are_chained_and_hold_no_canary() {
     }
 }
 
-/// S5 task 6.1: `GET /v1/audit/events` pages the bound org's events newest first and never shows
-/// another org's; `GET /v1/audit/status` reports the head, the latest checkpoint and the latest
-/// verify run.
 /// A call to one of a self-hosted install's internal hosts is recorded as `network: internal`.
 #[tokio::test]
 async fn a_relay_to_an_internal_host_is_marked() {
@@ -1207,6 +1204,9 @@ async fn a_relay_to_an_internal_host_is_marked() {
     assert_eq!(first["attrs"]["network"]["code"], "internal", "{}", r.raw);
 }
 
+/// S5 task 6.1: `GET /v1/audit/events` pages the bound org's events newest first and never shows
+/// another org's; `GET /v1/audit/status` reports the head, the latest checkpoint and the latest
+/// verify run.
 #[tokio::test]
 async fn audit_read_api_pages_newest_first_and_is_org_scoped() {
     let f = Fixture::start().await;

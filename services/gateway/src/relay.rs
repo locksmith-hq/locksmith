@@ -907,9 +907,10 @@ async fn run(
     }
     drop(grants);
     // 5. Address guard (resolves once; the client is pinned to the result). The install's
-    // internal hosts are reachable through a binding someone saved, never through a first-use pin.
+    // internal hosts are reachable through a binding someone saved, never through a first-use pin:
+    // not while pinning, and not later, when the pinned host may resolve somewhere else.
     let no_internal = InternalHosts::default();
-    let internal = if first_use {
+    let internal = if first_use || binding.first_use {
         &no_internal
     } else {
         relay.internal_hosts()
@@ -1245,14 +1246,15 @@ async fn oauth_token(
         allow_private_hosts: binding.allow_private_hosts,
         ..Binding::default()
     };
-    let target = egress::check_with(
-        &via,
-        &token_url,
-        relay.resolver.as_ref(),
-        relay.internal_hosts(),
-    )
-    .await
-    .map_err(|_| token_unavailable())?;
+    let no_internal = InternalHosts::default();
+    let internal = if binding.first_use {
+        &no_internal
+    } else {
+        relay.internal_hosts()
+    };
+    let target = egress::check_with(&via, &token_url, relay.resolver.as_ref(), internal)
+        .await
+        .map_err(|_| token_unavailable())?;
     let client = target
         .client(relay.options.connect_timeout, relay.options.timeout)
         .map_err(|_| token_unavailable())?;
@@ -3661,6 +3663,49 @@ mod tests {
         assert!(String::from_utf8_lossy(&raw).contains("denied_address"));
         assert!(pinner.calls().is_empty());
         assert_eq!(h.kms_calls().await, 0);
+    }
+
+    /// A pinned host that later resolves into a listed network stays refused: a pin is not a
+    /// binding someone saved, on its first call or any later one.
+    #[tokio::test]
+    async fn a_pinned_host_rebound_into_an_internal_network_is_refused() {
+        let pinner = StubPinner::new(PinAnswer::Echo);
+        let h = harness(Setup {
+            internal_hosts: "10.0.0.0/8",
+            ..pin_setup(pinner.clone())
+        })
+        .await;
+        // Pinned on a public address (TEST-NET-3 never answers; the outcome does not matter).
+        let _ = h.relay_get(UNBOUND, "https://pin.test/x").await;
+        assert_eq!(pinner.calls().len(), 1);
+        let kms = h.kms_calls().await;
+        // The record now points into the listed network.
+        h.resolver
+            .change("pin.test", &["10.0.0.5".parse().unwrap()]);
+        let (status, raw) = h.relay_get(UNBOUND, "https://pin.test/x").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(String::from_utf8_lossy(&raw).contains("denied_address"));
+        assert_eq!(h.kms_calls().await, kms, "nothing decrypted");
+    }
+
+    /// A first-use binding as the control plane serves it after the app reloads: same rule.
+    #[tokio::test]
+    async fn a_served_first_use_binding_never_reaches_internal_hosts() {
+        let h = harness(Setup {
+            internal_hosts: "127.0.0.1",
+            secret_binding: Some(|origin, _| Binding {
+                first_use: true,
+                ..binding(SECRET, origin, false)
+            }),
+            ..Setup::default()
+        })
+        .await;
+        let (status, raw) = h
+            .relay_get(SECRET, &format!("{}/v1/repos", h.origin()))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(String::from_utf8_lossy(&raw).contains("denied_address"));
+        assert_eq!(Harness::hits(&h.upstream).await, 0);
     }
 
     #[tokio::test]

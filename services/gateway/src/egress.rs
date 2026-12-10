@@ -266,6 +266,8 @@ pub(crate) mod testkit {
     pub struct StubResolver {
         pub answers: HashMap<String, Vec<IpAddr>>,
         pub lookups: Mutex<Vec<String>>,
+        /// Answers that replace `answers` from now on (a record that changes: rebinding).
+        pub changed: Mutex<HashMap<String, Vec<IpAddr>>>,
     }
 
     impl StubResolver {
@@ -276,8 +278,16 @@ pub(crate) mod testkit {
             }
             Self {
                 answers,
-                lookups: Mutex::new(Vec::new()),
+                ..Self::default()
             }
+        }
+
+        /// From now on `host` resolves to `ips`.
+        pub fn change(&self, host: &str, ips: &[IpAddr]) {
+            self.changed
+                .lock()
+                .unwrap()
+                .insert(host.to_owned(), ips.to_vec());
         }
     }
 
@@ -288,9 +298,10 @@ pub(crate) mod testkit {
             port: u16,
         ) -> BoxFuture<'a, io::Result<Vec<SocketAddr>>> {
             self.lookups.lock().unwrap().push(host.to_owned());
-            let out = self
-                .answers
-                .get(host)
+            let changed = self.changed.lock().unwrap().get(host).cloned();
+            let out = changed
+                .as_ref()
+                .or_else(|| self.answers.get(host))
                 .map(|ips| ips.iter().map(|ip| SocketAddr::new(*ip, port)).collect())
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such host"));
             Box::pin(async move { out })

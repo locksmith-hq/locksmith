@@ -489,7 +489,7 @@ pub async fn document(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let rows = sql::query(
-                    "SELECT kind, name, spec::text AS spec FROM gateway_binding_defs \
+                    "SELECT kind, name, source, spec::text AS spec FROM gateway_binding_defs \
                      ORDER BY id LIMIT $1",
                 )
                 .bind(MAX_BINDINGS)
@@ -505,7 +505,17 @@ pub async fn document(
                 for r in &rows {
                     let mut spec: Value = json_column(r, "spec")?;
                     match stored_kind(r)? {
-                        BindingKind::Http => doc.binding.push(spec),
+                        BindingKind::Http => {
+                            // A first-use pin is not a binding someone saved: the gateway keeps
+                            // it off a self-hosted install's internal hosts.
+                            let source: String = r.try_get("source")?;
+                            if let (true, Some(fields)) =
+                                (source == "first_use", spec.as_object_mut())
+                            {
+                                fields.insert("first_use".to_owned(), Value::Bool(true));
+                            }
+                            doc.binding.push(spec);
+                        }
                         BindingKind::Git => doc.git_binding.push(spec),
                         BindingKind::Aws => doc.aws_binding.push(spec),
                         BindingKind::Mcp => {

@@ -54,6 +54,7 @@ pub fn candidate(secret_id: Uuid, url: &Url) -> Option<Binding> {
         header: DEFAULT_HEADER.to_owned(),
         template: DEFAULT_TEMPLATE.to_owned(),
         allow_private_hosts: false,
+        first_use: true,
         ..Binding::default()
     })
 }
@@ -91,6 +92,7 @@ impl BindingPinner for ControlPlane {
                 serde_json::from_slice(&resp).map_err(|_| PinError::Unavailable)?;
             // As every binding the shared gateway reads: never a private address.
             stored.allow_private_hosts = false;
+            stored.first_use = true;
             Ok(stored)
         })
     }
@@ -114,6 +116,7 @@ mod tests {
         assert_eq!(b.header, "Authorization");
         assert_eq!(b.template, "Bearer {secret}");
         assert!(!b.allow_private_hosts);
+        assert!(b.first_use, "a pin never reaches internal hosts");
         let default_port = Url::parse("https://api.example.com:443/").unwrap();
         assert_eq!(
             candidate(secret(), &default_port).unwrap().origin,

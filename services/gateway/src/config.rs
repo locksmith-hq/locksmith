@@ -258,6 +258,11 @@ pub struct Binding {
     /// Permit this origin to resolve to a private or loopback address (the local mock upstream).
     #[serde(default)]
     pub allow_private_hosts: bool,
+    /// Pinned on an agent's first relay (GW-2), not saved by a person: it never reaches the
+    /// install's internal hosts ([`crate::internal_hosts`]), whatever its host resolves to later.
+    /// The control plane sets it on the bindings it serves; the gateway on the pins it makes.
+    #[serde(default)]
+    pub first_use: bool,
 }
 
 impl Binding {

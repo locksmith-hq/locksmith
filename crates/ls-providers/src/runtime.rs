@@ -92,6 +92,9 @@ pub enum Action {
     SkipInvalidName,
     /// Removed in Locksmith, kept on the provider (policy `Keep`, or the provider cannot delete).
     KeepRemoved,
+    /// Another key already maps to the same name (case folding, a prefix, an expanded JSON member): this one is not
+    /// written, so no write silently replaces another.
+    SkipDuplicate,
 }
 
 impl Action {
@@ -105,6 +108,7 @@ impl Action {
             Self::SkipUnmanaged => "skip_unmanaged",
             Self::SkipInvalidName => "skip_invalid_name",
             Self::KeepRemoved => "keep_removed",
+            Self::SkipDuplicate => "skip_duplicate",
         }
     }
 
@@ -194,7 +198,16 @@ pub fn plan_sync(
     let mut invalid = Vec::new();
 
     let mut decide = |remote_name: String, local: Option<String>, value: &[u8]| {
-        wanted.insert(remote_name.clone());
+        if !wanted.insert(remote_name.clone()) {
+            // Two local keys, one remote name: the first wins and the plan shows the second.
+            steps.push(Step {
+                remote: remote_name,
+                local,
+                action: Action::SkipDuplicate,
+                remote_id: None,
+            });
+            return;
+        }
         let step = match by_name.get(remote_name.as_str()) {
             None => Step {
                 remote: remote_name,
@@ -357,6 +370,13 @@ pub async fn apply_sync(
     for s in &plan.steps {
         match s.action {
             a if a.writes() => {
+                // An update needs the entry's id where the provider updates by id; without it a create would make
+                // a second entry.
+                let split = p.manifest().ops.as_ref().is_some_and(|o| o.put.is_none());
+                if a == Action::Update && split && s.remote_id.is_none() {
+                    r.failed.push((s.remote.clone(), ProviderError::Invalid));
+                    continue;
+                }
                 let bytes: Vec<u8> = match &s.local {
                     Some(k) => values
                         .get(k.as_str())
@@ -470,6 +490,7 @@ pub fn plan_import(
             None
         };
         match parsed {
+            // Expanded members keep their own names: `strip_prefix` applies to the item's name only.
             Some(serde_json::Value::Object(map)) => {
                 for (k, v) in map {
                     let s = match v {
@@ -487,11 +508,15 @@ pub fn plan_import(
         }
     }
     let mut out = Vec::with_capacity(flat.len());
+    let mut seen = BTreeSet::new();
     for (local, remote_id, value) in flat {
         let valid =
             !local.is_empty() && opts.local_rule.as_ref().is_none_or(|r| r.is_match(&local));
         let action = if !valid {
             Action::SkipInvalidName
+        } else if !seen.insert(local.clone()) {
+            // Two items give the same key: the first wins, the plan shows the second.
+            Action::SkipDuplicate
         } else {
             match existing.get(&local) {
                 None => Action::Create,

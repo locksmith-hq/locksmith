@@ -352,3 +352,62 @@ fields = [{ name = "token", label = "Token", secret = true }]
         Err(ProviderError::Unsupported)
     ));
 }
+
+#[tokio::test]
+async fn two_keys_that_name_one_remote_entry_write_it_once() {
+    let src = r#"
+id = "upper"
+name = "Upper"
+category = "other"
+egress = ["memory.invalid"]
+adapter = "native"
+[capabilities]
+sync_out = true
+delete = true
+[naming]
+case = "upper"
+[[auth]]
+method = "api-key"
+"#;
+    let m = Manifest::parse(src).unwrap();
+    let want = d(&[("API_KEY", "1"), ("api_key", "2")]);
+    let plan = runtime::plan_sync(
+        &m,
+        &SyncOptions::default(),
+        &SyncNames::default(),
+        &want,
+        &[],
+        None,
+        &BTreeSet::new(),
+    )
+    .unwrap();
+    assert_eq!(plan.count(Action::Create), 1);
+    assert_eq!(plan.count(Action::SkipDuplicate), 1);
+    let dup = plan
+        .steps
+        .iter()
+        .find(|s| s.action == Action::SkipDuplicate)
+        .unwrap();
+    assert_eq!(dup.local.as_deref(), Some("api_key"));
+}
+
+#[tokio::test]
+async fn an_import_that_gives_one_key_twice_keeps_the_first() {
+    let p = MemoryProvider::new(manifest(""));
+    p.seed("APP_X", "prefixed");
+    p.seed("X", "plain");
+    let s = Scope::new();
+    let keys = p.list(&s).await.unwrap();
+    let items = p.get(&s, &keys).await.unwrap();
+    let opts = ImportOptions {
+        filter: None,
+        strip_prefix: Some("APP_".into()),
+        expand_json: false,
+        on_existing: OnExisting::Skip,
+        local_rule: None,
+    };
+    let plan = runtime::plan_import(items, &opts, &BTreeMap::new()).unwrap();
+    let actions: Vec<Action> = plan.iter().map(|i| i.step.action).collect();
+    assert_eq!(actions, [Action::Create, Action::SkipDuplicate]);
+    assert!(plan[1].value.is_none());
+}

@@ -154,10 +154,12 @@ impl HttpProvider {
 
     fn body(&self, req: &Request, ctx: &Ctx<'_>) -> Result<Option<Body>, ProviderError> {
         let Some(b) = &req.body else { return Ok(None) };
-        let json = render_body(b, ctx)?;
+        // The rendered body holds the value (and maybe a credential): its strings are wiped when it drops.
+        let json = Answer(render_body(b, ctx)?);
+        let json = &json.0;
         Ok(Some(match req.body_format {
             BodyFormat::Json => (
-                Zeroizing::new(serde_json::to_vec(&json).map_err(|_| ProviderError::Invalid)?),
+                Zeroizing::new(serde_json::to_vec(json).map_err(|_| ProviderError::Invalid)?),
                 "application/json",
             ),
             BodyFormat::Form => {
@@ -166,7 +168,9 @@ impl HttpProvider {
                 };
                 let mut ser = url::form_urlencoded::Serializer::new(String::new());
                 for (k, v) in map {
-                    ser.append_pair(k, &json_text(v).ok_or(ProviderError::Invalid)?);
+                    let text =
+                        Zeroizing::new(json_text(v).ok_or(ProviderError::Invalid)?.into_owned());
+                    ser.append_pair(k, &text);
                 }
                 (
                     Zeroizing::new(ser.finish().into_bytes()),
@@ -196,10 +200,12 @@ impl HttpProvider {
             .client
             .request(method, url)
             .headers(self.headers(req, ctx)?);
-        if let Some((bytes, ct)) = self.body(req, ctx)? {
+        if let Some((mut bytes, ct)) = self.body(req, ctx)? {
+            // reqwest owns the body it sends and never wipes it: that one copy is known. Moving the buffer out
+            // leaves no second copy here.
             rb = rb
                 .header(reqwest::header::CONTENT_TYPE, ct)
-                .body(bytes.to_vec());
+                .body(std::mem::take(&mut *bytes));
         }
         self.pace().await;
         let mut resp = rb.send().await.map_err(|_| ProviderError::Transient)?;
@@ -336,10 +342,7 @@ impl Provider for HttpProvider {
         let ops = self.ops();
         if let Some(g) = &ops.get {
             let value = path(&g.value)?;
-            let needs_id = Template::parse(&g.request.path)
-                .map_err(|_| ProviderError::Invalid)?
-                .vars()
-                .any(|v| *v == crate::template::Var::RemoteId);
+            let needs_id = g.request.uses_remote_id();
             // A key named without its provider id (a reference, a first import) is looked up in the listing once.
             let ids: BTreeMap<String, Option<String>> =
                 if needs_id && keys.iter().any(|k| k.remote_id.is_none()) {

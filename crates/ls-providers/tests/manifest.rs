@@ -180,3 +180,17 @@ fn egress_wildcards_and_config_hosts() {
         &[("other".into(), "git.corp".into())]
     ));
 }
+
+#[test]
+fn a_request_by_id_needs_the_listing_to_give_ids() {
+    let by_id = with(
+        "[ops.put]",
+        "[ops.get]\nrequest = { path = \"/v1/{{scope.project}}/env\", query = { id = \"{{remote_id}}\" } }\nvalue = \"$.value\"\n\n[ops.put]",
+    )
+    .replace("write_only = true", "reference = true");
+    let err = Manifest::parse(&by_id).unwrap_err();
+    assert!(err.0.contains("remote_id"), "{}", err.0);
+    let with_ids = by_id.replace("key = \"$.key\"", "key = \"$.key\"\nremote_id = \"$.id\"");
+    let m = Manifest::parse(&with_ids).unwrap();
+    assert!(m.ops.unwrap().get.unwrap().request.uses_remote_id());
+}

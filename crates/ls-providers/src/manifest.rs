@@ -473,6 +473,16 @@ impl Manifest {
                 jsonpath(&pg.next)?;
             }
         }
+        let by_id = ops.get.as_ref().is_some_and(|g| g.request.uses_remote_id())
+            || [&ops.put, &ops.create, &ops.update, &ops.delete]
+                .into_iter()
+                .flatten()
+                .any(|w| w.request.uses_remote_id());
+        if by_id && ops.list.as_ref().is_none_or(|l| l.remote_id.is_none()) {
+            return Err(bad(
+                "a request that names {{remote_id}} needs ops.list.remote_id to find it",
+            ));
+        }
         if let Some(g) = &ops.get {
             check_request(&g.request, names, true, "ops.get")?;
             if g.request.body.as_ref().is_some_and(body_has_value) {
@@ -497,6 +507,26 @@ impl Manifest {
             }
         }
         Ok(())
+    }
+}
+
+impl Request {
+    /// Whether the path, the query, a header or the body names `{{remote_id}}`.
+    pub fn uses_remote_id(&self) -> bool {
+        let has = |t: &str| {
+            Template::parse(t).is_ok_and(|t| t.vars().any(|v| *v == crate::template::Var::RemoteId))
+        };
+        let mut in_body = false;
+        if let Some(b) = &self.body {
+            let _ = walk_strings(b, &mut |t| {
+                in_body |= has(t);
+                Ok(())
+            });
+        }
+        has(&self.path)
+            || self.query.values().any(|v| has(v))
+            || self.headers.values().any(|v| has(v))
+            || in_body
     }
 }
 

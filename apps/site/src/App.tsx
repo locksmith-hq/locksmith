@@ -13,12 +13,13 @@ import { Readers } from "./sections/Readers";
 import { Secrets } from "./sections/Secrets";
 import { Ways } from "./sections/Ways";
 import { Why } from "./sections/Why";
+import type { Joined } from "./Waitlist";
 
 // The home page, top to bottom (Products and Pricing are pages of their own, see pages.tsx): every section is one screen tall (Ways holds two while its steps open). To grow it,
 // add a section file and a line here, and a link in Nav.tsx if it deserves one. The words are in content.ts.
 export function App() {
   // The email that joined, shared by the two copies of the form.
-  const [joined, setJoined] = useState<string | null>(null);
+  const [joined, setJoined] = useState<Joined | null>(null);
   return (
     <>
       <a href="#main" className="skip">

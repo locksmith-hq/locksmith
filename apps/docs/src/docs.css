@@ -132,6 +132,24 @@
   .doc-callout .doc-prose, .doc-callout [data-slot="alert-description"] > :first-child { margin-top: 0; }
   .doc-callout [data-slot="alert-description"] > :last-child > :last-child, .doc-callout [data-slot="alert-description"] p:last-child { margin-bottom: 0; }
 
+  /* Locksmith Cloud waiting list (> [!WAITLIST] and the home page) */
+  .doc-waitlist { margin: 24px 0; padding: 20px; border: 1px solid color-mix(in oklab, var(--brand) 40%, var(--border)); border-radius: var(--radius-lg); background: var(--card); }
+  .doc-home .doc-waitlist { margin-top: 32px; }
+  .doc-waitlist .doc-waitlist-head { display: flex; align-items: center; gap: 10px; margin: 0; }
+  .doc-waitlist .doc-waitlist-head svg { width: 18px; height: 18px; color: var(--brand-text); }
+  .doc-waitlist .doc-waitlist-title { margin: 0; font: 600 17px/1.3 var(--font-sans); }
+  .doc-waitlist .doc-waitlist-text { margin-top: 6px; color: var(--muted-foreground); }
+  .doc-waitlist .doc-waitlist-text > :first-child { margin-top: 0; }
+  .doc-waitlist .doc-waitlist-text > :last-child { margin-bottom: 0; }
+  .doc-waitlist .doc-waitlist-form { margin-top: 14px; }
+  .doc-waitlist .doc-waitlist-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .doc-waitlist .doc-waitlist-row [data-slot="input"] { flex: 1 1 220px; min-width: 0; }
+  .doc-waitlist .doc-waitlist-note { margin: 8px 0 0; font-size: var(--font-size-xs); color: var(--muted-foreground); }
+  .doc-waitlist .doc-waitlist-note[data-error] { color: var(--destructive); }
+  .doc-waitlist .doc-waitlist-trap { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+  .doc-waitlist .doc-waitlist-done { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 0; }
+  .doc-waitlist .doc-waitlist-done svg { flex: none; width: 18px; height: 18px; margin-top: 3px; color: var(--brand-text); }
+
   /* Search */
   .doc-search-item { align-items: flex-start; gap: 10px; padding-block: 8px; }
   .doc-search-item > svg { margin-top: 4px; }

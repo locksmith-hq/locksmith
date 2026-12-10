@@ -13,7 +13,7 @@ Locksmith runs in three places. The product is the same open-source core in each
 | Who it is for | One developer and their agents | A team or a company that runs its own services | A team that wants nothing to run |
 | Who keeps it up | You | You: backups, upgrades, TLS | Us |
 | Status | Beta | Beta | Not open yet |
-| Start | [Install the CLI](install-the-cli.md) | [Install with Docker Compose](../self-hosting/quick-start.md) | Join the waiting list on the website |
+| Start | [Install the CLI](install-the-cli.md) | [Install with Docker Compose](../self-hosting/quick-start.md) | [Join the waiting list](locksmith-cloud.md) |
 
 ## What is the same everywhere
 

@@ -125,7 +125,7 @@ async fn smtp_delivers_html_text_and_the_inline_logo_to_mailpit() {
     let html = msg["HTML"].as_str().unwrap();
     assert!(html.contains("Open in Locksmith"));
     assert!(html.contains("cid:locksmith-logo-light"));
-    // The logo travels with the email, light and dark.
+    // The logo travels with the email: light, dark and Gmail's mono.
     let mut inline: Vec<&str> = msg["Inline"]
         .as_array()
         .unwrap()
@@ -133,7 +133,14 @@ async fn smtp_delivers_html_text_and_the_inline_logo_to_mailpit() {
         .map(|i| i["ContentID"].as_str().unwrap())
         .collect();
     inline.sort_unstable();
-    assert_eq!(inline, ["locksmith-logo-dark", "locksmith-logo-light"]);
+    assert_eq!(
+        inline,
+        [
+            "locksmith-logo-dark",
+            "locksmith-logo-light",
+            "locksmith-logo-mono"
+        ]
+    );
     assert!(
         msg["Text"]
             .as_str()
@@ -258,7 +265,11 @@ async fn the_queue_mailer_puts_one_message_with_the_rendered_email_on_the_queue(
     let inline = body["inline"].as_array().unwrap();
     assert_eq!(
         inline.iter().map(|i| &i["content_id"]).collect::<Vec<_>>(),
-        ["locksmith-logo-light", "locksmith-logo-dark"]
+        [
+            "locksmith-logo-light",
+            "locksmith-logo-dark",
+            "locksmith-logo-mono"
+        ]
     );
     assert_eq!(inline[0]["content_type"], "image/png");
     assert!(inline[0]["content"].as_str().unwrap().starts_with("iVBOR"));

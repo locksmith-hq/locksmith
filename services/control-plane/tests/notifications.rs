@@ -178,7 +178,11 @@ async fn a_pause_reaches_the_owners_inbox_and_email_with_the_same_words_and_nobo
             .iter()
             .map(|i| i.content_id.as_str())
             .collect::<Vec<_>>(),
-        ["locksmith-logo-light", "locksmith-logo-dark"]
+        [
+            "locksmith-logo-light",
+            "locksmith-logo-dark",
+            "locksmith-logo-mono"
+        ]
     );
     let last = deliveries(&w, bob.org).await.pop().unwrap();
     assert_eq!((last.0.as_str(), last.1), ("sent", 1));

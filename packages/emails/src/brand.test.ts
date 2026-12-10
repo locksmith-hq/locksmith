@@ -32,16 +32,17 @@ describe("brand", () => {
     for (const img of LOGO_IMAGES) expect(html).toContain(`cid:${img.contentId}`);
     expect(html).toContain("Chakra Petch");
     expect(html).toContain("prefers-color-scheme: dark");
-    // Outlook.com and its apps darken the email themselves: they get the light-on-dark logo too.
-    expect(html).toContain("[data-ogsc] .ls-logo-dark");
+    // The logo sits on a bar the Gmail apps can't recolour: a one-colour gradient as well as the colour.
+    expect(html).toContain(`linear-gradient(${brand.dark.background}, ${brand.dark.background})`);
     expect(html).toContain(brand.dark.background);
     expect(html).toContain(brand.light.destructiveText);
     expect(html).toContain("Body &lt;b&gt;text&lt;/b&gt;");
     expect(html).toContain('href="https://console.example.test/#/access/agents"');
   });
 
-  it("ships both logos as PNGs", () => {
+  it("ships the logo as one PNG", () => {
     for (const img of LOGO_IMAGES) expect(Buffer.from(img.content, "base64").subarray(1, 4).toString()).toBe("PNG");
+    expect(LOGO_IMAGES.map((i) => i.contentId)).toEqual(["locksmith-logo"]);
   });
 });
 

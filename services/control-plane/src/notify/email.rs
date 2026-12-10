@@ -342,7 +342,7 @@ mod tests {
             .iter()
             .map(|i| i.content_id.as_str())
             .collect();
-        assert_eq!(ids, ["locksmith-logo-light", "locksmith-logo-dark"]);
+        assert_eq!(ids, ["locksmith-logo"]);
         for image in inline_images() {
             assert_eq!(image.content_type, "image/png");
             assert!(image.content.starts_with("iVBOR"));

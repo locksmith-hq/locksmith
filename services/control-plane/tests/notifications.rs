@@ -168,7 +168,7 @@ async fn a_pause_reaches_the_owners_inbox_and_email_with_the_same_words_and_nobo
     let mail = &sent[0];
     assert_eq!(mail.subject, "Action needed: All agents are paused");
     assert!(mail.html.contains("All agents are paused"));
-    assert!(mail.html.contains("cid:locksmith-logo-light"));
+    assert!(mail.html.contains("cid:locksmith-logo"));
     assert!(
         mail.text
             .contains("https://console.example.test/#/access/agents")
@@ -178,7 +178,7 @@ async fn a_pause_reaches_the_owners_inbox_and_email_with_the_same_words_and_nobo
             .iter()
             .map(|i| i.content_id.as_str())
             .collect::<Vec<_>>(),
-        ["locksmith-logo-light", "locksmith-logo-dark"]
+        ["locksmith-logo"]
     );
     let last = deliveries(&w, bob.org).await.pop().unwrap();
     assert_eq!((last.0.as_str(), last.1), ("sent", 1));

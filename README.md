@@ -20,20 +20,24 @@ Sealed in your browser. Opened only at the gateway. Signed into a tamper-evident
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)](rust-toolchain.toml)
 [![License: AGPL-3.0 / Apache-2.0](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Apache--2.0-blue)](#licences)
 
-[**Install**](#install) · [Why](#the-problem) · [Post-quantum](#post-quantum-today-not-someday) · [Features](#features) · [How it works](#how-it-works) · [Docs](#documentation) · [Security](#security)
+[**Install**](#install) · [Self-host](#self-host-with-docker-compose) · [Post-quantum](#post-quantum-today-not-someday) · [Features](#features) · [Docs](#documentation) · [Security](#security) · [Releases](https://github.com/locksmith-hq/locksmith/releases)
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.svg">
+  <img src="docs/readme/hero-light.svg" alt="An agent signs in to Locksmith, calls the Stripe API through the gateway without ever seeing the key, is blocked from reading .env, and is blocked from the console" width="860">
+</picture>
 
 </div>
 
----
+### Get started in one line
 
 ```sh
-# Your agent gets to work. Your keys stay home.
-smith session start --ttl 2h --scope run --scope http -- claude   # bounded, revocable agent session
-smith gh -- pr create --fill                                     # GitHub CLI with a token only it sees
-smith relay --secret-id STRIPE_KEY https://api.stripe.com/v1/charges   # the gateway attaches the key
-smith revoke --all                                               # every agent, cut off, right now
-smith audit verify                                               # prove the log was never rewritten
+curl -fsSL https://raw.githubusercontent.com/locksmith-hq/locksmith/main/install.sh | sh
 ```
+
+That installs `smith`, the Locksmith command line, for macOS or Linux, after checking its SHA-256 and, when `minisign` is installed, the release signature. Then run `smith init` in a repository to protect the agents it uses, or [self-host the whole platform](#self-host-with-docker-compose) for your team with one Compose file.
 
 ## The problem
 
@@ -114,17 +118,14 @@ Next: [the full install guide](apps/docs/content/self-hosting/quick-start.md), [
 
 ### Install the CLI
 
-`smith` runs commands with their secrets, starts agent sessions, sets up agents in a repository and reads the audit log. It works on macOS and Linux. Choose your platform's binary: `smith-aarch64-apple-darwin`, `smith-x86_64-apple-darwin`, `smith-x86_64-unknown-linux-gnu` or `smith-aarch64-unknown-linux-gnu`.
+`smith` runs commands with their secrets, starts agent sessions, sets up agents in a repository and reads the audit log. It works on macOS and Linux.
 
 ```sh
-VERSION=$(curl -fsSL https://api.github.com/repos/locksmith-hq/locksmith/releases | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)
-curl -fLo smith "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/smith-aarch64-apple-darwin"
-chmod +x smith && sudo mv smith /usr/local/bin/
-smith --version
+curl -fsSL https://raw.githubusercontent.com/locksmith-hq/locksmith/main/install.sh | sh
 smith doctor
 ```
 
-Check the download's signature before you run it: [Install the CLI](apps/docs/content/get-started/install-the-cli.md#verify-the-download) has the commands. After that, `smith self update` finds, verifies and installs newer releases by itself. Each release also has a Homebrew formula, `smith.rb`.
+The [installer](install.sh) picks your platform's binary from the newest release, checks its SHA-256 against the release manifest and, when `minisign` is installed, the manifest's signature. Set `LOCKSMITH_VERSION` to pin a release or `LOCKSMITH_BIN_DIR` to choose where it goes. To download and verify by hand, see [Install the CLI](apps/docs/content/get-started/install-the-cli.md). After that, `smith self update` finds, verifies and installs newer releases by itself.
 
 ### Connect an agent
 
@@ -147,6 +148,9 @@ To work through a Locksmith gateway with nothing installed locally, use the gate
 
 ### Build from source
 
+<details>
+<summary>Toolchain and local stack</summary>
+
 You need Rust (see `rust-toolchain.toml`), Node 22, [just](https://github.com/casey/just) and Docker. macOS and Linux are supported.
 
 ```sh
@@ -159,6 +163,8 @@ just down     # stop the stack
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the checks to run before a pull request.
+
+</details>
 
 ## Features
 
@@ -223,6 +229,9 @@ Releases are published on [GitHub](https://github.com/locksmith-hq/locksmith/rel
 
 ## Repository layout
 
+<details>
+<summary>What lives where</summary>
+
 | Path | Contents |
 |---|---|
 | `crates/` | Rust libraries and binaries (`smith`, `locksmithd`, `locksmith-mcp`, crypto, gateway, audit) |
@@ -234,6 +243,8 @@ Releases are published on [GitHub](https://github.com/locksmith-hq/locksmith/rel
 | `infra/` | Docker images, Compose stacks and the Helm chart |
 | `tests/` | end-to-end and adversarial tests |
 | `scripts/` | tooling |
+
+</details>
 
 ## Contributing
 

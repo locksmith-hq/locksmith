@@ -8,7 +8,18 @@ nav: Install the CLI
 `smith` is the Locksmith command line. It runs commands with their secrets, starts agent sessions, sets up agents in
 a repository and reads the audit log. It works on macOS and Linux.
 
-## Download
+## Install with one command
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/locksmith-hq/locksmith/main/install.sh | sh
+```
+
+The script picks your platform's binary from the newest release (betas included), checks its SHA-256 against the
+release's `manifest.json` and, when `minisign` is installed, the manifest's signature, then puts `smith` in
+`/usr/local/bin` (or `~/.local/bin`). Set `LOCKSMITH_VERSION` to pin a release and `LOCKSMITH_BIN_DIR` to choose the
+folder.
+
+## Download by hand
 
 Each [release](https://github.com/locksmith-hq/locksmith/releases) has a `smith` binary per platform. Pick yours,
 download it and put it on your `PATH`.

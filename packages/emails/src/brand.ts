@@ -6,10 +6,9 @@
 // Email clients take inline styles, which are the light theme. Dark mode is a <style> block for the clients that
 // honour prefers-color-scheme (Apple Mail, iOS, Outlook for Mac); the others show light, or invert it themselves.
 // The logo is sent inline with the email (cid: images), so it shows with no hosting and no remote-image prompt.
-// Clients that say they are dark (the block below, Outlook.com) get the light-on-dark logo. The Gmail apps darken the
-// HTML but never the images and never say so, so Gmail (found by `u + .body`) gets the one-colour mono logo with
-// mix-blend-mode: difference instead: near-black on the light page, white on the dark one Gmail paints, no plate.
-// Elsewhere the light logo carries a plate in the page colour, for the other clients that invert the HTML only.
+// The logo (light letters, bright teal) sits on a dark header bar that no client recolours: its colour is a
+// one-colour linear-gradient as well as a background colour, and the Gmail apps, which darken or invert the HTML on
+// their own, leave background images alone. So one image reads the same in light and dark everywhere.
 import { Body, Button, Container, Head, Html, Img, Preview, Section, Text } from "@react-email/components";
 import { createElement as h, type CSSProperties, type ReactNode } from "react";
 import { LOGO } from "./logo.js";
@@ -99,8 +98,8 @@ const WEAK: Record<Tone, Key> = {
 };
 const TONES = Object.keys(TONE) as Tone[];
 
-// Light is inline; this block repaints for dark. `!important` beats the inline styles. Outlook.com and the Outlook
-// apps darken the email themselves and mark it with [data-ogsc]: there only the logo is swapped.
+// Light is inline; this block repaints for dark. `!important` beats the inline styles. The header bar needs no rule:
+// it is dark already.
 const DARK_CSS = `
 :root { color-scheme: light dark; supported-color-schemes: light dark; }
 @media (prefers-color-scheme: dark) {
@@ -115,17 +114,9 @@ const DARK_CSS = `
   ${TONES.map((t) => `.ls-weak-${t} { background-color: ${d[WEAK[t]]} !important; }`).join("\n  ")}
   .ls-action { background-color: ${d.primary} !important; color: ${d.primaryForeground} !important; }
   .ls-link { color: ${d.brandText} !important; }
-  .ls-logo-light { display: none !important; }
-  .ls-logo-dark { display: block !important; max-height: none !important; overflow: visible !important; }
-}
-[data-ogsc] .ls-logo-light { display: none !important; }
-[data-ogsc] .ls-logo-dark { display: block !important; max-height: none !important; overflow: visible !important; }
-u + .body .ls-logo-light { display: none !important; }
-u + .body .ls-logo-mono { display: block !important; max-height: none !important; overflow: visible !important; }
-u + .body div.ls-logo-mono { background-color: ${c.background} !important; isolation: isolate; }
-u + .body img.ls-logo-mono { mix-blend-mode: difference; }`;
+}`;
 
-/** The logo images, sent inline with every email that uses the layout. Give these to the mailer as attachments. */
+/** The logo image, sent inline with every email that uses the layout. Give these to the mailer as attachments. */
 export interface InlineImage {
   filename: string;
   contentType: "image/png";
@@ -134,12 +125,9 @@ export interface InlineImage {
   /** What the HTML names as `cid:<contentId>`. */
   contentId: string;
 }
-export const LOGO_IMAGES: readonly InlineImage[] = (["light", "dark", "mono"] as const).map((t) => ({
-  filename: `locksmith-${t}.png`,
-  contentType: "image/png",
-  content: LOGO[t].png,
-  contentId: `locksmith-logo-${t}`,
-}));
+export const LOGO_IMAGES: readonly InlineImage[] = [
+  { filename: "locksmith.png", contentType: "image/png", content: LOGO.png, contentId: "locksmith-logo" },
+];
 
 export interface LayoutProps {
   /** The line an inbox shows next to the subject. */
@@ -151,15 +139,8 @@ export interface LayoutProps {
   children?: ReactNode;
 }
 
-const logo = (t: "light" | "dark" | "mono", style: CSSProperties) =>
-  h(Img, {
-    src: `cid:locksmith-logo-${t}`,
-    width: LOGO[t].width,
-    height: LOGO[t].height,
-    alt: "Locksmith",
-    className: `ls-logo-${t}`,
-    style: { display: "block", border: 0, ...style },
-  });
+/** The header bar's colour: the console's dark page. */
+const BAR = d.background;
 
 export function Layout({ preview, tag, footer, children }: LayoutProps) {
   return h(
@@ -177,8 +158,7 @@ export function Layout({ preview, tag, footer, children }: LayoutProps) {
     h(
       Body,
       {
-        // `body` is what Gmail keeps on the div it puts in place of <body>, after a <u>: see the mono logo.
-        className: "ls-body body",
+        className: "ls-body",
         style: { margin: 0, padding: "32px 0", backgroundColor: c.background, fontFamily: font, color: c.foreground },
       },
       h(
@@ -186,27 +166,27 @@ export function Layout({ preview, tag, footer, children }: LayoutProps) {
         { style: { maxWidth: 560, margin: "0 auto", padding: "0 16px" } },
         h(
           Section,
-          // The plate around the light logo lines up with the card's edge.
           { style: { padding: "0 0 12px" } },
-          logo("light", {}),
-          // Hidden unless the dark block shows it; mso-hide keeps Outlook for Windows from drawing both.
+          // The bar: the gradient keeps it dark where a client recolours background colours (the Gmail apps), and the
+          // colour and bgcolor cover the clients without background images (Outlook for Windows).
           h(
-            "div",
+            Section,
             {
-              className: "ls-logo-dark",
-              style: { display: "none", maxHeight: 0, overflow: "hidden", msoHide: "all" } as CSSProperties,
-            },
-            logo("dark", {}),
-          ),
-          // Gmail only (the `u + .body` rule): white pixels the blend turns into the opposite of the page. The wrapper
-          // paints the page colour (which Gmail darkens with the rest) and isolates, so the blend never reaches past it.
-          h(
-            "div",
-            {
-              className: "ls-logo-mono",
-              style: { display: "none", maxHeight: 0, overflow: "hidden", msoHide: "all" } as CSSProperties,
-            },
-            logo("mono", {}),
+              bgcolor: BAR,
+              style: {
+                backgroundColor: BAR,
+                backgroundImage: `linear-gradient(${BAR}, ${BAR})`,
+                borderRadius: 6,
+                padding: "16px 20px",
+              },
+            } as Record<string, unknown>,
+            h(Img, {
+              src: "cid:locksmith-logo",
+              width: LOGO.width,
+              height: LOGO.height,
+              alt: "Locksmith",
+              style: { display: "block", border: 0 },
+            }),
           ),
           tag
             ? h(

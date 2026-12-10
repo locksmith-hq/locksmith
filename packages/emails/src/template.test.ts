@@ -22,10 +22,6 @@ describe("the notification email template the Rust API fills in", () => {
       expect(count(p.action, SLOT.href)).toBe(1);
       expect(count(p.tail, SLOT.footer)).toBe(1);
     }
-    expect(t.inline.map((i) => i.content_id)).toEqual([
-      "locksmith-logo-light",
-      "locksmith-logo-dark",
-      "locksmith-logo-mono",
-    ]);
+    expect(t.inline.map((i) => i.content_id)).toEqual(["locksmith-logo"]);
   });
 });

@@ -41,7 +41,7 @@ That installs `smith`, the Locksmith command line, for macOS or Linux, after che
 
 ## The problem
 
-AI agents now write, ship and operate software, and every one of those actions needs a credential. So the agent asks for one, and today's secrets tools do exactly what they were built to do: **they hand over the real value.**
+AI agents now write, ship and operate software, and every one of those actions needs a credential. So the agent asks for one, and the usual answer is to **hand it the real value**: read out of a secrets manager into its environment, or pasted into `.env`.
 
 From that moment the secret is out of your control. The agent writes it to `.env`, a config file or a script so it can use it again. It lands in the model's context, where every later prompt and tool call can see it. It ends up in shell history, transcripts, logs, commits and the tools the agent calls. A single prompt injection in a web page, an issue or a dependency can talk the agent into printing it or sending it somewhere. And it stays valid until someone happens to notice.
 

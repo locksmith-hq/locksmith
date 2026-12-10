@@ -17,7 +17,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
 hex = "0.4"
-ureq = { version = "3", features = ["json"] }
+# The OS trust store (an internal CA or a TLS-inspecting proxy on premise), not only the bundled Mozilla roots.
+ureq = { version = "3", features = ["json", "platform-verifier"] }
 
 [dev-dependencies]
 minisign = "0.7"

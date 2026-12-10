@@ -208,7 +208,8 @@ fn post_query(
         service: service.into(),
     };
     let signed = sigv4::sign(&req, base, &scope, &amz_date, &[]);
-    let mut rb = ureq::post(url)
+    let mut rb = crate::http_agent()
+        .post(url)
         .config()
         .http_status_as_error(false)
         .timeout_global(Some(TIMEOUT))

@@ -154,7 +154,7 @@ pub fn production_protected() -> ApiError {
 pub fn production_tag_managers_only() -> ApiError {
     ApiError::new(
         Kind::PolicyDenied,
-        "Only a workspace owner or admin, or the project's admin, can tag or untag production or delete a \
+        "Only a workspace owner or admin, or the project's admin, can tag, untag, rename or delete a \
          production environment.",
     )
 }

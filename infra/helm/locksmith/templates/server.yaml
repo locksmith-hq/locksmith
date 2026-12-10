@@ -139,6 +139,10 @@ spec:
             # The API in the same pod.
             - name: LOCKSMITH_CONTROL_PLANE_URL
               value: http://127.0.0.1:8080
+            {{- with .Values.gateway.internalHosts }}
+            - name: LOCKSMITH_GATEWAY_INTERNAL_HOSTS
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- with .Values.gateway.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

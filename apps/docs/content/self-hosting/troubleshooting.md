@@ -63,11 +63,11 @@ Choosing a new password signs the user out everywhere. Each link is in Activity.
 program listens on 8080, 8081 or 8180. Choose other host ports in `.env`, and change the matching address with each:
 
 ```sh
-LOCKSMITH_PORT=9080
+LOCKSMITH_PORT=127.0.0.1:9080
 LOCKSMITH_URL=http://localhost:9080
-LOCKSMITH_AUTH_PORT=9180
+LOCKSMITH_AUTH_PORT=127.0.0.1:9180
 LOCKSMITH_AUTH_URL=http://localhost:9180
-LOCKSMITH_GATEWAY_PORT=9081
+LOCKSMITH_GATEWAY_PORT=127.0.0.1:9081
 LOCKSMITH_GATEWAY_URL=http://localhost:9081
 ```
 

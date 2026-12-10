@@ -453,6 +453,95 @@ pub async fn give_pass(
     .await
 }
 
+/// How long one person may not both choose a member's password (a reset link they made) and let the member skip
+/// the code (a sign-in pass they gave). A password set through a link stays until the member changes it, and a pass
+/// leaves a proven sign-in behind, so this is much longer than either lasts.
+pub const TAKEOVER_WINDOW_DAYS: i32 = 30;
+
+/// Hold, until the caller's transaction ends, the lock that makes the reset-link and sign-in-pass checks for one
+/// member run one at a time: two requests at the same moment can not both find "nothing recent".
+pub async fn lock_member(c: &mut PgConnection, org_id: Uuid, member: Uuid) -> sql::Result<()> {
+    sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 7))")
+        .bind(org_id)
+        .bind(member)
+        .execute(c)
+        .await
+        .map(|_| ())
+}
+
+/// Whether `by` made `member` a password reset link that was made or used in the last [`TAKEOVER_WINDOW_DAYS`],
+/// inside the caller's transaction (bound to `org_id`). A used link counts from its use: that is when the password
+/// became one `by` may know.
+pub async fn made_reset_recently(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    by: Uuid,
+    member: Uuid,
+) -> sql::Result<bool> {
+    sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM password_resets WHERE org_id = $1 AND user_id = $2 AND made_by = $3 \
+         AND COALESCE(used_at, created_at) > now() - make_interval(days => $4))",
+    )
+    .bind(org_id)
+    .bind(member)
+    .bind(by)
+    .bind(TAKEOVER_WINDOW_DAYS)
+    .fetch_one(c)
+    .await
+}
+
+/// Whether `by` gave `member` a sign-in pass in the last [`TAKEOVER_WINDOW_DAYS`], inside the caller's transaction
+/// (bound to `org_id`).
+pub async fn gave_pass_recently(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    by: Uuid,
+    member: Uuid,
+) -> sql::Result<bool> {
+    sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sign_in_passes WHERE org_id = $1 AND user_id = $2 AND given_by = $3 \
+         AND given_at > now() - make_interval(days => $4))",
+    )
+    .bind(org_id)
+    .bind(member)
+    .bind(by)
+    .bind(TAKEOVER_WINDOW_DAYS)
+    .fetch_one(c)
+    .await
+}
+
+const PASS_FOOTER: &str = "Locksmith sent this because an owner or admin of your workspace gave you a sign-in pass. \
+                           If you did not ask for one, tell your workspace owner.";
+
+/// The email that tells a member they were given a sign-in pass.
+pub fn pass_mail(to: &str, member: Uuid) -> OutboundMail {
+    let hours = PASS_LIFE.whole_hours();
+    let title = "You can sign in without a code".to_owned();
+    let body = format!(
+        "An owner or admin of your Locksmith workspace let you sign in to it without an email code for the next \
+         {hours} hours."
+    );
+    let html = email::html(&Content {
+        workspace: "Locksmith".to_owned(),
+        product: "Sign-in pass".to_owned(),
+        tone: Tone::Brand,
+        title: title.clone(),
+        body: body.clone(),
+        rows: Vec::new(),
+        href: None,
+        footer: PASS_FOOTER.to_owned(),
+    });
+    let text = format!("Locksmith · Sign-in pass\n\n{title}\n\n{body}\n\n--\n{PASS_FOOTER}\n");
+    OutboundMail {
+        to: to.to_owned(),
+        subject: title,
+        html,
+        text,
+        idempotency_key: format!("sign-in-pass-{member}-{}", Uuid::now_v7()),
+        inline: email::inline_images(),
+    }
+}
+
 const FOOTER: &str = "Locksmith sent this because someone signed in with your account or changed a setting \
                       that needs a code. If it was not you, change your password and tell your workspace admin.";
 
@@ -477,7 +566,7 @@ fn mail(to: &str, code: &str, id: Uuid) -> OutboundMail {
     let text = format!("Locksmith · Security code\n\n{title}\n\n{body}\n\n--\n{FOOTER}\n");
     OutboundMail {
         to: to.to_owned(),
-        subject: format!("{code} is your Locksmith code"),
+        subject: "Your Locksmith code".to_owned(),
         html,
         text,
         idempotency_key: format!("email-code-{id}"),
@@ -543,7 +632,8 @@ mod tests {
     #[test]
     fn the_email_carries_the_code_and_no_link() {
         let m = mail("alice@acme.test", "042917", Uuid::nil());
-        assert!(m.subject.starts_with("042917 "));
+        // The subject shows in lock-screen and inbox previews, so the code stays out of it.
+        assert_eq!(m.subject, "Your Locksmith code");
         assert!(m.html.contains("042917"));
         assert!(m.text.contains("042917"));
         assert!(

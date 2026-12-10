@@ -231,6 +231,7 @@ impl UpstreamMcp {
         hop::HopDeps {
             decryptor: self.relay.decryptor(),
             resolver: self.relay.resolver(),
+            internal_hosts: self.relay.internal_hosts(),
             connect_timeout: self.relay.options().connect_timeout,
         }
     }

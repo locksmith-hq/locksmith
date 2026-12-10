@@ -139,7 +139,7 @@ async fn store(
     operation_id = "make_password_reset_link",
     tag = "members",
     summary = "Make a password reset link for a member",
-    description = "Self-hosted installs with the bundled sign-in only (`409` elsewhere). Owners and admins, for another member (`409` for yourself: use Forgot your password, or ask another owner or admin); admins cannot make one for an owner. The link works once, for 24 hours, and ends older links for the same member. Audited.",
+    description = "Self-hosted installs with the bundled sign-in only (`409` elsewhere). Owners and admins, for another member (`409` for yourself: use Forgot your password, or ask another owner or admin); admins cannot make one for an owner, and nobody makes one for a member they gave a sign-in pass in the last 24 hours (`409`). The link works once, for 24 hours, and ends older links for the same member. Audited.",
     params(("user_id" = String, Path, description = "The member's user public id")),
     responses((status = 201, description = "Made", body = PasswordResetLink), WriteErrors),
 )]
@@ -200,6 +200,14 @@ pub async fn make_link(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                // One person must not both choose a member's password and let them skip their code.
+                crate::second_step::lock_member(c, org_id, member).await?;
+                if crate::second_step::gave_pass_recently(c, org_id, me, member).await? {
+                    return Err(ApiError::conflict(
+                        "You gave this member a sign-in pass in the last 30 days. Ask another owner or admin to \
+                         make the reset link.",
+                    ));
+                }
                 let expires_at = store(c, org_id, member, Some(me), &hash, MADE_LINK_LIFE).await?;
                 audit::append(
                     c,
@@ -245,6 +253,13 @@ pub async fn request(
     let Some(console) = state.console_url().map(str::to_owned) else {
         return Err(ApiError::conflict(NOT_AVAILABLE));
     };
+    // An install still on its localhost default would mail a link that opens nothing.
+    if crate::app::is_loopback_url(&console) {
+        return Err(ApiError::conflict(
+            "This install's address is not set, so it emails no links. Ask a workspace owner or admin for a password \
+             reset link.",
+        ));
+    }
     if state.issuer_admin().is_none() {
         return Err(ApiError::not_found());
     }
@@ -349,7 +364,7 @@ async fn email_link(
     operation_id = "reset_password",
     tag = "members",
     summary = "Choose a new password with a reset link",
-    description = "No sign-in needed: the link's token is the proof. The password must have at least 12 characters, and the sign-in service's own rules apply too (`422`). Spends the link, signs the person out everywhere, and is audited. `404` for a link that is wrong, used or expired.",
+    description = "No sign-in needed: the link's token is the proof. The password must have at least 12 characters, and the sign-in service's own rules apply too (`422`). Spends the link, signs the person out everywhere, emails them that it changed (when the server sends email), and is audited. `404` for a link that is wrong, used or expired.",
     request_body = PasswordResetDone,
     responses((status = 204, description = "The password is changed"), WriteErrors),
 )]
@@ -383,7 +398,7 @@ pub async fn reset(
                     "UPDATE password_resets r SET used_at = now() FROM users u, memberships m \
                      WHERE r.org_id = $1 AND r.token_hash = $2 AND r.used_at IS NULL AND r.expires_at > now() \
                      AND u.id = r.user_id AND m.org_id = r.org_id AND m.user_id = r.user_id \
-                     RETURNING r.id, r.user_id, u.issuer, u.subject",
+                     RETURNING r.id, r.user_id, u.issuer, u.subject, u.email",
                 )
                 .bind(org_id)
                 .bind(hash.as_slice())
@@ -395,11 +410,12 @@ pub async fn reset(
                     row.try_get::<Uuid, _>("user_id")?,
                     row.try_get::<String, _>("issuer")?,
                     row.try_get::<String, _>("subject")?,
+                    row.try_get::<Option<String>, _>("email")?,
                 ))
             })
         })
         .await?;
-    let (reset_id, user_id, issuer, subject) = claimed;
+    let (reset_id, user_id, issuer, subject, email) = claimed;
     match admin
         .set_password(&principal(&issuer, &subject), &input.password)
         .await
@@ -440,6 +456,12 @@ pub async fn reset(
             })
         })
         .await?;
+    // Tell the user, so a password changed through a link someone else made does not go unnoticed.
+    if let (Some(mailer), Some(to)) = (state.mailer().cloned(), email)
+        && mailer.send(&changed_mail(&to, user_id)).await.is_err()
+    {
+        tracing::warn!("password changed email not sent");
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -471,6 +493,37 @@ fn reset_mail(to: &str, console: &str, token: &str) -> OutboundMail {
         html,
         text,
         idempotency_key: format!("password-reset-{}", Uuid::now_v7()),
+        inline: email::inline_images(),
+    }
+}
+
+const CHANGED_FOOTER: &str = "Locksmith sent this because the password of this account was changed with a reset link. \
+                              If it was not you, ask your workspace owner to make you a new reset link at once.";
+
+/// The email that tells a member their password was changed.
+fn changed_mail(to: &str, user: Uuid) -> OutboundMail {
+    let title = "Your Locksmith password was changed".to_owned();
+    let body = "The password of your Locksmith account was just changed with a reset link, and you were signed out \
+                everywhere."
+        .to_owned();
+    let html = email::html(&Content {
+        workspace: "Locksmith".to_owned(),
+        product: "Password changed".to_owned(),
+        tone: Tone::Brand,
+        title: title.clone(),
+        body: body.clone(),
+        rows: Vec::new(),
+        href: None,
+        footer: CHANGED_FOOTER.to_owned(),
+    });
+    let text =
+        format!("Locksmith · Password changed\n\n{title}\n\n{body}\n\n--\n{CHANGED_FOOTER}\n");
+    OutboundMail {
+        to: to.to_owned(),
+        subject: title,
+        html,
+        text,
+        idempotency_key: format!("password-changed-{user}-{}", Uuid::now_v7()),
         inline: email::inline_images(),
     }
 }

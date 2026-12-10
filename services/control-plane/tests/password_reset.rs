@@ -77,6 +77,11 @@ struct Install {
 impl Install {
     /// Ada owns the install, Ben is an admin and Mia a member. `mail`: whether the server sends email.
     async fn new(mail: bool) -> Self {
+        Self::at("https://vault.acme.test", mail).await
+    }
+
+    /// An install whose console address (`LOCKSMITH_CONSOLE_URL`) is `console`.
+    async fn at(console: &'static str, mail: bool) -> Self {
         let issuer = MockServer::start().await;
         let passwords = Passwords::default();
         Mock::given(method("POST"))
@@ -120,7 +125,7 @@ impl Install {
             let s = s
                 .with_single_workspace(single)
                 .with_issuer_admin(admin)
-                .with_agent_oauth(AgentOAuth::new("https://vault.acme.test", None));
+                .with_agent_oauth(AgentOAuth::new(console, None));
             if mail { s.with_mailer(mailer) } else { s }
         })
         .await;
@@ -141,6 +146,8 @@ impl Install {
                 .expect(StatusCode::CREATED);
             w.as_(who).get("/v1/orgs").await.expect(StatusCode::OK);
         }
+        // The invites above were emailed; each test counts only its own emails.
+        outbox.0.lock().unwrap().clear();
         Self {
             w,
             workspace,
@@ -455,4 +462,153 @@ async fn the_server_command_makes_a_link_for_a_lone_owner() {
             .await
             .unwrap_err();
     assert!(missing.to_string().contains("no member"), "{missing}");
+}
+
+#[tokio::test]
+async fn one_person_does_not_both_reset_and_pass_a_member_and_the_member_hears_of_it() {
+    let t = Install::new(true).await;
+    let mia = t.public_id("mia").await;
+    let pass = format!("/v1/orgs/current/members/{mia}/sign-in-pass");
+
+    // Ben makes Mia a reset link; he cannot then also let her in without a code, but Ada can.
+    let made = t.link("ben", "mia").await.expect(StatusCode::CREATED);
+    let r =
+        t.w.as_("ben")
+            .org(t.workspace)
+            .post(&pass, json!({}))
+            .await
+            .expect(StatusCode::CONFLICT);
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("another owner or admin")
+    );
+    t.w.as_("ada")
+        .org(t.workspace)
+        .post(&pass, json!({}))
+        .await
+        .expect(StatusCode::CREATED);
+    // Ada gave the pass, so she cannot make the next reset link; Ben still can.
+    t.link("ada", "mia").await.expect(StatusCode::CONFLICT);
+
+    // Using the link emails Mia that her password changed (and she was told of the pass).
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": made.body["token"], "password": "correct horse battery" }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let sent = t.sent(2).await;
+    // A link made long ago but used now still counts: the password it set is one Ben may know.
+    t.w.exec(
+        "UPDATE password_resets SET created_at = now() - interval '40 days', used_at = now() \
+         WHERE user_id = $1",
+        &[t.w.internal_id(&mia).await],
+    )
+    .await;
+    let r =
+        t.w.as_("ben")
+            .org(t.workspace)
+            .post(&pass, json!({}))
+            .await
+            .expect(StatusCode::CONFLICT);
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("password reset link"),
+        "{}",
+        r.body
+    );
+    let to_mia: Vec<&str> = sent
+        .iter()
+        .filter(|m| m.to == "mia@acme.test")
+        .map(|m| m.subject.as_str())
+        .collect();
+    assert!(
+        to_mia.contains(&"You can sign in without a code"),
+        "{to_mia:?}"
+    );
+    assert!(
+        to_mia.contains(&"Your Locksmith password was changed"),
+        "{to_mia:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_install_that_sends_email_mails_the_invite_link() {
+    let t = Install::new(true).await;
+    let r =
+        t.w.as_("ada")
+            .org(t.workspace)
+            .post(
+                "/v1/orgs/current/invites",
+                json!({ "email": "zoe@acme.test", "role": "member" }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+    assert_eq!(r.body["emailed"], json!(true));
+    let token = r.body["token"].as_str().unwrap().to_owned();
+    let sent = t.sent(1).await;
+    let mail = sent
+        .iter()
+        .find(|m| m.to == "zoe@acme.test")
+        .expect("an invite email");
+    assert!(
+        mail.text.contains(&format!("/#/invite/{token}")),
+        "{}",
+        mail.text
+    );
+
+    // Without email, nothing is sent and the answer says so.
+    let quiet = Install::new(false).await;
+    let r = quiet
+        .w
+        .as_("ada")
+        .org(quiet.workspace)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "zoe@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(r.body["emailed"], json!(false));
+}
+
+#[tokio::test]
+async fn an_install_left_on_localhost_emails_no_links() {
+    let t = Install::at("http://localhost:8080", true).await;
+    let r =
+        t.w.as_("ada")
+            .org(t.workspace)
+            .post(
+                "/v1/orgs/current/invites",
+                json!({ "email": "zoe@acme.test", "role": "member" }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+    assert_eq!(r.body["emailed"], json!(false));
+    let r =
+        t.w.anonymous()
+            .post(REQUEST, json!({ "email": "mia@acme.test" }))
+            .await
+            .expect(StatusCode::CONFLICT);
+    assert!(
+        r.body
+            .to_string()
+            .contains("Ask a workspace owner or admin")
+    );
+    // An admin's link still works: the console builds it from the address in the browser.
+    t.link("ben", "mia").await.expect(StatusCode::CREATED);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        t.outbox
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|m| !m.text.contains("localhost"))
+    );
 }

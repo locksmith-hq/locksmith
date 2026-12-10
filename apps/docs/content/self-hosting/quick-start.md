@@ -30,6 +30,18 @@ The install has four containers:
    curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/env.example"
    ```
 
+   To check them, verify the release's signed `manifest.json` with [minisign](https://jedisct1.github.io/minisign/)
+   and compare the files' SHA-256 with it (releases after v0.1.0-beta.4 list them):
+
+   ```sh
+   curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/manifest.json"
+   curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/manifest.json.minisig"
+   minisign -V -P RWRHF9QxvmYFb0KYv/ldkbN0BBRHzQX+HtJGDNr7Du2wns/68KSuLuhd -m manifest.json -x manifest.json.minisig
+   for f in compose.yaml env.example; do
+     grep -q "$(shasum -a 256 "$f" | cut -d ' ' -f 1)" manifest.json && echo "$f ok" || echo "$f DOES NOT MATCH"
+   done
+   ```
+
 2. Copy `env.example` to `.env` and set `POSTGRES_PASSWORD` in it. Use letters and digits only: it goes into a URL.
 
    ```sh
@@ -38,7 +50,10 @@ The install has four containers:
    ```
 
    On a machine other than your own, decide its addresses now and set them in `.env` before the first start: see
-   [Reverse proxy and TLS](reverse-proxy.md).
+   [Reverse proxy and TLS](reverse-proxy.md). `LOCKSMITH_URL` is the address your users open, such as
+   `https://locksmith.example.internal`; invite, password reset and setup links start with it. While it is left on
+   `localhost`, the install emails no links (the server's log says so at start), and owners copy links from the console
+   instead.
 
 3. Start it.
 
@@ -74,6 +89,17 @@ an agent runs on, from the same [release](https://github.com/locksmith-hq/locksm
 `compose.yaml`, and check its signature first. [Install the CLI](../get-started/install-the-cli.md) has the commands for
 each platform. Then create an agent in the console (Agents, New agent): it shows the `smith login --agent` command with
 this install's addresses filled in.
+
+## Use internal services
+
+The gateway calls only public addresses until you list your internal ones. To let agents use a Git server, an
+internal API or an MCP server on your network, list them in `.env` and run `docker compose up -d`:
+
+```sh
+LOCKSMITH_INTERNAL_HOSTS=git.corp.example, 10.20.0.0/16
+```
+
+See [Internal services](internal-services.md) for what an entry can be and what stays blocked.
 
 ## Keys
 

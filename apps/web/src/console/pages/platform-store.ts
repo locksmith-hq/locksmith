@@ -484,7 +484,7 @@ export const useAnnouncements = createStore<Announcement[]>([
     at: NOW - 3 * HOUR,
     title: "Share a saved secret by link",
     body: "Send one secret to someone outside your workspace. The link opens once and the server never sees the value.",
-    link: { url: "https://locksmith.dev/docs/sharing" },
+    link: { url: "https://github.com/locksmith-hq/locksmith/blob/main/apps/docs/content/secrets/share-links.md" },
   },
   {
     id: "an2",
@@ -497,7 +497,6 @@ export const useAnnouncements = createStore<Announcement[]>([
     at: NOW - 9 * DAY,
     title: "Groups are on Team",
     body: "Give a group access once and every member gets it.",
-    link: { url: "https://locksmith.dev/docs/groups", label: "Read about groups" },
   },
 ]);
 /** When the user last opened the list (unix seconds); null if never. What came after it is new. */

@@ -425,6 +425,11 @@ async fn a_secret_with_no_binding_is_pinned_once_never_widened_and_the_first_pin
             }),
         )]
     );
+    // The gateway is told it is a pin, so it never reaches a self-hosted install's internal hosts.
+    let mut pinned = relayed.clone();
+    pinned["first_use"] = json!(true);
+    let doc = gateway(&w, x.id).get(DOCUMENT).await.expect(StatusCode::OK);
+    assert_eq!(doc.body["binding"], json!([pinned]));
     // An edit on the Bindings page makes it the person's.
     let path = format!("{BINDINGS}/{}", list[0]["id"].as_str().unwrap());
     let edit = json!({ "name": "api", "spec": relayed });
@@ -432,6 +437,8 @@ async fn a_secret_with_no_binding_is_pinned_once_never_widened_and_the_first_pin
     let edited = edited.expect(StatusCode::OK).body;
     assert_eq!(edited["source"], "manual");
     assert_eq!(edited["pinned_by"], Value::Null);
+    let doc = gateway(&w, x.id).get(DOCUMENT).await.expect(StatusCode::OK);
+    assert_eq!(doc.body["binding"], json!([relayed]));
 }
 
 #[tokio::test]

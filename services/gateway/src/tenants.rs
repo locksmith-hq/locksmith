@@ -328,6 +328,7 @@ mod tests {
             aws: Default::default(),
             upkeep: UpkeepMode::Request,
             first_use_pins: true,
+            internal_hosts: Default::default(),
         }
     }
 

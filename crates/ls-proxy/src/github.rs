@@ -188,7 +188,8 @@ impl TokenCache {
             "permissions": {"contents":"write","pull_requests":"write","metadata":"read"}
         });
         let auth = Zeroizing::new(format!("Bearer {}", jwt.as_str()));
-        let mut resp = ureq::post(&url)
+        let mut resp = crate::http_agent()
+            .post(&url)
             .header("Authorization", auth.as_str())
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")

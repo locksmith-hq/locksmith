@@ -487,6 +487,9 @@ pub mod attr {
     pub const UPDATED: Code = Code::new("updated");
     pub const DELETED: Code = Code::new("deleted");
     pub const FAILED: Code = Code::new("failed");
+    /// Which network a relayed call went to: `internal` for one of a self-hosted install's
+    /// internal hosts (absent: the public internet, or a host the binding itself allows).
+    pub const NETWORK: Code = Code::new("network");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -537,6 +540,7 @@ pub mod attr {
         UPDATED,
         DELETED,
         FAILED,
+        NETWORK,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

@@ -49,6 +49,8 @@ pub struct Shared {
     /// Pin a granted secret with no binding on its first `https` relay (GW-2): the shared
     /// gateway only, where bindings are org data in the control plane.
     pub first_use_pins: bool,
+    /// The internal hosts a self-hosted install may reach ([`crate::internal_hosts`]).
+    pub internal_hosts: Arc<crate::internal_hosts::InternalHosts>,
 }
 
 /// One org's router and what it runs in the background.
@@ -104,14 +106,17 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     };
     let decryptor = Decryptor::new(org, control_plane.clone(), shared.unwrapper.clone(), cache);
     // Data keys the browser sealed with X25519 move to the environment's X-Wing key, once per
-    // app build (post-quantum; see `reseal`). In the background: no request waits for it.
-    timers.push(tokio::spawn({
-        let store: Arc<dyn ResealStore> = control_plane.clone();
-        let unwrapper = shared.unwrapper.clone();
-        async move {
-            reseal::sweep(org, store, unwrapper).await;
-        }
-    }));
+    // app build (post-quantum; see `reseal`). In the background: no request waits for it. The shared gateway's
+    // closed app (nil org, no bindings) serves no org and has nothing to re-seal.
+    if !org.is_nil() {
+        timers.push(tokio::spawn({
+            let store: Arc<dyn ResealStore> = control_plane.clone();
+            let unwrapper = shared.unwrapper.clone();
+            async move {
+                reseal::sweep(org, store, unwrapper).await;
+            }
+        }));
+    }
     // Grants, MCP tool switches and MCP clients: cached for at most 10 s.
     let grants = Arc::new(GrantCache::new(
         control_plane.clone(),
@@ -140,7 +145,8 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     )
     // Short-lived credentials of a revoked agent are refused on `/v1` too.
     .with_revoked_agents(clients)
-    .with_aws(shared.aws.clone());
+    .with_aws(shared.aws.clone())
+    .with_internal_hosts(shared.internal_hosts.clone());
     if shared.first_use_pins {
         relay = relay.with_pinner(pinner);
     }

@@ -5,6 +5,7 @@
 #   1. manifest.json.minisig verifies manifest.json with the minisign public key
 #      (default crates/ls-update/update-pubkey.txt, the key smith self-update and install.sh trust);
 #   2. every asset listed in manifest.json exists and matches its SHA-256, and all four smith triples are listed;
+#      compose.yaml, env.example, images.txt, smith.rb and sbom.cdx.json are listed under `files` and match too;
 #   3. manifest.json.bundle is a cosign keyless signature by the release workflow (identity regexp, GitHub OIDC issuer);
 #   4. sbom.cdx.json is CycloneDX JSON;
 #   5. smith.rb (Homebrew formula) names every asset's SHA-256;
@@ -83,6 +84,21 @@ done < <(jq -r '.targets | to_entries[] | [.value.name, .value.sha256] | @tsv' "
 [ "$checked" -gt 0 ] || bad "manifest.json lists no verifiable assets"
 for t in "${TRIPLES[@]}"; do
   jq -e --arg t "$t" '.targets[$t].name // empty' "$MANIFEST" >/dev/null || bad "manifest.json lacks target $t"
+done
+# 2b. the other release files a customer runs or reads are in the signed manifest too, and match it.
+for name in compose.yaml env.example images.txt smith.rb sbom.cdx.json; do
+  # images.txt exists only in a real (not dry-run) release.
+  [ "$name" = images.txt ] && [ "$CHECK_IMAGES" -eq 0 ] && continue
+  want="$(jq -r --arg n "$name" '.files[$n].sha256 // empty' "$MANIFEST")"
+  if [ -z "$want" ]; then
+    bad "manifest.json lacks the SHA-256 of $name"
+  elif [ ! -f "$DIR/$name" ]; then
+    bad "$name: listed in manifest.json files but missing"
+  elif [ "$(sha256 "$DIR/$name")" = "$want" ]; then
+    ok "$name sha256"
+  else
+    bad "$name sha256 mismatch"
+  fi
 done
 
 # 3. cosign keyless bundle over the manifest, expected workflow identity.

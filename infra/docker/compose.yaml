@@ -50,7 +50,7 @@ services:
       SMTP_SECURE: ${SMTP_SECURE:-}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-    ports: ["${LOCKSMITH_PORT:-8080}:8080"]
+    ports: ["${LOCKSMITH_PORT:-127.0.0.1:8080}:8080"]
     volumes: ["data:/data", "issuer:/run/locksmith-issuer"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -60,7 +60,10 @@ services:
     command: ["serve", "gateway"]
     environment:
       LOCKSMITH_CONTROL_PLANE_URL: http://locksmith:8080
-    ports: ["${LOCKSMITH_GATEWAY_PORT:-8081}:8081"]
+      # Internal services the gateway may call for your agents (Git server, internal APIs, MCP servers on private
+      # addresses): host names, addresses or networks, separated by commas. Empty: public addresses only.
+      LOCKSMITH_GATEWAY_INTERNAL_HOSTS: ${LOCKSMITH_INTERNAL_HOSTS:-}
+    ports: ["${LOCKSMITH_GATEWAY_PORT:-127.0.0.1:8081}:8081"]
     healthcheck:
       test: ["CMD", "/usr/local/bin/locksmith", "healthcheck", "http://127.0.0.1:8081/healthz"]
       interval: 15s
@@ -83,7 +86,7 @@ services:
       LOCKSMITH_URL: ${LOCKSMITH_URL:-http://localhost:8080}
       # The `locksmith-server` client's secret, made by the server (see LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE).
       LOCKSMITH_SERVER_SECRET_FILE: /run/locksmith-issuer/client-secret
-    ports: ["${LOCKSMITH_AUTH_PORT:-8180}:8080"]
+    ports: ["${LOCKSMITH_AUTH_PORT:-127.0.0.1:8180}:8080"]
     volumes: ["issuer:/run/locksmith-issuer:ro"]
     depends_on:
       postgres: {condition: service_healthy}

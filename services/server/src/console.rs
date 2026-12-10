@@ -130,6 +130,8 @@ struct File {
 pub struct Console {
     files: Arc<HashMap<String, File>>,
     config: bytes::Bytes,
+    /// The Content-Security-Policy every console answer carries.
+    csp: HeaderValue,
 }
 
 /// Why the console directory could not be loaded. Names only.
@@ -173,9 +175,12 @@ impl Console {
             return Err(LoadError::NoIndex);
         }
         let config = serde_json::to_vec(settings).map_err(|_| LoadError::Unreadable)?;
+        let csp = content_security_policy(&files["/index.html"].body, settings);
+        let csp = HeaderValue::from_str(&csp).map_err(|_| LoadError::Unreadable)?;
         Ok(Self {
             files: Arc::new(files),
             config: config.into(),
+            csp,
         })
     }
 
@@ -241,6 +246,75 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
+/// The console's Content-Security-Policy. Scripts come only from this origin, plus the inline scripts of
+/// `index.html` by their hash (the theme script that runs before the bundle) and WebAssembly (the browser seal).
+/// The page talks only to this origin, the sign-in issuer and the gateway (opened share links). Styles allow inline
+/// because components set `style` attributes; pictures are `data:` URLs.
+fn content_security_policy(index: &[u8], settings: &PublicSettings) -> String {
+    use sha2::Digest as _;
+    let mut script = vec!["'self'".to_owned(), "'wasm-unsafe-eval'".to_owned()];
+    for body in inline_scripts(&String::from_utf8_lossy(index)) {
+        script.push(format!(
+            "'sha256-{}'",
+            B64.encode(sha2::Sha256::digest(body.as_bytes()))
+        ));
+    }
+    let mut connect = vec!["'self'".to_owned()];
+    let mut form = vec!["'self'".to_owned()];
+    if let Some(issuer) = settings.oidc_issuer.as_deref().and_then(origin) {
+        connect.push(issuer.clone());
+        form.push(issuer);
+    }
+    if let Some(gateway) = settings.gateway_url.as_deref().and_then(origin) {
+        connect.push(gateway);
+    }
+    format!(
+        "default-src 'self'; script-src {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+         font-src 'self' data:; connect-src {}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; \
+         form-action {}; frame-ancestors 'none'",
+        script.join(" "),
+        connect.join(" "),
+        form.join(" ")
+    )
+}
+
+/// The bodies of `<script>` elements without `src`, exactly as written.
+fn inline_scripts(html: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(start) = rest.find("<script") {
+        let after = &rest[start..];
+        let Some(open_end) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..open_end];
+        let body_start = open_end + 1;
+        let Some(close) = after[body_start..].find("</script>") else {
+            break;
+        };
+        if !tag.contains(" src=") {
+            out.push(&after[body_start..body_start + close]);
+        }
+        rest = &after[body_start + close..];
+    }
+    out
+}
+
+/// `scheme://host[:port]` of an http(s) URL, or `None` when it is not one. Only characters a URL host may hold
+/// pass, so a setting can never add a directive.
+fn origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let host = rest.split(['/', '?', '#']).next()?;
+    let ok = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'));
+    ok.then(|| format!("{scheme}://{host}"))
+}
+
 /// Middleware in front of the API's router: answers the console's files and `/config.json` for `GET` and `HEAD`,
 /// and passes everything else on.
 pub async fn serve(State(console): State<Console>, req: Request, next: Next) -> Response {
@@ -252,7 +326,12 @@ pub async fn serve(State(console): State<Console>, req: Request, next: Next) -> 
         return respond(console.config.clone(), "application/json", false);
     }
     match console.file_for(path) {
-        Some(f) => respond(f.body.clone(), f.content_type, f.immutable),
+        Some(f) => {
+            let mut res = respond(f.body.clone(), f.content_type, f.immutable);
+            res.headers_mut()
+                .insert(header::CONTENT_SECURITY_POLICY, console.csp.clone());
+            res
+        }
         None => next.run(req).await,
     }
 }
@@ -456,5 +535,48 @@ mod tests {
         if !Path::new(DEFAULT_CONSOLE_DIR).exists() {
             assert_eq!(console_dir(lookup(&[])), None);
         }
+    }
+
+    #[test]
+    fn the_policy_allows_only_this_origin_the_issuer_the_gateway_and_the_inline_theme_script() {
+        use sha2::Digest as _;
+        let theme = "\n      try { document.x = 1 } catch (e) {}\n    ";
+        let index = format!(
+            "<html><head><script>{theme}</script><style>html{{}}</style></head>\
+             <body><script type=\"module\" src=\"/assets/app.js\"></script></body></html>"
+        );
+        let settings = PublicSettings {
+            oidc_issuer: Some("https://login.example.com:8180/realms/locksmith".to_owned()),
+            gateway_url: Some("https://gw.example.com/".to_owned()),
+            ..PublicSettings::default()
+        };
+        let csp = content_security_policy(index.as_bytes(), &settings);
+        let hash = B64.encode(sha2::Sha256::digest(theme.as_bytes()));
+        assert!(csp.contains(&format!(
+            "script-src 'self' 'wasm-unsafe-eval' 'sha256-{hash}';"
+        )));
+        assert!(
+            csp.contains(
+                "connect-src 'self' https://login.example.com:8180 https://gw.example.com;"
+            )
+        );
+        assert!(csp.contains("frame-ancestors 'none'"));
+        assert!(!csp.contains("'unsafe-eval'"));
+        // A setting can not add a directive.
+        let bad = PublicSettings {
+            gateway_url: Some("https://gw.example.com; script-src *".to_owned()),
+            ..PublicSettings::default()
+        };
+        assert!(!content_security_policy(b"", &bad).contains('*'));
+    }
+
+    #[tokio::test]
+    async fn console_answers_carry_the_policy() {
+        let dir = build_dir();
+        let console = Console::load(dir.path(), &PublicSettings::default()).unwrap();
+        let req = Request::builder().uri("/").body(Body::empty()).unwrap();
+        let res = app(console).oneshot(req).await.unwrap();
+        let csp = res.headers().get(header::CONTENT_SECURITY_POLICY).unwrap();
+        assert!(csp.to_str().unwrap().starts_with("default-src 'self';"));
     }
 }

@@ -78,6 +78,13 @@ export const settings = [
       "The gateway's address as agents and MCP clients reach it. The console shows it in the command that connects an agent. The server calls the gateway at `LOCKSMITH_GATEWAY_INTERNAL_URL` instead when that is set (compose sets it to `http://gateway:8081`).",
   },
   {
+    name: "LOCKSMITH_INTERNAL_HOSTS",
+    group: "compose",
+    default: "empty: public addresses only",
+    meaning:
+      "Internal services agents may use through the gateway, separated by commas: host names (`git.corp.example`, or `*.corp.example` for every name under it), addresses (`10.0.4.12`) or private networks (`10.20.0.0/16`). Becomes the gateway's `LOCKSMITH_GATEWAY_INTERNAL_HOSTS`. See [Internal services](internal-services.md).",
+  },
+  {
     name: "LOCKSMITH_WORKSPACE_NAME",
     group: "compose",
     default: "`Locksmith`",
@@ -86,23 +93,21 @@ export const settings = [
   {
     name: "LOCKSMITH_PORT",
     group: "compose",
-    default: "`8080`",
+    default: "`127.0.0.1:8080`",
     meaning:
-      "Host port of the console and API, or `127.0.0.1:8080` to publish it on this machine only. Change `LOCKSMITH_URL` with the port.",
+      "Host address and port of the console and API. Published on this machine only by default; `0.0.0.0:8080` publishes it on every interface. Change `LOCKSMITH_URL` with the port.",
   },
   {
     name: "LOCKSMITH_AUTH_PORT",
     group: "compose",
-    default: "`8180`",
-    meaning:
-      "Host port of the sign-in service, optionally with an address as above. Change `LOCKSMITH_AUTH_URL` with the port.",
+    default: "`127.0.0.1:8180`",
+    meaning: "Host address and port of the sign-in service, as above. Change `LOCKSMITH_AUTH_URL` with the port.",
   },
   {
     name: "LOCKSMITH_GATEWAY_PORT",
     group: "compose",
-    default: "`8081`",
-    meaning:
-      "Host port of the gateway, optionally with an address as above. Change `LOCKSMITH_GATEWAY_URL` with the port.",
+    default: "`127.0.0.1:8081`",
+    meaning: "Host address and port of the gateway, as above. Change `LOCKSMITH_GATEWAY_URL` with the port.",
   },
 
   // Server
@@ -414,6 +419,13 @@ export const settings = [
     group: "gateway",
     default: "*image*: `token`",
     meaning: "`token`: each request acts in the workspace of the agent token it carries. Leave it as it is.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_INTERNAL_HOSTS",
+    group: "gateway",
+    default: "*compose*: `LOCKSMITH_INTERNAL_HOSTS`; otherwise empty",
+    meaning:
+      "The internal hosts and networks bindings may reach (see `LOCKSMITH_INTERNAL_HOSTS`). A wrong entry stops the gateway at start, naming this setting.",
   },
   {
     name: "LOCKSMITH_GATEWAY_PUBLIC_URL",

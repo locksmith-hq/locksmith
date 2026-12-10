@@ -89,6 +89,11 @@ impl Source {
             .max_redirects(0)
             .http_status_as_error(false)
             .user_agent("locksmith-updater")
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
             .build()
             .into()
     }

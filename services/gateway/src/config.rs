@@ -77,6 +77,12 @@ pub const ENV_ORG_MODE: &str = "LOCKSMITH_GATEWAY_ORG_MODE";
 /// Self-hosted key store (decision SH-1): the local key-encryption key (32 bytes, standard base64) that unwraps data
 /// keys when neither OpenBao nor AWS KMS is set. The same variable the API and the core read. Secret value.
 pub const ENV_LOCAL_KEK: &str = "LOCKSMITH_LOCAL_KEK";
+/// The API's install mode (`ls_control_plane::install`): `single` for a self-hosted install with
+/// one workspace. The gateway reads it only to accept [`ENV_INTERNAL_HOSTS`] in [`OrgMode::Token`].
+pub const ENV_INSTALL: &str = "LOCKSMITH_INSTALL";
+/// Comma- or space-separated hosts and networks a self-hosted gateway may reach although they
+/// are not public ([`crate::internal_hosts`]). Empty by default: nothing internal is reachable.
+pub const ENV_INTERNAL_HOSTS: &str = "LOCKSMITH_GATEWAY_INTERNAL_HOSTS";
 
 /// Shortest accepted bearer token, in bytes. Shorter values are rejected, not accepted as a
 /// guessable credential.
@@ -165,6 +171,8 @@ pub struct Config {
     pub upkeep: Upkeep,
     /// [`ENV_CONTROL_PLANE_SIGV4`]: the SigV4 service name, when control-plane calls are signed.
     pub control_plane_sigv4: Option<String>,
+    /// [`ENV_INTERNAL_HOSTS`]: what a self-hosted install may reach besides public addresses.
+    pub internal_hosts: crate::internal_hosts::InternalHosts,
 }
 
 /// [`ENV_ORG_MODE`].
@@ -250,6 +258,11 @@ pub struct Binding {
     /// Permit this origin to resolve to a private or loopback address (the local mock upstream).
     #[serde(default)]
     pub allow_private_hosts: bool,
+    /// Pinned on an agent's first relay (GW-2), not saved by a person: it never reaches the
+    /// install's internal hosts ([`crate::internal_hosts`]), whatever its host resolves to later.
+    /// The control plane sets it on the bindings it serves; the gateway on the pins it makes.
+    #[serde(default)]
+    pub first_use: bool,
 }
 
 impl Binding {
@@ -837,6 +850,21 @@ impl Config {
             Some(_) => return Err(ConfigError::Invalid(ENV_CONTROL_PLANE_SIGV4)),
         };
 
+        // Internal hosts are for a self-hosted install only: a fixed-org gateway, or the shared
+        // gateway of a single-workspace install. The hosted service refuses to start with them.
+        let internal_hosts = match get(ENV_INTERNAL_HOSTS).filter(|v| !v.trim().is_empty()) {
+            None => crate::internal_hosts::InternalHosts::default(),
+            Some(v) => {
+                let single =
+                    get(ENV_INSTALL).is_some_and(|m| m.trim().eq_ignore_ascii_case("single"));
+                if org_mode == OrgMode::Token && !single {
+                    return Err(ConfigError::Invalid(ENV_INTERNAL_HOSTS));
+                }
+                crate::internal_hosts::InternalHosts::parse(&v)
+                    .map_err(|_| ConfigError::Invalid(ENV_INTERNAL_HOSTS))?
+            }
+        };
+
         Ok(Self {
             bind,
             otlp_endpoint,
@@ -852,6 +880,7 @@ impl Config {
             mcp_oauth,
             upkeep,
             control_plane_sigv4,
+            internal_hosts,
         })
     }
 }
@@ -940,6 +969,45 @@ mod tests {
             load(&e, &toml).err(),
             Some(ConfigError::Invalid(ENV_UPKEEP))
         );
+    }
+
+    #[test]
+    fn internal_hosts_only_on_a_self_hosted_install() {
+        let toml = bindings_toml("");
+        // Unset: nothing internal.
+        assert!(load(&env(), &toml).unwrap().internal_hosts.is_empty());
+        // A fixed-org gateway is self-hosted by definition.
+        let mut e = env();
+        e.insert(ENV_INTERNAL_HOSTS, "git.corp, 10.0.0.0/8".to_owned());
+        let c = load(&e, &toml).unwrap();
+        assert!(
+            c.internal_hosts
+                .permits(Some("git.corp"), "10.1.2.3".parse().unwrap())
+        );
+        // The shared gateway: only with LOCKSMITH_INSTALL=single (the hosted service refuses).
+        e.remove(ENV_BINDINGS);
+        e.insert(ENV_ORG_MODE, "token".to_owned());
+        assert_eq!(
+            load(&e, &toml).err(),
+            Some(ConfigError::Invalid(ENV_INTERNAL_HOSTS))
+        );
+        e.insert(ENV_INSTALL, "shared".to_owned());
+        assert_eq!(
+            load(&e, &toml).err(),
+            Some(ConfigError::Invalid(ENV_INTERNAL_HOSTS))
+        );
+        e.insert(ENV_INSTALL, "single".to_owned());
+        assert!(!load(&e, &toml).unwrap().internal_hosts.is_empty());
+        // A bad entry stops the start rather than being skipped.
+        e.insert(ENV_INTERNAL_HOSTS, "git.corp, 0.0.0.0/0".to_owned());
+        assert_eq!(
+            load(&e, &toml).err(),
+            Some(ConfigError::Invalid(ENV_INTERNAL_HOSTS))
+        );
+        // Blank is unset, in any mode.
+        e.insert(ENV_INTERNAL_HOSTS, "  ".to_owned());
+        e.remove(ENV_INSTALL);
+        assert!(load(&e, &toml).unwrap().internal_hosts.is_empty());
     }
 
     #[test]

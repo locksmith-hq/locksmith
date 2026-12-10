@@ -359,6 +359,13 @@ impl AppState {
         self.agent_oauth.as_deref().map(|o| o.console_url.as_str())
     }
 
+    /// The console's origin for a link sent by email: [`Self::console_url`], unless it is a loopback address such as
+    /// `http://localhost:8080`, which opens nothing on the reader's own computer. An install left on that default
+    /// emails no links; links the console shows for copying use the address in the browser instead.
+    pub fn emailed_console_url(&self) -> Option<&str> {
+        self.console_url().filter(|u| !is_loopback_url(u))
+    }
+
     /// Run as a self-hosted install with one workspace ([`crate::install`]): setup link, invite-only sign-up, no
     /// other orgs.
     pub fn with_single_workspace(mut self, single: Arc<crate::install::SingleWorkspace>) -> Self {
@@ -593,5 +600,47 @@ fn record_response<B>(res: &Response<B>, latency: Duration, span: &tracing::Span
         tracing::debug!(status, latency_ms, "request finished");
     } else {
         tracing::info!(status, latency_ms, "request finished");
+    }
+}
+
+/// Whether `url`'s host is `localhost` or a loopback address.
+pub fn is_loopback_url(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(v6) = host.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        host.split(':').next().unwrap_or("")
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+}
+
+#[cfg(test)]
+mod loopback_tests {
+    #[test]
+    fn localhost_addresses_are_loopback() {
+        for u in [
+            "http://localhost:8080",
+            "http://LOCALHOST/",
+            "http://127.0.0.1:8080/x",
+            "http://[::1]:8080",
+            "http://0.0.0.0:8080",
+            "http://app.localhost",
+        ] {
+            assert!(super::is_loopback_url(u), "{u}");
+        }
+        for u in [
+            "https://locksmith.corp.internal",
+            "http://10.0.0.5:8080",
+            "https://vault.acme.test/",
+        ] {
+            assert!(!super::is_loopback_url(u), "{u}");
+        }
     }
 }

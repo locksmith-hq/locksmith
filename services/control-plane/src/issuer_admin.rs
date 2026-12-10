@@ -202,7 +202,7 @@ impl IssuerAdmin {
             temporary: bool,
         }
         // The request body holds the password: wiped once sent (the HTTP client's own buffers are its own).
-        let body = zeroize::Zeroizing::new(
+        let mut body = zeroize::Zeroizing::new(
             serde_json::to_vec(&Credential {
                 r#type: "password",
                 value: password.expose_secret(),
@@ -215,7 +215,8 @@ impl IssuerAdmin {
             .put(url)
             .bearer_auth(token.expose_secret())
             .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body.to_vec())
+            // Moved, not copied: the only other copy is the client's own.
+            .body(std::mem::take(&mut *body))
             .send()
             .await
             .map_err(|_| IssuerAdminError::Password)?;

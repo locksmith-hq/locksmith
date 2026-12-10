@@ -181,6 +181,25 @@ impl Install {
     fn set(&self) -> Vec<(String, String)> {
         self.passwords.0.lock().unwrap().clone()
     }
+
+    /// The emails sent once `n` are out (the server sends them after it answers), and a moment more for any extra.
+    async fn sent(&self, n: usize) -> Vec<OutboundMail> {
+        for _ in 0..100 {
+            if self.outbox.sent().len() >= n {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        self.outbox.sent()
+    }
+
+    async fn user_id(&self, who: &str) -> Uuid {
+        self.w
+            .row("SELECT id FROM users WHERE subject = $1", who)
+            .await
+            .get("id")
+    }
 }
 
 #[tokio::test]
@@ -312,8 +331,7 @@ async fn forgot_password_emails_a_link_to_members_only_and_not_too_often() {
         .post(REQUEST, json!({ "email": "mia@acme.test" }))
         .await
         .expect(StatusCode::ACCEPTED);
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    let sent = t.outbox.sent();
+    let sent = t.sent(1).await;
     assert_eq!(sent.len(), 1, "one email, to Mia");
     assert_eq!(sent[0].to, "mia@acme.test");
     let link = sent[0]
@@ -359,4 +377,44 @@ async fn a_shared_install_has_no_password_reset() {
         )
         .await
         .expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_unproven_address_gets_no_link() {
+    let t = Install::new(true).await;
+    let mia = t.user_id("mia").await;
+    t.w.exec(
+        "UPDATE users SET email_verified = false WHERE id = $1",
+        &[mia],
+    )
+    .await;
+    t.w.anonymous()
+        .post(REQUEST, json!({ "email": "mia@acme.test" }))
+        .await
+        .expect(StatusCode::ACCEPTED);
+    assert!(
+        t.sent(1).await.is_empty(),
+        "no email to an unproven address"
+    );
+}
+
+#[tokio::test]
+async fn removing_a_member_ends_their_link() {
+    let t = Install::new(false).await;
+    let made = t.link("ada", "mia").await.expect(StatusCode::CREATED);
+    let token = made.body["token"].as_str().unwrap().to_owned();
+    let mia = t.public_id("mia").await;
+    t.w.as_("ada")
+        .org(t.workspace)
+        .delete(&format!("/v1/orgs/current/members/{mia}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": token, "password": "correct horse battery" }),
+        )
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    assert!(t.set().is_empty(), "no password was set");
 }

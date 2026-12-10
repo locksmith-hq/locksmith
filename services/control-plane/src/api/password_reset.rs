@@ -245,40 +245,73 @@ pub async fn request(
     let Some(console) = state.console_url().map(str::to_owned) else {
         return Err(ApiError::conflict(NOT_AVAILABLE));
     };
-    let admin = state.issuer_admin().ok_or_else(ApiError::not_found)?;
+    if state.issuer_admin().is_none() {
+        return Err(ApiError::not_found());
+    }
+    let state = state.clone();
+    // Everything that depends on the address happens after the answer, so neither the answer nor the time it takes
+    // says whether the address has an account.
+    tokio::spawn(async move {
+        if email_link(&state, &*mailer, org_id, email, &console)
+            .await
+            .is_err()
+        {
+            tracing::warn!("could not email a password reset link");
+        }
+    });
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Email a reset link to the member with the verified address `email`, unless one went out too recently.
+async fn email_link(
+    state: &AppState,
+    mailer: &dyn crate::notify::mailer::Mailer,
+    org_id: Uuid,
+    email: String,
+    console: &str,
+) -> Result<(), ApiError> {
     let (token, hash) = InviteToken::mint().ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
-    let owns = |issuer: &str, subject: &str| admin.owns(&principal(issuer, subject));
-    let user = state
+    let admin = state.issuer_admin().ok_or_else(ApiError::not_found)?;
+    let found = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                sql::query(
+                // Only a proven address gets a link that can change the account's password.
+                let Some(user) = sql::query(
                     "SELECT u.id, u.issuer, u.subject, u.email FROM memberships m JOIN users u ON u.id = m.user_id \
-                     WHERE m.org_id = $1 AND lower(u.email) = $2 ORDER BY u.id LIMIT 1",
+                     WHERE m.org_id = $1 AND u.email_verified AND lower(u.email) = $2 ORDER BY u.id LIMIT 1",
                 )
                 .bind(org_id)
                 .bind(email)
                 .fetch_optional(&mut *c)
-                .await
+                .await?
+                else {
+                    return Ok::<_, ApiError>(None);
+                };
+                Ok(Some((
+                    user.try_get::<Uuid, _>("id")?,
+                    user.try_get::<String, _>("issuer")?,
+                    user.try_get::<String, _>("subject")?,
+                    user.try_get::<String, _>("email")?,
+                )))
             })
         })
         .await?;
-    let Some(user) = user else {
-        return Ok(StatusCode::ACCEPTED);
+    let Some((user_id, issuer, subject, to)) = found else {
+        return Ok(());
     };
-    let (user_id, issuer, subject, to): (Uuid, String, String, String) = (
-        user.try_get("id")?,
-        user.try_get("issuer")?,
-        user.try_get("subject")?,
-        user.try_get("email")?,
-    );
-    if !owns(&issuer, &subject) {
-        return Ok(StatusCode::ACCEPTED);
+    if !admin.owns(&principal(&issuer, &subject)) {
+        return Ok(());
     }
     let stored = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
+                // One request per user at a time, so concurrent requests cannot get past the limits.
+                sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                    .bind(format!("password_reset:{user_id}"))
+                    .execute(&mut *c)
+                    .await?;
                 let recent = sql::query(
                     "SELECT count(*) AS n, COALESCE(max(created_at) > now() - make_interval(secs => $3), false) AS soon \
                      FROM password_resets WHERE org_id = $1 AND user_id = $2 AND made_by IS NULL \
@@ -299,16 +332,14 @@ pub async fn request(
             })
         })
         .await?;
-    if stored {
-        let mail = reset_mail(&to, &console, token.link_text());
-        // Sent after the answer, so the time it takes says nothing about the address.
-        tokio::spawn(async move {
-            if mailer.send(&mail).await.is_err() {
-                tracing::warn!("could not send a password reset email");
-            }
-        });
+    if !stored {
+        return Ok(());
     }
-    Ok(StatusCode::ACCEPTED)
+    let mail = reset_mail(&to, console, token.link_text());
+    mailer
+        .send(&mail)
+        .await
+        .map_err(|_| ApiError::bare(Kind::Unavailable))
 }
 
 /// `POST /v1/password-reset`: choose a new password with a reset link.
@@ -348,9 +379,11 @@ pub async fn reset(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "UPDATE password_resets r SET used_at = now() FROM users u \
+                    // Only for someone still in the workspace: removing a member ends their links.
+                    "UPDATE password_resets r SET used_at = now() FROM users u, memberships m \
                      WHERE r.org_id = $1 AND r.token_hash = $2 AND r.used_at IS NULL AND r.expires_at > now() \
-                     AND u.id = r.user_id RETURNING r.id, r.user_id, u.issuer, u.subject",
+                     AND u.id = r.user_id AND m.org_id = r.org_id AND m.user_id = r.user_id \
+                     RETURNING r.id, r.user_id, u.issuer, u.subject",
                 )
                 .bind(org_id)
                 .bind(hash.as_slice())

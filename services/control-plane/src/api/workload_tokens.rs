@@ -335,8 +335,13 @@ async fn record_denied(
     claims: &[(String, String)],
 ) {
     let code = ls_audit::Code::try_new(reason).unwrap_or(ls_audit::Code::new("refused"));
-    let event =
-        audit::workload_identity_denied(policy_id, policy.agent_id, &policy.issuer, code, claims);
+    let event = audit::workload_identity_denied(
+        policy_id,
+        Some(policy.agent_id),
+        &policy.issuer,
+        code,
+        claims,
+    );
     let result = state
         .db()
         .with_org(org_id, move |c| {

@@ -170,6 +170,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "org_plans",
             "orgs",
             "plans",
+            "platform_access",
             "platform_agents",
             "policy_settings",
             "production_access",
@@ -195,7 +196,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 52);
+    assert_eq!(policies, 53);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -824,6 +825,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "oauth_connections",
             "oauth_token_material",
             "org_plans",
+            "platform_access",
             "platform_agents",
             "policy_settings",
             "production_access",

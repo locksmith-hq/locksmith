@@ -6,7 +6,8 @@
 //! `sub`"; the agent posts it with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, the
 //! `assertion` and the `resource` (RFC 8707) it wants. No client registration, no stored secret, no
 //! refresh token. A workspace trusts a platform with a `wag` workload identity: the platform's
-//! issuer, optional conditions, and the Locksmith agent its agents sign in as. Grants stay the only
+//! issuer and optional conditions. It is not an agent and names none: each platform agent is an
+//! agent of its own in the workspace, created on its first grant (slice W3). Grants stay the only
 //! thing deciding what that agent may do.
 //!
 //! Order: resource, registrations by the grant's issuer (only stored issuers are ever fetched),
@@ -29,7 +30,7 @@ use tracing::Instrument;
 use url::Url;
 use uuid::Uuid;
 
-use super::agents::{GrantMode, no_store};
+use super::agents::no_store;
 use crate::app::{AgentOAuth, AppState};
 use crate::audit;
 use crate::auth::external::{self, ExternalToken, TrustAnchor};
@@ -129,10 +130,6 @@ struct WagToken {
 /// One `wag` registration of the matched workspace.
 struct Registration {
     id: Uuid,
-    /// The agent every platform agent signs in as (`shared`), or whose access each new
-    /// platform agent's own agent starts with (`per_agent`).
-    agent_id: Uuid,
-    per_agent: bool,
     conditions: Vec<Condition>,
 }
 
@@ -277,7 +274,6 @@ async fn run(
         return Err(grant(reason, description).into());
     };
     span.record("policy.id", tracing::field::display(reg.id));
-    span.record("agent.id", tracing::field::display(reg.agent_id));
 
     let pairs = recorded(&claims);
     if is_replay(state, &issuer, &claims) {
@@ -288,11 +284,7 @@ async fn run(
         )
         .into());
     }
-    let agent_id = if reg.per_agent {
-        platform_agent(state, org_id, reg, &issuer, &claims).await?
-    } else {
-        reg.agent_id
-    };
+    let agent_id = platform_agent(state, org_id, reg, &issuer, &claims).await?;
     span.record("agent.id", tracing::field::display(agent_id));
     let minted = signer
         .mint(agent_id, org_id, OffsetDateTime::now_utc())
@@ -372,8 +364,7 @@ async fn load(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 sql::query(
-                    "SELECT id, agent_id, agent_mode = 'per_agent' AS per_agent, \
-                     conditions::text AS conditions FROM workload_identities \
+                    "SELECT id, conditions::text AS conditions FROM workload_identities \
                      WHERE issuer_kind = 'wag' AND issuer = $1 ORDER BY id LIMIT 64",
                 )
                 .bind(issuer)
@@ -389,8 +380,6 @@ async fn load(
                     .map_err(|e| sql::Error::Decode(e.into()))?;
             Ok(Registration {
                 id: r.try_get("id")?,
-                agent_id: r.try_get("agent_id")?,
-                per_agent: r.try_get("per_agent")?,
                 conditions,
             })
         })
@@ -412,10 +401,10 @@ fn display_claim(claims: &Map<String, Value>, name: &str, max: usize) -> Option<
     (!text.is_empty()).then_some(text)
 }
 
-/// The Locksmith agent of the platform agent `(issuer, sub)` (slice W3). Its first grant creates
-/// it: named after the grant's `nickname` (display only, never used to decide anything), with a
-/// copy of the registration agent's secret and project grants, all on the ledger. Later grants
-/// refresh the display ids. A workspace at its plan's agent limit refuses the grant.
+/// The agent of the platform agent `(issuer, sub)` (slice W3): every platform agent is an agent of
+/// its own in the workspace. Its first grant creates it, named after the grant's `nickname`
+/// (display only, never used to decide anything), with a project grant for each entry of the
+/// platform's starting access (owner, 2026-12-10); later grants refresh the display ids. A workspace at its plan's agent limit refuses the grant.
 async fn platform_agent(
     state: &AppState,
     org_id: Uuid,
@@ -434,7 +423,7 @@ async fn platform_agent(
     let nickname = display_claim(claims, "nickname", 64);
     let new_id = Uuid::now_v7();
     let (_, enrollment_hash) = super::agents::new_enrollment(org_id, new_id).await?;
-    let (template, registration, issuer) = (reg.agent_id, reg.id, issuer.to_owned());
+    let (registration, issuer) = (reg.id, issuer.to_owned());
     state
         .db()
         .with_org(org_id, move |c| {
@@ -498,49 +487,28 @@ async fn platform_agent(
                 .await?;
                 let actor = Actor::Service(ls_audit::Code::new("control_plane"));
                 audit::append(c, org_id, &audit::agent_created(actor, new_id)).await?;
-                let grants: Vec<(Uuid, Uuid, Option<OffsetDateTime>)> = sql::query_as(
-                    "INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, expires_at) \
-                     SELECT org_id, $2, secret_id, mode, expires_at FROM agent_grants \
-                     WHERE agent_id = $1 AND (expires_at IS NULL OR expires_at > now()) \
-                     RETURNING id, secret_id, expires_at",
+                // It starts with the access set on the platform it signed in through.
+                let scopes: Vec<(Uuid, Uuid, Option<Uuid>)> = sql::query_as(
+                    "INSERT INTO agent_scope_grants \
+                     (org_id, agent_id, project_id, environment_id, reason) \
+                     SELECT org_id, $2, project_id, environment_id, $3 FROM platform_access \
+                     WHERE workload_identity_id = $1 ORDER BY created_at, id \
+                     ON CONFLICT DO NOTHING \
+                     RETURNING id, project_id, environment_id",
                 )
-                .bind(template)
+                .bind(registration)
                 .bind(new_id)
+                .bind("Starting access of its agent platform")
                 .fetch_all(&mut *c)
                 .await?;
-                for (grant_id, secret_id, expires_at) in grants {
-                    let event = audit::grant_created(
-                        actor,
-                        grant_id,
-                        new_id,
-                        secret_id,
-                        GrantMode::Relay.audit_code(),
-                        expires_at,
-                    );
-                    audit::append(c, org_id, &event).await?;
-                }
-                let scopes: Vec<(Uuid, Uuid, Option<Uuid>, Option<OffsetDateTime>)> =
-                    sql::query_as(
-                        "INSERT INTO agent_scope_grants \
-                         (org_id, agent_id, project_id, environment_id, includes_restricted, \
-                          expires_at, reason) \
-                         SELECT org_id, $2, project_id, environment_id, includes_restricted, \
-                                expires_at, reason FROM agent_scope_grants \
-                         WHERE agent_id = $1 AND (expires_at IS NULL OR expires_at > now()) \
-                         RETURNING id, project_id, environment_id, expires_at",
-                    )
-                    .bind(template)
-                    .bind(new_id)
-                    .fetch_all(&mut *c)
-                    .await?;
-                for (grant_id, project_id, environment_id, expires_at) in scopes {
+                for (grant_id, project_id, environment_id) in scopes {
                     let event = audit::scope_grant_created(
                         actor,
                         grant_id,
                         new_id,
                         project_id,
                         environment_id,
-                        expires_at,
+                        None,
                     );
                     audit::append(c, org_id, &event).await?;
                 }
@@ -577,7 +545,7 @@ async fn denied(
     claims: &[(String, String)],
 ) {
     let code = ls_audit::Code::try_new(reason).unwrap_or(ls_audit::Code::new("refused"));
-    let event = audit::workload_identity_denied(reg.id, reg.agent_id, issuer, code, claims);
+    let event = audit::workload_identity_denied(reg.id, None, issuer, code, claims);
     let result = state
         .db()
         .with_org(org_id, move |c| {

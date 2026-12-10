@@ -327,19 +327,23 @@ pub fn binding_pinned(
 
 /// The attributes every workload-identity event starts with: the mapped agent and the issuer
 /// host. Each builder adds its own outcome, reason and claims.
-fn workload_attrs(agent_id: Uuid, issuer: &str) -> Attrs {
-    let mut attrs = Attrs::new().id(attr::AGENT_ID, agent_id);
+fn workload_attrs(agent_id: Option<Uuid>, issuer: &str) -> Attrs {
+    let mut attrs = Attrs::new();
+    if let Some(agent_id) = agent_id {
+        attrs = attrs.id(attr::AGENT_ID, agent_id);
+    }
     if let Some(h) = issuer_host(issuer) {
         attrs = attrs.host(attr::ISSUER, h);
     }
     attrs
 }
 
-/// `workload_identity.created`: the policy, the agent it maps to and the issuer host.
+/// `workload_identity.created`: the policy, the agent it maps to (none for an agent platform,
+/// whose agents are agents of their own) and the issuer host.
 pub fn workload_identity_created(
     actor: Actor,
     policy_id: Uuid,
-    agent_id: Uuid,
+    agent_id: Option<Uuid>,
     issuer: &str,
 ) -> Event {
     let attrs = workload_attrs(agent_id, issuer);
@@ -352,12 +356,16 @@ pub fn workload_identity_created(
 }
 
 /// `workload_identity.deleted`.
-pub fn workload_identity_deleted(actor: Actor, policy_id: Uuid, agent_id: Uuid) -> Event {
+pub fn workload_identity_deleted(actor: Actor, policy_id: Uuid, agent_id: Option<Uuid>) -> Event {
+    let mut attrs = Attrs::new();
+    if let Some(agent_id) = agent_id {
+        attrs = attrs.id(attr::AGENT_ID, agent_id);
+    }
     admin(
         kind::WORKLOAD_IDENTITY_DELETED,
         actor,
         Target::WorkloadIdentity(policy_id),
-        Attrs::new().id(attr::AGENT_ID, agent_id),
+        attrs,
     )
 }
 
@@ -398,7 +406,7 @@ pub fn workload_identity_exchanged(
     issuer: &str,
     claims: &[(String, String)],
 ) -> Event {
-    let mut attrs = workload_attrs(agent_id, issuer);
+    let mut attrs = workload_attrs(Some(agent_id), issuer);
     if let Some(t) = claims_text(claims) {
         attrs = attrs.text(attr::CLAIMS, t);
     }
@@ -416,7 +424,7 @@ pub fn workload_identity_exchanged(
 /// actor is the control plane. `claims` is empty unless the token had already verified.
 pub fn workload_identity_denied(
     policy_id: Uuid,
-    agent_id: Uuid,
+    agent_id: Option<Uuid>,
     issuer: &str,
     reason: Code,
     claims: &[(String, String)],

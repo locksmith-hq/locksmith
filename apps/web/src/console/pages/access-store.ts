@@ -82,10 +82,13 @@ const condition = (claim: string, pattern: string): [string, string] => {
  * which the agent holds a grant (none, until someone grants the agent a secret here).
  */
 export const toMachine = (w: WorkloadIdentity, project: string): Mach => {
-  const agent = agentNameOf(w.agent_id);
+  // A trusted agent platform names no agent: each of its agents is an agent of its own.
+  const agent = w.agent_id ? agentNameOf(w.agent_id) : "";
   const order = envsOf(project);
   const envs = new Set(
-    secrets.filter((s) => s.project === project && s.grants.some((g) => g.agent === agent)).map((s) => s.env),
+    secrets
+      .filter((s) => agent && s.project === project && s.grants.some((g) => g.agent === agent))
+      .map((s) => s.env),
   );
   return {
     name: w.name,

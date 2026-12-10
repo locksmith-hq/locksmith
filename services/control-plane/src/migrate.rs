@@ -317,6 +317,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "secret last used",
         include_str!("../migrations/0062_secret_last_used.sql"),
     ),
+    (
+        63,
+        "platform agents",
+        include_str!("../migrations/0063_platform_agents.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

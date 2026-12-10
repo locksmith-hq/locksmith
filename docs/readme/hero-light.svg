@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="408" viewBox="0 0 920 408" role="img" aria-label="smith starts an agent session; the agent calls the Stripe API through the Locksmith gateway without seeing the key, a read of .env is blocked, and every session is revoked">
+<style>text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:15px;white-space:pre}.l{opacity:0;animation:a .35s ease-out forwards}@keyframes a{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.l{animation:none;opacity:1}}</style>
+<rect width="920" height="408" rx="14" fill="#fbfaf7" stroke="#dedbd3"/>
+<path d="M14 0h892a14 14 0 0 1 14 14v26H0V14A14 14 0 0 1 14 0z" fill="#efede8"/>
+<circle cx="24" cy="20" r="6" fill="#ff5f57"/><circle cx="44" cy="20" r="6" fill="#febc2e"/><circle cx="64" cy="20" r="6" fill="#28c840"/>
+<text x="460.0" y="25" text-anchor="middle" fill="#6f6c65" style="font-size:13px">~/acme-api · agent works, key stays home</text>
+<text class="l" x="28" y="70" style="animation-delay:0.3s"><tspan fill="#0f766e">$ </tspan><tspan fill="#1d1d1b">smith login --agent</tspan></text>
+<text class="l" x="28" y="94" style="animation-delay:1.2s"><tspan fill="#15803d">✓ </tspan><tspan fill="#1d1d1b">signed in as claude-laptop  </tspan><tspan fill="#6f6c65">short-lived token · no secret on this machine</tspan></text>
+<text class="l" x="28" y="142" style="animation-delay:2.2s"><tspan fill="#7c3aed">claude › </tspan><tspan fill="#1d1d1b">list today&#x27;s Stripe charges</tspan></text>
+<text class="l" x="28" y="166" style="animation-delay:3.0s"><tspan fill="#6f6c65">  ↳ </tspan><tspan fill="#1d1d1b">smith relay --secret-id STRIPE_KEY https://api.stripe.com/v1/charges</tspan></text>
+<text class="l" x="28" y="190" style="animation-delay:3.9s"><tspan fill="#6f6c65">  gateway  </tspan><tspan fill="#15803d">✓ </tspan><tspan fill="#1d1d1b">granted  </tspan><tspan fill="#15803d">✓ </tspan><tspan fill="#1d1d1b">host api.stripe.com  </tspan><tspan fill="#15803d">✓ </tspan><tspan fill="#1d1d1b">key attached at the gateway</tspan></text>
+<text class="l" x="28" y="214" style="animation-delay:4.7s"><tspan fill="#6f6c65">  200 OK   </tspan><tspan fill="#1d1d1b">charges listed · </tspan><tspan fill="#b45309">key redacted from the response</tspan></text>
+<text class="l" x="28" y="238" style="animation-delay:5.4s"><tspan fill="#6f6c65">  audit    </tspan><tspan fill="#1d1d1b">secret.used STRIPE_KEY → api.stripe.com  </tspan><tspan fill="#6f6c65">hash-chained</tspan></text>
+<text class="l" x="28" y="286" style="animation-delay:6.5s"><tspan fill="#7c3aed">claude › </tspan><tspan fill="#1d1d1b">cat .env</tspan></text>
+<text class="l" x="28" y="310" style="animation-delay:7.3s"><tspan fill="#b45309">  ✗ blocked </tspan><tspan fill="#6f6c65">by the Locksmith hook: agents cannot read secret files</tspan></text>
+<text class="l" x="28" y="358" style="animation-delay:8.4s"><tspan fill="#0f766e">console › </tspan><tspan fill="#1d1d1b">Agents › claude-laptop › Block</tspan></text>
+<text class="l" x="28" y="382" style="animation-delay:9.1s"><tspan fill="#15803d">✓ </tspan><tspan fill="#1d1d1b">blocked  </tspan><tspan fill="#6f6c65">its next call is refused, reconnects included</tspan></text>
+</svg>

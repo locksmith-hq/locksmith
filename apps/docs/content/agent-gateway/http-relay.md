@@ -34,8 +34,8 @@ smith token revoke --all
 An agent that signed in to a gateway (`smith login --agent`, or through MCP) can call through it directly:
 
 ```sh
-smith grants                                   # the secrets this agent may use: names and hosts, never values
-smith relay https://api.github.com/user/repos  # the gateway attaches the granted key
+smith grants                                                            # the secrets this agent may use: names and hosts, never values
+smith relay --secret-id GITHUB_TOKEN https://api.github.com/user/repos  # the gateway attaches the key
 ```
 
 The binding of each secret says which host it belongs to and how it is attached. The console sets it up when you save

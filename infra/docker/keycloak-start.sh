@@ -12,7 +12,8 @@
 #   * gives the console client its address (`baseUrl`), where that link goes,
 #   * creates or updates `locksmith-server`, allowed only to manage users and given the admin API's scope (the Locksmith
 #     server sets a password from a reset link with it).
-# It also keeps the settings every install needs (keep_realm_settings: password policy, no account console).
+# It also keeps the settings every install needs (keep_realm_settings: password policy, no account console) and the
+# single sign-on client when one is configured (keep_sso_client).
 # Every start then deletes its one-time admin client, and any left by an earlier start that was killed, whether or not
 # the realm needed an update. Nothing here prints a secret. The server runs as this script's process (PID 1 in the
 # container), and the realm work runs beside it.
@@ -110,6 +111,43 @@ keep_realm_settings() {
   [ -n "$account" ] && { kcadm update "clients/$account" -r locksmith -s enabled=false >/dev/null || log "could not turn off the account console"; }
 }
 
+# Single sign-on (self-hosted Enterprise): with LOCKSMITH_SSO_ADMIN_CLIENT_SECRET (or _FILE) set, the
+# `locksmith-sso` client exists with that secret and may only manage identity providers, which is how the Locksmith
+# server adds a company's sign-in connection. Its secret is set by the operator in both containers. Unset: nothing
+# changes, and a client left by an earlier start loses its secret to a random one nobody holds.
+sso_secret() {
+  [ -n "${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET:-}" ] && return 0
+  local file=${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET_FILE:-}
+  [ -n "$file" ] && [ -s "$file" ] || return 1
+  LOCKSMITH_SSO_ADMIN_CLIENT_SECRET=$(tr -d '\r\n' <"$file")
+  [ "${#LOCKSMITH_SSO_ADMIN_CLIENT_SECRET}" -ge 32 ]
+}
+
+keep_sso_client() {
+  local sso secret
+  sso=$(client_id locksmith locksmith-sso)
+  if sso_secret; then
+    secret=$LOCKSMITH_SSO_ADMIN_CLIENT_SECRET
+  else
+    [ -n "$sso" ] || return 0
+    secret=$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n')
+  fi
+  if [ -z "$sso" ]; then
+    kcadm create clients -r locksmith -s clientId=locksmith-sso -s enabled=true -s publicClient=false \
+      -s serviceAccountsEnabled=true -s standardFlowEnabled=false -s directAccessGrantsEnabled=false \
+      -s "secret=$secret" >/dev/null || { log "could not create the single sign-on client"; return 0; }
+    sso=$(client_id locksmith locksmith-sso)
+  else
+    kcadm update "clients/$sso" -r locksmith -s serviceAccountsEnabled=true -s "secret=$secret" >/dev/null ||
+      log "could not update the single sign-on client"
+  fi
+  kcadm add-roles -r locksmith --uusername service-account-locksmith-sso --cclientid realm-management \
+    --rolename manage-identity-providers >/dev/null || log "could not let the single sign-on client manage providers"
+  local scope
+  scope=$(kcadm get client-scopes -r locksmith --fields id,name --format csv --noquotes 2>/dev/null | grep ',kc-admin-api$' | cut -d, -f1)
+  [ -n "$scope" ] && [ -n "$sso" ] && kcadm update "clients/$sso/default-client-scopes/$scope" -r locksmith >/dev/null
+}
+
 # Delete every one-time admin client in the master realm: earlier starts' leftovers first, this start's own last.
 remove_setup_clients() {
   local id client
@@ -157,6 +195,7 @@ fi
         bring_realm_up_to_date
       fi
       keep_realm_settings
+      keep_sso_client
       remove_setup_clients
       rm -f "$ADMIN_CONFIG"
       if [ -n "$manage" ] && [ -z "$current" ]; then

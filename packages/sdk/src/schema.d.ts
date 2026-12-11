@@ -3391,7 +3391,7 @@ export interface components {
             secret_id: string | null;
             /** Format: int32 */
             secret_version: number | null;
-            /** @description Unique in the org; the gateway serves the server at `/mcp/{slug}`. */
+            /** @description Unique in the org; the gateway serves the server at `/mcp/upstream/{slug}`. */
             slug: string;
             /** @description The group whose members run this server day to day (paid build). */
             steward_group_id: string | null;

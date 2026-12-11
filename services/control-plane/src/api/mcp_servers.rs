@@ -115,7 +115,7 @@ impl GrantMax {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct McpServer {
     pub id: Uuid,
-    /// Unique in the org; the gateway serves the server at `/mcp/{slug}`.
+    /// Unique in the org; the gateway serves the server at `/mcp/upstream/{slug}`.
     pub slug: String,
     pub display_name: String,
     /// The catalog entry it came from; `null` for a custom server.

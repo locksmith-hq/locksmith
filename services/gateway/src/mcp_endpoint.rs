@@ -197,6 +197,11 @@ impl McpEndpoint {
         self
     }
 
+    /// Whether `/mcp` and `/mcp/upstream/{name}` serve without sessions ([`Self::with_stateless`]).
+    pub fn stateless(&self) -> bool {
+        self.stateless
+    }
+
     /// Fixed tool switches over the registry defaults (tool name to on/off), for tests and for a
     /// gateway without a control plane. Without any, every tool is at its default, so
     /// `issue_short_lived_credential` is off.

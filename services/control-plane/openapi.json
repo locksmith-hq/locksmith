@@ -2660,7 +2660,7 @@
             ]
           },
           "slug": {
-            "description": "Unique in the org; the gateway serves the server at `/mcp/{slug}`.",
+            "description": "Unique in the org; the gateway serves the server at `/mcp/upstream/{slug}`.",
             "type": "string"
           },
           "steward_group_id": {

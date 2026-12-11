@@ -133,6 +133,7 @@ impl Upstreams {
         allowed_hosts: &[String],
         policy: &Arc<dyn ToolPolicy>,
         catalogue_ttl: Duration,
+        stateless: bool,
     ) -> Self {
         let by_name = relay
             .bindings()
@@ -141,7 +142,10 @@ impl Upstreams {
             .map(|b| {
                 let config = StreamableHttpServerConfig::default()
                     .with_allowed_hosts(allowed_hosts.to_vec())
-                    .with_legacy_session_mode(true);
+                    // Stateless like `/mcp` when the host may send one client's requests to
+                    // different instances (`LOCKSMITH_GATEWAY_MCP_STATELESS`).
+                    .with_legacy_session_mode(!stateless)
+                    .with_json_response(stateless);
                 let handler = UpstreamMcp {
                     relay: relay.clone(),
                     upstream: Arc::new(b.clone()),
@@ -187,9 +191,13 @@ fn route_with(state: &AppState, catalogue_ttl: Duration) -> MethodRouter<AppStat
         .tool_policy()
         .unwrap_or_else(|| Arc::new(StaticToolPolicy::default()));
     let upstreams = Arc::new(match (state.mcp(), state.relay()) {
-        (Some(endpoint), Some(relay)) => {
-            Upstreams::new(&relay, endpoint.allowed_hosts(), &policy, catalogue_ttl)
-        }
+        (Some(endpoint), Some(relay)) => Upstreams::new(
+            &relay,
+            endpoint.allowed_hosts(),
+            &policy,
+            catalogue_ttl,
+            endpoint.stateless(),
+        ),
         _ => Upstreams::default(),
     });
     any(

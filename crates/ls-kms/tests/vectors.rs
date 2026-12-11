@@ -41,13 +41,24 @@ fn every_vector_matches() {
         let key_id: [u8; 16] = h(&v.key_id).try_into().expect("16-byte id");
         let (context, message, token) = (h(&v.context), h(&v.message), h(&v.token));
         let mut ring = KeyRing::new(key_id, spec, v.version, 1);
-        ring.insert(v.version, KeyMaterial::from_seed(spec, SecretKey32::from_bytes(seed)))
-            .expect("insert");
+        ring.insert(
+            v.version,
+            KeyMaterial::from_seed(spec, SecretKey32::from_bytes(seed)),
+        )
+        .expect("insert");
         let header = TokenHeader::parse(&token).expect("header");
-        assert_eq!((header.spec, header.key_version, header.key_id), (spec, v.version, key_id));
+        assert_eq!(
+            (header.spec, header.key_version, header.key_id),
+            (spec, v.version, key_id)
+        );
 
         if let Some(pk) = &v.public_key {
-            assert_eq!(ring.public_key(v.version).expect("pk"), h(pk), "{} public key", v.spec);
+            assert_eq!(
+                ring.public_key(v.version).expect("pk"),
+                h(pk),
+                "{} public key",
+                v.spec
+            );
         }
         match spec {
             KeySpec::Aes256Gcm | KeySpec::XWing => {
@@ -56,7 +67,11 @@ fn every_vector_matches() {
                 assert!(ring.decrypt(&token, b"other").is_err());
             }
             KeySpec::HmacSha256 => {
-                assert_eq!(ring.generate_mac(&message).expect("mac"), token, "exact tag");
+                assert_eq!(
+                    ring.generate_mac(&message).expect("mac"),
+                    token,
+                    "exact tag"
+                );
                 assert!(ring.verify_mac(&message, &token).expect("verify"));
             }
             KeySpec::Ed25519 => {
@@ -66,10 +81,16 @@ fn every_vector_matches() {
             }
             KeySpec::MlDsa65 | KeySpec::MlDsa87 | KeySpec::Ed25519MlDsa65 => {
                 // pyca's ML-DSA is hedged (randomized), so check both ways instead of bytes.
-                assert!(ring.verify(&message, &token).expect("verify"), "{} pyca sig", v.spec);
+                assert!(
+                    ring.verify(&message, &token).expect("verify"),
+                    "{} pyca sig",
+                    v.spec
+                );
                 let ours = ring.sign(&message).expect("sign");
                 let pk = ring.public_key(v.version).expect("pk");
-                assert!(verify_token(key_id, spec, |_| Some(pk.clone()), &message, &ours).expect("v"));
+                assert!(
+                    verify_token(key_id, spec, |_| Some(pk.clone()), &message, &ours).expect("v")
+                );
                 let mut bad = message.clone();
                 bad.push(0);
                 assert!(!ring.verify(&bad, &token).expect("verify"));

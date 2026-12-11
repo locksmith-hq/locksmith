@@ -52,7 +52,10 @@ fn wrong_context_fails_integrity() {
     for spec in ENCRYPTING {
         let r = ring(spec, 1, 1);
         let ct = r.encrypt(b"v", b"tenant=a").unwrap();
-        assert!(matches!(r.decrypt(&ct, b"tenant=b"), Err(KmsError::Integrity)), "{spec:?}");
+        assert!(
+            matches!(r.decrypt(&ct, b"tenant=b"), Err(KmsError::Integrity)),
+            "{spec:?}"
+        );
         assert!(matches!(r.decrypt(&ct, b""), Err(KmsError::Integrity)));
     }
 }
@@ -65,7 +68,10 @@ fn every_flipped_byte_is_refused() {
         for i in 0..ct.len() {
             let mut bad = ct.clone();
             bad[i] ^= 0x01;
-            assert!(r.decrypt(&bad, b"ctx").is_err(), "{spec:?} byte {i} accepted");
+            assert!(
+                r.decrypt(&bad, b"ctx").is_err(),
+                "{spec:?} byte {i} accepted"
+            );
         }
         // Truncations too.
         for len in [0, 10, HEADER_LEN, HEADER_LEN + 5, ct.len() - 1] {
@@ -87,10 +93,16 @@ fn rotation_keeps_old_tokens_working_until_retired() {
         // Re-encrypt moves it to version 2 without the caller seeing plaintext.
         let moved = old.re_encrypt(&ct_v1, b"", b"").unwrap();
         assert_eq!(TokenHeader::parse(&moved).unwrap().key_version, 2);
-        assert_eq!(old.decrypt(&moved, b"").unwrap().plaintext.expose(), b"v1 secret");
+        assert_eq!(
+            old.decrypt(&moved, b"").unwrap().plaintext.expose(),
+            b"v1 secret"
+        );
         // Retire version 1.
         let retired = ring(spec, 2, 2);
-        assert!(matches!(retired.decrypt(&ct_v1, b""), Err(KmsError::VersionRetired)));
+        assert!(matches!(
+            retired.decrypt(&ct_v1, b""),
+            Err(KmsError::VersionRetired)
+        ));
         assert!(retired.decrypt(&moved, b"").is_ok());
     }
 }
@@ -103,7 +115,10 @@ fn a_version_not_held_is_unavailable() {
     partial
         .insert(1, KeyMaterial::from_seed(KeySpec::Aes256Gcm, seed(1)))
         .unwrap();
-    assert!(matches!(partial.decrypt(&ct, b""), Err(KmsError::VersionUnavailable)));
+    assert!(matches!(
+        partial.decrypt(&ct, b""),
+        Err(KmsError::VersionUnavailable)
+    ));
 }
 
 #[test]
@@ -129,7 +144,10 @@ fn same_seed_other_key_id_cannot_open() {
         b.insert(1, KeyMaterial::from_seed(spec, seed(1))).unwrap();
         let mut ct = a.encrypt(b"x", b"").unwrap();
         ct[9..HEADER_LEN].copy_from_slice(&[8; 16]);
-        assert!(matches!(b.decrypt(&ct, b""), Err(KmsError::Integrity)), "{spec:?}");
+        assert!(
+            matches!(b.decrypt(&ct, b""), Err(KmsError::Integrity)),
+            "{spec:?}"
+        );
     }
 }
 
@@ -150,7 +168,10 @@ fn xwing_public_key_encryption_opens_in_the_kms() {
     let pk = r.public_key(2).unwrap();
     assert_eq!(pk.len(), XWING_PUBLIC_KEY_LEN);
     let ct = encrypt_with_public_key(KEY, 2, &pk, b"from a client", b"ctx").unwrap();
-    assert_eq!(r.decrypt(&ct, b"ctx").unwrap().plaintext.expose(), b"from a client");
+    assert_eq!(
+        r.decrypt(&ct, b"ctx").unwrap().plaintext.expose(),
+        b"from a client"
+    );
     // Encrypting with version 1's key but labelling it version 2 fails.
     let pk1 = r.public_key(1).unwrap();
     let wrong = encrypt_with_public_key(KEY, 2, &pk1, b"x", b"").unwrap();
@@ -189,13 +210,20 @@ fn sign_verify_round_trip_for_every_signing_spec() {
     for spec in SIGNING {
         let r = ring(spec, 1, 1);
         let sig = r.sign(b"release v1.2.3").unwrap();
-        assert_eq!(sig.len(), HEADER_LEN + spec.signature_len().unwrap(), "{spec:?}");
+        assert_eq!(
+            sig.len(),
+            HEADER_LEN + spec.signature_len().unwrap(),
+            "{spec:?}"
+        );
         assert!(r.verify(b"release v1.2.3", &sig).unwrap(), "{spec:?}");
         assert!(!r.verify(b"release v1.2.4", &sig).unwrap(), "{spec:?}");
         // Deterministic.
         assert_eq!(sig, r.sign(b"release v1.2.3").unwrap());
         // Public key length matches the spec.
-        assert_eq!(r.public_key(1).unwrap().len(), spec.public_key_len().unwrap());
+        assert_eq!(
+            r.public_key(1).unwrap().len(),
+            spec.public_key_len().unwrap()
+        );
     }
 }
 
@@ -261,7 +289,11 @@ fn signatures_verify_with_the_public_key_alone() {
 #[test]
 fn old_signatures_verify_after_rotation_until_retired() {
     let v1 = ring(KeySpec::Ed25519MlDsa65, 1, 1).sign(b"m").unwrap();
-    assert!(ring(KeySpec::Ed25519MlDsa65, 2, 1).verify(b"m", &v1).unwrap());
+    assert!(
+        ring(KeySpec::Ed25519MlDsa65, 2, 1)
+            .verify(b"m", &v1)
+            .unwrap()
+    );
     assert!(matches!(
         ring(KeySpec::Ed25519MlDsa65, 2, 2).verify(b"m", &v1),
         Err(KmsError::VersionRetired)
@@ -290,12 +322,18 @@ fn tokens_of_one_kind_are_not_read_as_another() {
     let tag = mac_ring.generate_mac(b"m").unwrap();
     let mut as_sig = tag.clone();
     as_sig[3] = 2; // kind = signature
-    assert!(matches!(mac_ring.verify_mac(b"m", &as_sig), Err(KmsError::Malformed)));
+    assert!(matches!(
+        mac_ring.verify_mac(b"m", &as_sig),
+        Err(KmsError::Malformed)
+    ));
     let sig_ring = ring(KeySpec::Ed25519, 1, 1);
     let sig = sig_ring.sign(b"m").unwrap();
     let mut as_ct = sig.clone();
     as_ct[3] = 1;
-    assert!(matches!(sig_ring.verify(b"m", &as_ct), Err(KmsError::Malformed)));
+    assert!(matches!(
+        sig_ring.verify(b"m", &as_ct),
+        Err(KmsError::Malformed)
+    ));
 }
 
 #[test]
@@ -306,7 +344,10 @@ fn unsupported_operations_are_refused() {
     assert!(matches!(aes.public_key(1), Err(KmsError::Unsupported)));
     let sig = ring(KeySpec::MlDsa65, 1, 1);
     assert!(matches!(sig.encrypt(b"m", b""), Err(KmsError::Unsupported)));
-    assert!(matches!(sig.generate_data_key(b""), Err(KmsError::Unsupported)));
+    assert!(matches!(
+        sig.generate_data_key(b""),
+        Err(KmsError::Unsupported)
+    ));
     let mac = ring(KeySpec::HmacSha256, 1, 1);
     assert!(matches!(mac.decrypt(b"x", b""), Err(KmsError::Unsupported)));
     // Material of another spec cannot join a ring.
@@ -325,10 +366,19 @@ fn unsupported_operations_are_refused() {
 fn size_limits() {
     let r = ring(KeySpec::Aes256Gcm, 1, 1);
     assert!(r.encrypt(&vec![0; MAX_PLAINTEXT], b"").is_ok());
-    assert!(matches!(r.encrypt(&vec![0; MAX_PLAINTEXT + 1], b""), Err(KmsError::TooLarge)));
-    assert!(matches!(r.encrypt(b"x", &vec![0; MAX_CONTEXT + 1]), Err(KmsError::TooLarge)));
+    assert!(matches!(
+        r.encrypt(&vec![0; MAX_PLAINTEXT + 1], b""),
+        Err(KmsError::TooLarge)
+    ));
+    assert!(matches!(
+        r.encrypt(b"x", &vec![0; MAX_CONTEXT + 1]),
+        Err(KmsError::TooLarge)
+    ));
     let s = ring(KeySpec::Ed25519, 1, 1);
-    assert!(matches!(s.sign(&vec![0; MAX_MESSAGE + 1]), Err(KmsError::TooLarge)));
+    assert!(matches!(
+        s.sign(&vec![0; MAX_MESSAGE + 1]),
+        Err(KmsError::TooLarge)
+    ));
 }
 
 #[test]

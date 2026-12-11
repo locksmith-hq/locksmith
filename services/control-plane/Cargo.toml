@@ -55,6 +55,7 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false, features = 
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 # S2: per-version envelope encryption and the OpenBao transit DEK wrapper.
 ls-envelope = { path = "../../crates/ls-envelope" }
+ls-kms = { path = "../../crates/ls-kms" }
 zeroize = "1.9.1"
 # S3: constant-time comparison of the gateway service token on the internal material endpoint.
 subtle = "2.6.1"

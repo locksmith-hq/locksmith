@@ -211,9 +211,7 @@ impl KeyRing {
         let body = &token[HEADER_LEN..];
         let plaintext = match self.spec {
             KeySpec::Aes256Gcm => material.aes_open(body, &wire::aad(&h, context))?,
-            KeySpec::XWing => {
-                material.xwing_open(body, wire::info(&h).as_bytes(), context)?
-            }
+            KeySpec::XWing => material.xwing_open(body, wire::info(&h).as_bytes(), context)?,
             _ => return Err(KmsError::Unsupported),
         };
         Ok(Decrypted {
@@ -363,7 +361,12 @@ pub fn encrypt_with_public_key(
         key_id,
     }
     .encode();
-    let body = material::xwing_seal(public_key, plaintext, wire::info(&header).as_bytes(), context)?;
+    let body = material::xwing_seal(
+        public_key,
+        plaintext,
+        wire::info(&header).as_bytes(),
+        context,
+    )?;
     let mut out = Vec::with_capacity(HEADER_LEN + body.len());
     out.extend_from_slice(&header);
     out.extend_from_slice(&body);

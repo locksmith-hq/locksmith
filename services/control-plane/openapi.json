@@ -2212,6 +2212,482 @@
         ],
         "type": "string"
       },
+      "KmsGrant": {
+        "description": "An agent's right to use a key.",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "operations": {
+            "description": "Operations from the key's list (`encrypt`, `decrypt`, `generate_data_key`, `re_encrypt`, `sign`, `verify`,\n`generate_mac`, `verify_mac`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "key_id",
+          "agent_id",
+          "operations",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "KmsGrantList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KmsGrant"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "KmsGrantUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "clear_expiry": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "description": "A new expiry. Leave out to keep it; `clear_expiry` removes it.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operations": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "KmsKey": {
+        "description": "A key: what it does and where its versions stand. Never any key material.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deletion_at": {
+            "description": "When a key pending deletion is gone for good; it can be taken back until then.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "min_version": {
+            "description": "Versions below this are retired: their tokens are refused.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_rotation_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operations": {
+            "description": "The operations this spec supports; a grant gives an agent some of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "primary_version": {
+            "description": "The version that encrypts, signs and MACs. Starts at 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "quantum_safety": {
+            "description": "`symmetric_256` (safe against quantum attacks at 128-bit strength), `hybrid` (post-quantum and classical\ntogether), `post_quantum`, or `classical` (broken by a large quantum computer).",
+            "type": "string"
+          },
+          "rotation_days": {
+            "description": "Days between automatic rotations, or none.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "spec": {
+            "description": "`aes-256-gcm`, `hmac-sha-256`, `x-wing`, `ml-dsa-65`, `ml-dsa-87`, `ed25519+ml-dsa-65` or `ed25519`.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`enabled`, `disabled` or `pending_deletion`.",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "usage": {
+            "description": "`encrypt_decrypt`, `mac` or `sign_verify`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "description",
+          "spec",
+          "usage",
+          "quantum_safety",
+          "operations",
+          "state",
+          "primary_version",
+          "min_version",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "KmsKeyDeletion": {
+        "additionalProperties": false,
+        "properties": {
+          "waiting_days": {
+            "description": "Days until the key is gone for good, 7 to 30. Defaults to 30.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "KmsKeyList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KmsKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "KmsKeyMaterial": {
+        "description": "What the gateway needs to run an agent's operation on a key.",
+        "properties": {
+          "key_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "min_version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "operations": {
+            "description": "What the agent's grant allows now: empty without a live grant.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "primary_version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "project_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "spec": {
+            "type": "string"
+          },
+          "state": {
+            "description": "`enabled`, `disabled` or `pending_deletion`. Only `enabled` carries versions.",
+            "type": "string"
+          },
+          "versions": {
+            "description": "`min_version..=primary_version`; empty unless the key is enabled and the agent has a live grant.",
+            "items": {
+              "$ref": "#/components/schemas/KmsVersionMaterial"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "key_id",
+          "project_id",
+          "spec",
+          "state",
+          "primary_version",
+          "min_version",
+          "operations",
+          "versions"
+        ],
+        "type": "object"
+      },
+      "KmsKeyUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "description": "Turn the key off (`false`) or on again. A key pending deletion takes neither.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "min_version": {
+            "description": "Retire every version below this one (1 to the primary version). Retiring only goes up: tokens made with a\nretired version stay unreadable.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rotation_days": {
+            "description": "Days between automatic rotations; `0` turns automatic rotation off.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "KmsKeyVersion": {
+        "description": "One version of a key. Never the version's material.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "has_public_key": {
+            "description": "An asymmetric version has a public key (`GET .../public-key`).",
+            "type": "boolean"
+          },
+          "retired": {
+            "description": "Below the key's `min_version`.",
+            "type": "boolean"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "retired",
+          "has_public_key",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "KmsKeyVersionList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KmsKeyVersion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "KmsPublicKey": {
+        "description": "The public key of one version of an asymmetric key. Public: share it freely.",
+        "properties": {
+          "key_id": {
+            "type": "string"
+          },
+          "public_key": {
+            "contentEncoding": "base64",
+            "description": "The raw public key (X-Wing 1216 bytes; ML-DSA-65 1952; ML-DSA-87 2592; Ed25519 32; Ed25519+ML-DSA-65 the\nEd25519 key then the ML-DSA-65 key), standard base64.",
+            "type": "string"
+          },
+          "spec": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key_id",
+          "version",
+          "spec",
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "KmsUseOutcome": {
+        "description": "`ok`, `denied` or `error`.",
+        "enum": [
+          "ok",
+          "denied",
+          "error"
+        ],
+        "type": "string"
+      },
+      "KmsUseReason": {
+        "description": "Why the gateway refused or failed an operation. A closed list, so the ledger holds no free text.",
+        "enum": [
+          "no_grant",
+          "operation_not_allowed",
+          "key_disabled",
+          "key_pending_deletion",
+          "version_retired",
+          "bad_input",
+          "integrity",
+          "key_service"
+        ],
+        "type": "string"
+      },
+      "KmsUseRecorded": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "seq": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "seq"
+        ],
+        "type": "object"
+      },
+      "KmsVerifyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "contentEncoding": "base64",
+            "description": "The signed message, standard base64 (up to 64 KiB).",
+            "type": "string"
+          },
+          "signature": {
+            "contentEncoding": "base64",
+            "description": "The signature token the gateway's `sign` returned, standard base64.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "signature"
+        ],
+        "type": "object"
+      },
+      "KmsVerifyResult": {
+        "properties": {
+          "key_version": {
+            "description": "The key version the signature names.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "valid": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "valid",
+          "key_version"
+        ],
+        "type": "object"
+      },
+      "KmsVersionMaterial": {
+        "description": "One version's wrapped seed, for the gateway to unwrap. Never the seed.",
+        "properties": {
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wrap_key_id": {
+            "description": "The key service key that wrapped it, e.g. `gateway:v1`.",
+            "type": "string"
+          },
+          "wrapped_key": {
+            "contentEncoding": "base64",
+            "description": "A0-7 `dek-wrap` blob of the seed (binding: org, key id, version, `dek-wrap`), standard base64.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "wrap_key_id",
+          "wrapped_key"
+        ],
+        "type": "object"
+      },
       "Level": {
         "description": "How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is\nfor the record.",
         "enum": [
@@ -2239,6 +2715,13 @@
             ]
           },
           "environments_per_project": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kms_keys": {
             "format": "int64",
             "type": [
               "integer",
@@ -2281,7 +2764,8 @@
           "agents",
           "workload_identities",
           "relayed_requests_per_month",
-          "audit_days"
+          "audit_days",
+          "kms_keys"
         ],
         "type": "object"
       },
@@ -3160,6 +3644,116 @@
         "required": [
           "email",
           "role"
+        ],
+        "type": "object"
+      },
+      "NewKmsGrant": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "operations"
+        ],
+        "type": "object"
+      },
+      "NewKmsKey": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 100 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit; unique in the project.",
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "rotation_days": {
+            "description": "Rotate automatically every this many days (1 to 3650). Leave out for manual rotation only.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "spec": {
+            "description": "One of the specs in [`KmsKey::spec`]. Defaults to `aes-256-gcm`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "NewKmsUse": {
+        "additionalProperties": false,
+        "description": "One use of a key by an agent, as the gateway saw it. Ids and codes only.",
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "key_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "key_version": {
+            "description": "The key version used, when one was.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "operation": {
+            "description": "One of the eight operations.",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/KmsUseOutcome"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KmsUseReason",
+                "description": "Required unless the outcome is `ok`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "agent_id",
+          "key_id",
+          "operation",
+          "outcome"
         ],
         "type": "object"
       },
@@ -7358,6 +7952,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "kms_keys": {
+            "description": "KMS keys, except those whose deletion date has passed.",
+            "format": "int64",
+            "type": "integer"
+          },
           "projects": {
             "format": "int64",
             "type": "integer"
@@ -7376,7 +7975,8 @@
           "users",
           "projects",
           "agents",
-          "workload_identities"
+          "workload_identities",
+          "kms_keys"
         ],
         "type": "object"
       },
@@ -8623,6 +9223,214 @@
           }
         ],
         "summary": "Pin a secret to the first origin an agent relayed it to (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/kms/events": {
+      "post": {
+        "description": "Appends `kms.used` with the agent as actor. The gateway records each operation before it answers, and answers `503` when this fails: no use goes unrecorded.",
+        "operationId": "append_kms_use",
+        "parameters": [
+          {
+            "description": "The org the agent belongs to",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewKmsUse"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsUseRecorded"
+                }
+              }
+            },
+            "description": "Appended"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Record an agent's use of a key (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/kms/keys/{key_id}/material": {
+      "get": {
+        "description": "Rotates a key whose schedule is due first, so a scheduled rotation needs no job. Versions come only when the key is enabled and the agent holds an unexpired grant.",
+        "operationId": "get_internal_kms_key_material",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The agent asking. Its grant decides `operations`.",
+            "in": "query",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the agent belongs to",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsKeyMaterial"
+                }
+              }
+            },
+            "description": "The key's state, the agent's operations and the wrapped versions"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (including another org's secret)"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "A key's wrapped versions and an agent's grant on it (gateway only; never a key)",
         "tags": [
           "internal"
         ]
@@ -13107,6 +13915,1227 @@
         "summary": "Read the address an invite link is for",
         "tags": [
           "members"
+        ]
+      }
+    },
+    "/v1/kms/keys": {
+      "post": {
+        "description": "Makes version 1 at once. Every spec is available on every plan, the post-quantum ones included; a plan may limit how many keys a workspace keeps.",
+        "operationId": "create_kms_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewKmsKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsKey"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Create a key in a project (those who manage the project)",
+        "tags": [
+          "kms"
+        ]
+      }
+    },
+    "/v1/kms/keys/{key_id}": {
+      "get": {
+        "operationId": "get_kms_key",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsKey"
+                }
+              }
+            },
+            "description": "The key"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "One key (the project's viewers)",
+        "tags": [
+          "kms"
+        ]
+      },
+      "patch": {
+        "operationId": "update_kms_key",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KmsKeyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsKey"
+                }
+              }
+            },
+            "description": "Changed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Change a key's description, turn it off or on, set its rotation schedule or retire old versions (those who manage the project)",
+        "tags": [
+          "kms"
+        ]
+      }
+    },
+    "/v1/kms/keys/{key_id}/deletion": {
+      "delete": {
+        "description": "The key comes back turned off (`disabled`); turn it on with `PATCH`.",
+        "operationId": "cancel_kms_key_deletion",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsKey"
+                }
+              }
+            },
+            "description": "Cancelled"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Take back a key's scheduled deletion before its date (those who manage the project)",
+        "tags": [
+          "kms"
+        ]
+      },
+      "post": {
+        "description": "The key stops working at once. Until the date (7 to 30 days out, 30 by default) the deletion can be cancelled; after it, nothing the key encrypted can be read again.",
+        "operationId": "schedule_kms_key_deletion",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KmsKeyDeletion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsKey"
+                }
+              }
+            },
+            "description": "Scheduled"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Schedule a key's deletion (those who manage the project)",
+        "tags": [
+          "kms"
+        ]
+      }
+    },
+    "/v1/kms/keys/{key_id}/grants": {
+      "get": {
+        "operationId": "list_kms_grants",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsGrantList"
+                }
+              }
+            },
+            "description": "Oldest first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The agents that may use a key (the project's viewers)",
+        "tags": [
+          "kms"
+        ]
+      },
+      "post": {
+        "description": "The agent uses the key through the gateway and never receives it. One grant per agent and key; change it with `PATCH`.",
+        "operationId": "create_kms_grant",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewKmsGrant"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsGrant"
+                }
+              }
+            },
+            "description": "Given"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Let an agent use a key for some operations (those who manage the project)",
+        "tags": [
+          "kms"
+        ]
+      }
+    },
+    "/v1/kms/keys/{key_id}/grants/{grant_id}": {
+      "delete": {
+        "operationId": "delete_kms_grant",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Grant id",
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Stop an agent using a key (those who manage the project)",
+        "tags": [
+          "kms"
+        ]
+      },
+      "patch": {
+        "operationId": "update_kms_grant",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Grant id",
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KmsGrantUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsGrant"
+                }
+              }
+            },
+            "description": "Changed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Change what an agent may do with a key, or until when (those who manage the project)",
+        "tags": [
+          "kms"
+        ]
+      }
+    },
+    "/v1/kms/keys/{key_id}/public-key": {
+      "get": {
+        "description": "Encrypt to an `x-wing` key, or check an `ml-dsa`/`ed25519` signature, anywhere with this and no call to Locksmith.",
+        "operationId": "get_kms_public_key",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The version; the primary version when left out.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsPublicKey"
+                }
+              }
+            },
+            "description": "The public key"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The public key of an asymmetric key's version (the project's viewers)",
+        "tags": [
+          "kms"
+        ]
+      }
+    },
+    "/v1/kms/keys/{key_id}/rotate": {
+      "post": {
+        "description": "The new version encrypts and signs from now on; older versions keep decrypting and verifying until retired with `min_version`.",
+        "operationId": "rotate_kms_key",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsKey"
+                }
+              }
+            },
+            "description": "Rotated"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Give a key a new version now (those who manage the project)",
+        "tags": [
+          "kms"
+        ]
+      }
+    },
+    "/v1/kms/keys/{key_id}/verify": {
+      "post": {
+        "description": "Uses only the public key of the version the signature names, so a person may check what an agent signed. A retired version or a key pending deletion still verifies: verifying needs no secret.",
+        "operationId": "verify_kms_signature",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KmsVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsVerifyResult"
+                }
+              }
+            },
+            "description": "Whether it holds"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Check a signature made with a key (the project's viewers)",
+        "tags": [
+          "kms"
+        ]
+      }
+    },
+    "/v1/kms/keys/{key_id}/versions": {
+      "get": {
+        "operationId": "list_kms_key_versions",
+        "parameters": [
+          {
+            "description": "Key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsKeyVersionList"
+                }
+              }
+            },
+            "description": "Newest first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "A key's versions, newest first (the project's viewers)",
+        "tags": [
+          "kms"
         ]
       }
     },
@@ -20005,6 +22034,93 @@
         "summary": "Write a new secret version (the value is encrypted and never returned)",
         "tags": [
           "secrets"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/kms/keys": {
+      "get": {
+        "operationId": "list_kms_keys",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsKeyList"
+                }
+              }
+            },
+            "description": "By name"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "A project's keys (the project's viewers)",
+        "tags": [
+          "kms"
         ]
       }
     },

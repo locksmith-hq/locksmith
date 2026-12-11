@@ -88,10 +88,12 @@ pub enum Limit {
     WorkloadIdentities,
     RelayedRequestsPerMonth,
     AuditDays,
+    /// Keys in the key management service, across the workspace.
+    KmsKeys,
 }
 
 impl Limit {
-    pub const ALL: [Limit; 7] = [
+    pub const ALL: [Limit; 8] = [
         Limit::Users,
         Limit::Projects,
         Limit::EnvironmentsPerProject,
@@ -99,6 +101,7 @@ impl Limit {
         Limit::WorkloadIdentities,
         Limit::RelayedRequestsPerMonth,
         Limit::AuditDays,
+        Limit::KmsKeys,
     ];
 
     pub fn key(self) -> &'static str {
@@ -110,6 +113,7 @@ impl Limit {
             Limit::WorkloadIdentities => "workload_identities",
             Limit::RelayedRequestsPerMonth => "relayed_requests_per_month",
             Limit::AuditDays => "audit_days",
+            Limit::KmsKeys => "kms_keys",
         }
     }
 

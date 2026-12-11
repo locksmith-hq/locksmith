@@ -87,7 +87,9 @@ impl KeyMaterial {
                     )),
                 )
             }
-            KeySpec::Ed25519 => Expanded::Ed25519(Box::new(ed25519_dalek::SigningKey::from_bytes(s))),
+            KeySpec::Ed25519 => {
+                Expanded::Ed25519(Box::new(ed25519_dalek::SigningKey::from_bytes(s)))
+            }
         };
         Self {
             spec,
@@ -177,18 +179,27 @@ impl KeyMaterial {
     }
 
     /// AES-256-GCM: `nonce | ct | tag` under `aad`.
-    pub(crate) fn aes_seal(&self, plaintext: &[u8], aad: &ls_crypto::aead::Aad) -> Result<Vec<u8>, KmsError> {
+    pub(crate) fn aes_seal(
+        &self,
+        plaintext: &[u8],
+        aad: &ls_crypto::aead::Aad,
+    ) -> Result<Vec<u8>, KmsError> {
         if self.spec != KeySpec::Aes256Gcm {
             return Err(KmsError::Unsupported);
         }
-        let sealed = ls_crypto::aead::seal(&self.seed, plaintext, aad).map_err(|_| KmsError::Rng)?;
+        let sealed =
+            ls_crypto::aead::seal(&self.seed, plaintext, aad).map_err(|_| KmsError::Rng)?;
         let mut out = Vec::with_capacity(AES_NONCE_LEN + sealed.ct.len());
         out.extend_from_slice(&sealed.nonce);
         out.extend_from_slice(&sealed.ct);
         Ok(out)
     }
 
-    pub(crate) fn aes_open(&self, body: &[u8], aad: &ls_crypto::aead::Aad) -> Result<SecretBytes, KmsError> {
+    pub(crate) fn aes_open(
+        &self,
+        body: &[u8],
+        aad: &ls_crypto::aead::Aad,
+    ) -> Result<SecretBytes, KmsError> {
         if self.spec != KeySpec::Aes256Gcm {
             return Err(KmsError::Unsupported);
         }
@@ -204,7 +215,12 @@ impl KeyMaterial {
     }
 
     /// X-Wing: open `enc | ct | tag` with this key's private half.
-    pub(crate) fn xwing_open(&self, body: &[u8], info: &[u8], aad: &[u8]) -> Result<SecretBytes, KmsError> {
+    pub(crate) fn xwing_open(
+        &self,
+        body: &[u8],
+        info: &[u8],
+        aad: &[u8],
+    ) -> Result<SecretBytes, KmsError> {
         let Expanded::XWing(sk) = &self.expanded else {
             return Err(KmsError::Unsupported);
         };
@@ -213,7 +229,8 @@ impl KeyMaterial {
         }
         let (enc, rest) = body.split_at(XWING_ENC_LEN);
         let (ct, tag) = rest.split_at(rest.len() - TAG_LEN);
-        let enc = <XWing as KemTrait>::EncappedKey::from_bytes(enc).map_err(|_| KmsError::Integrity)?;
+        let enc =
+            <XWing as KemTrait>::EncappedKey::from_bytes(enc).map_err(|_| KmsError::Integrity)?;
         let tag = AeadTag::<AesGcm256>::from_bytes(tag).map_err(|_| KmsError::Integrity)?;
         let mut buf = Zeroizing::new(ct.to_vec());
         hpke::single_shot_open_inout_detached::<AesGcm256, HkdfSha256, XWing>(
@@ -232,8 +249,14 @@ impl KeyMaterial {
 
 /// X-Wing: seal `plaintext` to `public_key` (1216 bytes). Needs only the public key, so a client
 /// can encrypt without the KMS. Returns `enc | ct | tag`.
-pub(crate) fn xwing_seal(public_key: &[u8], plaintext: &[u8], info: &[u8], aad: &[u8]) -> Result<Vec<u8>, KmsError> {
-    let pk = <XWing as KemTrait>::PublicKey::from_bytes(public_key).map_err(|_| KmsError::BadPublicKey)?;
+pub(crate) fn xwing_seal(
+    public_key: &[u8],
+    plaintext: &[u8],
+    info: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, KmsError> {
+    let pk = <XWing as KemTrait>::PublicKey::from_bytes(public_key)
+        .map_err(|_| KmsError::BadPublicKey)?;
     let mut rnd = Zeroizing::new([0u8; 64]);
     getrandom::getrandom(&mut rnd[..]).map_err(|_| KmsError::Rng)?;
     xwing_seal_with(&pk, plaintext, info, aad, &rnd[..])
@@ -248,15 +271,16 @@ fn xwing_seal_with(
 ) -> Result<Vec<u8>, KmsError> {
     let mut rng = FixedRng::new(rnd);
     let mut buf = Zeroizing::new(plaintext.to_vec());
-    let (enc, tag) = hpke::single_shot_seal_inout_detached_with_rng::<AesGcm256, HkdfSha256, XWing>(
-        &OpModeS::Base,
-        pk,
-        info,
-        InOutBuf::from(&mut buf[..]),
-        aad,
-        &mut rng,
-    )
-    .map_err(|_| KmsError::Rng)?;
+    let (enc, tag) =
+        hpke::single_shot_seal_inout_detached_with_rng::<AesGcm256, HkdfSha256, XWing>(
+            &OpModeS::Base,
+            pk,
+            info,
+            InOutBuf::from(&mut buf[..]),
+            aad,
+            &mut rng,
+        )
+        .map_err(|_| KmsError::Rng)?;
     if !rng.exactly_consumed() {
         return Err(KmsError::Rng);
     }
@@ -269,7 +293,12 @@ fn xwing_seal_with(
 
 /// Whether `signature` (raw, without a token header) is a valid signature of `msg` by
 /// `public_key` for `spec`. Needs no secret. The hybrid spec needs both halves to hold.
-pub fn verify_with_public_key(spec: KeySpec, public_key: &[u8], msg: &[u8], signature: &[u8]) -> Result<bool, KmsError> {
+pub fn verify_with_public_key(
+    spec: KeySpec,
+    public_key: &[u8],
+    msg: &[u8],
+    signature: &[u8],
+) -> Result<bool, KmsError> {
     if Some(public_key.len()) != spec.public_key_len() {
         return Err(KmsError::BadPublicKey);
     }
@@ -322,7 +351,14 @@ fn ed25519_verify(public_key: &[u8], msg: &[u8], signature: &[u8]) -> Result<boo
 }
 
 #[cfg(test)]
-pub(crate) fn xwing_seal_fixed(public_key: &[u8], plaintext: &[u8], info: &[u8], aad: &[u8], rnd: &[u8; 64]) -> Result<Vec<u8>, KmsError> {
-    let pk = <XWing as KemTrait>::PublicKey::from_bytes(public_key).map_err(|_| KmsError::BadPublicKey)?;
+pub(crate) fn xwing_seal_fixed(
+    public_key: &[u8],
+    plaintext: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    rnd: &[u8; 64],
+) -> Result<Vec<u8>, KmsError> {
+    let pk = <XWing as KemTrait>::PublicKey::from_bytes(public_key)
+        .map_err(|_| KmsError::BadPublicKey)?;
     xwing_seal_with(&pk, plaintext, info, aad, rnd)
 }

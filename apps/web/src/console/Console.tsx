@@ -45,16 +45,16 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin";
-import { selfHosted } from "./runtimeSettings";
+import { orgNoun, selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { pageKey } from "./page-key";
 import { Dashboard } from "./Dashboard";
-import { current, navModel, scopeHref } from "./nav";
+import { current, navModel, pageRedirect, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
-import { Head, Icon, Logo, Switch, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
+import { Head, Icon, agentLogoOf, Logo, Switch, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
 import { Loader as KitLoader } from "@locksmith-hq/ui/loader";
 import * as seed from "./data";
 import { signOut } from "./auth";
@@ -114,6 +114,7 @@ import {
 } from "@locksmith-hq/ui/dropdown-menu";
 import type { AgentProfile } from "@locksmith/control-plane-client";
 import { liveReady, pageFor, withoutSampleOnly } from "./pages";
+import { LiveIntegrations } from "./pages/integrations";
 import { useSecrets } from "./pages/gateway-data";
 import { useNotices } from "./pages/platform-store";
 import { AnnouncementMenu } from "./Announcements";
@@ -822,6 +823,11 @@ export function Console() {
     billing: !selfHosted() || !!paid.billing,
   });
   const here = current(nav, route);
+  // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
+  const toTab = pageRedirect(nav, route);
+  useEffect(() => {
+    if (toTab) location.replace(toTab);
+  }, [toTab]);
   // The project the pages that are not addressed by project (Home, Sessions, Grants, Activity) show, if not all.
   const inScope = scope === "all" ? undefined : scope;
   // Picking a scope keeps the open page (and its tab, where the new scope has it); see scopeHref.
@@ -848,6 +854,8 @@ export function Console() {
       .querySelector('.page-tabs [data-slot="tabs-trigger"][data-state="active"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [where]);
+  // User Management's rows (users and open invites) once the page has changed them, so the sidebar count follows.
+  const [memberCount, setMemberCount] = useState<number>();
   const countOf = (product: string, pg: string) =>
     product === "access" && pg === "sessions"
       ? live.filter((x) => inProjectScope(x, inScope)).length
@@ -855,7 +863,7 @@ export function Console() {
         ? secrets.filter((x) => (scope === "all" ? visible.some((p) => p.id === x.project) : x.project === scope))
             .length
         : product === "workspace" && pg === "members"
-          ? seed.members.length
+          ? (memberCount ?? seed.members.length)
           : undefined;
   const count = (n?: number) =>
     n !== undefined && <span className="count ml-auto text-xs font-medium text-muted-foreground">{n}</span>;
@@ -1196,6 +1204,8 @@ export function Console() {
           </header>
           <TabBusy value={loaded.where !== where}>
             <main className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
+              {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
+              {paid.Banner && <paid.Banner isAdmin={isAdmin} owner={viewer.role === "Owner"} />}
               {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
               {here && tabs.length > 0 && (
                 <>
@@ -1295,7 +1305,11 @@ export function Console() {
                 ) : page === "settings" ? (
                   <Settings key={ws.name} ws={ws} say={say} canManage={isAdmin} canLoosen={viewer.role === "Owner"} />
                 ) : page === "integrations" ? (
-                  <Integrations say={say} />
+                  seed.live.on ? (
+                    <LiveIntegrations />
+                  ) : (
+                    <Integrations say={say} />
+                  )
                 ) : page === "sharing" ? (
                   <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
                 ) : page === "sm" && route[1] === "activity" ? (
@@ -1321,7 +1335,7 @@ export function Console() {
                     viewerEmail={viewer.email}
                   />
                 ) : page === "members" ? (
-                  <Members acl={acl} tab={route[1]} />
+                  <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
                 ) : page === "account" ? (
                   <Account appearance={appearance} setAppearance={setAppearance} say={say} />
                 ) : page === "app" ? (
@@ -1395,7 +1409,7 @@ function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
         title={org ? `${name} home` : "Your home"}
         sub={
           org
-            ? "What your agents and secrets are doing across the organization."
+            ? `What your agents and secrets are doing across the ${orgNoun()}.`
             : "What your agents and secrets are doing. Only you can see this workspace."
         }
       />
@@ -1645,10 +1659,11 @@ function Integrations({ say }: { say: (note: string) => void }) {
   );
 }
 
-function Members({ acl, tab }: { acl: Acl; tab?: string }) {
+function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: number) => void }) {
   const at = tab === "groups" || tab === "roles" ? tab : "users";
   const roles = seed.roles;
   const [users, setUsers] = useState(() => seed.members.map((m, i) => ({ ...m, i, invited: m.invited ?? false })));
+  useEffect(() => onCount?.(users.length), [users.length, onCount]);
   const [inviting, setInviting] = useState(false);
   // A new invite's link, held only while its panel is open. On sample data there is none.
   const [link, setLink] = useState<{ email: string; url: string; emailed: boolean } | null>(null);
@@ -1683,7 +1698,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
   const owner = acl.viewer.role === "Owner";
   const grantable = roles.filter((r) => owner || r.name !== "Owner");
   const mayManage = (u: (typeof users)[number]) => manager && u.i !== 0 && (owner || u.role !== "Owner");
-  const joined = users.filter((u) => !u.invited).length;
+  const joined = users.length; // users and open invites, as the list shows them
   const invite = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -1717,7 +1732,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
     <section>
       <Head
         title="User Management"
-        sub={`Who is in this ${selfHosted() ? "workspace" : "organization"}, what their role lets them do, and which projects they can open.`}
+        sub={`Who is in this ${orgNoun()}, what their role lets them do, and which projects they can open.`}
       >
         {at === "users" && manager && (
           <Button
@@ -2338,7 +2353,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
           </EmptyState>
         ) : (
           <EmptyState kind="no-access" title="You are not in any project yet">
-            Ask an organization admin to add you to one.
+            Ask {orgNoun() === "workspace" ? "a workspace" : "an organization"} admin to add you to one.
           </EmptyState>
         )
       ) : (
@@ -2836,7 +2851,7 @@ function Projects({
         title={all ? "Projects" : "Secret Management"}
         sub={
           acl.isAdmin
-            ? "A project groups the secrets of one codebase, split by environment. As an organization admin you see every project."
+            ? `A project groups the secrets of one codebase, split by environment. As ${orgNoun() === "workspace" ? "a workspace" : "an organization"} admin you see every project.`
             : `A project groups the secrets of one codebase, split by environment. You see the ${plural(mine.length, "project")} you were added to.`
         }
       >
@@ -2887,7 +2902,7 @@ function Projects({
           </EmptyState>
         ) : (
           <EmptyState kind="no-access" title="You are not in any project yet">
-            Ask an organization admin to add you to one.
+            Ask {orgNoun() === "workspace" ? "a workspace" : "an organization"} admin to add you to one.
           </EmptyState>
         ))}
       {mine.length > 0 && (
@@ -3116,6 +3131,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
               }}
             >
               <span className={p.prod.includes(v) ? "text-(--warning-text)" : undefined}>{v}</span>
+              <span className="n">{db.secrets.filter((s) => s.project === id && s.env === v).length}</span>
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
@@ -3163,6 +3179,14 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           Add secret
         </Button>
       </div>
+      {/* A disabled button shows no tooltip, so the reason is written out. */}
+      {(role === "Viewer" || prodLocked) && (
+        <p className="small mb-3 text-muted-foreground" role="note">
+          {role === "Viewer"
+            ? "You can view this project's secrets but not add or import them: viewers only read."
+            : `${env} is a production environment, so adding and importing need production access. The workspace owner or the project's admin can give it to you.`}
+        </p>
+      )}
 
       <ImportSecrets
         open={importing}
@@ -4057,11 +4081,7 @@ function Agents({ db }: { db: Db }) {
                     aria-haspopup="dialog"
                     onClick={() => setOpen(a.name)}
                   >
-                    <AgentLogo
-                      logo={a.profile?.logo ?? a.profile?.product ?? (a.icon === "s_claude" ? "claude" : null)}
-                      name={a.name}
-                      type={a.profile?.type ?? "service"}
-                    />
+                    <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "service"} />
                     <span className="grid min-w-0 gap-0.5">
                       <span className="flex min-w-0 items-center gap-2">
                         <AgentName
@@ -4101,12 +4121,7 @@ function Agents({ db }: { db: Db }) {
             <>
               <SheetHeader className="border-b border-border">
                 <div className="flex min-w-0 items-center gap-3">
-                  <AgentLogo
-                    logo={a.profile?.logo ?? a.profile?.product ?? (a.icon === "s_claude" ? "claude" : null)}
-                    name={a.name}
-                    type={a.profile?.type ?? "service"}
-                    size={40}
-                  />
+                  <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "service"} size={40} />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <SheetTitle className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                       <AgentName name={a.name} agent={a} />

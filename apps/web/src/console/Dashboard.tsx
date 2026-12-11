@@ -139,7 +139,8 @@ export function dashboardOf({ sessions, secrets, agents, members, paused, events
     expiringSoon,
     refused: `${refused}${capped ? "+" : ""}`,
     withheld: `${withheld}${capped ? "+" : ""}`,
-    idle: secrets.filter((s) => s.lastUsed === null || now - s.lastUsed > 30 * DAY).length,
+    // Idle: not used in 30 days. A secret never used counts once its value is 30 days old, not from the day it is made.
+    idle: secrets.filter((s) => now - (s.lastUsed ?? s.updated) > 30 * DAY).length,
     perDay,
     heat,
     byProject: count(secrets.map((s) => s.project)),
@@ -350,9 +351,9 @@ export function Dashboard(props: Omit<DashboardInput, "events" | "capped">) {
       <div className="dash-charts">
         <Panel title="Sessions per day" note="Last 14 days">
           <ChartContainer config={one("Sessions")} className="h-48 w-full">
-            <LineChart data={d.perDay} margin={{ left: 0, right: 16, top: 8 }}>
+            <LineChart data={d.perDay} margin={{ left: 0, right: 28, top: 8 }}>
               <CartesianGrid vertical={false} />
-              <XAxis dataKey="day" {...axis} minTickGap={32} />
+              <XAxis dataKey="day" {...axis} minTickGap={32} padding={{ right: 12 }} />
               <YAxis allowDecimals={false} width={28} {...axis} />
               <ChartTooltip content={<ChartTooltipContent indicator="line" />} />
               <Line

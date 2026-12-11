@@ -524,7 +524,7 @@ export function SharedLinkPage({ client, linkKey }: { client?: Client; linkKey: 
                   : `${state.viewsLeft} ${state.viewsLeft === 1 ? "view" : "views"} remaining. Expires ${new Date(state.expires * 1000).toLocaleString()}.`}
               </p>
             </div>
-            <SecretValue value={state.value} label={state.label} className="w-full" />
+            <SecretValue value={state.value} label={state.label} className="w-full" defaultRevealed />
             <p className="m-0 flex gap-2 text-[13px] text-muted-foreground">
               <Icon name="lock" />
               Decrypted in your browser. Locksmith never has access to this value. Store it securely.

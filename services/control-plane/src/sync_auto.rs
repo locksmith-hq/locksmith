@@ -5,7 +5,7 @@
 //! failed for a reason that may pass is tried again later ([`crate::api::integrations::retry_after_secs`]), up to
 //! [`crate::api::integrations::MAX_AUTO_ATTEMPTS`] runs in a row; after that the sync waits for a change or a person.
 //!
-//! The job lives in the database, like email delivery: `integration_sync_jobs` (migration 0067) lists the orgs that
+//! The job lives in the database, like email delivery: `integration_sync_jobs` (migration 0069) lists the orgs that
 //! may have work and when, and the job claims one org at a time with `FOR UPDATE SKIP LOCKED`, so two API processes
 //! never start the same run. Runs go through the same gateway call and the same recording as a person's
 //! `POST /v1/syncs/{id}/run`, and each appends one `integration.sync_ran` event by the `control_plane` service.

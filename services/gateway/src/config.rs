@@ -114,6 +114,10 @@ pub enum ConfigError {
         index: usize,
         field: &'static str,
     },
+    /// An entry of [`ENV_INTERNAL_HOSTS`] is refused: its position and the rule it breaks.
+    InternalHost(crate::internal_hosts::BadEntry),
+    /// [`ENV_INTERNAL_HOSTS`] is set on the hosted (multi-workspace) gateway.
+    InternalHostsNotSingle,
 }
 
 impl fmt::Display for ConfigError {
@@ -136,6 +140,15 @@ impl fmt::Display for ConfigError {
             Self::McpUpstream { index, field } => {
                 write!(f, "mcp upstream #{index} has an invalid `{field}`")
             }
+            Self::InternalHost(bad) => write!(
+                f,
+                "{ENV_INTERNAL_HOSTS} (LOCKSMITH_INTERNAL_HOSTS in the compose .env): {bad}"
+            ),
+            Self::InternalHostsNotSingle => write!(
+                f,
+                "{ENV_INTERNAL_HOSTS} is for a self-hosted install only: set LOCKSMITH_INSTALL=single, \
+                 or leave it empty"
+            ),
         }
     }
 }
@@ -858,10 +871,10 @@ impl Config {
                 let single =
                     get(ENV_INSTALL).is_some_and(|m| m.trim().eq_ignore_ascii_case("single"));
                 if org_mode == OrgMode::Token && !single {
-                    return Err(ConfigError::Invalid(ENV_INTERNAL_HOSTS));
+                    return Err(ConfigError::InternalHostsNotSingle);
                 }
                 crate::internal_hosts::InternalHosts::parse(&v)
-                    .map_err(|_| ConfigError::Invalid(ENV_INTERNAL_HOSTS))?
+                    .map_err(ConfigError::InternalHost)?
             }
         };
 
@@ -989,21 +1002,26 @@ mod tests {
         e.insert(ENV_ORG_MODE, "token".to_owned());
         assert_eq!(
             load(&e, &toml).err(),
-            Some(ConfigError::Invalid(ENV_INTERNAL_HOSTS))
+            Some(ConfigError::InternalHostsNotSingle)
         );
         e.insert(ENV_INSTALL, "shared".to_owned());
         assert_eq!(
             load(&e, &toml).err(),
-            Some(ConfigError::Invalid(ENV_INTERNAL_HOSTS))
+            Some(ConfigError::InternalHostsNotSingle)
         );
         e.insert(ENV_INSTALL, "single".to_owned());
         assert!(!load(&e, &toml).unwrap().internal_hosts.is_empty());
         // A bad entry stops the start rather than being skipped.
         e.insert(ENV_INTERNAL_HOSTS, "git.corp, 0.0.0.0/0".to_owned());
+        let err = load(&e, &toml).err().unwrap();
         assert_eq!(
-            load(&e, &toml).err(),
-            Some(ConfigError::Invalid(ENV_INTERNAL_HOSTS))
+            err,
+            ConfigError::InternalHost(crate::internal_hosts::BadEntry(
+                2,
+                crate::internal_hosts::Reason::NotPrivate
+            ))
         );
+        assert!(err.to_string().contains("entry 2 is refused"), "{err}");
         // Blank is unset, in any mode.
         e.insert(ENV_INTERNAL_HOSTS, "  ".to_owned());
         e.remove(ENV_INSTALL);

@@ -29,6 +29,9 @@ fn mail() -> OutboundMail {
         }),
         object_name: None,
         count: None,
+        secret_name: None,
+        host: None,
+        reason: None,
         occurred_at: "2026-12-03T10:00:00.000Z".into(),
         link: "/access/agents".into(),
     };

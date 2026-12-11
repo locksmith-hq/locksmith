@@ -34,7 +34,7 @@ use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors, Write
 use super::{created, utc};
 use crate::app::AppState;
 use crate::audit::{self, IntegrationFacts, RunCounts};
-use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::auth::{OrgBinding, OrgRole, ServiceOrgBinding};
 use crate::db::Database;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::policy;
@@ -400,6 +400,39 @@ fn from_json<T: for<'de> Deserialize<'de> + Default>(v: Option<String>) -> T {
         .unwrap_or_default()
 }
 
+/// A provider's self-managed instance, when the connection names one: the first `config:<field>` of its egress list
+/// that holds a URL other than the field's default (a GitLab on the company's own host, not gitlab.com).
+fn instance_url(m: &Manifest, config: &BTreeMap<String, String>) -> Option<String> {
+    m.egress.iter().find_map(|e| {
+        let field = e.strip_prefix("config:")?;
+        let value = config.get(field)?;
+        let default = m
+            .config
+            .iter()
+            .find(|f| f.name == field)
+            .and_then(|f| f.default.as_deref());
+        (Some(value.as_str()) != default).then(|| value.clone())
+    })
+}
+
+/// Point the catalog bindings of the connection's sign-in secrets at its self-managed instance
+/// ([`gateway_bindings::follow_instance`]).
+async fn follow_instance(
+    c: &mut PgConnection,
+    org: OrgBinding,
+    m: &Manifest,
+    config: &BTreeMap<String, String>,
+    creds: &BTreeMap<String, CredentialRef>,
+) -> Result<(), ApiError> {
+    let Some(instance) = instance_url(m, config) else {
+        return Ok(());
+    };
+    for id in creds.values().filter_map(|cr| cr.secret_id) {
+        super::gateway_bindings::follow_instance(c, org, id, &instance).await?;
+    }
+    Ok(())
+}
+
 // ---- connections ----
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -538,6 +571,12 @@ pub async fn list_connections(
     Ok(Json(ConnectionList { items }))
 }
 
+/// Whether this caller decides where secrets go: an owner or admin of the workspace (or the dev
+/// header, which stands for one).
+fn decides_targets(org: OrgBinding) -> bool {
+    org.user.is_none() || matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin))
+}
+
 #[utoipa::path(
     post,
     path = "/v1/connections",
@@ -560,7 +599,8 @@ pub async fn create_connection(
     let name = check_name(&input.name)?;
     let config = check_plain(&m.config, &input.config, "config")?;
     let creds = check_credentials(&m, &input.auth_method, &input.credentials)?;
-    let (config, creds_json) = (to_json(&config)?, to_json(&creds)?);
+    let (config_json, creds_json) = (to_json(&config)?, to_json(&creds)?);
+    let binder = org;
     let org_id = org.org_id;
     let actor = org.actor();
     let me = org.user;
@@ -573,19 +613,22 @@ pub async fn create_connection(
                 check_credential_secrets(c, input.project_id, &creds).await?;
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO integration_connections \
-                         (org_id, project_id, name, provider, auth_method, config, credentials, created_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8) RETURNING id",
+                         (org_id, project_id, name, provider, auth_method, config, credentials, created_by, \
+                          target_by_admin) \
+                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9) RETURNING id",
                 )
                 .bind(org_id)
                 .bind(input.project_id)
                 .bind(&name)
                 .bind(&input.provider)
                 .bind(&input.auth_method)
-                .bind(&config)
+                .bind(&config_json)
                 .bind(&creds_json)
                 .bind(me)
+                .bind(decides_targets(binder))
                 .fetch_one(&mut *c)
                 .await?;
+                follow_instance(c, binder, &m, &config, &creds).await?;
                 let conn = read_connection(c, id).await?;
                 audit::append(
                     c,
@@ -626,6 +669,7 @@ pub async fn update_connection(
 ) -> Result<Json<Connection>, ApiError> {
     let org_id = org.org_id;
     let actor = org.actor();
+    let binder = org;
     let access = state.access(org);
     let conn = state
         .db()
@@ -648,15 +692,20 @@ pub async fn update_connection(
                 };
                 check_credential_secrets(c, current.project_id, &creds).await?;
                 sql::query(
-                    "UPDATE integration_connections SET name = $2, config = $3::jsonb, credentials = $4::jsonb, updated_at = now() \
+                    "UPDATE integration_connections SET name = $2, config = $3::jsonb, credentials = $4::jsonb, \
+                         target_by_admin = CASE WHEN $5::boolean IS NULL THEN target_by_admin ELSE $5 END, \
+                         updated_at = now() \
                      WHERE id = $1",
                 )
                 .bind(connection_id)
                 .bind(&name)
                 .bind(to_json(&config)?)
                 .bind(to_json(&creds)?)
+                // A change of settings (where the connection points) takes the role of whoever made it.
+                .bind(input.config.as_ref().map(|_| decides_targets(binder)))
                 .execute(&mut *c)
                 .await?;
+                follow_instance(c, binder, &m, &config, &creds).await?;
                 // New sign-in or settings: every sync of the connection should run again.
                 sql::query("UPDATE integration_syncs SET stale = true WHERE connection_id = $1")
                     .bind(connection_id)
@@ -1413,6 +1462,9 @@ pub struct SpecSecret {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SyncSpec {
     pub sync_id: Uuid,
+    /// The sync's and its workspace's public ids, for the gateway's log (never a uuid there).
+    pub sync_public_id: String,
+    pub org_public_id: String,
     pub provider: String,
     pub auth_method: String,
     pub config: BTreeMap<String, String>,
@@ -1425,6 +1477,9 @@ pub struct SyncSpec {
     pub entries: Vec<SpecSecret>,
     /// Remote names the sync wrote before.
     pub managed: Vec<String>,
+    /// An owner or admin set where the connection points, so the gateway may reach a host on the
+    /// install's internal list for it (as it does for a binding an owner or admin saved).
+    pub internal_allowed: bool,
 }
 
 #[utoipa::path(
@@ -1454,13 +1509,15 @@ pub async fn sync_spec(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT y.environment_id, y.scope::text AS scope, y.options::text AS options, \
+                    "SELECT y.environment_id, y.public_id AS sync_public_id, o.public_id AS org_public_id, \
+                         y.scope::text AS scope, y.options::text AS options, \
                          y.managed::text AS managed, c.provider, c.auth_method, c.config::text AS config, \
-                         c.credentials::text AS credentials, e.name AS environment_name, p.name AS project_name \
+                         c.credentials::text AS credentials, c.target_by_admin, e.name AS environment_name, p.name AS project_name \
                      FROM integration_syncs y \
                      JOIN integration_connections c ON c.org_id = y.org_id AND c.id = y.connection_id \
                      JOIN environments e ON e.org_id = y.org_id AND e.id = y.environment_id \
                      JOIN projects p ON p.org_id = y.org_id AND p.id = y.project_id \
+                     JOIN orgs o ON o.id = y.org_id \
                      WHERE y.id = $1 AND y.org_id = $2 AND y.state = 'running' \
                        AND y.last_run_at > now() - make_interval(secs => $3)",
                 )
@@ -1521,6 +1578,8 @@ pub async fn sync_spec(
                 .await?;
                 Ok::<_, ApiError>(SyncSpec {
                     sync_id,
+                    sync_public_id: row.try_get("sync_public_id")?,
+                    org_public_id: row.try_get("org_public_id")?,
                     provider: row.try_get("provider")?,
                     auth_method: row.try_get("auth_method")?,
                     config: from_json(row.try_get("config")?),
@@ -1529,6 +1588,7 @@ pub async fn sync_spec(
                     options: from_json(row.try_get("options")?),
                     environment_name: row.try_get("environment_name")?,
                     project_name: row.try_get("project_name")?,
+                    internal_allowed: row.try_get("target_by_admin")?,
                     entries: secrets
                         .into_iter()
                         .filter_map(|(name, secret_id, v)| {
@@ -1544,7 +1604,11 @@ pub async fn sync_spec(
             })
         })
         .await?;
-    tracing::info!(sync.id = %sync_id, entries = spec.entries.len(), "sync spec served");
+    tracing::info!(
+        sync.id = %spec.sync_public_id,
+        entries = spec.entries.len(),
+        "sync spec served"
+    );
     Ok(Json(spec))
 }
 

@@ -2207,6 +2207,7 @@
           "agents.resumed",
           "session.revoked",
           "auth.sign_in_pass.given",
+          "binding.pinned",
           "notification.test"
         ],
         "type": "string"
@@ -5137,6 +5138,13 @@
               "null"
             ]
           },
+          "host": {
+            "description": "The upstream host a gateway event names, when the gateway recorded one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/Kind"
           },
@@ -5154,6 +5162,20 @@
           "occurred_at": {
             "description": "RFC 3339, UTC.",
             "type": "string"
+          },
+          "reason": {
+            "description": "Why the gateway refused a request: the ledger's outcome code (`no_grant`, `denied`,\n`denied_address`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret_name": {
+            "description": "The secret a gateway event was about, by name (`production / STRIPE_KEY`).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7206,6 +7228,10 @@
           "environment_name": {
             "type": "string"
           },
+          "internal_allowed": {
+            "description": "An owner or admin set where the connection points, so the gateway may reach a host on the\ninstall's internal list for it (as it does for a binding an owner or admin saved).",
+            "type": "boolean"
+          },
           "managed": {
             "description": "Remote names the sync wrote before.",
             "items": {
@@ -7215,6 +7241,9 @@
           },
           "options": {
             "$ref": "#/components/schemas/SyncSettings"
+          },
+          "org_public_id": {
+            "type": "string"
           },
           "project_name": {
             "type": "string"
@@ -7234,10 +7263,16 @@
           "sync_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "sync_public_id": {
+            "description": "The sync's and its workspace's public ids, for the gateway's log (never a uuid there).",
+            "type": "string"
           }
         },
         "required": [
           "sync_id",
+          "sync_public_id",
+          "org_public_id",
           "provider",
           "auth_method",
           "config",
@@ -7247,7 +7282,8 @@
           "environment_name",
           "project_name",
           "entries",
-          "managed"
+          "managed",
+          "internal_allowed"
         ],
         "type": "object"
       },
@@ -7486,7 +7522,7 @@
       "name": "see repository"
     },
     "title": "Locksmith control-plane API",
-    "version": "0.1.0-beta.5"
+    "version": "0.1.0-beta.6"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -63,6 +63,7 @@ import {
   HEADER_AUTH,
   secretsOf,
   sourceLabel,
+  isInternalHost,
   specOf,
   uniqueName,
   useBindings,
@@ -783,7 +784,12 @@ function BindingPanel({
                         Off: the gateway signs each call. On: the agent gets credentials that expire within the hour.
                       </FieldDescription>
                     </FieldContent>
-                    <Switch id="binding-vend" checked={f.vend} onCheckedChange={(vend) => set({ vend })} />
+                    <Switch
+                      data-plain=""
+                      id="binding-vend"
+                      checked={f.vend}
+                      onCheckedChange={(vend) => set({ vend })}
+                    />
                   </Field>
                 )}
 
@@ -1140,7 +1146,28 @@ function Bindings({ say }: PageProps) {
                         }}
                       >
                         <span className="mono strong whitespace-nowrap">{d.label}</span>
-                        <Kinds kinds={d.kinds} />
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <Kinds kinds={d.kinds} />
+                          {isInternalHost(d.label) && (
+                            <Badge variant="secondary" title="A host on your own network">
+                              Internal
+                            </Badge>
+                          )}
+                          {[...new Set(d.bindings.map((b) => b.source ?? "manual"))].map((src) => (
+                            <Badge
+                              key={src}
+                              variant={src === "first_use" ? "outline" : "secondary"}
+                              className={src === "first_use" ? "text-(--warning-text)" : undefined}
+                              title={
+                                src === "first_use"
+                                  ? "Bound to the host an agent called first. Check that it is the service you meant."
+                                  : undefined
+                              }
+                            >
+                              {sourceLabel(src)}
+                            </Badge>
+                          ))}
+                        </span>
                       </button>
                     </TableCell>
                     <TableCell>

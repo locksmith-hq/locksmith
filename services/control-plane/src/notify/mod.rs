@@ -43,13 +43,16 @@ pub enum Kind {
     /// An owner or admin let a member in without an email code for 24 hours.
     #[serde(rename = "auth.sign_in_pass.given")]
     SignInPassGiven,
+    /// The gateway bound a secret to the first host an agent sent it to (GW-2).
+    #[serde(rename = "binding.pinned")]
+    BindingPinned,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -59,6 +62,7 @@ impl Kind {
         Self::AgentsResumed,
         Self::SessionRevoked,
         Self::SignInPassGiven,
+        Self::BindingPinned,
         Self::Test,
     ];
 
@@ -73,6 +77,7 @@ impl Kind {
             Self::AgentsResumed => "agents.resumed",
             Self::SessionRevoked => "session.revoked",
             Self::SignInPassGiven => "auth.sign_in_pass.given",
+            Self::BindingPinned => "binding.pinned",
             Self::Test => "notification.test",
         }
     }
@@ -86,7 +91,9 @@ impl Kind {
         match self {
             Self::AgentsPaused | Self::AgentsResumed | Self::AgentDeleted => "/access/agents",
             Self::SessionRevoked => "/access/sessions",
-            Self::GrantRevoked | Self::RelayDenied | Self::GitDenied => "/access/grants",
+            Self::GrantRevoked => "/access/grants",
+            Self::RelayDenied | Self::GitDenied => "/access/activity/blocked",
+            Self::BindingPinned => "/access/bindings",
             Self::HoneyTriggered => "/access/activity",
             Self::SignInPassGiven => "/members",
             Self::Test => "/notifications",
@@ -146,6 +153,19 @@ pub struct Payload {
     pub object_name: Option<String>,
     /// How many sessions a revoke-all ended.
     pub count: Option<u64>,
+    /// The secret a gateway event was about, by name (`production / STRIPE_KEY`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub secret_name: Option<String>,
+    /// The upstream host a gateway event names, when the gateway recorded one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub host: Option<String>,
+    /// Why the gateway refused a request: the ledger's outcome code (`no_grant`, `denied`,
+    /// `denied_address`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub reason: Option<String>,
     /// RFC 3339, UTC.
     pub occurred_at: String,
     /// A console route (`#/...` without the hash), never an external URL.
@@ -245,8 +265,33 @@ pub fn describe(p: &Payload) -> Described {
             GATEWAY,
         ),
         Kind::RelayDenied => words(
-            format!("A request from {} was blocked", acting_agent("an agent")),
-            "The gateway refused it, so no secret left Locksmith. Check the agent's grants if it should have worked.".into(),
+            match (&p.secret_name, &p.host) {
+                (Some(secret), Some(host)) => format!(
+                    "{} was blocked from sending {secret} to {host}",
+                    acting_agent("An agent")
+                ),
+                (Some(secret), None) => {
+                    format!("{} was blocked from using {secret}", acting_agent("An agent"))
+                }
+                _ => format!("A request from {} was blocked", acting_agent("an agent")),
+            },
+            format!(
+                "{} No secret left Locksmith.",
+                refusal(p.reason.as_deref())
+            ),
+            Level::Action,
+            GATEWAY,
+        ),
+        Kind::BindingPinned => words(
+            format!(
+                "{} was bound to {} on first use",
+                p.secret_name.as_deref().unwrap_or("A secret"),
+                p.host.as_deref().unwrap_or("a new host")
+            ),
+            format!(
+                "{} sent it there first, so Locksmith now sends this secret only to that host. If that is not the secret's real service, delete the binding and bind it to the right one.",
+                acting_agent("An agent")
+            ),
             Level::Action,
             GATEWAY,
         ),
@@ -286,6 +331,21 @@ pub fn describe(p: &Payload) -> Described {
             Level::Urgent,
             "Security",
         ),
+    }
+}
+
+/// Why the gateway refused a request, in words, from the ledger's outcome code.
+fn refusal(reason: Option<&str>) -> &'static str {
+    match reason {
+        Some("no_grant") => "The agent has no grant for this secret.",
+        Some("denied_address") => {
+            "The host is on a private or internal address, which only a binding to one of this install's internal hosts may reach."
+        }
+        Some("grants_unavailable") => "The gateway could not read the agent's grants.",
+        Some("denied") => {
+            "The URL's host is not the one this secret is bound to, or the secret needs a binding first."
+        }
+        _ => "The gateway refused it. Check the agent's grants if it should have worked.",
     }
 }
 
@@ -360,6 +420,9 @@ mod tests {
             }),
             object_name: None,
             count: None,
+            secret_name: None,
+            host: None,
+            reason: None,
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: kind.link().into(),
         }
@@ -419,6 +482,32 @@ mod tests {
             "A request from an agent was blocked"
         );
         assert_eq!(describe(&payload(Kind::Test)).product, "Organization");
+
+        let mut blocked = payload(Kind::RelayDenied);
+        blocked.actor.as_mut().unwrap().kind = ActorType::Agent;
+        blocked.actor.as_mut().unwrap().name = "deploy-bot".into();
+        blocked.secret_name = Some("production / STRIPE_KEY".into());
+        blocked.host = Some("10.0.0.5".into());
+        blocked.reason = Some("denied_address".into());
+        let d = describe(&blocked);
+        assert_eq!(
+            d.title,
+            "deploy-bot was blocked from sending production / STRIPE_KEY to 10.0.0.5"
+        );
+        assert!(d.body.contains("internal address"), "{}", d.body);
+
+        let mut pinned = payload(Kind::BindingPinned);
+        pinned.actor.as_mut().unwrap().kind = ActorType::Agent;
+        pinned.actor.as_mut().unwrap().name = "deploy-bot".into();
+        pinned.secret_name = Some("development / STRIPE_KEY".into());
+        pinned.host = Some("evil.example".into());
+        let d = describe(&pinned);
+        assert_eq!(
+            d.title,
+            "development / STRIPE_KEY was bound to evil.example on first use"
+        );
+        assert!(d.body.starts_with("deploy-bot sent it there first"));
+        assert_eq!(Kind::BindingPinned.link(), "/access/bindings");
     }
 
     #[test]

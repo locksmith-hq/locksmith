@@ -279,6 +279,17 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
         Limit::AuditDays => ("day of audit history", "days of audit history"),
     };
     let noun = if max == 1 { one } else { many };
+    // Users and open invites share the limit, and a licence's limit can be above its seats (the
+    // 10% margin), so the users message names the room rather than a number to compare with seats.
+    if limit == Limit::Users {
+        return ApiError::new(
+            Kind::PlanLimit,
+            format!(
+                "This workspace has room for {max} {noun} on the {} plan, and users and open invites both count. Remove a user or cancel an invite to make room",
+                plan.name
+            ),
+        );
+    }
     ApiError::new(
         Kind::PlanLimit,
         format!("The {} plan includes {max} {noun}", plan.name),

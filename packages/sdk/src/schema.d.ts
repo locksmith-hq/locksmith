@@ -3083,7 +3083,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "notification.test";
         /**
          * @description How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is
          *     for the record.
@@ -4186,6 +4186,8 @@ export interface components {
              * @description How many sessions a revoke-all ended.
              */
             count?: number | null;
+            /** @description The upstream host a gateway event names, when the gateway recorded one. */
+            host?: string | null;
             kind: components["schemas"]["Kind"];
             /** @description A console route (`#/...` without the hash), never an external URL. */
             link: string;
@@ -4193,6 +4195,13 @@ export interface components {
             object_name?: string | null;
             /** @description RFC 3339, UTC. */
             occurred_at: string;
+            /**
+             * @description Why the gateway refused a request: the ledger's outcome code (`no_grant`, `denied`,
+             *     `denied_address`).
+             */
+            reason?: string | null;
+            /** @description The secret a gateway event was about, by name (`production / STRIPE_KEY`). */
+            secret_name?: string | null;
         };
         /** @description Who acted: a person (their email), an agent (its name) or Locksmith itself. */
         PayloadActor: {
@@ -4905,9 +4914,15 @@ export interface components {
             /** @description The environment's keys to write, by secret id and version. */
             entries: components["schemas"]["SpecSecret"][];
             environment_name: string;
+            /**
+             * @description An owner or admin set where the connection points, so the gateway may reach a host on the
+             *     install's internal list for it (as it does for a binding an owner or admin saved).
+             */
+            internal_allowed: boolean;
             /** @description Remote names the sync wrote before. */
             managed: string[];
             options: components["schemas"]["SyncSettings"];
+            org_public_id: string;
             project_name: string;
             provider: string;
             scope: {
@@ -4915,6 +4930,8 @@ export interface components {
             };
             /** Format: uuid */
             sync_id: string;
+            /** @description The sync's and its workspace's public ids, for the gateway's log (never a uuid there). */
+            sync_public_id: string;
         };
         /** @description Only the fields given change. */
         SyncUpdate: {

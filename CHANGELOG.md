@@ -3,6 +3,21 @@
 Every release, newest first. The Cut release workflow (.github/workflows/cut-release.yml) writes each entry from
 the pull requests merged since the previous release.
 
+## v0.1.0-beta.6 (2026-12-11)
+
+<!-- Release notes generated using configuration in .github/release.yml at 855f49c8cfc8d8327769e76cefb55e3e5beebe9b -->
+
+### Breaking changes
+* Fix self-host trial 4 findings and UI review by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1034
+### Everything else
+* test(e2e-web): find the member row by email so the team test passes again by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1028
+* docs: support the latest beta release in SECURITY.md by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1029
+* fix(api): reset links and sign-in passes end with their giver's rights; only owners loosen sign-in rules by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1030
+* fix(api): production tagged later ends agent grants only a manager could give by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1031
+
+
+**Full Changelog**: https://github.com/locksmith-hq/locksmith/compare/v0.1.0-beta.5...v0.1.0-beta.6
+
 ## v0.1.0-beta.5 (2026-12-11)
 
 <!-- Release notes generated using configuration in .github/release.yml at a91bae50b533e07131248038be6c8176cf202494 -->

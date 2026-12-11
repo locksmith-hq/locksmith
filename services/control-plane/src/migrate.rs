@@ -339,8 +339,18 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         67,
+        "binding_pinned_notification",
+        include_str!("../migrations/0067_binding_pinned_notification.sql"),
+    ),
+    (
+        68,
+        "connection_target_by_admin",
+        include_str!("../migrations/0068_connection_target_by_admin.sql"),
+    ),
+    (
+        69,
         "integration sync auto run",
-        include_str!("../migrations/0067_integration_sync_auto_run.sql"),
+        include_str!("../migrations/0069_integration_sync_auto_run.sql"),
     ),
 ];
 

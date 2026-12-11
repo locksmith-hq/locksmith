@@ -443,7 +443,7 @@ pub async fn reset(
             return Err(match e {
                 IssuerAdminError::PasswordRefused => ApiError::new(
                     Kind::Unprocessable,
-                    "The sign-in service refused this password. Try a longer one.",
+                    "The sign-in service refused this password: it is too short or too common. Try a longer one that is not a common password.",
                 ),
                 IssuerAdminError::ForeignPrincipal => ApiError::not_found(),
                 _ => ApiError::new(

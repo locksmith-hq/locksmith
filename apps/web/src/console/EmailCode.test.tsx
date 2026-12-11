@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { EmailCodeForm, InviteRefusedPage, type CodeApi, type CodeStatus } from "./EmailCode";
+import { EmailCodeForm, EmailCodePage, InviteRefusedPage, type CodeApi, type CodeStatus } from "./EmailCode";
 
 const base: CodeStatus = { proven: false, ask_every_sign_in: false, email_hint: "t•••@acme.test", can_send: true };
 
@@ -78,4 +78,20 @@ test("an invite for another address names the account and offers another one", (
   expect(screen.getByText(/You are signed in as eve@acme.test/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Sign out and use another account" }));
   expect(signOut).toHaveBeenCalled();
+});
+
+test("a sign-in pass is offered only when the workspace asks for the code, not when the user turned it on", async () => {
+  const { unmount } = render(<EmailCodePage api={fake()} done={vi.fn()} signOut={vi.fn()} />);
+  expect(await screen.findByText(/Ask an owner or admin of the workspace for a sign-in pass/)).toBeTruthy();
+  unmount();
+  const own = { ...base, ask_every_sign_in: true };
+  render(
+    <EmailCodePage
+      api={fake({ status: vi.fn(async () => own), send: vi.fn(async () => own) })}
+      done={vi.fn()}
+      signOut={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText(/a sign-in pass does not skip them/)).toBeTruthy();
+  expect(screen.queryByText(/Ask an owner or admin/)).toBeNull();
 });

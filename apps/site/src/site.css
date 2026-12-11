@@ -231,11 +231,6 @@
   .collage-face circle { fill: color-mix(in oklab, var(--sidebar) 70%, transparent); stroke: var(--border); }
   .collage-mark { position: relative; width: 84%; height: 84%; }
   .collage-set { position: relative; }
-  /* The hero's vault moves slowly: the bolts draw back, then the ring turns, each in its own time. */
-  .collage .collage-mark .ls-vm-ring { transition-duration: 1100ms; }
-  .collage .collage-mark .ls-vm-bolt { transition-duration: 700ms; transition-delay: 1020ms; }
-  .collage .collage-mark[data-open="true"] .ls-vm-ring { transition-delay: 640ms; }
-  .collage .collage-mark[data-open="true"] .ls-vm-bolt { transition-duration: 700ms; transition-delay: 0ms; }
   .typed { display: inline-block; overflow: hidden; vertical-align: bottom; white-space: nowrap; }
   /* A set off stage is hidden outright, not only clear, so its words are never read through the dial. */
   .collage-set { grid-area: 2 / 1; display: grid; gap: 12px; width: 100%; min-width: 0; opacity: 0; visibility: hidden; transition: opacity 0.2s var(--ease-out), visibility 0s 0.2s; }

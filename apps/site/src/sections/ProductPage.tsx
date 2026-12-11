@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import {
   AppWindow,
@@ -12,7 +12,6 @@ import {
   Workflow,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useReducedMotion } from "motion/react";
 import { Button } from "@locksmith-hq/ui/button";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { Mark } from "@locksmith-hq/ui/mark";
@@ -60,28 +59,11 @@ const OUTER = rose(10, 12, 158, 34);
 const INNER = rose(8, 9, 92, 22);
 
 // The product's emblem: the vault mark on two engraved bands that turn against each other, a slow ring going
-// out from it, and the product's own sign on a plate at its corner. The vault opens once on arrival and under
-// the pointer.
+// out from it, and the product's own sign on a plate at its corner. The mark plays its one motion on a loop.
 function Emblem({ id }: { id: Id }) {
-  const still = useReducedMotion();
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (still) return;
-    const on = setTimeout(() => setOpen(true), 500);
-    const off = setTimeout(() => setOpen(false), 2600);
-    return () => {
-      clearTimeout(on);
-      clearTimeout(off);
-    };
-  }, [still]);
   const Icon = ICON[id];
   return (
-    <div
-      className="emblem"
-      aria-hidden="true"
-      onPointerEnter={() => setOpen(true)}
-      onPointerLeave={() => setOpen(false)}
-    >
+    <div className="emblem" aria-hidden="true">
       <svg className="emblem-rose" viewBox="-200 -200 400 400">
         <g className="emblem-turn">
           {OUTER.map((d) => (
@@ -96,7 +78,7 @@ function Emblem({ id }: { id: Id }) {
       </svg>
       <span className="emblem-pulse" />
       <span className="emblem-plate">
-        <Mark size={200} open={open} />
+        <Mark size={200} animated />
       </span>
       <span className="emblem-sign">
         <Icon />

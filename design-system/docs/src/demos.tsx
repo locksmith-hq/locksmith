@@ -204,14 +204,21 @@ const Muted = (p: { children: ReactNode }) => <span className="text-muted-foregr
 function MarkDemo() {
   const [open, set] = useState(false);
   return (
-    <Row>
-      <Mark size={56} open={open} />
-      <Mark small size={28} open={open} />
-      <Mark small mono size={28} open={open} />
-      <Button size="sm" variant="outline" onClick={() => set(!open)}>
-        {open ? <Lock /> : <KeyRound />} {open ? "Lock" : "Unlock"}
-      </Button>
-    </Row>
+    <Col>
+      <Row>
+        <Mark size={56} animated />
+        <Mark small size={42} animated />
+        <Mark small size={28} animated />
+      </Row>
+      <Row>
+        <Mark size={56} open={open} />
+        <Mark small size={28} open={open} />
+        <Mark small mono size={28} open={open} />
+        <Button size="sm" variant="outline" onClick={() => set(!open)}>
+          {open ? <Lock /> : <KeyRound />} {open ? "Lock" : "Unlock"}
+        </Button>
+      </Row>
+    </Col>
   );
 }
 
@@ -679,7 +686,7 @@ function AppearanceDemo() {
 
 export const DEMOS: Record<string, [string, ReactNode]> = {
   mark: [
-    "The vault dial: a ring of six bolts round a keyhole. The bolts are the brand colour; `mono` draws them in the text colour, for a mark inline in text or one whose colour carries a state. Unlocking turns the ring a sixth of a turn and draws the bolts in.",
+    "The vault dial: a ring of six bolts round a keyhole. The bolts are the brand colour; `mono` draws them in the text colour, for a mark inline in text or one whose colour carries a state. It has one motion: the outer ring turns a sixth of a turn clockwise, the inner ring a sixth counter-clockwise, the bolts throw out, then draw back in. `animated` loops it; `open` plays it in steps (unlocking draws the bolts in, locking plays the turns and throws them).",
     <MarkDemo />,
   ],
   colors: [

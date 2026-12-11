@@ -1,0 +1,35 @@
+[package]
+name = "ls-pki"
+description = "Private certificate authorities: post-quantum X.509 certificates, certificate requests and revocation lists (ML-DSA, composite ML-DSA + ECDSA, ECDSA P-256)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Signing: AWS-LC (the library behind the AWS-LC FIPS module) signs ML-DSA; RustCrypto `ml-dsa` checks every
+# ML-DSA signature it makes, so a certificate leaves only when two independent implementations agree.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
+ml-dsa = { version = "0.1.2", default-features = false, features = ["zeroize"] }
+# ECDSA P-256: RustCrypto signs, AWS-LC checks.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+x509-cert = { version = "0.3.1", default-features = false, features = ["std", "pem"] }
+der = { version = "0.8", features = ["std", "oid", "pem", "time", "derive"] }
+spki = { version = "0.8", features = ["std"] }
+const-oid = { version = "0.10", features = ["db"] }
+sha2 = "0.10"
+getrandom = "0.2"
+hex = "0.4"
+time = { version = "0.3.55" }
+zeroize = { version = "1", features = ["derive"] }
+serde = { workspace = true }
+
+[dev-dependencies]
+base64 = "0.22"
+hex = "0.4"
+serde_json = { workspace = true }
+x509-parser = { version = "0.18", default-features = false, features = ["verify"] }
+proptest = { workspace = true }

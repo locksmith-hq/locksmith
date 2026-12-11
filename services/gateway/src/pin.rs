@@ -28,6 +28,8 @@ pub const DEFAULT_TEMPLATE: &str = "Bearer {secret}";
 pub enum PinError {
     /// The control plane refused: the secret is bound for another kind, or not the org's.
     Refused,
+    /// The secret is in a production environment: only an owner or admin binds it.
+    Production,
     /// No usable answer.
     Unavailable,
 }
@@ -86,6 +88,7 @@ impl BindingPinner for ControlPlane {
             match status {
                 200 => {}
                 400 | 409 => return Err(PinError::Refused),
+                403 => return Err(PinError::Production),
                 _ => return Err(PinError::Unavailable),
             }
             let mut stored: Binding =
@@ -169,6 +172,7 @@ mod tests {
         for (status, want) in [
             (409, PinError::Refused),
             (400, PinError::Refused),
+            (403, PinError::Production),
             (503, PinError::Unavailable),
         ] {
             cp.reset().await;

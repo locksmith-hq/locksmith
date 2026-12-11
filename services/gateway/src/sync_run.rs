@@ -8,13 +8,18 @@
 //! and answers with counts and remote names only. No value leaves this process except to the provider.
 //!
 //! Every call to the provider goes to a host its manifest allows (checked per request by the adapter), over a client
-//! that follows no redirects and connects only to public addresses: a name that resolves to a private, loopback,
-//! link-local or metadata address is refused at connect time, and so is such an address written as a settings URL.
-//! Every failure is a short code.
+//! that follows no redirects and connects only to public addresses and the install's internal hosts
+//! (`LOCKSMITH_INTERNAL_HOSTS`, as for a saved relay binding): any other name that resolves to a private, loopback,
+//! link-local or metadata address is refused at connect time (`egress_denied`), and so is such an address written as a
+//! settings URL. Every failure is a short code.
+//!
+//! Before it writes, the run reads the values a provider already holds for the keys this sync manages, when the
+//! provider can return them, so a key whose value did not change is counted as unchanged and not written again.
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::Json;
@@ -34,6 +39,7 @@ use crate::decrypt::{
     CacheSettings, ControlPlane, Decryptor, DekCache, Internal, ORG_HEADER, Unwrapper,
 };
 use crate::egress::address_allowed;
+use crate::internal_hosts::InternalHosts;
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/syncs/{sync_id}/run";
@@ -54,6 +60,8 @@ pub struct SyncState {
     pub manifests: ManifestLookup,
     /// Tests only: plain `http` and loopback addresses for a local fake provider.
     pub local_test_provider: bool,
+    /// The install's internal hosts: a self-managed GitLab on a private address is reachable when it is listed.
+    pub internal_hosts: Arc<InternalHosts>,
 }
 
 impl SyncState {
@@ -68,7 +76,14 @@ impl SyncState {
             fixed_org,
             manifests: Arc::new(ls_providers::registry::find),
             local_test_provider: false,
+            internal_hosts: Arc::new(InternalHosts::default()),
         }
+    }
+
+    /// Syncs may reach these internal hosts too.
+    pub fn with_internal_hosts(mut self, hosts: Arc<InternalHosts>) -> Self {
+        self.internal_hosts = hosts;
+        self
     }
 }
 
@@ -101,6 +116,10 @@ struct SpecOptions {
 #[derive(Deserialize)]
 struct Spec {
     sync_id: Uuid,
+    #[serde(default)]
+    sync_public_id: String,
+    #[serde(default)]
+    org_public_id: String,
     provider: String,
     auth_method: String,
     #[serde(default)]
@@ -173,7 +192,9 @@ async fn run(
     }
     // The control plane waits `RUN_LIMIT` plus a margin. Writes stop at `WRITE_DEADLINE` and report the keys left, so a
     // run nearly always answers with what it wrote; the outer limit only catches a listing that hangs.
-    let outcome = tokio::time::timeout(RUN_LIMIT, carry_out(&state, org, sync_id))
+    // The log names the sync and workspace by public id once the spec is read; never by uuid.
+    let ids = std::sync::Mutex::new((String::from("-"), String::from("-")));
+    let outcome = tokio::time::timeout(RUN_LIMIT, carry_out(&state, org, sync_id, &ids))
         .await
         .unwrap_or(Err("transient"));
     let report = match outcome {
@@ -184,9 +205,10 @@ async fn run(
             ..RunReport::default()
         },
     };
+    let (org_ref, sync_ref) = ids.lock().map(|g| g.clone()).unwrap_or_default();
     tracing::info!(
-        org.id = %org,
-        sync.id = %sync_id,
+        org.id = %org_ref,
+        sync.id = %sync_ref,
         error = report.error.unwrap_or("none"),
         created = report.created,
         updated = report.updated,
@@ -197,18 +219,40 @@ async fn run(
     Json(report).into_response()
 }
 
-/// A connect-time resolver that refuses any name with a non-public address.
+/// Whether a sync may connect to `ip` for a URL whose host is `name` (`None` for an IP literal): a public address,
+/// or one of the install's internal hosts.
+fn sync_address_allowed(
+    ip: IpAddr,
+    name: Option<&str>,
+    allow_private: bool,
+    internal: &InternalHosts,
+) -> bool {
+    address_allowed(ip, allow_private) || internal.permits(name, ip)
+}
+
+/// A connect-time resolver that refuses any name with a non-public address that is not an internal host. A refusal
+/// is noted in `refused`, so the run can say why it failed.
 struct PublicOnly {
     allow_private: bool,
+    internal: Arc<InternalHosts>,
+    refused: Arc<AtomicBool>,
 }
 
 impl reqwest::dns::Resolve for PublicOnly {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let allow_private = self.allow_private;
+        let internal = self.internal.clone();
+        let refused = self.refused.clone();
         Box::pin(async move {
             let addrs: Vec<SocketAddr> =
                 tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
-            if addrs.is_empty() || !addrs.iter().all(|a| address_allowed(a.ip(), allow_private)) {
+            let ok = |a: &SocketAddr| {
+                sync_address_allowed(a.ip(), Some(name.as_str()), allow_private, &internal)
+            };
+            if addrs.is_empty() || !addrs.iter().all(ok) {
+                if !addrs.is_empty() {
+                    refused.store(true, Ordering::Relaxed);
+                }
                 return Err("address not allowed".into());
             }
             Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
@@ -216,25 +260,39 @@ impl reqwest::dns::Resolve for PublicOnly {
     }
 }
 
-fn client(allow_private: bool) -> Result<reqwest::Client, &'static str> {
+fn client(
+    allow_private: bool,
+    internal: Arc<InternalHosts>,
+    refused: Arc<AtomicBool>,
+) -> Result<reqwest::Client, &'static str> {
     ls_http::builder()
         .map_err(|_| "setup")?
         .connect_timeout(Duration::from_secs(5))
         .timeout(CALL_LIMIT)
-        .dns_resolver(PublicOnly { allow_private })
+        .dns_resolver(PublicOnly {
+            allow_private,
+            internal,
+            refused,
+        })
         .build()
         .map_err(|_| "setup")
 }
 
-/// A settings URL whose host is an IP address must be a public one (a name is checked when it connects).
+/// A settings URL whose host is an IP address must be a public one or an internal host (a name is checked when it
+/// connects).
 fn config_hosts_allowed(
     config: &std::collections::BTreeMap<String, String>,
     allow_private: bool,
+    internal: &InternalHosts,
 ) -> bool {
     config.values().all(|v| match url::Url::parse(v) {
         Ok(u) => match u.host() {
-            Some(url::Host::Ipv4(ip)) => address_allowed(IpAddr::V4(ip), allow_private),
-            Some(url::Host::Ipv6(ip)) => address_allowed(IpAddr::V6(ip), allow_private),
+            Some(url::Host::Ipv4(ip)) => {
+                sync_address_allowed(IpAddr::V4(ip), None, allow_private, internal)
+            }
+            Some(url::Host::Ipv6(ip)) => {
+                sync_address_allowed(IpAddr::V6(ip), None, allow_private, internal)
+            }
             _ => true,
         },
         Err(_) => true,
@@ -253,8 +311,15 @@ const CALL_LIMIT: Duration = Duration::from_secs(10);
 const WRITE_DEADLINE: Duration = Duration::from_secs(35);
 /// The whole run; the control plane waits longer than this (`ls_control_plane::sync_run`).
 const RUN_LIMIT: Duration = Duration::from_secs(50);
+/// Most managed keys whose current value is read to skip unchanged ones.
+const MAX_COMPARED: usize = 200;
 
-async fn carry_out(state: &SyncState, org: Uuid, sync_id: Uuid) -> Result<RunReport, &'static str> {
+async fn carry_out(
+    state: &SyncState,
+    org: Uuid,
+    sync_id: Uuid,
+    ids: &std::sync::Mutex<(String, String)>,
+) -> Result<RunReport, &'static str> {
     let started = tokio::time::Instant::now();
     let cp = Arc::new(state.control_plane.for_org(org));
     let body = cp
@@ -268,13 +333,29 @@ async fn carry_out(state: &SyncState, org: Uuid, sync_id: Uuid) -> Result<RunRep
     if spec.sync_id != sync_id {
         return Err("spec");
     }
+    if let Ok(mut g) = ids.lock() {
+        *g = (spec.org_public_id.clone(), spec.sync_public_id.clone());
+    }
     let manifest = (state.manifests)(&spec.provider).ok_or("unsupported")?;
     if !manifest.capabilities.sync_out {
         return Err("unsupported");
     }
-    if !config_hosts_allowed(&spec.config, state.local_test_provider) {
+    if !config_hosts_allowed(
+        &spec.config,
+        state.local_test_provider,
+        &state.internal_hosts,
+    ) {
         return Err("egress_denied");
     }
+    let refused = Arc::new(AtomicBool::new(false));
+    // A connection the resolver refused reads as `egress_denied`, not as a provider that did not answer.
+    let why = |slug: &'static str| {
+        if refused.load(Ordering::Relaxed) {
+            "egress_denied"
+        } else {
+            slug
+        }
+    };
 
     let decryptor = Decryptor::new(
         org,
@@ -300,9 +381,12 @@ async fn carry_out(state: &SyncState, org: Uuid, sync_id: Uuid) -> Result<RunRep
         desired.push((s.name.clone(), value));
     }
 
-    let mut provider =
-        HttpProvider::new(manifest.clone(), client(state.local_test_provider)?, auth)
-            .map_err(|e| e.slug())?;
+    let http = client(
+        state.local_test_provider,
+        state.internal_hosts.clone(),
+        refused.clone(),
+    )?;
+    let mut provider = HttpProvider::new(manifest.clone(), http, auth).map_err(|e| e.slug())?;
     if state.local_test_provider {
         provider = provider.allow_http_for_tests();
     }
@@ -317,8 +401,27 @@ async fn carry_out(state: &SyncState, org: Uuid, sync_id: Uuid) -> Result<RunRep
         Ok(r) => r,
         // A provider with no listing: every key is written, nothing is detected as existing.
         Err(ProviderError::Unsupported) => Vec::new(),
-        Err(e) => return Err(e.slug()),
+        Err(e) => return Err(why(e.slug())),
     };
+    let managed: BTreeSet<String> = spec.managed.into_iter().collect();
+    // What the provider holds now for the keys this sync manages, when it can say: an unchanged value is not written
+    // again. A provider that cannot return values (or fails to) has every managed key written, as before.
+    let ours: Vec<_> = remote
+        .iter()
+        .filter(|k| managed.contains(&k.name))
+        .take(MAX_COMPARED)
+        .cloned()
+        .collect();
+    let remote_values: Option<std::collections::BTreeMap<String, SecretBytes>> =
+        if ours.is_empty() || !manifest.capabilities.import {
+            None
+        } else {
+            provider
+                .get(&scope, &ours)
+                .await
+                .ok()
+                .map(|items| items.into_iter().map(|i| (i.key.name, i.value)).collect())
+        };
     let opts = SyncOptions {
         prefix: spec.options.prefix,
         suffix: spec.options.suffix,
@@ -332,9 +435,16 @@ async fn carry_out(state: &SyncState, org: Uuid, sync_id: Uuid) -> Result<RunRep
         env: spec.environment_name,
         project: spec.project_name,
     };
-    let managed: BTreeSet<String> = spec.managed.into_iter().collect();
-    let plan = runtime::plan_sync(&manifest, &opts, &names, &desired, &remote, None, &managed)
-        .map_err(|e| e.slug())?;
+    let plan = runtime::plan_sync(
+        &manifest,
+        &opts,
+        &names,
+        &desired,
+        &remote,
+        remote_values.as_ref(),
+        &managed,
+    )
+    .map_err(|e| e.slug())?;
     let report = runtime::apply_sync(
         &provider,
         &scope,
@@ -348,7 +458,7 @@ async fn carry_out(state: &SyncState, org: Uuid, sync_id: Uuid) -> Result<RunRep
         },
     )
     .await
-    .map_err(|e| e.slug())?;
+    .map_err(|e| why(e.slug()))?;
     Ok(RunReport {
         sync_id,
         error: None,
@@ -404,7 +514,7 @@ mod tests {
                 .to_owned();
             match req.method.as_str() {
                 "GET" => ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                    "items": s.keys().map(|k| serde_json::json!({ "name": k })).collect::<Vec<_>>(),
+                    "items": s.iter().map(|(k, v)| serde_json::json!({ "name": k, "value": v })).collect::<Vec<_>>(),
                 })),
                 "PUT" => {
                     let b: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
@@ -420,10 +530,18 @@ mod tests {
         }
     }
 
-    fn manifest() -> Arc<Manifest> {
-        Arc::new(
-            Manifest::parse(
-                r#"
+    /// The fake provider; `values` makes it one whose listing returns values (as GitLab's does).
+    fn manifest_of(values: bool) -> Arc<Manifest> {
+        let text = if values {
+            FAKE.replace("write_only = true", "import = true")
+                .replace("key = \"$.name\"", "key = \"$.name\"\nvalue = \"$.value\"")
+        } else {
+            FAKE.to_owned()
+        };
+        Arc::new(Manifest::parse(&text).unwrap())
+    }
+
+    const FAKE: &str = r#"
 id = "fake"
 name = "Fake"
 category = "hosting"
@@ -452,14 +570,19 @@ request = { method = "PUT", path = "/apps/{{scope.app}}/env/{{key}}", body = { v
 
 [ops.delete]
 request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
-"#,
-            )
-            .unwrap(),
-        )
-    }
+"#;
 
     /// The control plane (spec and material) and the provider, on one fake server; the token secret and one value.
     async fn app(server: &MockServer, provider_url: &str, managed: &[&str]) -> (Router, Store) {
+        app_with(server, provider_url, managed, false).await
+    }
+
+    async fn app_with(
+        server: &MockServer,
+        provider_url: &str,
+        managed: &[&str],
+        values: bool,
+    ) -> (Router, Store) {
         // One sealed value serves as both the sign-in token and the synced secret: the fake KMS has one key.
         let sealed = testkit::seal(ORG, SECRET, 2, b"canary-sync-value");
         Mock::given(method("GET"))
@@ -507,7 +630,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             }),
             None,
         );
-        state.manifests = Arc::new(|id| (id == "fake").then(manifest));
+        state.manifests = Arc::new(move |id| (id == "fake").then(|| manifest_of(values)));
         state.local_test_provider = true;
         (router(state), store)
     }
@@ -581,7 +704,81 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
     async fn the_public_only_client_refuses_loopback_names() {
         let server = MockServer::start().await;
         let url = server.uri().replace("127.0.0.1", "localhost");
-        let resp = client(false).unwrap().get(url).send().await;
+        let refused = Arc::new(AtomicBool::new(false));
+        let resp = client(false, Arc::new(InternalHosts::default()), refused.clone())
+            .unwrap()
+            .get(url)
+            .send()
+            .await;
         assert!(resp.is_err());
+        assert!(
+            refused.load(Ordering::Relaxed),
+            "the refusal is noted, so the run says egress_denied"
+        );
+    }
+
+    #[test]
+    fn internal_hosts_are_reachable_for_syncs_too() {
+        let none = InternalHosts::default();
+        let listed = InternalHosts::parse("git.corp.example, 10.9.0.0/16").unwrap();
+        let private: IpAddr = "10.1.2.3".parse().unwrap();
+        assert!(!sync_address_allowed(
+            private,
+            Some("git.corp.example"),
+            false,
+            &none
+        ));
+        assert!(sync_address_allowed(
+            private,
+            Some("git.corp.example"),
+            false,
+            &listed
+        ));
+        assert!(!sync_address_allowed(
+            private,
+            Some("wiki.corp.example"),
+            false,
+            &listed
+        ));
+        assert!(!sync_address_allowed(
+            "169.254.169.254".parse().unwrap(),
+            Some("git.corp.example"),
+            false,
+            &listed
+        ));
+        let config = BTreeMap::from([("instance_url".to_owned(), "https://10.9.0.5".to_owned())]);
+        assert!(!config_hosts_allowed(&config, false, &none));
+        assert!(config_hosts_allowed(&config, false, &listed));
+    }
+
+    #[tokio::test]
+    async fn a_value_the_provider_already_holds_is_not_written_again() {
+        let server = MockServer::start().await;
+        let (app, store) = app_with(&server, &server.uri(), &[], true).await;
+        let first = report(app.clone()).await;
+        assert_eq!(first["created"].as_u64(), Some(1));
+        let puts = |server_reqs: Vec<wiremock::Request>| {
+            server_reqs
+                .iter()
+                .filter(|r| r.method.as_str() == "PUT")
+                .count()
+        };
+        assert_eq!(puts(server.received_requests().await.unwrap()), 1);
+        // The second run is told it manages the key now, as the control plane would.
+        let server2 = MockServer::start().await;
+        let (again, store2) = app_with(&server2, &server2.uri(), &["PROD_API_KEY"], true).await;
+        let held = store.0.lock().unwrap().clone();
+        *store2.0.lock().unwrap() = held;
+        let second = report(again).await;
+        assert_eq!(second["error"], serde_json::Value::Null);
+        assert_eq!(
+            (second["updated"].as_u64(), second["unchanged"].as_u64()),
+            (Some(0), Some(1))
+        );
+        assert_eq!(
+            puts(server2.received_requests().await.unwrap()),
+            0,
+            "nothing rewritten"
+        );
     }
 }

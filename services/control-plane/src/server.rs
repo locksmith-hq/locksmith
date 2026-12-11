@@ -100,6 +100,7 @@ where
         Err(e) => {
             tracing_subscriber::fmt()
                 .with_env_filter(env_filter())
+                .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
                 .init();
             tracing::error!(error = %e, "invalid configuration");
             return ExitCode::FAILURE;

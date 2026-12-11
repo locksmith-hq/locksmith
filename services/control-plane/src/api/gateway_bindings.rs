@@ -202,24 +202,31 @@ pub(super) async fn bind_catalog(
     .fetch_all(&mut *c)
     .await?;
     if rows.is_empty() {
-        let name = format!("{}-{}", service.id, &secret_id.to_string()[..6]);
-        // A name or secret bound meanwhile wins: nothing is made.
-        let made: Option<Uuid> = sql::query_scalar(
-            "INSERT INTO gateway_binding_defs (org_id, kind, name, spec, source, created_by) \
-             VALUES ($1, 'http', $2, $3::jsonb, 'catalog', $4) \
-             ON CONFLICT DO NOTHING RETURNING id",
-        )
-        .bind(org.org_id)
-        .bind(name)
-        .bind(json_param(&wanted)?)
-        .bind(org.user)
-        .fetch_optional(&mut *c)
-        .await?;
-        if let Some(id) = made {
-            let created = kind::BINDING_CREATED;
-            record(c, created, org, id, BindingKind::Http, Some(secret_id)).await?;
+        // The same service's secret in every environment gets its own binding: a name taken by
+        // another secret moves on to the next suffix. A secret bound meanwhile wins.
+        for suffix in name_suffixes(secret_id) {
+            let made: Option<Uuid> = sql::query_scalar(
+                "INSERT INTO gateway_binding_defs (org_id, kind, name, spec, source, created_by) \
+                 VALUES ($1, 'http', $2, $3::jsonb, 'catalog', $4) \
+                 ON CONFLICT DO NOTHING RETURNING id",
+            )
+            .bind(org.org_id)
+            .bind(format!("{}-{suffix}", service.id))
+            .bind(json_param(&wanted)?)
+            .bind(org.user)
+            .fetch_optional(&mut *c)
+            .await?;
+            if let Some(id) = made {
+                let created = kind::BINDING_CREATED;
+                return record(c, created, org, id, BindingKind::Http, Some(secret_id)).await;
+            }
+            if is_bound(c, secret_id).await? {
+                return Ok(());
+            }
         }
-        return Ok(());
+        return Err(ApiError::conflict(
+            "no free name for this secret's binding; rename a binding of the same service",
+        ));
     }
     for r in &rows {
         let source: String = r.try_get("source")?;
@@ -235,6 +242,60 @@ pub(super) async fn bind_catalog(
         )
         .bind(id)
         .bind(json_param(&wanted)?)
+        .execute(&mut *c)
+        .await?;
+        let updated = kind::BINDING_UPDATED;
+        return record(c, updated, org, id, BindingKind::Http, Some(secret_id)).await;
+    }
+    Ok(())
+}
+
+/// A connection to a self-managed instance (a GitLab on the company's own host) signs in with a secret that the
+/// catalog bound to the provider's public host (`gitlab.com`) when it was saved. When an owner or admin saves such a
+/// connection, the secret's catalog binding follows the instance: an agent granted the secret then reaches the
+/// company's own host, not the public one. The binding becomes `manual`, so saving the value again does not move it
+/// back. A binding a person or a first use set is left alone, and so is everything for anyone but an owner or admin,
+/// who alone may decide where a secret goes.
+pub(super) async fn follow_instance(
+    c: &mut PgConnection,
+    org: OrgBinding,
+    secret_id: Uuid,
+    instance: &str,
+) -> Result<(), ApiError> {
+    if org.user.is_some() && !matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin)) {
+        return Ok(());
+    }
+    let Ok(url) = url::Url::parse(instance) else {
+        return Ok(());
+    };
+    if url.scheme() != "https" || url.host_str().is_none() {
+        return Ok(());
+    }
+    let origin = url.origin().ascii_serialization();
+    let rows = sql::query(
+        "SELECT id, kind, source, spec::text AS spec FROM gateway_binding_defs \
+         WHERE spec ->> 'secret_id' = $1",
+    )
+    .bind(secret_id.to_string())
+    .fetch_all(&mut *c)
+    .await?;
+    for r in &rows {
+        let source: String = r.try_get("source")?;
+        if stored_kind(r)? != BindingKind::Http || source != "catalog" {
+            continue;
+        }
+        let mut spec: Value = json_column(r, "spec")?;
+        if spec.get("origin").and_then(Value::as_str) == Some(origin.as_str()) {
+            return Ok(());
+        }
+        spec["origin"] = Value::String(origin.clone());
+        let id: Uuid = r.try_get("id")?;
+        sql::query(
+            "UPDATE gateway_binding_defs SET spec = $2::jsonb, source = 'manual', updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(json_param(&spec)?)
         .execute(&mut *c)
         .await?;
         let updated = kind::BINDING_UPDATED;
@@ -590,7 +651,7 @@ async fn relay_of(
 }
 
 /// A binding name from a host: its lowercase letters and digits, other runs as one hyphen, at
-/// most 24 characters, then the first characters of the secret's id.
+/// most 24 characters, then six characters of the random tail of the secret's id.
 fn pin_name(host: &str, secret_id: Uuid) -> String {
     let mut slug = String::new();
     for ch in host.chars() {
@@ -602,8 +663,43 @@ fn pin_name(host: &str, secret_id: Uuid) -> String {
     }
     let slug: String = slug.trim_end_matches('-').chars().take(24).collect();
     let slug = if slug.is_empty() { "host" } else { &slug };
-    let id = secret_id.to_string();
-    format!("{slug}-{}", &id[..6])
+    format!("{slug}-{}", name_suffixes(secret_id)[0])
+}
+
+/// Six hex characters of a secret's id to end a binding's name with, best first. A UUIDv7 starts
+/// with its timestamp, so secrets saved in the same moment share their first characters: the
+/// random tail comes first, then other runs of the id, so two secrets never fight for one name.
+fn name_suffixes(secret_id: Uuid) -> [String; 3] {
+    let hex = secret_id.simple().to_string();
+    [
+        hex[26..32].to_owned(),
+        hex[20..26].to_owned(),
+        hex[14..20].to_owned(),
+    ]
+}
+
+/// Whether the secret has a binding of any kind now.
+async fn is_bound(c: &mut PgConnection, secret_id: Uuid) -> Result<bool, ApiError> {
+    let found: Option<i32> = sql::query_scalar(
+        "SELECT 1 FROM gateway_binding_defs WHERE spec ->> 'secret_id' = $1 LIMIT 1",
+    )
+    .bind(secret_id.to_string())
+    .fetch_optional(c)
+    .await?;
+    Ok(found.is_some())
+}
+
+/// Whether the secret is in an environment tagged production.
+async fn in_production(c: &mut PgConnection, secret_id: Uuid) -> Result<bool, ApiError> {
+    let production: Option<bool> = sql::query_scalar(
+        "SELECT e.production FROM secrets s \
+         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+         WHERE s.id = $1",
+    )
+    .bind(secret_id)
+    .fetch_optional(c)
+    .await?;
+    Ok(production.unwrap_or(false))
 }
 
 /// Pins a secret with no binding to the origin an agent relayed it to, and returns the secret's
@@ -657,23 +753,40 @@ pub async fn pin(
                 if let Some(existing) = relay_of(c, secret_id).await? {
                     return Ok(existing);
                 }
-                let made: Option<Uuid> = sql::query_scalar(
-                    "INSERT INTO gateway_binding_defs (org_id, kind, name, spec, source, pinned_by) \
-                     VALUES ($1, 'http', $2, $3::jsonb, 'first_use', $4) \
-                     ON CONFLICT DO NOTHING RETURNING id",
-                )
-                .bind(org_id)
-                .bind(pin_name(&host, secret_id))
-                .bind(json_param(&relay)?)
-                .bind(agent_id)
-                .fetch_optional(&mut *c)
-                .await?;
+                // A production secret goes only where an owner or admin bound it: an agent's
+                // first call never decides where a production key may be sent.
+                if in_production(c, secret_id).await? {
+                    return Err(ApiError::new(
+                        Kind::PolicyDenied,
+                        "a production secret is never bound on first use; an owner or admin binds \
+                         it to its service on the Bindings page",
+                    ));
+                }
+                let mut made: Option<Uuid> = None;
+                for suffix in name_suffixes(secret_id) {
+                    let name = pin_name(&host, secret_id);
+                    let name = format!("{}{suffix}", &name[..name.len() - suffix.len()]);
+                    made = sql::query_scalar(
+                        "INSERT INTO gateway_binding_defs \
+                         (org_id, kind, name, spec, source, pinned_by) \
+                         VALUES ($1, 'http', $2, $3::jsonb, 'first_use', $4) \
+                         ON CONFLICT DO NOTHING RETURNING id",
+                    )
+                    .bind(org_id)
+                    .bind(name)
+                    .bind(json_param(&relay)?)
+                    .bind(agent_id)
+                    .fetch_optional(&mut *c)
+                    .await?;
+                    if made.is_some() || is_bound(c, secret_id).await? {
+                        break;
+                    }
+                }
                 let pinned = relay_of(c, secret_id).await?.ok_or_else(|| {
                     ApiError::conflict("the secret is bound for another kind, or the name is taken")
                 })?;
                 if let Some(binding_id) = made {
-                    let host =
-                        Text::parse(&host).map_err(|_| ApiError::bare(Kind::Internal))?;
+                    let host = Text::parse(&host).map_err(|_| ApiError::bare(Kind::Internal))?;
                     let event = audit::binding_pinned(
                         agent_id,
                         org_id,
@@ -693,18 +806,30 @@ pub async fn pin(
 
 #[cfg(test)]
 mod tests {
-    use super::pin_name;
+    use super::{name_suffixes, pin_name};
     use uuid::Uuid;
 
     #[test]
     fn a_pin_is_named_after_its_host_and_secret() {
-        let id = Uuid::parse_str("0199abcd-0000-7000-8000-000000000000").unwrap();
-        assert_eq!(pin_name("api.example.com", id), "api-example-com-0199ab");
+        let id = Uuid::parse_str("0199abcd-0000-7000-8000-00000012ab34").unwrap();
+        assert_eq!(pin_name("api.example.com", id), "api-example-com-12ab34");
         assert_eq!(
             pin_name("a-very-long-subdomain.of.some.example.org", id),
-            "a-very-long-subdomain-of-0199ab"
+            "a-very-long-subdomain-of-12ab34"
         );
-        assert_eq!(pin_name("[::1]", id), "1-0199ab");
-        assert_eq!(pin_name("...", id), "host-0199ab");
+        assert_eq!(pin_name("[::1]", id), "1-12ab34");
+        assert_eq!(pin_name("...", id), "host-12ab34");
+    }
+
+    #[test]
+    fn secrets_saved_in_the_same_moment_get_different_names() {
+        // Two UUIDv7 ids of the same millisecond share their first twelve characters.
+        let a = Uuid::parse_str("019b0f2a-1c3d-7aaa-8bbb-000000000001").unwrap();
+        let b = Uuid::parse_str("019b0f2a-1c3d-7ccc-8ddd-000000000002").unwrap();
+        assert_ne!(pin_name("api.stripe.com", a), pin_name("api.stripe.com", b));
+        assert_ne!(name_suffixes(a)[0], name_suffixes(b)[0]);
+        for s in name_suffixes(a) {
+            assert_eq!(s.len(), 6);
+        }
     }
 }

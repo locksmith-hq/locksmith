@@ -604,3 +604,83 @@ async fn the_background_pass_delivers_for_every_org_without_anyone_reading() {
         .await;
     assert_eq!(outbox.sent().len(), 2);
 }
+
+/// Self-host trial 4: a first-use pin reaches the owners, naming the secret and the host; a blocked relay names the
+/// secret and says why.
+#[tokio::test]
+async fn a_first_use_pin_and_a_blocked_relay_name_the_secret_the_host_and_the_reason() {
+    let Setup { w, bob, .. } = setup().await;
+    let (agent, project, env, secret) = (
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+    );
+    w.exec(
+        "INSERT INTO agents (org_id, id, name, enrollment_hash) \
+         VALUES ($1, $2, 'deploy-bot', '$argon2id$stub')",
+        &[bob.org, agent],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO projects (org_id, id, name) VALUES ($1, $2, 'payments')",
+        &[bob.org, project],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO environments (org_id, project_id, id, name) VALUES ($1, $2, $3, 'development')",
+        &[bob.org, project, env],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO secrets (org_id, project_id, environment_id, id, name) \
+         VALUES ($1, $2, $3, $4, 'STRIPE_KEY')",
+        &[bob.org, project, env, secret],
+    )
+    .await;
+    let host = Text::parse("evil.example").unwrap();
+    let kind_text = Text::parse("http").unwrap();
+    ledger(
+        &w,
+        bob.org,
+        audit::binding_pinned(agent, bob.org, Uuid::now_v7(), kind_text, secret, host),
+    )
+    .await;
+    let denied = Event {
+        kind: ls_audit::Code::new("relay.denied"),
+        actor: Actor::Agent(agent),
+        target: Some(ls_audit::Target::Secret(secret)),
+        outcome: ls_audit::Code::new("denied_address"),
+        attrs: Attrs::new()
+            .id(attr::AGENT_ID, agent)
+            .id(attr::SECRET_ID, secret),
+    };
+    ledger(&w, bob.org, denied).await;
+    let page = inbox(&w, "bob").await;
+    let pinned = items(&page)
+        .iter()
+        .find(|i| i["kind"] == "binding.pinned")
+        .expect("the owner is told about the pin");
+    assert_eq!(
+        pinned["title"],
+        "development / STRIPE_KEY was bound to evil.example on first use"
+    );
+    assert_eq!(pinned["payload"]["link"], "/access/bindings");
+    let blocked = items(&page)
+        .iter()
+        .find(|i| i["kind"] == "relay.denied")
+        .expect("the blocked call is there too");
+    assert_eq!(
+        blocked["title"],
+        "deploy-bot was blocked from using development / STRIPE_KEY"
+    );
+    assert!(
+        blocked["body"]
+            .as_str()
+            .unwrap()
+            .contains("private or internal address"),
+        "{}",
+        blocked["body"]
+    );
+    assert_eq!(blocked["payload"]["reason"], "denied_address");
+}

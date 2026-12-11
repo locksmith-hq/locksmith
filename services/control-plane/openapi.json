@@ -2207,6 +2207,7 @@
           "agents.resumed",
           "session.revoked",
           "auth.sign_in_pass.given",
+          "binding.pinned",
           "notification.test"
         ],
         "type": "string"
@@ -5137,6 +5138,13 @@
               "null"
             ]
           },
+          "host": {
+            "description": "The upstream host a gateway event names, when the gateway recorded one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/Kind"
           },
@@ -5154,6 +5162,20 @@
           "occurred_at": {
             "description": "RFC 3339, UTC.",
             "type": "string"
+          },
+          "reason": {
+            "description": "Why the gateway refused a request: the ledger's outcome code (`no_grant`, `denied`,\n`denied_address`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret_name": {
+            "description": "The secret a gateway event was about, by name (`production / STRIPE_KEY`).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7202,6 +7224,9 @@
           "options": {
             "$ref": "#/components/schemas/SyncSettings"
           },
+          "org_public_id": {
+            "type": "string"
+          },
           "project_name": {
             "type": "string"
           },
@@ -7220,10 +7245,16 @@
           "sync_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "sync_public_id": {
+            "description": "The sync's and its workspace's public ids, for the gateway's log (never a uuid there).",
+            "type": "string"
           }
         },
         "required": [
           "sync_id",
+          "sync_public_id",
+          "org_public_id",
           "provider",
           "auth_method",
           "config",

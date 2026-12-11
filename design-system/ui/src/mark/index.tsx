@@ -30,7 +30,7 @@ const OUTER = ring(42, 6, 20, -90),
   INNER_SMALL = ring(24, 6, 30, -60);
 
 export interface MarkProps extends Omit<ComponentProps<"svg">, "children"> {
-  /** Draws the unlocked mark: the ring turns a sixth of a turn and the bolts withdraw. */
+  /** Draws the unlocked mark: the bolts withdraw. Closing plays the motion's steps: outer ring, inner ring with the bolts, then the bolts throw out. */
   open?: boolean;
   /** The bolder cut, for sizes from 16 to 42 pixels. */
   small?: boolean;

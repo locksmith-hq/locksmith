@@ -24,7 +24,13 @@ minor, major and `latest` tags. Pin a full version in production.
 
 ## Supported versions
 
-Locksmith is pre-release: only the latest commit on `main` is supported, and fixes are not backported.
+Locksmith is in public beta (v0.x). Only the latest published beta release is supported: the newest `v0.x.y-beta.N` on the [releases page](https://github.com/locksmith-hq/locksmith/releases) and its images. Older betas are not supported and fixes are not backported, so upgrade to the latest beta (see below) before reporting a problem.
+
+| Version | Supported |
+|---|---|
+| Latest beta release | Yes |
+| Older betas | No |
+| Unreleased commits on `main` | No (fixes land there first and ship in the next beta) |
 
 ## Upgrading
 

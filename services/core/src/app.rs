@@ -14,6 +14,7 @@ use sqlx_postgres::PgPool;
 use crate::agent_token_api;
 use crate::audit_api;
 use crate::auth::{self, ServiceToken};
+use crate::ca_key_api;
 use crate::checkpoint_api::{self, CheckpointSigner};
 use crate::enrollment_api;
 use crate::invite_api;
@@ -120,6 +121,12 @@ impl AppState {
         ))
     }
 
+    /// The certificate authority key operation alone, for a process that holds the core and
+    /// calls it without HTTP. `None` unless the KMS is configured.
+    pub fn ca_keys(&self) -> Option<ca_key_api::CaKeyProvisioner> {
+        Some(ca_key_api::CaKeyProvisioner::new(self.dek_kms.clone()?))
+    }
+
     pub(crate) fn token(&self) -> &ServiceToken {
         &self.token
     }
@@ -146,6 +153,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/seal-keys/verifying-key",
             get(seal_key_api::verifying_key),
         )
+        .route("/v1/pki/ca-keys/provision", post(ca_key_api::provision))
         .route(
             "/v1/enrollment-secrets/generate",
             post(enrollment_api::generate),

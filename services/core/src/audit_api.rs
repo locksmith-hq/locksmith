@@ -28,7 +28,7 @@ struct AppendResponse {
     deduplicated: bool,
 }
 
-pub(crate) fn problem(status: StatusCode, detail: &'static str) -> Response {
+pub(crate) fn problem(status: StatusCode, detail: &str) -> Response {
     let body = serde_json::json!({
         "type": "about:blank",
         "title": status.canonical_reason().unwrap_or("error"),

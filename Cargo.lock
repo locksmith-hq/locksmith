@@ -3263,6 +3263,7 @@ version = "0.1.0-beta.6"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "der",
  "ed25519-dalek",
  "getrandom 0.2.17",
  "http",
@@ -3275,6 +3276,7 @@ dependencies = [
  "ls-envelope",
  "ls-oidc-verify",
  "ls-pg-test",
+ "ls-pki",
  "opentelemetry",
  "opentelemetry-appender-tracing",
  "opentelemetry-otlp",

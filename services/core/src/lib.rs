@@ -8,6 +8,7 @@ pub mod app;
 pub mod audit_api;
 pub mod audit_event;
 pub mod auth;
+pub mod ca_key_api;
 pub mod checkpoint_api;
 pub mod config;
 pub mod enrollment_api;

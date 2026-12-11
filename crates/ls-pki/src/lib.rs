@@ -22,7 +22,7 @@ pub mod wire;
 
 pub use alg::Algorithm;
 pub use error::Error;
-pub use key::{KeySeed, SigningKey};
+pub use key::{CA_KEY_BINDING_VERSION, KeySeed, SigningKey};
 
 /// Something that signs for a certificate authority: a [`SigningKey`] held in memory, or a key
 /// held elsewhere (a KMS or an HSM) behind the same interface.

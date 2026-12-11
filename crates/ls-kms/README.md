@@ -1,0 +1,73 @@
+# Locksmith KMS
+
+Keys that agents and services **use** but never **hold**: encrypt, decrypt, sign and MAC
+through the Locksmith gateway, with every key quantum-safe by default.
+
+## The idea in one picture
+
+```
+  person / CI                 control plane                    gateway                    agent
+  ───────────                 ─────────────                    ───────                    ─────
+  create key  ─────────────▶  makes a seed, wraps it with
+                              the key service, stores only
+                              the wrapped seed + public key
+  grant agent ─────────────▶  kms_key_grants: which agent,
+  (operations, expiry)        which operations, until when
+                                                                              POST /v1/kms/keys/{id}/sign
+                                                              ◀──────────────────────────────────────
+                              material: state, the agent's
+                              operations, wrapped versions ─▶ unwraps the seeds with its
+                                                              own key credential, signs in
+                                                              memory, drops the seeds
+                              kms.used appended (fail closed) ◀ records the use
+                                                              ─────────────────────────────────────▶
+                                                                                         signature
+```
+
+The control plane only **wraps**; the gateway is the only place a version is **unwrapped**,
+exactly like secret data keys. An agent receives results, never key bytes. There is no export.
+
+## Key types
+
+| Spec | Operations | Quantum safety |
+|---|---|---|
+| `aes-256-gcm` (default) | encrypt, decrypt, generate_data_key, re_encrypt | 256-bit symmetric |
+| `x-wing` | the same, plus encrypt with the public key alone, offline | hybrid ML-KEM-768 + X25519 |
+| `hmac-sha-256` | generate_mac, verify_mac | 256-bit symmetric |
+| `ed25519+ml-dsa-65` | sign, verify (both signatures must hold) | hybrid |
+| `ml-dsa-65`, `ml-dsa-87` | sign, verify (FIPS 204) | post-quantum |
+| `ed25519` | sign, verify | classical, for verifiers that need it |
+
+Tokens (ciphertexts, signatures, MACs) start with a 25-byte header naming the key, the version
+and the spec, so a key rotates without breaking what it made. Formats and independent test
+vectors are in `src/wire.rs` and `tests/`.
+
+## Lifecycle
+
+- **Rotate** on demand or on a schedule (`rotation_days`); a due rotation happens on the next
+  read, so no job is needed. Old versions keep decrypting and verifying.
+- **Retire** old versions by raising `min_version` (only up).
+- **Disable** to stop every use at once; **enable** to resume.
+- **Schedule deletion** 7 to 30 days out (default 30); cancel any time before.
+- **Public key** and **verify** need only the public key, so anyone with read access to the
+  project can check a signature without a grant.
+
+## API
+
+Control plane (people, CI): `POST /v1/kms/keys`, `GET /v1/projects/{id}/kms/keys`,
+`GET|PATCH /v1/kms/keys/{id}`, `POST .../rotate`, `POST|DELETE .../deletion`,
+`GET .../versions`, `GET .../public-key`, `POST .../verify`, `GET|POST .../grants`,
+`PATCH|DELETE .../grants/{grant_id}`. See `services/control-plane/openapi.json`.
+
+Gateway (agents): `POST /v1/kms/keys/{key_id}/{operation}` with base64 fields
+(`plaintext`, `ciphertext`, `context`, `new_context`, `message`, `signature`, `mac`).
+Answers are `Cache-Control: no-store`.
+
+## Guarantees
+
+- Seeds live only in zeroizing types, never in logs, errors or responses.
+- A grant is per agent, per key, per operation, with an optional expiry.
+- Every use, allowed or refused, is a `kms.used` ledger event (key, operation, version,
+  outcome, reason; never data). A result is withheld when its use is not recorded.
+- Keys count against the plan's `kms_keys` limit; a limit never blocks decrypting or
+  verifying what an existing key made.

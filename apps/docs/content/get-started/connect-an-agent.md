@@ -54,10 +54,10 @@ before they run; **none** means only the MCP server is set up and nothing blocks
 | Agent | Set up with | Protection |
 |---|---|---|
 | Claude Code | the plugin, or `smith init` | prevention |
-| Cursor | `smith init` | prevention |
+| Cursor | `smith init` | prevention (the `Grep` hook is not yet confirmed live) |
 | Codex | `smith init`, then trust the project and review its hooks once with `/hooks` | prevention, once the hooks are reviewed |
 | Gemini CLI | `smith init`, then trust the folder in `gemini` | prevention, in a trusted folder |
-| GitHub Copilot (VS Code agent mode, CLI) | `smith init` | prevention |
+| GitHub Copilot (VS Code agent mode, CLI) | `smith init` | prevention (the hook blocks on its own before Copilot's fail-open timeout; not yet confirmed live) |
 | Cline | `smith init`, and add the MCP server in Cline's MCP Servers panel | prevention, confirmed with the Cline CLI (a block ends the whole run; the VS Code extension is unconfirmed) |
 | OpenCode | `smith init` | prevention |
 | Kiro | `smith init` | not protected yet (hook installed, not yet confirmed against a live agent) |

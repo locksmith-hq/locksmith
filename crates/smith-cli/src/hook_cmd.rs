@@ -18,22 +18,24 @@ const MAX_INPUT: u64 = 1 << 20;
 /// Below the 10 s timeout `smith init` gives every agent's hook.
 const DEADLINE: Duration = Duration::from_secs(7);
 
-/// Set once an answer is written; a second writer (the watchdog or the panic hook) stays silent.
-static ANSWERED: Mutex<bool> = Mutex::new(false);
+/// The exit code of the answer once one is written; a second writer (the watchdog or the panic
+/// hook) stays silent and exits with that code.
+static ANSWERED: Mutex<Option<u8>> = Mutex::new(None);
 
-/// Write `out` unless an answer was already written. True when this call wrote it.
-fn answer(out: &Out) -> bool {
+/// Write `out` unless an answer was already written. `None` when this call wrote it, else the
+/// code of the answer already written.
+fn answer(out: &Out) -> Option<u8> {
     let mut done = ANSWERED.lock().unwrap_or_else(|e| e.into_inner());
-    if *done {
-        return false;
+    if let Some(code) = *done {
+        return Some(code);
     }
     let (mut o, mut e) = (std::io::stdout(), std::io::stderr());
     let _ = o.write_all(out.stdout.as_bytes());
     let _ = e.write_all(out.stderr.as_bytes());
     let _ = o.flush();
     let _ = e.flush();
-    *done = true;
-    true
+    *done = Some(out.code);
+    None
 }
 
 /// Give the agent's blocking reply and exit (watchdog or panic hook).
@@ -42,8 +44,8 @@ fn block_and_exit(out: &Out, why: &str) -> ! {
         stderr: format!("Locksmith hook {why}\n{}", out.stderr),
         ..out.clone()
     };
-    // When the main path already answered, it is exiting with its own code.
-    let code = if answer(&note) { out.code } else { 0 };
+    // When the main path already answered, exit with its code, so a denial still exits 2.
+    let code = answer(&note).unwrap_or(out.code);
     std::process::exit(i32::from(code))
 }
 
@@ -88,7 +90,7 @@ pub fn run(agent: &str, event: &str) -> Result<ExitCode, Fail> {
     let vault = DaemonVault::default();
     let h = handle(agent, event, &input, &vault).expect("agent checked above");
     vault.audit(agent, event, &h.decision, &h.target);
-    if !answer(&h.out) {
+    if answer(&h.out).is_some() {
         // The watchdog answered first and is exiting the process.
         loop {
             std::thread::park();

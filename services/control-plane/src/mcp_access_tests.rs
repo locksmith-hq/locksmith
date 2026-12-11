@@ -40,6 +40,7 @@ fn tool(name: &str, risk: Risk) -> Tool {
     Tool {
         name: name.into(),
         risk,
+        changed: false,
     }
 }
 
@@ -50,6 +51,7 @@ fn rule(n: u128, subject: Subject, tools: Tools, effect: Effect) -> Rule {
         tools,
         effect,
         expires_at: None,
+        cap: None,
     }
 }
 

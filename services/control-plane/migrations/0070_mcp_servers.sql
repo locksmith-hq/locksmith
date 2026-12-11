@@ -95,6 +95,8 @@ CREATE TABLE mcp_access_rules (
     effect       text        NOT NULL CHECK (effect IN ('allow', 'approve', 'deny')),
     expires_at   timestamptz,
     reason       text        NOT NULL DEFAULT '' CHECK (length(reason) <= 500),
+    -- Written by a project admin, so held to the server's `project_grant_max` as it is when the rule is read.
+    capped       boolean     NOT NULL DEFAULT false,
     created_by   uuid,
     created_at   timestamptz NOT NULL DEFAULT now(),
     CHECK ((user_id IS NOT NULL) = (subject_kind = 'user')),

@@ -1153,10 +1153,17 @@ impl NewMcpRuleBody {
     }
 }
 
+/// Whether a tool's description changed since anyone last reviewed it, as SQL over `mcp_server_tools`.
+macro_rules! changed_sql {
+    () => {
+        "(changed_at IS NOT NULL AND (reviewed_at IS NULL OR reviewed_at < changed_at))"
+    };
+}
+
 macro_rules! rule_columns {
     () => {
         "id, server_id, subject_kind, user_id, group_id, project_id, agent_id, tools, risk_max, tool_names, \
-         effect, expires_at, reason, created_by, created_at"
+         effect, expires_at, reason, capped, created_by, created_at"
     };
 }
 
@@ -1211,9 +1218,11 @@ fn rule_from_row(r: &PgRow) -> Result<McpRule, ApiError> {
     })
 }
 
-/// A stored rule as the evaluator reads it.
-fn eval_rule(r: &PgRow) -> Result<mcp_access::Rule, ApiError> {
+/// A stored rule as the evaluator reads it. `ceiling` is the server's project ceiling now; a rule a project admin
+/// wrote is held to it.
+fn eval_rule(r: &PgRow, ceiling: GrantMax) -> Result<mcp_access::Rule, ApiError> {
     let rule = rule_from_row(r)?;
+    let capped: bool = r.try_get("capped")?;
     let id = || {
         rule.subject_id
             .ok_or_else(|| ApiError::bare(Kind::Internal))
@@ -1242,6 +1251,8 @@ fn eval_rule(r: &PgRow) -> Result<mcp_access::Rule, ApiError> {
         tools,
         effect: rule.effect.effect(),
         expires_at: rule.expires_at,
+        // A ceiling of none leaves the rule only its denies: `Unreviewed` covers no reviewed tool.
+        cap: capped.then(|| ceiling.risk().unwrap_or(Risk::Unreviewed)),
     })
 }
 
@@ -1348,16 +1359,17 @@ async fn require_subject(
     })
 }
 
-/// Whether the caller may add or remove this rule on this server.
+/// Whether the caller may add or remove this rule on this server, and whether the rule is a project admin's, held
+/// to the server's project ceiling whenever it is read.
 async fn may_write_rule(
     c: &mut PgConnection,
     access: &Access,
     org: &OrgBinding,
     server: &McpServer,
     rule: &NewMcpRule,
-) -> Result<(), ApiError> {
+) -> Result<bool, ApiError> {
     if power(c, org, server.steward_group_id).await? >= Power::Steward {
-        return Ok(());
+        return Ok(false);
     }
     match (rule.subject_kind, rule.subject_id) {
         (SubjectKind::Project, Some(project_id)) => {
@@ -1366,7 +1378,7 @@ async fn may_write_rule(
                 return Err(not_yours());
             }
             if rule.effect == RuleEffect::Deny {
-                return Ok(());
+                return Ok(true);
             }
             let ceiling = server.project_grant_max.risk().ok_or_else(|| {
                 ApiError::new(
@@ -1393,7 +1405,7 @@ async fn may_write_rule(
                 }
             };
             if within {
-                Ok(())
+                Ok(true)
             } else {
                 Err(ApiError::new(
                     Kind::PolicyDenied,
@@ -1411,7 +1423,7 @@ async fn may_write_rule(
                     .fetch_optional(&mut *c)
                     .await?;
             match (connected_by.flatten(), org.user) {
-                (Some(by), Some(me)) if by == me => Ok(()),
+                (Some(by), Some(me)) if by == me => Ok(false),
                 _ => Err(not_yours()),
             }
         }
@@ -1443,7 +1455,7 @@ pub async fn add_rule(
     }
     let server = load_server(c, server_id, true).await?;
     require_subject(c, input.subject_kind, input.subject_id).await?;
-    may_write_rule(c, access, org, &server, &input).await?;
+    let capped = may_write_rule(c, access, org, &server, &input).await?;
     let count: i64 =
         sql::query_scalar("SELECT count(*) FROM mcp_access_rules WHERE server_id = $1")
             .bind(server_id)
@@ -1461,8 +1473,9 @@ pub async fn add_rule(
     };
     let row = sql::query(concat!(
         "INSERT INTO mcp_access_rules (org_id, server_id, subject_kind, user_id, group_id, project_id, agent_id, \
-         tools, risk_max, tool_names, effect, expires_at, reason, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10, '{}'), $11, $12, coalesce($13, ''), $14) RETURNING ",
+         tools, risk_max, tool_names, effect, expires_at, reason, capped, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10, '{}'), $11, $12, coalesce($13, ''), $14, $15) \
+         RETURNING ",
         rule_columns!()
     ))
     .bind(org.org_id)
@@ -1482,6 +1495,7 @@ pub async fn add_rule(
     .bind(input.effect.effect().as_str())
     .bind(input.expires_at)
     .bind(input.reason.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+    .bind(capped)
     .bind(org.user)
     .fetch_one(&mut *c)
     .await?;
@@ -1751,18 +1765,20 @@ pub async fn caller_of(
 
 async fn eval_rules(
     c: &mut PgConnection,
-    server_id: Uuid,
+    server: &McpServer,
 ) -> Result<Vec<mcp_access::Rule>, ApiError> {
     let rows = sql::query(concat!(
         "SELECT ",
         rule_columns!(),
         " FROM mcp_access_rules WHERE server_id = $1 LIMIT $2"
     ))
-    .bind(server_id)
+    .bind(server.id)
     .bind(MAX_RULES)
     .fetch_all(c)
     .await?;
-    rows.iter().map(eval_rule).collect()
+    rows.iter()
+        .map(|r| eval_rule(r, server.project_grant_max))
+        .collect()
 }
 
 fn answer(name: String, d: mcp_access::Decision) -> ToolAnswer {
@@ -1810,10 +1826,12 @@ pub async fn check(
             Box::pin(async move {
                 let server = load_server(c, server_id, false).await?;
                 let caller = caller_of(c, q.agent_id).await?;
-                let rules = eval_rules(c, server_id).await?;
-                let tools = sql::query(
-                    "SELECT name, risk FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2",
-                )
+                let rules = eval_rules(c, &server).await?;
+                let tools = sql::query(concat!(
+                    "SELECT name, risk, ",
+                    changed_sql!(),
+                    " AS changed FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2"
+                ))
                 .bind(server_id)
                 .bind(MAX_TOOLS as i64)
                 .fetch_all(&mut *c)
@@ -1825,6 +1843,7 @@ pub async fn check(
                     let tool = mcp_access::Tool {
                         name: r.try_get("name")?,
                         risk: risk_of(r, "risk")?,
+                        changed: r.try_get("changed")?,
                     };
                     let d = mcp_access::decide(&caller, enabled, &rules, &tool, now);
                     answers.push(answer(tool.name, d));
@@ -1837,6 +1856,97 @@ pub async fn check(
         })
         .await?;
     Ok(Json(out))
+}
+
+/// Records what the gateway saw a server list and reads back each tool's review, in two statements whatever the
+/// count. A name listed twice counts once, as first listed, so a later listing never resets its review. A row is
+/// written only when something about the tool changed or its `last_seen` is a minute old, so the hot path mostly
+/// reads.
+async fn record_tools(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    server_id: Uuid,
+    seen: Vec<SeenTool>,
+) -> Result<Vec<mcp_access::Tool>, ApiError> {
+    let mut names = BTreeSet::new();
+    let seen: Vec<SeenTool> = seen
+        .into_iter()
+        .filter(|t| names.insert(t.name.clone()))
+        .collect();
+    if seen.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names: Vec<&str> = seen.iter().map(|t| t.name.as_str()).collect();
+    let titles: Vec<Option<&str>> = seen.iter().map(|t| t.title.as_deref()).collect();
+    let hashes: Vec<Option<&str>> = seen
+        .iter()
+        .map(|t| t.description_sha256.as_deref())
+        .collect();
+    let read_only: Vec<Option<bool>> = seen.iter().map(|t| t.read_only_hint).collect();
+    let destructive: Vec<Option<bool>> = seen.iter().map(|t| t.destructive_hint).collect();
+    sql::query(
+        "INSERT INTO mcp_server_tools AS t (org_id, server_id, name, title, description_sha256, read_only_hint, \
+           destructive_hint) \
+         SELECT $1, $2, u.name, u.title, u.hash, u.ro, u.de \
+           FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[], $7::boolean[]) AS u(name, title, hash, ro, de) \
+         ON CONFLICT (org_id, server_id, name) DO UPDATE SET \
+           title = excluded.title, read_only_hint = excluded.read_only_hint, \
+           destructive_hint = excluded.destructive_hint, last_seen = now(), \
+           description_sha256 = excluded.description_sha256, \
+           risk = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
+                  THEN 'unreviewed' ELSE t.risk END, \
+           reviewed_by = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
+                  THEN NULL ELSE t.reviewed_by END, \
+           reviewed_at = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
+                  THEN NULL ELSE t.reviewed_at END, \
+           changed_at = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
+                  THEN now() ELSE t.changed_at END \
+         WHERE t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
+            OR t.title IS DISTINCT FROM excluded.title \
+            OR t.read_only_hint IS DISTINCT FROM excluded.read_only_hint \
+            OR t.destructive_hint IS DISTINCT FROM excluded.destructive_hint \
+            OR t.last_seen < now() - interval '1 minute'",
+    )
+    .bind(org_id)
+    .bind(server_id)
+    .bind(&names)
+    .bind(&titles)
+    .bind(&hashes)
+    .bind(&read_only)
+    .bind(&destructive)
+    .execute(&mut *c)
+    .await?;
+    let rows = sql::query(concat!(
+        "SELECT name, risk, ",
+        changed_sql!(),
+        " AS changed FROM mcp_server_tools WHERE server_id = $1 AND name = ANY($2)"
+    ))
+    .bind(server_id)
+    .bind(&names)
+    .fetch_all(&mut *c)
+    .await?;
+    let mut known = std::collections::BTreeMap::new();
+    for r in &rows {
+        let name: String = r.try_get("name")?;
+        known.insert(
+            name,
+            (risk_of(r, "risk")?, r.try_get::<bool, _>("changed")?),
+        );
+    }
+    names
+        .into_iter()
+        .map(|name| {
+            let (risk, changed) = known
+                .get(name)
+                .copied()
+                .ok_or_else(|| ApiError::bare(Kind::Internal))?;
+            Ok(mcp_access::Tool {
+                name: name.to_owned(),
+                risk,
+                changed,
+            })
+        })
+        .collect()
 }
 
 /// A server serves only when it is on and, if it needs a secret, still has one.
@@ -1923,45 +2033,17 @@ pub async fn decisions(
             Box::pin(async move {
                 let server = load_server(c, server_id, false).await?;
                 let caller = caller_of(c, input.agent_id).await?;
-                let rules = eval_rules(c, server_id).await?;
+                let rules = eval_rules(c, &server).await?;
                 let enabled = server_on(&server);
                 let now = OffsetDateTime::now_utc();
-                let mut answers = Vec::with_capacity(input.tools.len());
-                for t in input.tools {
-                    let risk: String = sql::query_scalar(
-                        "INSERT INTO mcp_server_tools AS t (org_id, server_id, name, title, description_sha256, \
-                           read_only_hint, destructive_hint) \
-                         VALUES ($1, $2, $3, $4, $5, $6, $7) \
-                         ON CONFLICT (org_id, server_id, name) DO UPDATE SET \
-                           title = excluded.title, read_only_hint = excluded.read_only_hint, \
-                           destructive_hint = excluded.destructive_hint, last_seen = now(), \
-                           description_sha256 = excluded.description_sha256, \
-                           risk = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
-                                  THEN 'unreviewed' ELSE t.risk END, \
-                           reviewed_by = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
-                                  THEN NULL ELSE t.reviewed_by END, \
-                           reviewed_at = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
-                                  THEN NULL ELSE t.reviewed_at END, \
-                           changed_at = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
-                                  THEN now() ELSE t.changed_at END \
-                         RETURNING risk",
-                    )
-                    .bind(org_id)
-                    .bind(server_id)
-                    .bind(&t.name)
-                    .bind(&t.title)
-                    .bind(&t.description_sha256)
-                    .bind(t.read_only_hint)
-                    .bind(t.destructive_hint)
-                    .fetch_one(&mut *c)
-                    .await?;
-                    let tool = mcp_access::Tool {
-                        name: t.name,
-                        risk: Risk::parse(&risk).ok_or_else(|| ApiError::bare(Kind::Internal))?,
-                    };
-                    let d = mcp_access::decide(&caller, enabled, &rules, &tool, now);
-                    answers.push(answer(tool.name, d));
-                }
+                let tools = record_tools(c, org_id, server_id, input.tools).await?;
+                let answers = tools
+                    .into_iter()
+                    .map(|tool| {
+                        let d = mcp_access::decide(&caller, enabled, &rules, &tool, now);
+                        answer(tool.name, d)
+                    })
+                    .collect();
                 Ok::<_, ApiError>(DecisionsAnswer {
                     reachable: mcp_access::reachable(&caller, enabled, &rules, now),
                     tools: answers,

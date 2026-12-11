@@ -28,8 +28,10 @@ The gateway records the tools a server offers the first time an agent lists them
 On the server's **Tools** tab, give each one a risk: **read**, **write** or **destructive**. The hints a server sends
 about its own tools are shown, but they are only hints.
 
-When a server changes a tool's description, the tool goes back to unreviewed, so a tool that changed what it does is
-not covered by a rule you wrote for what it did before.
+When a server changes a tool's description, the tool goes back to unreviewed, so a tool that changed what it does
+doesn't run unseen under a rule you wrote for what it did before. A risk rule stops covering it. A rule that allows
+it by name, or allows all tools, now needs approval for it. Once someone reviews the tool again, those rules work as
+before. A deny still hides it.
 
 ## Write access rules
 
@@ -56,7 +58,9 @@ For one agent and one tool:
 5. Within that level, a rule that names the tool beats a risk rule, which beats an all-tools rule. With the same
    kind of rule, needs approval beats allow.
 
-A risk rule never covers an unreviewed tool: "up to write" means reviewed tools only. For an agent a person
+A risk rule never covers an unreviewed tool: "up to write" means reviewed tools only. A rule a project's admin wrote
+stays within the server's project ceiling as it is now. If a tool is re-reviewed above the ceiling, changes and goes
+back to unreviewed, or an admin lowers the ceiling, the rule stops covering that tool. Its denies always hold. For an agent a person
 connected, a rule on the agent itself can only narrow what its person gets, never widen it.
 
 ## Who may change what

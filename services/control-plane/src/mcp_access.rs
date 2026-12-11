@@ -14,7 +14,11 @@
 //! 5. Within that level a rule that names the tool beats a risk rule, which beats an all-tools rule; with the same
 //!    selector `approve` beats `allow`.
 //!
-//! A risk rule never covers a tool nobody reviewed. On a user agent, a rule on the agent itself can only make the
+//! A risk rule never covers a tool nobody reviewed. A tool whose description changed since anyone reviewed it is
+//! `approve` at best: an `allow` that names it or covers all tools waits for a person until someone reviews it again,
+//! so a rule written for what the tool did before never lets it run unseen. A rule a project admin wrote is held to
+//! the server's current project ceiling every time it is read, so re-reviewing a tool upward, a tool that changed or
+//! a lowered ceiling takes back what the rule gave. On a user agent, a rule on the agent itself can only make the
 //! answer stricter than what its person would get: it narrows, never widens.
 
 use std::collections::BTreeSet;
@@ -152,11 +156,36 @@ pub struct Rule {
     pub tools: Tools,
     pub effect: Effect,
     pub expires_at: Option<OffsetDateTime>,
+    /// For a rule a project admin wrote: the server's project ceiling now. Such a rule's allow or approve covers
+    /// only reviewed tools at or below it; `Some(Risk::Unreviewed)` (a ceiling of none) leaves it only its denies.
+    /// `None` for every other rule.
+    pub cap: Option<Risk>,
 }
 
 impl Rule {
     fn live(&self, now: OffsetDateTime) -> bool {
         self.expires_at.is_none_or(|t| t > now)
+    }
+
+    fn covers(&self, tool: &Tool) -> bool {
+        if !self.tools.covers(tool) {
+            return false;
+        }
+        match self.cap {
+            Some(cap) if self.effect != Effect::Deny => {
+                tool.risk != Risk::Unreviewed && tool.risk <= cap
+            }
+            _ => true,
+        }
+    }
+
+    /// What this rule does to `tool`: an allow on a changed tool waits for a person.
+    fn effect_on(&self, tool: &Tool) -> Effect {
+        if tool.changed && self.effect == Effect::Allow {
+            Effect::Approve
+        } else {
+            self.effect
+        }
     }
 }
 
@@ -177,6 +206,8 @@ pub struct Caller {
 pub struct Tool {
     pub name: String,
     pub risk: Risk,
+    /// Its description changed since anyone last reviewed it.
+    pub changed: bool,
 }
 
 /// Why a tool is hidden.
@@ -239,12 +270,12 @@ impl Decision {
 }
 
 /// The best rule among `rules` (all covering, none deny): named over risk over all, approve over allow.
-fn best<'a>(rules: impl Iterator<Item = &'a Rule>) -> Option<&'a Rule> {
-    rules.max_by_key(|r| (r.tools.rank(), r.effect == Effect::Approve))
+fn best<'a>(rules: impl Iterator<Item = &'a Rule>, tool: &Tool) -> Option<&'a Rule> {
+    rules.max_by_key(|r| (r.tools.rank(), r.effect_on(tool) == Effect::Approve))
 }
 
-fn from_rule(r: &Rule) -> Decision {
-    match r.effect {
+fn from_rule(r: &Rule, tool: &Tool) -> Decision {
+    match r.effect_on(tool) {
         Effect::Allow => Decision::Allow { rule: r.id },
         Effect::Approve => Decision::Approve { rule: r.id },
         Effect::Deny => Decision::Hide {
@@ -270,10 +301,10 @@ pub fn decide(
     }
     let covering: Vec<&Rule> = rules
         .iter()
-        .filter(|r| r.live(now) && r.subject.matches(caller) && r.tools.covers(tool))
+        .filter(|r| r.live(now) && r.subject.matches(caller) && r.covers(tool))
         .collect();
     if let Some(deny) = covering.iter().find(|r| r.effect == Effect::Deny) {
-        return from_rule(deny);
+        return from_rule(deny, tool);
     }
     let user_agent = caller.person.is_some();
     // For a user agent the agent's own rules only narrow, so the person's answer is decided without them.
@@ -285,13 +316,13 @@ pub fn decide(
         .clone()
         .map(|r| r.subject.level())
         .min()
-        .and_then(|level| best(base_rules.filter(|r| r.subject.level() == level)))
+        .and_then(|level| best(base_rules.filter(|r| r.subject.level() == level), tool))
         .map_or(
             Decision::Hide {
                 reason: HideReason::NoRule,
                 rule: None,
             },
-            from_rule,
+            |r| from_rule(r, tool),
         );
     if !user_agent {
         return base;
@@ -301,10 +332,11 @@ pub fn decide(
             .iter()
             .copied()
             .filter(|r| matches!(r.subject, Subject::Agent(_))),
+        tool,
     ) else {
         return base;
     };
-    let own = from_rule(own);
+    let own = from_rule(own, tool);
     if own.strictness() > base.strictness() {
         own
     } else {
@@ -319,6 +351,7 @@ pub fn reachable(caller: &Caller, enabled: bool, rules: &[Rule], now: OffsetDate
         && rules.iter().any(|r| {
             r.live(now)
                 && r.effect != Effect::Deny
+                && r.cap != Some(Risk::Unreviewed)
                 && r.subject.matches(caller)
                 && !(caller.person.is_some() && matches!(r.subject, Subject::Agent(_)))
         })

@@ -53,18 +53,22 @@ fn tools() -> [Tool; 4] {
         Tool {
             name: "r".into(),
             risk: Risk::Read,
+            changed: false,
         },
         Tool {
             name: "w".into(),
             risk: Risk::Write,
+            changed: false,
         },
         Tool {
             name: "x".into(),
             risk: Risk::Destructive,
+            changed: false,
         },
         Tool {
             name: "u".into(),
             risk: Risk::Unreviewed,
+            changed: false,
         },
     ]
 }
@@ -76,6 +80,7 @@ fn r(n: u128, subject: Subject, tools: Tools, effect: Effect) -> Rule {
         tools,
         effect,
         expires_at: None,
+        cap: None,
     }
 }
 
@@ -829,6 +834,15 @@ impl Gen {
         rule.expires_at = self
             .pick(&[None, None, None, Some(-10), Some(3600)])
             .map(|s| now() + Duration::seconds(s));
+        if matches!(subject, Subject::Project(_)) {
+            rule.cap = self.pick(&[
+                None,
+                Some(Risk::Unreviewed),
+                Some(Risk::Read),
+                Some(Risk::Write),
+                Some(Risk::Destructive),
+            ]);
+        }
         rule
     }
 
@@ -869,7 +883,19 @@ fn invariants_hold_over_generated_rule_sets() {
             let reach = reachable(&caller, true, &rules, now());
             // A server that is off hides everything, whatever the rules.
             assert!(!reachable(&caller, false, &rules, now()), "{round}");
-            for t in tools() {
+            let changed = [
+                Tool {
+                    name: "r".into(),
+                    risk: Risk::Unreviewed,
+                    changed: true,
+                },
+                Tool {
+                    name: "u".into(),
+                    risk: Risk::Unreviewed,
+                    changed: true,
+                },
+            ];
+            for t in tools().into_iter().chain(changed) {
                 assert_eq!(
                     decide(&caller, false, &rules, &t, now()),
                     Off.decision(),
@@ -891,13 +917,21 @@ fn invariants_hold_over_generated_rule_sets() {
                         "{}",
                         ctx()
                     );
-                    assert!(rule.tools.covers(&t), "{}", ctx());
+                    assert!(rule.covers(&t), "{}", ctx());
                     let effect = match before {
                         Decision::Allow { .. } => ALLOW,
                         Decision::Approve { .. } => APPROVE,
                         Decision::Hide { .. } => DENY,
                     };
-                    assert_eq!(rule.effect, effect, "{}", ctx());
+                    assert_eq!(rule.effect_on(&t), effect, "{}", ctx());
+                    // A rule held to a project ceiling only lets through reviewed tools at or below it.
+                    if let (Some(cap), false) = (rule.cap, effect == DENY) {
+                        assert!(t.risk != Risk::Unreviewed && t.risk <= cap, "{}", ctx());
+                    }
+                }
+                // A tool that changed since its review never runs without a person.
+                if t.changed {
+                    assert!(!matches!(before, Decision::Allow { .. }), "{}", ctx());
                 }
                 // Not reachable: nothing is usable.
                 if !reach {
@@ -968,5 +1002,201 @@ fn invariants_hold_over_generated_rule_sets() {
                 }
             }
         }
+    }
+}
+
+fn changed_tool(name: &str) -> Tool {
+    Tool {
+        name: name.into(),
+        risk: Risk::Unreviewed,
+        changed: true,
+    }
+}
+
+#[test]
+fn named_allow_on_a_changed_tool_waits_for_a_person() {
+    // An admin allowed `send_email` by name; the upstream then changed its description, so nobody has reviewed what
+    // it does now.
+    let rules = [r(1, Subject::Everyone, named(&["send_email"]), ALLOW)];
+    for caller in [service(), user()] {
+        assert_eq!(
+            decide(&caller, true, &rules, &changed_tool("send_email"), now()),
+            Decision::Approve { rule: id(101) }
+        );
+        // Reviewed again, the rule allows it as before.
+        let reviewed = Tool {
+            name: "send_email".into(),
+            risk: Risk::Write,
+            changed: false,
+        };
+        assert_eq!(
+            decide(&caller, true, &rules, &reviewed, now()),
+            Decision::Allow { rule: id(101) }
+        );
+    }
+}
+
+#[test]
+fn all_tools_allow_on_a_changed_tool_waits_for_a_person_and_a_deny_still_hides_it() {
+    // What migration 0070 writes for an old binding's default: everyone, all tools, allow.
+    let allow = r(1, Subject::Everyone, ALL, ALLOW);
+    assert_eq!(
+        decide(
+            &user(),
+            true,
+            std::slice::from_ref(&allow),
+            &changed_tool("t"),
+            now()
+        ),
+        Decision::Approve { rule: id(101) }
+    );
+    // A tool first seen and never reviewed is not a changed one: the old default keeps working for it.
+    let fresh = Tool {
+        name: "t".into(),
+        risk: Risk::Unreviewed,
+        changed: false,
+    };
+    assert_eq!(
+        decide(&user(), true, std::slice::from_ref(&allow), &fresh, now()),
+        Decision::Allow { rule: id(101) }
+    );
+    // An approve stays approve and a deny stays a deny.
+    let approve = r(2, Subject::User(id(X)), named(&["t"]), APPROVE);
+    assert_eq!(
+        decide(
+            &user(),
+            true,
+            &[allow.clone(), approve],
+            &changed_tool("t"),
+            now()
+        ),
+        Decision::Approve { rule: id(102) }
+    );
+    let deny = r(3, Subject::Everyone, named(&["t"]), DENY);
+    assert_eq!(
+        decide(&user(), true, &[allow, deny], &changed_tool("t"), now()),
+        Decision::Hide {
+            reason: HideReason::Denied,
+            rule: Some(id(103))
+        }
+    );
+}
+
+#[test]
+fn a_project_admins_rule_is_held_to_the_ceiling_the_server_has_now() {
+    let project_rule = |tools: Tools, cap: Option<Risk>| {
+        let mut rule = r(1, Subject::Project(id(P)), tools, ALLOW);
+        rule.cap = cap;
+        rule
+    };
+    let delete_repo = |risk: Risk| Tool {
+        name: "delete_repo".into(),
+        risk,
+        changed: false,
+    };
+    let no_rule = Decision::Hide {
+        reason: HideReason::NoRule,
+        rule: None,
+    };
+    for caller in [service(), user()] {
+        // Written when `delete_repo` was reviewed `read` under a `read` ceiling.
+        let rule = project_rule(named(&["delete_repo"]), Some(Risk::Read));
+        assert_eq!(
+            decide(
+                &caller,
+                true,
+                std::slice::from_ref(&rule),
+                &delete_repo(Risk::Read),
+                now()
+            ),
+            Decision::Allow { rule: id(101) }
+        );
+        // Re-reviewed above the ceiling after the rule exists: the rule no longer covers it.
+        assert_eq!(
+            decide(
+                &caller,
+                true,
+                std::slice::from_ref(&rule),
+                &delete_repo(Risk::Destructive),
+                now()
+            ),
+            no_rule
+        );
+        // Its description changed, so it is unreviewed: not covered either.
+        assert_eq!(
+            decide(
+                &caller,
+                true,
+                std::slice::from_ref(&rule),
+                &changed_tool("delete_repo"),
+                now()
+            ),
+            no_rule
+        );
+        // The ceiling was lowered to none: only the project admin's denies are left, and the server is not reachable
+        // through the rule.
+        let lowered = project_rule(named(&["delete_repo"]), Some(Risk::Unreviewed));
+        assert_eq!(
+            decide(
+                &caller,
+                true,
+                std::slice::from_ref(&lowered),
+                &delete_repo(Risk::Read),
+                now()
+            ),
+            no_rule
+        );
+        assert!(!reachable(&caller, true, &[lowered], now()));
+        // An all-tools rule held to `write` covers reviewed tools up to `write` only.
+        let all = project_rule(ALL, Some(Risk::Write));
+        assert_eq!(
+            decide(
+                &caller,
+                true,
+                std::slice::from_ref(&all),
+                &delete_repo(Risk::Write),
+                now()
+            ),
+            Decision::Allow { rule: id(101) }
+        );
+        assert_eq!(
+            decide(
+                &caller,
+                true,
+                &[all],
+                &delete_repo(Risk::Destructive),
+                now()
+            ),
+            no_rule
+        );
+        // A rule an owner or admin wrote for the project is not held to the ceiling.
+        let admins = project_rule(named(&["delete_repo"]), None);
+        assert_eq!(
+            decide(
+                &caller,
+                true,
+                &[admins],
+                &delete_repo(Risk::Destructive),
+                now()
+            ),
+            Decision::Allow { rule: id(101) }
+        );
+        // A project admin's deny holds whatever the ceiling.
+        let mut deny = project_rule(named(&["delete_repo"]), Some(Risk::Unreviewed));
+        deny.effect = DENY;
+        let everyone = r(2, Subject::Everyone, ALL, ALLOW);
+        assert_eq!(
+            decide(
+                &caller,
+                true,
+                &[deny, everyone],
+                &delete_repo(Risk::Read),
+                now()
+            ),
+            Decision::Hide {
+                reason: HideReason::Denied,
+                rule: Some(id(101))
+            }
+        );
     }
 }

@@ -976,3 +976,208 @@ async fn a_client_names_every_rule_subject_by_the_public_id_the_api_showed_it() 
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.body);
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Review findings: changed tools, the project ceiling at read time, and the decisions write path
+
+#[tokio::test]
+async fn a_tool_that_changed_waits_for_a_person_under_a_named_or_all_tools_allow_until_reviewed_again()
+ {
+    let w = world().await;
+    let x = workspace(&w, "rug-pull").await;
+    let service = agent(&w, x.id, "ci", None).await;
+    let server = connect(&w, x.id, open_server("mail")).await;
+    // What migration 0070 writes for an old binding: everyone gets all tools, and a tool table becomes named rules.
+    rule(
+        &w,
+        x.id,
+        server,
+        json!({ "subject_kind": "everyone", "tools": "all", "effect": "allow" }),
+    )
+    .await;
+    rule(
+        &w,
+        x.id,
+        server,
+        json!({ "subject_kind": "service_agents", "tools": "named", "tool_names": ["send_email"],
+                "effect": "allow" }),
+    )
+    .await;
+    let tools = json!([seen("send_email", 'a'), seen("list_inbox", 'a')]);
+    // First seen and never reviewed: the old rules keep working.
+    let first = decisions(&w, x.id, server, service, tools).await;
+    assert_eq!(by_tool(&first)["send_email"], d("allow"));
+    assert_eq!(by_tool(&first)["list_inbox"], d("allow"));
+
+    // Both descriptions change upstream: neither runs without a person until someone looks again.
+    let changed = json!([seen("send_email", 'b'), seen("list_inbox", 'b')]);
+    let after = decisions(&w, x.id, server, service, changed.clone()).await;
+    assert_eq!(by_tool(&after)["send_email"], d("approve"));
+    assert_eq!(by_tool(&after)["list_inbox"], d("approve"));
+    // The check a person runs agrees.
+    let check = as_in(&w, "olga", x.id)
+        .get(&format!("{SERVERS}/{server}/check?agent_id={service}"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(by_tool(&check)["send_email"], d("approve"));
+
+    // Reviewed again, the rule covers it as before; the other stays waiting.
+    review(&w, x.id, server, "send_email", "write").await;
+    let reviewed = decisions(&w, x.id, server, service, changed.clone()).await;
+    assert_eq!(by_tool(&reviewed)["send_email"], d("allow"));
+    assert_eq!(by_tool(&reviewed)["list_inbox"], d("approve"));
+    // Marked unreviewed again by hand, it waits again.
+    review(&w, x.id, server, "send_email", "unreviewed").await;
+    let undone = decisions(&w, x.id, server, service, changed).await;
+    assert_eq!(by_tool(&undone)["send_email"], d("approve"));
+}
+
+#[tokio::test]
+async fn a_project_admins_rule_follows_the_servers_ceiling_and_the_tools_review_after_it_was_written()
+ {
+    let w = world().await;
+    let x = workspace(&w, "ceiling-later").await;
+    let carol = member(&w, x.id, "carol", "member").await;
+    let mine = project(&w, x.id, "mine").await;
+    w.exec(
+        "INSERT INTO project_members (org_id, project_id, user_id, role) \
+         SELECT org_id, id, $2, 'admin' FROM projects WHERE id = $1",
+        &[mine, carol],
+    )
+    .await;
+    let carols = agent(&w, x.id, "carols", Some(carol)).await;
+    let server = connect(&w, x.id, open_server("repo")).await;
+    let tools = json!([seen("delete_repo", 'a'), seen("list_repos", 'a')]);
+    decisions(&w, x.id, server, carols, tools.clone()).await;
+    review(&w, x.id, server, "delete_repo", "read").await;
+    review(&w, x.id, server, "list_repos", "read").await;
+    // Carol, the project's admin, gives her project both tools while they are `read` under a `read` ceiling.
+    add_rule(
+        &w,
+        "carol",
+        x.id,
+        server,
+        json!({ "subject_kind": "project", "subject_id": mine, "tools": "named",
+                "tool_names": ["delete_repo", "list_repos"], "effect": "allow" }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let now = decisions(&w, x.id, server, carols, tools.clone()).await;
+    assert_eq!(by_tool(&now)["delete_repo"], d("allow"));
+
+    // An admin re-reviews `delete_repo` as destructive: carol's rule no longer covers it.
+    review(&w, x.id, server, "delete_repo", "destructive").await;
+    let rereviewed = decisions(&w, x.id, server, carols, tools.clone()).await;
+    assert_eq!(by_tool(&rereviewed)["delete_repo"], hidden("no_rule"));
+    assert_eq!(by_tool(&rereviewed)["list_repos"], d("allow"));
+
+    // `list_repos` changes upstream and drops to unreviewed: not covered either.
+    let drift = json!([seen("delete_repo", 'a'), seen("list_repos", 'b')]);
+    let drifted = decisions(&w, x.id, server, carols, drift.clone()).await;
+    assert_eq!(by_tool(&drifted)["list_repos"], hidden("no_rule"));
+    review(&w, x.id, server, "list_repos", "read").await;
+    assert_eq!(
+        by_tool(&decisions(&w, x.id, server, carols, drift.clone()).await)["list_repos"],
+        d("allow")
+    );
+
+    // An admin lowers the ceiling to none: the rule gives nothing, and the server is out of reach through it.
+    as_in(&w, "olga", x.id)
+        .patch(
+            &format!("{SERVERS}/{server}"),
+            json!({ "project_grant_max": "none" }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let lowered = decisions(&w, x.id, server, carols, drift.clone()).await;
+    assert_eq!(by_tool(&lowered)["list_repos"], hidden("no_rule"));
+    assert_eq!(lowered["reachable"], false);
+
+    // The same rule written by an owner is not held to the ceiling.
+    rule(
+        &w,
+        x.id,
+        server,
+        json!({ "subject_kind": "project", "subject_id": mine, "tools": "named",
+                "tool_names": ["delete_repo"], "effect": "allow" }),
+    )
+    .await;
+    let owners = decisions(&w, x.id, server, carols, drift).await;
+    assert_eq!(by_tool(&owners)["delete_repo"], d("allow"));
+    assert_eq!(owners["reachable"], true);
+}
+
+#[tokio::test]
+async fn decisions_count_a_name_once_and_leave_unchanged_tools_unwritten() {
+    let w = world().await;
+    let x = workspace(&w, "write-load").await;
+    let service = agent(&w, x.id, "ci", None).await;
+    let server = connect(&w, x.id, open_server("dupes")).await;
+    rule(
+        &w,
+        x.id,
+        server,
+        json!({ "subject_kind": "everyone", "tools": "risk", "risk_max": "read", "effect": "allow" }),
+    )
+    .await;
+    decisions(&w, x.id, server, service, json!([seen("t", 'a')])).await;
+    review(&w, x.id, server, "t", "read").await;
+    // The upstream lists `t` twice with different descriptions: the first listing counts and the review stays.
+    let twice = json!([seen("t", 'a'), seen("t", 'b')]);
+    for _ in 0..3 {
+        let answer = decisions(&w, x.id, server, service, twice.clone()).await;
+        assert_eq!(answer["tools"].as_array().unwrap().len(), 1, "{answer}");
+        assert_eq!(by_tool(&answer)["t"], d("allow"));
+    }
+    let mut c = w.pg.admin().await;
+    let before = tool_row(&mut c, server).await;
+    assert_eq!(before.get::<String, _>("risk"), "read");
+    // Listed again unchanged within the minute: the row is not rewritten.
+    decisions(
+        &w,
+        x.id,
+        server,
+        service,
+        json!([seen("t", 'a'), seen("u", 'a')]),
+    )
+    .await;
+    let after = tool_row(&mut c, server).await;
+    assert_eq!(
+        before.get::<String, _>("version"),
+        after.get::<String, _>("version")
+    );
+    // A new tool in the same listing is recorded.
+    let known: i64 =
+        sql::query_scalar("SELECT count(*) FROM mcp_server_tools WHERE server_id = $1")
+            .bind(server)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(known, 2);
+    // A listing a minute after the last one refreshes `last_seen`.
+    sql::query("UPDATE mcp_server_tools SET last_seen = now() - interval '2 minutes' WHERE name = 't' AND server_id = $1")
+        .bind(server)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    decisions(&w, x.id, server, service, json!([seen("t", 'a')])).await;
+    let refreshed: bool = sql::query_scalar(
+        "SELECT last_seen > now() - interval '1 minute' FROM mcp_server_tools WHERE name = 't' AND server_id = $1",
+    )
+    .bind(server)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert!(refreshed);
+}
+
+async fn tool_row(c: &mut sqlx_postgres::PgConnection, server: Uuid) -> sqlx_postgres::PgRow {
+    sql::query(
+        "SELECT risk, xmin::text AS version FROM mcp_server_tools WHERE name = 't' AND server_id = $1",
+    )
+    .bind(server)
+    .fetch_one(c)
+    .await
+    .unwrap()
+}

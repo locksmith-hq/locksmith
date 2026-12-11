@@ -122,7 +122,7 @@ fn tool_error(e: ApiError) -> CallToolResult {
         Kind::Internal | Kind::Unavailable => None,
         _ => e.detail,
     };
-    CallToolResult::structured_error(json!({"error": {
+    ls_mcp_server::error_result(json!({"error": {
         "code": e.kind.slug(),
         "status": e.kind.status().as_u16(),
         "message": detail,
@@ -165,7 +165,7 @@ pub async fn call(
         }
         "pause_agents" => {
             let _a: PauseAgentsArgs = parse(args)?;
-            Ok(CallToolResult::structured_error(json!({"error": {
+            Ok(ls_mcp_server::error_result(json!({"error": {
                 "code": "not_available",
                 "status": 501,
                 "message": NOT_AVAILABLE_PAUSE_AGENTS,

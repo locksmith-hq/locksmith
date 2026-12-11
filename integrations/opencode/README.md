@@ -15,6 +15,10 @@ project plugin off.
 What is checked: `bash` commands (secret reads, environment dumps) and `read` of `.env`-style files.
 Any other tool name passes as unknown, and an unexpected shape of a known tool is blocked.
 
+Checked live on 2026-12-11 with OpenCode 1.19.6 (`npm i opencode-ai`, a scripted model): the plugin
+loaded and blocked both `bash` `cat .env` and `read` of `.env`, and the agent got the block message.
+The label stays unknown until recorded fixtures replace the doc-derived ones.
+
 Install: run `smith init --yes` in the repository. `smith init` does not edit the user-level
 `~/.config/opencode/opencode.json`.
 

@@ -49,6 +49,9 @@ wait_ok() {
 }
 wait_ok http://localhost:8080/readyz || fail "server /readyz"
 wait_ok http://localhost:8081/healthz || fail "gateway /healthz"
+# MCP clients find the sign-in from the gateway alone (OAuth discovery, RFC 9728).
+curl -fsS http://localhost:8081/.well-known/oauth-protected-resource/mcp \
+  | grep -q '"authorization_servers":\["http://localhost:8080/v1/oauth"\]' || fail "the gateway's OAuth discovery for MCP clients"
 DISCOVERY=http://localhost:8180/realms/locksmith/.well-known/openid-configuration
 wait_ok "$DISCOVERY" || fail "sign-in discovery"
 curl -fsS http://localhost:8080/config.json | grep -q '"oidcIssuer":"http://localhost:8180/realms/locksmith"' \

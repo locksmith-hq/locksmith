@@ -32,11 +32,19 @@ const HOW: Record<Rendered["kind"], string> = {
   code: "A few lines of code",
 };
 
-/** The server a client connects to. Tools a person uses sign in as that person; agent code uses the agent's token. */
+/** The server a client connects to. Tools a person uses sign in as that person; agent code uses the agent's token.
+ * The gateway is not named `locksmith`: that is the local server `smith init` writes into a repository, and a client
+ * that merges user and project settings (Codex) refuses to start when one name is both a URL and a command. */
 function serverFor(where: Where, url: string, kind: Integration["kind"]): Server {
   if (where === "local") return { transport: "stdio", name: "locksmith", command: "smith", args: ["mcp"] };
   const auth = where === "hub" || kind !== "framework" ? "oauth" : "token";
-  return { transport: "http", name: where === "hub" ? "locksmith-hub" : "locksmith", url, auth, tokenEnv: TOKEN_ENV };
+  return {
+    transport: "http",
+    name: where === "hub" ? "locksmith-hub" : "locksmith-gateway",
+    url,
+    auth,
+    tokenEnv: TOKEN_ENV,
+  };
 }
 
 /** A client's logo. One-colour logos are drawn in the text colour so they read in light and dark themes. */

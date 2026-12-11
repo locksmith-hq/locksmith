@@ -72,8 +72,23 @@ pub(super) async fn call_tool(h: &Harness, sid: &str, name: &str, args: Value) -
     msg
 }
 
-pub(super) fn structured(msg: &Value) -> &Value {
-    &msg["result"]["structuredContent"]
+/// A tool result's JSON: `structuredContent` on success; on an error (`isError`), the JSON in its
+/// text, which must come without `structuredContent` (clients check that against the output schema
+/// even on an error).
+pub(super) fn structured(msg: &Value) -> Value {
+    let result = &msg["result"];
+    if result["isError"] == true {
+        assert!(
+            result["structuredContent"].is_null(),
+            "an error with structuredContent: {msg}"
+        );
+        let text = result["content"][0]["text"].as_str().expect("error text");
+        let json = text
+            .strip_prefix(ls_mcp_server::ERROR_PREFIX)
+            .expect("error prefix");
+        return serde_json::from_str(json).expect("error JSON");
+    }
+    result["structuredContent"].clone()
 }
 
 #[tokio::test]
@@ -284,7 +299,7 @@ async fn mcp_relay_says_which_check_a_malformed_request_failed() {
     ] {
         let msg = call_tool(&h, &sid, "relay_http_request", args).await;
         assert_eq!(msg["result"]["isError"], true, "{msg}");
-        let err = &structured(&msg)["error"];
+        let err = structured(&msg)["error"].clone();
         assert_eq!(err["code"], "bad_request", "{msg}");
         assert_eq!(err["reason"], reason, "{msg}");
     }
@@ -305,7 +320,7 @@ async fn mcp_relay_without_a_grant_is_a_typed_refusal_and_unwraps_nothing() {
     )
     .await;
     assert_eq!(msg["result"]["isError"], true, "{msg}");
-    let err = &structured(&msg)["error"];
+    let err = structured(&msg)["error"].clone();
     assert_eq!(err["code"], "no_grant");
     assert_eq!(err["status"], 403);
     assert_eq!(h.kms_calls().await, 0);

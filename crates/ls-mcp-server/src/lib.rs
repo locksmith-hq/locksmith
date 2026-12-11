@@ -8,7 +8,7 @@
 pub mod explain;
 pub mod upstream;
 
-use rmcp::model::{CallToolResult, JsonObject, Tool};
+use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -50,14 +50,40 @@ pub fn tool_from_def(def: &ToolDef) -> Tool {
     tool
 }
 
-/// The HTTP-style status a failed tool call carries in `structured_content` at `/error/status`.
-/// `None` for a successful result or when no status is present.
-pub fn error_status(result: &CallToolResult) -> Option<u64> {
+/// The words before the JSON in an error's text (see [`error_result`]).
+pub const ERROR_PREFIX: &str = "Locksmith error: ";
+
+/// A failed tool call: `error` (an object such as `{"error": {"code", "status"}}`) in the text after
+/// [`ERROR_PREFIX`], with `isError` set and no `structuredContent`. Every tool here declares an
+/// output schema for its result, and MCP clients built on the TypeScript SDK (Gemini CLI, Cline,
+/// OpenCode, VS Code...) check `structuredContent` against that schema even on an error, so an
+/// error object there turns into "Structured content does not match the tool's output schema" and
+/// the agent never sees the real code. The prefix keeps the text from parsing as JSON, because
+/// Gemini CLI fills a missing `structuredContent` from a text that does (and then fails the same
+/// check). Agents and [`error_status`] still read the JSON.
+pub fn error_result(error: Value) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(format!("{ERROR_PREFIX}{error}"))])
+}
+
+/// The JSON object of a failed tool call made by [`error_result`] (or, from an older server, its
+/// `structuredContent`). `None` for a successful result.
+pub fn error_body(result: &CallToolResult) -> Option<Value> {
     if result.is_error != Some(true) {
         return None;
     }
-    result
-        .structured_content
+    if let Some(v) = &result.structured_content {
+        return Some(v.clone());
+    }
+    result.content.iter().find_map(|c| {
+        let text = &c.as_text()?.text;
+        serde_json::from_str::<Value>(text.strip_prefix(ERROR_PREFIX).unwrap_or(text)).ok()
+    })
+}
+
+/// The HTTP-style status a failed tool call carries at `/error/status`.
+/// `None` for a successful result or when no status is present.
+pub fn error_status(result: &CallToolResult) -> Option<u64> {
+    error_body(result)
         .as_ref()
         .and_then(|v| v.pointer("/error/status"))
         .and_then(Value::as_u64)
@@ -856,13 +882,12 @@ mod tests {
     }
 
     fn failed(status: Option<u64>, is_error: bool) -> CallToolResult {
-        let mut r = if is_error {
-            CallToolResult::error(vec![])
+        let body = status.map_or(json!({"error": {}}), |s| json!({"error": {"status": s}}));
+        if is_error {
+            error_result(body)
         } else {
-            CallToolResult::success(vec![])
-        };
-        r.structured_content = status.map(|s| json!({"error": {"status": s}}));
-        r
+            CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+        }
     }
 
     #[test]
@@ -871,5 +896,19 @@ mod tests {
         assert_eq!(error_status(&failed(Some(501), true)), Some(501));
         assert_eq!(error_status(&failed(None, true)), None);
         assert_eq!(error_status(&failed(Some(401), false)), None);
+    }
+
+    #[test]
+    fn an_error_result_has_no_structured_content() {
+        // A client checks structuredContent against the tool's output schema even when isError is
+        // set; the error lives in the text only.
+        let r = error_result(json!({"error": {"code": "denied", "status": 403}}));
+        assert_eq!(r.is_error, Some(true));
+        assert!(r.structured_content.is_none());
+        // Not JSON as a whole, so no client turns it back into structuredContent.
+        let text = &r.content[0].as_text().unwrap().text;
+        assert!(serde_json::from_str::<Value>(text).is_err(), "{text}");
+        assert_eq!(error_body(&r).unwrap()["error"]["code"], "denied");
+        assert_eq!(error_status(&r), Some(403));
     }
 }

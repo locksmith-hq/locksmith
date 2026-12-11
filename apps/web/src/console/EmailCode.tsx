@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@locksmith-hq/ui/input-otp";
 import { Mark } from "@locksmith-hq/ui/mark";
 import { Spinner } from "@locksmith-hq/ui/spinner";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export const SECOND_STEP = "urn:locksmith:problem:second-step-required";
 export const METHOD_NOT_ALLOWED = "urn:locksmith:problem:sign-in-method-not-allowed";
@@ -202,12 +202,26 @@ function CardPage({ title, lede, children }: { title: string; lede: React.ReactN
 
 /** Between sign-in and the console: the workspace (or the user) asks for a code. */
 export function EmailCodePage({ api, done, signOut }: { api: CodeApi; done: () => void; signOut: () => void }) {
+  // Whether the user turned codes on themselves: then a sign-in pass does not skip them, so the page does not offer one.
+  const [own, setOwn] = useState<boolean>();
+  const watched = useMemo<CodeApi>(() => {
+    const tap = (s: CodeStatus) => (setOwn(s.ask_every_sign_in), s);
+    return {
+      status: () => api.status().then(tap),
+      send: () => api.send().then(tap),
+      verify: (code) => api.verify(code).then(tap),
+    };
+  }, [api]);
   return (
     <CardPage title="Check your email" lede="Enter the code we sent you to finish signing in.">
-      <EmailCodeForm api={api} done={done} />
-      <p className="m-0 text-sm text-muted-foreground">
-        Can't get the email? Ask an owner or admin of the workspace for a sign-in pass.
-      </p>
+      <EmailCodeForm api={watched} done={done} />
+      {own !== undefined && (
+        <p className="m-0 text-sm text-muted-foreground">
+          {own
+            ? "Can't get the email? Look in your spam folder, and ask whoever runs this Locksmith to check that it can send email. You turned codes on yourself, so a sign-in pass does not skip them."
+            : "Can't get the email? Ask an owner or admin of the workspace for a sign-in pass."}
+        </p>
+      )}
       <Button variant="ghost" size="sm" className="mt-1" onClick={signOut}>
         Use another account
       </Button>

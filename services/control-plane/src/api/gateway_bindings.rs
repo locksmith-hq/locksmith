@@ -159,6 +159,28 @@ async fn require_secret(
         .ok_or_else(|| ApiError::validation(format!("`{field}` is not a secret of this org")))
 }
 
+/// An MCP server's secret is its credential and nothing else: it gets no binding.
+async fn refuse_server_secrets(c: &mut PgConnection, secrets: &[Uuid]) -> Result<(), ApiError> {
+    for secret_id in secrets {
+        if super::mcp_servers::is_server_secret(c, *secret_id).await? {
+            return Err(ApiError::conflict(
+                "the secret is an MCP server's credential: it is used for nothing else",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// MCP servers have their own API: a binding of kind `mcp` is no longer made.
+fn refuse_mcp(kind: BindingKind) -> Result<(), ApiError> {
+    if kind == BindingKind::Mcp {
+        return Err(ApiError::validation(
+            "MCP servers are connected with `/v1/mcp-servers`",
+        ));
+    }
+    Ok(())
+}
+
 fn kind_text(kind: BindingKind) -> Result<Text, ApiError> {
     Text::parse(kind.as_str()).map_err(|_| ApiError::bare(Kind::Internal))
 }
@@ -192,6 +214,9 @@ pub(super) async fn bind_catalog(
     secret_id: Uuid,
     service: &crate::service_catalog::Service,
 ) -> Result<(), ApiError> {
+    if super::mcp_servers::is_server_secret(c, secret_id).await? {
+        return Ok(());
+    }
     let wanted = serde_json::to_value(service.spec(secret_id))
         .map_err(|_| ApiError::bare(Kind::Internal))?;
     let rows = sql::query(
@@ -359,6 +384,7 @@ pub async fn create(
     ApiJson(input): ApiJson<NewGatewayBinding>,
 ) -> Result<Response, ApiError> {
     spec::name(&input.name)?;
+    refuse_mcp(input.kind)?;
     let checked = spec::parse(input.kind, input.spec)?;
     writer(&org)?;
     let binding = state
@@ -369,6 +395,9 @@ pub async fn create(
                 for other in &checked.others {
                     require_secret(c, *other, "spec").await?;
                 }
+                let mut secrets = checked.others.clone();
+                secrets.push(checked.secret_id);
+                refuse_server_secrets(c, &secrets).await?;
                 let count: i64 = sql::query_scalar("SELECT count(*) FROM gateway_binding_defs")
                     .fetch_one(&mut *c)
                     .await?;
@@ -442,11 +471,15 @@ pub async fn replace(
                         .await?
                         .ok_or_else(ApiError::not_found)?;
                 let kind = stored_kind(&current)?;
+                refuse_mcp(kind)?;
                 let checked = spec::parse(kind, input.spec)?;
                 require_secret(c, checked.secret_id, "spec.secret_id").await?;
                 for other in &checked.others {
                     require_secret(c, *other, "spec").await?;
                 }
+                let mut secrets = checked.others.clone();
+                secrets.push(checked.secret_id);
+                refuse_server_secrets(c, &secrets).await?;
                 let row = sql::query(concat!(
                     "UPDATE gateway_binding_defs SET name = $2, spec = $3::jsonb, \
                      source = 'manual', pinned_by = NULL, updated_at = now() \
@@ -549,19 +582,20 @@ pub async fn document(
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
+                let mcp_upstream = super::mcp_servers::upstreams(&mut *c).await?;
                 let rows = sql::query(
                     "SELECT kind, name, source, spec::text AS spec FROM gateway_binding_defs \
-                     ORDER BY id LIMIT $1",
+                     WHERE kind <> 'mcp' ORDER BY id LIMIT $1",
                 )
                 .bind(MAX_BINDINGS)
-                .fetch_all(c)
+                .fetch_all(&mut *c)
                 .await?;
                 let mut doc = OrgBindingsDocument {
                     org_id,
                     binding: Vec::new(),
                     git_binding: Vec::new(),
                     aws_binding: Vec::new(),
-                    mcp_upstream: Vec::new(),
+                    mcp_upstream,
                 };
                 for r in &rows {
                     let mut spec: Value = json_column(r, "spec")?;
@@ -579,13 +613,8 @@ pub async fn document(
                         }
                         BindingKind::Git => doc.git_binding.push(spec),
                         BindingKind::Aws => doc.aws_binding.push(spec),
-                        BindingKind::Mcp => {
-                            if let Some(fields) = spec.as_object_mut() {
-                                let name: String = r.try_get("name")?;
-                                fields.insert("name".to_owned(), Value::String(name));
-                            }
-                            doc.mcp_upstream.push(spec);
-                        }
+                        // Moved to `mcp_servers` (migration 0067); none is left.
+                        BindingKind::Mcp => {}
                     }
                 }
                 Ok::<_, ApiError>(doc)
@@ -749,6 +778,8 @@ pub async fn pin(
                         "`agent_id` is not an agent of this org",
                     ));
                 }
+                // A server's credential is never pinned anywhere.
+                refuse_server_secrets(c, &[secret_id]).await?;
                 // A secret that has any binding keeps it.
                 if let Some(existing) = relay_of(c, secret_id).await? {
                     return Ok(existing);

@@ -331,15 +331,44 @@ async fn the_gateway_reads_the_named_orgs_bindings_as_its_document_and_nothing_e
         r.expect(StatusCode::CREATED);
     };
     post(x.id, relay(x.s1)).await;
-    let mcp = json!({
-        "url": "https://mcp.linear.app/mcp", "secret_id": x.s2, "header": "Authorization",
-        "template": "Bearer {secret}", "tools": { "list_issues": "allow" },
+    // A binding of kind `mcp` is no longer made: servers have their own API.
+    let r = w
+        .anonymous()
+        .dev(x.id)
+        .post(
+            BINDINGS,
+            json!({ "kind": "mcp", "name": "linear", "spec": {
+                "url": "https://mcp.example.com/mcp", "secret_id": x.s2, "header": "Authorization",
+                "template": "Bearer {secret}",
+            } }),
+        )
+        .await;
+    r.expect(StatusCode::BAD_REQUEST);
+    let r = w
+        .anonymous()
+        .dev(x.id)
+        .post(
+            "/v1/mcp-servers",
+            json!({
+                "slug": "linear", "display_name": "Linear", "url": "https://mcp.example.com/mcp",
+                "credential": { "auth": "secret_header", "secret_id": x.s2 },
+            }),
+        )
+        .await;
+    r.expect(StatusCode::CREATED);
+    let server_id: Uuid = {
+        let mut c = w.pg.admin().await;
+        sql::query_scalar("SELECT id FROM mcp_servers WHERE org_id = $1")
+            .bind(x.id)
+            .fetch_one(&mut c)
+            .await
+            .unwrap()
+    };
+    let upstream = json!({
+        "name": "linear", "server_id": server_id, "url": "https://mcp.example.com/mcp",
+        "require_secret_grant": false, "secret_id": x.s2, "version": 1,
+        "header": "Authorization", "template": "Bearer {secret}",
     });
-    post(
-        x.id,
-        json!({ "kind": "mcp", "name": "linear", "spec": mcp }),
-    )
-    .await;
     let aws = json!({
         "secret_id": x.s1, "role_arn": "arn:aws:iam::123456789012:role/deploy",
         "region": "us-east-1",
@@ -352,8 +381,6 @@ async fn the_gateway_reads_the_named_orgs_bindings_as_its_document_and_nothing_e
     post(y.id, relay(y.s1)).await;
 
     let r = gateway(&w, x.id).get(DOCUMENT).await.expect(StatusCode::OK);
-    let mut upstream = mcp.clone();
-    upstream["name"] = json!("linear");
     assert_eq!(
         r.body,
         json!({

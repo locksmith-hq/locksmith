@@ -1,0 +1,1902 @@
+//! The org's MCP servers and who may use which of their tools (the MCP gateway access model).
+//!
+//! A server is an upstream MCP endpoint the org connected: from the catalog or a custom URL. Its credential is one
+//! secret, sent by the gateway and never by an agent. The gateway learns a server's tools when an agent lists them
+//! and reports them here (`/internal/v1/gateway/mcp-servers/{id}/decisions`); a person then reviews each tool's risk.
+//! Access rules say which agents may call which tools: allow, allow after a person approves the call, or deny. No rule
+//! means no access, for an org's owners and admins too.
+//!
+//! Who may change what:
+//! * the workspace's owners and admins: everything;
+//! * the server's stewards (members of its steward group, set by the paid build): turn it on or off, review its
+//!   tools, and write its rules;
+//! * a project's admins: rules for their project, up to the server's `project_grant_max`; a deny always;
+//! * a member: deny or approve rules for an agent they connected (they can narrow their agent, never widen it).
+//!
+//! Rules for a group are part of the Team plan; this build refuses them and enforces any that exist.
+
+use std::collections::BTreeSet;
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use ls_audit::{Code, Text, kind};
+use serde::{Deserialize, Serialize};
+use sqlx_postgres::PgConnection;
+use time::OffsetDateTime;
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+use super::extract::{ApiJson, ApiPath, ApiQuery};
+use super::responses::{
+    CreateErrors, DeleteErrors, InternalWriteErrors, ListErrors, ReadErrors, WriteErrors,
+};
+use super::utc;
+use crate::app::AppState;
+use crate::audit;
+use crate::auth::{OrgBinding, OrgRole, ServiceOrgBinding};
+use crate::db::sql::{self, PgRow, Row};
+use crate::gateway_binding_spec as spec;
+use crate::mcp_access::{self, Effect, Risk, Subject, Tools};
+use crate::mcp_catalog;
+use crate::policy;
+use crate::problem::{ApiError, Kind};
+use crate::project_access::Access;
+
+/// Most servers an org may connect: the gateway reads them all on every refresh.
+pub const MAX_SERVERS: i64 = 100;
+/// Most rules one server may have.
+pub const MAX_RULES: i64 = 500;
+/// Most tools the gateway may report for one server in one call, and keep.
+pub const MAX_TOOLS: usize = 500;
+/// Most tool names one rule may list.
+const MAX_NAMED: usize = 200;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Servers
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerAuth {
+    /// The server needs no credential.
+    None,
+    /// The gateway sends `header: template`, the template's `{secret}` replaced by the secret.
+    SecretHeader,
+}
+
+impl ServerAuth {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::SecretHeader => "secret_header",
+        }
+    }
+}
+
+/// The most a project admin may give their own project on a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantMax {
+    None,
+    Read,
+    Write,
+    Destructive,
+}
+
+impl GrantMax {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Destructive => "destructive",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        [Self::None, Self::Read, Self::Write, Self::Destructive]
+            .into_iter()
+            .find(|g| g.as_str() == s)
+    }
+
+    /// The highest tool risk under this ceiling.
+    fn risk(self) -> Option<Risk> {
+        match self {
+            Self::None => None,
+            Self::Read => Some(Risk::Read),
+            Self::Write => Some(Risk::Write),
+            Self::Destructive => Some(Risk::Destructive),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct McpServer {
+    pub id: Uuid,
+    /// Unique in the org; the gateway serves the server at `/mcp/{slug}`.
+    pub slug: String,
+    pub display_name: String,
+    /// The catalog entry it came from; `null` for a custom server.
+    #[schema(required = true)]
+    pub catalog_key: Option<String>,
+    pub url: String,
+    pub auth: ServerAuth,
+    /// The credential's secret. `null` with `secret_header` once the secret was deleted: the gateway then serves
+    /// nothing until a person sets another.
+    #[schema(required = true)]
+    pub secret_id: Option<Uuid>,
+    #[schema(required = true)]
+    pub secret_version: Option<i32>,
+    #[schema(required = true)]
+    pub header: Option<String>,
+    /// Holds `{secret}` once; never the secret.
+    #[schema(required = true)]
+    pub template: Option<String>,
+    /// Moved from an old binding: an agent also needs a relay grant on the secret.
+    pub require_secret_grant: bool,
+    pub enabled: bool,
+    pub project_grant_max: GrantMax,
+    /// The group whose members run this server day to day (paid build).
+    #[schema(required = true)]
+    pub steward_group_id: Option<Uuid>,
+    #[schema(required = true)]
+    pub created_by: Option<Uuid>,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct McpServerList {
+    pub items: Vec<McpServer>,
+}
+
+/// How the gateway signs in to a server.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServerCredential {
+    pub auth: ServerAuth,
+    /// Required for `secret_header`; a secret that no gateway binding and no other server uses.
+    pub secret_id: Option<Uuid>,
+    /// Defaults to 1.
+    pub secret_version: Option<i32>,
+    /// Defaults to the catalog entry's, or `Authorization`.
+    pub header: Option<String>,
+    /// Defaults to the catalog entry's, or `Bearer {secret}`.
+    pub template: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewMcpServer {
+    #[schema(pattern = "^[a-z0-9][a-z0-9-]{0,31}$")]
+    pub slug: String,
+    pub display_name: String,
+    /// A catalog entry: its URL and credential shape are used. Leave out for a custom server.
+    pub catalog_key: Option<String>,
+    /// Required for a custom server: an https URL with no credentials, query or fragment.
+    pub url: Option<String>,
+    pub credential: ServerCredential,
+    /// Defaults to `true`.
+    pub enabled: Option<bool>,
+    /// Defaults to `read`.
+    pub project_grant_max: Option<GrantMax>,
+}
+
+/// Fields to change. The URL and the credential are for owners and admins; a steward may change `enabled`.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpServerPatch {
+    pub display_name: Option<String>,
+    pub url: Option<String>,
+    pub credential: Option<ServerCredential>,
+    pub enabled: Option<bool>,
+    pub project_grant_max: Option<GrantMax>,
+}
+
+macro_rules! server_columns {
+    () => {
+        "id, slug, display_name, catalog_key, url, auth, secret_id, secret_version, header, template, \
+         require_secret_grant, enabled, project_grant_max, steward_group_id, created_by, created_at, updated_at"
+    };
+}
+
+fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
+    let auth: String = r.try_get("auth")?;
+    let max: String = r.try_get("project_grant_max")?;
+    Ok(McpServer {
+        id: r.try_get("id")?,
+        slug: r.try_get("slug")?,
+        display_name: r.try_get("display_name")?,
+        catalog_key: r.try_get("catalog_key")?,
+        url: r.try_get("url")?,
+        auth: if auth == "none" {
+            ServerAuth::None
+        } else {
+            ServerAuth::SecretHeader
+        },
+        secret_id: r.try_get("secret_id")?,
+        secret_version: r.try_get("secret_version")?,
+        header: r.try_get("header")?,
+        template: r.try_get("template")?,
+        require_secret_grant: r.try_get("require_secret_grant")?,
+        enabled: r.try_get("enabled")?,
+        project_grant_max: GrantMax::parse(&max).ok_or_else(|| ApiError::bare(Kind::Internal))?,
+        steward_group_id: r.try_get("steward_group_id")?,
+        created_by: r.try_get("created_by")?,
+        created_at: utc(r, "created_at")?,
+        updated_at: utc(r, "updated_at")?,
+    })
+}
+
+fn display_name(s: &str) -> Result<(), ApiError> {
+    if s.trim().is_empty() || s.chars().count() > 100 {
+        return Err(ApiError::validation(
+            "`display_name` must be 1 to 100 characters",
+        ));
+    }
+    Ok(())
+}
+
+fn server_url(s: &str) -> Result<(), ApiError> {
+    if s.len() > 2048 || spec::https_url(s).is_none() {
+        return Err(ApiError::validation(
+            "`url` must be an https URL with no credentials, query or fragment",
+        ));
+    }
+    Ok(())
+}
+
+/// A credential, checked, with the catalog's defaults filled in.
+struct Credential {
+    auth: ServerAuth,
+    secret_id: Option<Uuid>,
+    secret_version: Option<i32>,
+    header: Option<String>,
+    template: Option<String>,
+}
+
+fn credential(
+    input: ServerCredential,
+    entry: Option<&mcp_catalog::Entry>,
+) -> Result<Credential, ApiError> {
+    match input.auth {
+        ServerAuth::None => {
+            if input.secret_id.is_some()
+                || input.header.is_some()
+                || input.template.is_some()
+                || input.secret_version.is_some()
+            {
+                return Err(ApiError::validation(
+                    "`credential` with `auth: none` takes no secret, header or template",
+                ));
+            }
+            Ok(Credential {
+                auth: ServerAuth::None,
+                secret_id: None,
+                secret_version: None,
+                header: None,
+                template: None,
+            })
+        }
+        ServerAuth::SecretHeader => {
+            let secret_id = input.secret_id.ok_or_else(|| {
+                ApiError::validation("`credential.secret_id` is required for `secret_header`")
+            })?;
+            let header = input
+                .header
+                .or_else(|| entry.and_then(|e| e.header.map(str::to_owned)))
+                .unwrap_or_else(|| "Authorization".to_owned());
+            let template = input
+                .template
+                .or_else(|| entry.and_then(|e| e.template.map(str::to_owned)))
+                .unwrap_or_else(|| "Bearer {secret}".to_owned());
+            spec::header("credential.header", &header)?;
+            spec::template("credential.template", &template)?;
+            let version = input.secret_version.unwrap_or(1);
+            if version < 1 {
+                return Err(ApiError::validation(
+                    "`credential.secret_version` must be at least 1",
+                ));
+            }
+            Ok(Credential {
+                auth: ServerAuth::SecretHeader,
+                secret_id: Some(secret_id),
+                secret_version: Some(version),
+                header: Some(header),
+                template: Some(template),
+            })
+        }
+    }
+}
+
+/// One purpose per secret: a server's secret is the org's, and no gateway binding and no other server uses it.
+async fn require_free_secret(
+    c: &mut PgConnection,
+    secret_id: Uuid,
+    server_id: Option<Uuid>,
+) -> Result<(), ApiError> {
+    let found: Option<i32> = sql::query_scalar("SELECT 1 FROM secrets WHERE id = $1")
+        .bind(secret_id)
+        .fetch_optional(&mut *c)
+        .await?;
+    if found.is_none() {
+        return Err(ApiError::validation(
+            "`credential.secret_id` is not a secret of this org",
+        ));
+    }
+    let bound: Option<i32> =
+        sql::query_scalar("SELECT 1 FROM gateway_binding_defs WHERE spec ->> 'secret_id' = $1 LIMIT 1")
+            .bind(secret_id.to_string())
+            .fetch_optional(&mut *c)
+            .await?;
+    if bound.is_some() {
+        return Err(ApiError::conflict(
+            "the secret has a gateway binding: a server's secret is used for nothing else",
+        ));
+    }
+    let other: Option<i32> =
+        sql::query_scalar("SELECT 1 FROM mcp_servers WHERE secret_id = $1 AND id IS DISTINCT FROM $2")
+            .bind(secret_id)
+            .bind(server_id)
+            .fetch_optional(&mut *c)
+            .await?;
+    if other.is_some() {
+        return Err(ApiError::conflict(
+            "the secret is another server's credential",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether a secret is an MCP server's credential: such a secret gets no gateway binding (no relay, no pin).
+pub(crate) async fn is_server_secret(
+    c: &mut PgConnection,
+    secret_id: Uuid,
+) -> Result<bool, ApiError> {
+    let found: Option<i32> = sql::query_scalar("SELECT 1 FROM mcp_servers WHERE secret_id = $1")
+        .bind(secret_id)
+        .fetch_optional(c)
+        .await?;
+    Ok(found.is_some())
+}
+
+/// What the caller may do on one server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Power {
+    /// No more than any member.
+    Member,
+    /// A member of the server's steward group.
+    Steward,
+    /// A workspace owner or admin, or the dev org with no person.
+    Admin,
+}
+
+pub fn is_admin(org: &OrgBinding) -> bool {
+    org.user.is_none() || matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin))
+}
+
+/// The caller's power on a server whose steward group is `steward_group`.
+pub async fn power(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    steward_group: Option<Uuid>,
+) -> Result<Power, ApiError> {
+    if is_admin(org) {
+        return Ok(Power::Admin);
+    }
+    let (Some(user), Some(group)) = (org.user, steward_group) else {
+        return Ok(Power::Member);
+    };
+    let found: Option<i32> =
+        sql::query_scalar("SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2")
+            .bind(group)
+            .bind(user)
+            .fetch_optional(c)
+            .await?;
+    Ok(if found.is_some() {
+        Power::Steward
+    } else {
+        Power::Member
+    })
+}
+
+/// The server's row, locked for the change, or `404`.
+pub async fn load_server(
+    c: &mut PgConnection,
+    server_id: Uuid,
+    lock: bool,
+) -> Result<McpServer, ApiError> {
+    let sql_text = if lock {
+        concat!("SELECT ", server_columns!(), " FROM mcp_servers WHERE id = $1 FOR UPDATE")
+    } else {
+        concat!("SELECT ", server_columns!(), " FROM mcp_servers WHERE id = $1")
+    };
+    let row = sql::query(sql_text)
+        .bind(server_id)
+        .fetch_optional(c)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    server_from_row(&row)
+}
+
+pub async fn record_server(
+    c: &mut PgConnection,
+    event: Code,
+    org: &OrgBinding,
+    server_id: Uuid,
+) -> Result<(), ApiError> {
+    let event = audit::mcp_server_changed(event, org.actor(), org.org_id, server_id);
+    audit::append(c, org.org_id, &event).await?;
+    Ok(())
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/mcp-catalog",
+    operation_id = "list_mcp_catalog",
+    tag = "mcp",
+    summary = "MCP servers the console offers to connect",
+    responses(
+        (status = 200, description = "By name", body = mcp_catalog::McpCatalog),
+        ReadErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn catalog(_org: OrgBinding) -> Json<mcp_catalog::McpCatalog> {
+    Json(mcp_catalog::catalog())
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/mcp-servers",
+    operation_id = "list_mcp_servers",
+    tag = "mcp",
+    summary = "List the org's MCP servers",
+    responses(
+        (status = 200, description = "By slug", body = McpServerList),
+        ListErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn list(
+    State(state): State<AppState>,
+    org: OrgBinding,
+) -> Result<Json<McpServerList>, ApiError> {
+    let items = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let rows = sql::query(concat!(
+                    "SELECT ",
+                    server_columns!(),
+                    " FROM mcp_servers ORDER BY slug LIMIT $1"
+                ))
+                .bind(MAX_SERVERS)
+                .fetch_all(c)
+                .await?;
+                rows.iter().map(server_from_row).collect::<Result<Vec<_>, _>>()
+            })
+        })
+        .await?;
+    Ok(Json(McpServerList { items }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/mcp-servers/{server_id}",
+    operation_id = "get_mcp_server",
+    tag = "mcp",
+    summary = "One MCP server",
+    params(("server_id" = String, Path, description = "Server id")),
+    responses(
+        (status = 200, description = "OK", body = McpServer),
+        ReadErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn get_one(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+) -> Result<Json<McpServer>, ApiError> {
+    let server = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move { load_server(c, server_id, false).await })
+        })
+        .await?;
+    Ok(Json(server))
+}
+
+/// Owners and admins connect a server. A slug or a secret already used is a `409`.
+#[utoipa::path(
+    post,
+    path = "/v1/mcp-servers",
+    operation_id = "create_mcp_server",
+    tag = "mcp",
+    summary = "Connect an MCP server",
+    request_body = NewMcpServer,
+    responses(
+        (status = 201, description = "Created", body = McpServer),
+        CreateErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn create(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiJson(input): ApiJson<NewMcpServer>,
+) -> Result<Response, ApiError> {
+    if !is_admin(&org) {
+        return Err(ApiError::forbidden());
+    }
+    spec::name(&input.slug).map_err(|_| {
+        ApiError::validation(
+            "`slug` must be 1 to 32 lowercase letters, digits or hyphens, not starting with a hyphen",
+        )
+    })?;
+    display_name(&input.display_name)?;
+    let entry = match &input.catalog_key {
+        Some(key) => Some(mcp_catalog::find(key).ok_or_else(|| {
+            ApiError::validation("`catalog_key` is not in the catalog")
+        })?),
+        None => None,
+    };
+    let url = match (&entry, input.url) {
+        (Some(e), None) => e.url.to_owned(),
+        (Some(_), Some(_)) => {
+            return Err(ApiError::validation(
+                "a catalog server takes its URL from the catalog: leave `url` out",
+            ));
+        }
+        (None, Some(url)) => url,
+        (None, None) => return Err(ApiError::validation("`url` is required")),
+    };
+    server_url(&url)?;
+    let cred = credential(input.credential, entry)?;
+    let source = if entry.is_some() { "catalog" } else { "custom" };
+    let max = input.project_grant_max.unwrap_or(GrantMax::Read);
+    let server = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                if let Some(secret_id) = cred.secret_id {
+                    require_free_secret(c, secret_id, None).await?;
+                }
+                let count: i64 = sql::query_scalar("SELECT count(*) FROM mcp_servers")
+                    .fetch_one(&mut *c)
+                    .await?;
+                if count >= MAX_SERVERS {
+                    return Err(ApiError::conflict(format!(
+                        "an org connects at most {MAX_SERVERS} MCP servers"
+                    )));
+                }
+                let row = sql::query(concat!(
+                    "INSERT INTO mcp_servers (org_id, slug, display_name, source, catalog_key, url, auth, \
+                     secret_id, secret_version, header, template, enabled, project_grant_max, created_by) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
+                     ON CONFLICT DO NOTHING RETURNING ",
+                    server_columns!()
+                ))
+                .bind(org.org_id)
+                .bind(&input.slug)
+                .bind(input.display_name.trim())
+                .bind(source)
+                .bind(input.catalog_key)
+                .bind(url)
+                .bind(cred.auth.as_str())
+                .bind(cred.secret_id)
+                .bind(cred.secret_version)
+                .bind(cred.header)
+                .bind(cred.template)
+                .bind(input.enabled.unwrap_or(true))
+                .bind(max.as_str())
+                .bind(org.user)
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or_else(|| ApiError::conflict("an MCP server with that slug exists"))?;
+                let server = server_from_row(&row)?;
+                record_server(c, kind::MCP_SERVER_ADDED, &org, server.id).await?;
+                Ok(server)
+            })
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(server)).into_response())
+}
+
+#[utoipa::path(
+    patch,
+    path = "/v1/mcp-servers/{server_id}",
+    operation_id = "update_mcp_server",
+    tag = "mcp",
+    summary = "Change an MCP server",
+    params(("server_id" = String, Path, description = "Server id")),
+    request_body = McpServerPatch,
+    responses(
+        (status = 200, description = "OK", body = McpServer),
+        WriteErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn update(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<McpServerPatch>,
+) -> Result<Json<McpServer>, ApiError> {
+    if let Some(name) = &input.display_name {
+        display_name(name)?;
+    }
+    let server = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let current = load_server(c, server_id, true).await?;
+                let power = power(c, &org, current.steward_group_id).await?;
+                let admin_only = input.url.is_some()
+                    || input.credential.is_some()
+                    || input.display_name.is_some()
+                    || input.project_grant_max.is_some();
+                let allowed = match power {
+                    Power::Admin => true,
+                    Power::Steward => !admin_only,
+                    Power::Member => false,
+                };
+                if !allowed {
+                    return Err(ApiError::forbidden());
+                }
+                if let Some(url) = &input.url {
+                    if current.catalog_key.is_some() {
+                        return Err(ApiError::validation(
+                            "a catalog server takes its URL from the catalog",
+                        ));
+                    }
+                    server_url(url)?;
+                }
+                let entry = current.catalog_key.as_deref().and_then(mcp_catalog::find);
+                let cred = match input.credential {
+                    Some(cr) => Some(credential(cr, entry)?),
+                    None => None,
+                };
+                if let Some(secret_id) = cred.as_ref().and_then(|c| c.secret_id) {
+                    require_free_secret(c, secret_id, Some(server_id)).await?;
+                }
+                // A new credential ends the bridge from an old binding: from now on the server's rules decide.
+                let row = sql::query(concat!(
+                    "UPDATE mcp_servers SET \
+                     display_name = coalesce($2, display_name), \
+                     url = coalesce($3, url), \
+                     enabled = coalesce($4, enabled), \
+                     project_grant_max = coalesce($5, project_grant_max), \
+                     auth = CASE WHEN $6 THEN $7 ELSE auth END, \
+                     secret_id = CASE WHEN $6 THEN $8 ELSE secret_id END, \
+                     secret_version = CASE WHEN $6 THEN $9 ELSE secret_version END, \
+                     header = CASE WHEN $6 THEN $10 ELSE header END, \
+                     template = CASE WHEN $6 THEN $11 ELSE template END, \
+                     require_secret_grant = CASE WHEN $6 THEN false ELSE require_secret_grant END, \
+                     updated_at = now() \
+                     WHERE id = $1 RETURNING ",
+                    server_columns!()
+                ))
+                .bind(server_id)
+                .bind(input.display_name.as_deref().map(str::trim))
+                .bind(input.url)
+                .bind(input.enabled)
+                .bind(input.project_grant_max.map(GrantMax::as_str))
+                .bind(cred.is_some())
+                .bind(cred.as_ref().map(|c| c.auth.as_str()))
+                .bind(cred.as_ref().and_then(|c| c.secret_id))
+                .bind(cred.as_ref().and_then(|c| c.secret_version))
+                .bind(cred.as_ref().and_then(|c| c.header.clone()))
+                .bind(cred.as_ref().and_then(|c| c.template.clone()))
+                .fetch_one(&mut *c)
+                .await?;
+                record_server(c, kind::MCP_SERVER_CHANGED, &org, server_id).await?;
+                server_from_row(&row)
+            })
+        })
+        .await?;
+    Ok(Json(server))
+}
+
+/// Owners and admins remove a server; its tools and rules go with it. The row is kept in `deleted_rows` until
+/// the purge.
+#[utoipa::path(
+    delete,
+    path = "/v1/mcp-servers/{server_id}",
+    operation_id = "delete_mcp_server",
+    tag = "mcp",
+    summary = "Remove an MCP server",
+    params(("server_id" = String, Path, description = "Server id")),
+    responses(
+        (status = 204, description = "Removed"),
+        DeleteErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn delete(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    if !is_admin(&org) {
+        return Err(ApiError::forbidden());
+    }
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let gone: Option<Uuid> =
+                    sql::query_scalar("DELETE FROM mcp_servers WHERE id = $1 RETURNING id")
+                        .bind(server_id)
+                        .fetch_optional(&mut *c)
+                        .await?;
+                gone.ok_or_else(ApiError::not_found)?;
+                record_server(c, kind::MCP_SERVER_REMOVED, &org, server_id).await?;
+                Ok::<_, ApiError>(StatusCode::NO_CONTENT)
+            })
+        })
+        .await
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Tools
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolRisk {
+    /// No person has looked at it: a rule by risk does not cover it.
+    Unreviewed,
+    Read,
+    Write,
+    Destructive,
+}
+
+impl From<Risk> for ToolRisk {
+    fn from(r: Risk) -> Self {
+        match r {
+            Risk::Unreviewed => Self::Unreviewed,
+            Risk::Read => Self::Read,
+            Risk::Write => Self::Write,
+            Risk::Destructive => Self::Destructive,
+        }
+    }
+}
+
+impl From<ToolRisk> for Risk {
+    fn from(r: ToolRisk) -> Self {
+        match r {
+            ToolRisk::Unreviewed => Self::Unreviewed,
+            ToolRisk::Read => Self::Read,
+            ToolRisk::Write => Self::Write,
+            ToolRisk::Destructive => Self::Destructive,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct McpTool {
+    pub name: String,
+    #[schema(required = true)]
+    pub title: Option<String>,
+    /// What the server says about the tool; a hint, not a review.
+    #[schema(required = true)]
+    pub read_only_hint: Option<bool>,
+    #[schema(required = true)]
+    pub destructive_hint: Option<bool>,
+    pub risk: ToolRisk,
+    #[schema(required = true)]
+    pub reviewed_by: Option<Uuid>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub reviewed_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub first_seen: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub last_seen: OffsetDateTime,
+    /// When the server last changed the tool's description: its review was cleared then.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub changed_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct McpToolList {
+    pub items: Vec<McpTool>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolReview {
+    pub risk: ToolRisk,
+}
+
+fn risk_of(r: &PgRow, column: &str) -> Result<Risk, ApiError> {
+    let s: String = r.try_get(column)?;
+    Risk::parse(&s).ok_or_else(|| ApiError::bare(Kind::Internal))
+}
+
+fn tool_from_row(r: &PgRow) -> Result<McpTool, ApiError> {
+    Ok(McpTool {
+        name: r.try_get("name")?,
+        title: r.try_get("title")?,
+        read_only_hint: r.try_get("read_only_hint")?,
+        destructive_hint: r.try_get("destructive_hint")?,
+        risk: risk_of(r, "risk")?.into(),
+        reviewed_by: r.try_get("reviewed_by")?,
+        reviewed_at: r.try_get("reviewed_at")?,
+        first_seen: utc(r, "first_seen")?,
+        last_seen: utc(r, "last_seen")?,
+        changed_at: r.try_get("changed_at")?,
+    })
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/mcp-servers/{server_id}/tools",
+    operation_id = "list_mcp_server_tools",
+    tag = "mcp",
+    summary = "The tools the gateway has seen on a server",
+    params(("server_id" = String, Path, description = "Server id")),
+    responses(
+        (status = 200, description = "By name", body = McpToolList),
+        ReadErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn tools(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+) -> Result<Json<McpToolList>, ApiError> {
+    let items = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                load_server(c, server_id, false).await?;
+                let rows = sql::query(
+                    "SELECT name, title, read_only_hint, destructive_hint, risk, reviewed_by, reviewed_at, \
+                     first_seen, last_seen, changed_at FROM mcp_server_tools WHERE server_id = $1 \
+                     ORDER BY name LIMIT $2",
+                )
+                .bind(server_id)
+                .bind(MAX_TOOLS as i64)
+                .fetch_all(c)
+                .await?;
+                rows.iter().map(tool_from_row).collect::<Result<Vec<_>, _>>()
+            })
+        })
+        .await?;
+    Ok(Json(McpToolList { items }))
+}
+
+/// Owners, admins and the server's stewards review a tool. A tool the gateway has not seen is a `404`.
+#[utoipa::path(
+    put,
+    path = "/v1/mcp-servers/{server_id}/tools/{tool}/risk",
+    operation_id = "review_mcp_tool",
+    tag = "mcp",
+    summary = "Set a tool's risk",
+    params(
+        ("server_id" = String, Path, description = "Server id"),
+        ("tool" = String, Path, description = "Tool name"),
+    ),
+    request_body = ToolReview,
+    responses(
+        (status = 200, description = "OK", body = McpTool),
+        WriteErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn review(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath((server_id, tool)): ApiPath<(Uuid, String)>,
+    ApiJson(input): ApiJson<ToolReview>,
+) -> Result<Json<McpTool>, ApiError> {
+    let tool_text = Text::parse(&tool).map_err(|_| ApiError::not_found())?;
+    let risk: Risk = input.risk.into();
+    let risk_text = Text::parse(risk.as_str()).map_err(|_| ApiError::bare(Kind::Internal))?;
+    let reviewed = risk != Risk::Unreviewed;
+    let row = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let server = load_server(c, server_id, false).await?;
+                if power(c, &org, server.steward_group_id).await? == Power::Member {
+                    return Err(ApiError::forbidden());
+                }
+                let row = sql::query(
+                    "UPDATE mcp_server_tools SET risk = $3, \
+                     reviewed_by = CASE WHEN $4 THEN $5 END, reviewed_at = CASE WHEN $4 THEN now() END \
+                     WHERE server_id = $1 AND name = $2 \
+                     RETURNING name, title, read_only_hint, destructive_hint, risk, reviewed_by, reviewed_at, \
+                     first_seen, last_seen, changed_at",
+                )
+                .bind(server_id)
+                .bind(&tool)
+                .bind(risk.as_str())
+                .bind(reviewed)
+                .bind(org.user)
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+                let event =
+                    audit::mcp_tool_reviewed(org.actor(), org.org_id, server_id, tool_text, risk_text);
+                audit::append(c, org.org_id, &event).await?;
+                tool_from_row(&row)
+            })
+        })
+        .await?;
+    Ok(Json(row))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Rules
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SubjectKind {
+    /// Every agent of the org.
+    Everyone,
+    /// Every agent a person connected.
+    UserAgents,
+    /// Every agent no person connected.
+    ServiceAgents,
+    /// The agents one person connected.
+    User,
+    /// The agents of a group's members (Team plan).
+    Group,
+    /// The agents that work in a project.
+    Project,
+    /// One agent.
+    Agent,
+}
+
+impl SubjectKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Everyone => "everyone",
+            Self::UserAgents => "user_agents",
+            Self::ServiceAgents => "service_agents",
+            Self::User => "user",
+            Self::Group => "group",
+            Self::Project => "project",
+            Self::Agent => "agent",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        [
+            Self::Everyone,
+            Self::UserAgents,
+            Self::ServiceAgents,
+            Self::User,
+            Self::Group,
+            Self::Project,
+            Self::Agent,
+        ]
+        .into_iter()
+        .find(|k| k.as_str() == s)
+    }
+
+    fn takes_id(self) -> bool {
+        matches!(self, Self::User | Self::Group | Self::Project | Self::Agent)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolsKind {
+    /// Every tool, new ones included.
+    All,
+    /// Every reviewed tool up to `risk_max`.
+    Risk,
+    /// The tools in `tool_names`.
+    Named,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleRisk {
+    Read,
+    Write,
+    Destructive,
+}
+
+impl RuleRisk {
+    fn risk(self) -> Risk {
+        match self {
+            Self::Read => Risk::Read,
+            Self::Write => Risk::Write,
+            Self::Destructive => Risk::Destructive,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleEffect {
+    Allow,
+    /// Allowed once a person approves the call.
+    Approve,
+    Deny,
+}
+
+impl RuleEffect {
+    fn effect(self) -> Effect {
+        match self {
+            Self::Allow => Effect::Allow,
+            Self::Approve => Effect::Approve,
+            Self::Deny => Effect::Deny,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct McpRule {
+    pub id: Uuid,
+    pub server_id: Uuid,
+    pub subject_kind: SubjectKind,
+    /// The person, group, project or agent; `null` for the kinds that name none.
+    #[schema(required = true)]
+    pub subject_id: Option<Uuid>,
+    pub tools: ToolsKind,
+    #[schema(required = true)]
+    pub risk_max: Option<RuleRisk>,
+    pub tool_names: Vec<String>,
+    pub effect: RuleEffect,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub expires_at: Option<OffsetDateTime>,
+    #[schema(required = true)]
+    pub reason: Option<String>,
+    #[schema(required = true)]
+    pub created_by: Option<Uuid>,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct McpRuleList {
+    pub items: Vec<McpRule>,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewMcpRule {
+    pub subject_kind: SubjectKind,
+    /// Required for `user`, `group`, `project` and `agent`.
+    pub subject_id: Option<Uuid>,
+    pub tools: ToolsKind,
+    /// Required for `tools: risk`.
+    pub risk_max: Option<RuleRisk>,
+    /// Required for `tools: named`: 1 to 200 tool names.
+    pub tool_names: Option<Vec<String>>,
+    pub effect: RuleEffect,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub expires_at: Option<OffsetDateTime>,
+    pub reason: Option<String>,
+}
+
+macro_rules! rule_columns {
+    () => {
+        "id, server_id, subject_kind, user_id, group_id, project_id, agent_id, tools, risk_max, tool_names, \
+         effect, expires_at, reason, created_by, created_at"
+    };
+}
+
+fn rule_from_row(r: &PgRow) -> Result<McpRule, ApiError> {
+    let internal = || ApiError::bare(Kind::Internal);
+    let subject: String = r.try_get("subject_kind")?;
+    let subject_kind = SubjectKind::parse(&subject).ok_or_else(internal)?;
+    let subject_id: Option<Uuid> = match subject_kind {
+        SubjectKind::User => r.try_get("user_id")?,
+        SubjectKind::Group => r.try_get("group_id")?,
+        SubjectKind::Project => r.try_get("project_id")?,
+        SubjectKind::Agent => r.try_get("agent_id")?,
+        _ => None,
+    };
+    let tools: String = r.try_get("tools")?;
+    let risk_max: Option<String> = r.try_get("risk_max")?;
+    let effect: String = r.try_get("effect")?;
+    Ok(McpRule {
+        id: r.try_get("id")?,
+        server_id: r.try_get("server_id")?,
+        subject_kind,
+        subject_id,
+        tools: match tools.as_str() {
+            "all" => ToolsKind::All,
+            "risk" => ToolsKind::Risk,
+            "named" => ToolsKind::Named,
+            _ => return Err(internal()),
+        },
+        risk_max: match risk_max.as_deref() {
+            None => None,
+            Some("read") => Some(RuleRisk::Read),
+            Some("write") => Some(RuleRisk::Write),
+            Some("destructive") => Some(RuleRisk::Destructive),
+            Some(_) => return Err(internal()),
+        },
+        tool_names: r.try_get::<Option<Vec<String>>, _>("tool_names")?.unwrap_or_default(),
+        effect: match effect.as_str() {
+            "allow" => RuleEffect::Allow,
+            "approve" => RuleEffect::Approve,
+            "deny" => RuleEffect::Deny,
+            _ => return Err(internal()),
+        },
+        expires_at: r.try_get("expires_at")?,
+        reason: r.try_get("reason")?,
+        created_by: r.try_get("created_by")?,
+        created_at: utc(r, "created_at")?,
+    })
+}
+
+/// A stored rule as the evaluator reads it.
+fn eval_rule(r: &PgRow) -> Result<mcp_access::Rule, ApiError> {
+    let rule = rule_from_row(r)?;
+    let id = || rule.subject_id.ok_or_else(|| ApiError::bare(Kind::Internal));
+    let subject = match rule.subject_kind {
+        SubjectKind::Everyone => Subject::Everyone,
+        SubjectKind::UserAgents => Subject::UserAgents,
+        SubjectKind::ServiceAgents => Subject::ServiceAgents,
+        SubjectKind::User => Subject::User(id()?),
+        SubjectKind::Group => Subject::Group(id()?),
+        SubjectKind::Project => Subject::Project(id()?),
+        SubjectKind::Agent => Subject::Agent(id()?),
+    };
+    let tools = match rule.tools {
+        ToolsKind::All => Tools::All,
+        ToolsKind::Risk => Tools::UpTo(
+            rule.risk_max
+                .ok_or_else(|| ApiError::bare(Kind::Internal))?
+                .risk(),
+        ),
+        ToolsKind::Named => Tools::Named(rule.tool_names.into_iter().collect()),
+    };
+    Ok(mcp_access::Rule {
+        id: rule.id,
+        subject,
+        tools,
+        effect: rule.effect.effect(),
+        expires_at: rule.expires_at,
+    })
+}
+
+fn tool_name_ok(s: &str) -> bool {
+    (1..=128).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn plan_groups() -> ApiError {
+    ApiError::new(
+        Kind::PlanFeature,
+        "Rules for a group are part of the Team plan.",
+    )
+}
+
+fn not_yours() -> ApiError {
+    ApiError::new(
+        Kind::PolicyDenied,
+        "Only the workspace's owners and admins, the server's stewards, a project's admins for their project, \
+         or the person who connected an agent (to narrow it) change this server's rules.",
+    )
+}
+
+/// The rule's shape, checked; the names sorted and without repeats.
+fn checked_shape(input: &mut NewMcpRule) -> Result<(), ApiError> {
+    if input.subject_kind.takes_id() != input.subject_id.is_some() {
+        return Err(ApiError::validation(
+            "`subject_id` is required for user, group, project and agent, and taken by no other kind",
+        ));
+    }
+    match input.tools {
+        ToolsKind::All => {
+            if input.risk_max.is_some() || input.tool_names.is_some() {
+                return Err(ApiError::validation(
+                    "`tools: all` takes no `risk_max` and no `tool_names`",
+                ));
+            }
+        }
+        ToolsKind::Risk => {
+            if input.risk_max.is_none() || input.tool_names.is_some() {
+                return Err(ApiError::validation(
+                    "`tools: risk` takes a `risk_max` and no `tool_names`",
+                ));
+            }
+        }
+        ToolsKind::Named => {
+            let names = input.tool_names.take().unwrap_or_default();
+            let names: BTreeSet<String> = names.into_iter().collect();
+            if input.risk_max.is_some()
+                || names.is_empty()
+                || names.len() > MAX_NAMED
+                || !names.iter().all(|n| tool_name_ok(n))
+            {
+                return Err(ApiError::validation(format!(
+                    "`tools: named` takes 1 to {MAX_NAMED} `tool_names` of [A-Za-z0-9_.-]{{1,128}} and no `risk_max`"
+                )));
+            }
+            input.tool_names = Some(names.into_iter().collect());
+        }
+    }
+    if let Some(reason) = &input.reason {
+        if reason.chars().count() > 500 {
+            return Err(ApiError::validation("`reason` is at most 500 characters"));
+        }
+    }
+    if input
+        .expires_at
+        .is_some_and(|t| t <= OffsetDateTime::now_utc())
+    {
+        return Err(ApiError::validation("`expires_at` must be in the future"));
+    }
+    Ok(())
+}
+
+/// The subject must be one of the org's.
+async fn require_subject(
+    c: &mut PgConnection,
+    kind: SubjectKind,
+    id: Option<Uuid>,
+) -> Result<(), ApiError> {
+    let (Some(id), table) = (
+        id,
+        match kind {
+            SubjectKind::User => "memberships WHERE user_id = $1",
+            SubjectKind::Group => "groups WHERE id = $1",
+            SubjectKind::Project => "projects WHERE id = $1",
+            SubjectKind::Agent => "agents WHERE id = $1",
+            _ => return Ok(()),
+        },
+    ) else {
+        return Ok(());
+    };
+    // `table` is one of the fixed texts above, never input.
+    let text = sqlx_core::sql_str::AssertSqlSafe(format!("SELECT 1 FROM {table}"));
+    let found: Option<i32> = sql::query_scalar(text)
+        .bind(id)
+        .fetch_optional(c)
+        .await?;
+    found
+        .map(|_| ())
+        .ok_or_else(|| ApiError::validation(format!("`subject_id` is not a {} of this org", kind.as_str())))
+}
+
+/// Whether the caller may add or remove this rule on this server.
+async fn may_write_rule(
+    c: &mut PgConnection,
+    access: &Access,
+    org: &OrgBinding,
+    server: &McpServer,
+    rule: &NewMcpRule,
+) -> Result<(), ApiError> {
+    if power(c, org, server.steward_group_id).await? >= Power::Steward {
+        return Ok(());
+    }
+    match (rule.subject_kind, rule.subject_id) {
+        (SubjectKind::Project, Some(project_id)) => {
+            let reach = access.require_open(c, project_id).await?;
+            if !policy::manages_production(&access.caller(), &reach.scope, project_id) {
+                return Err(not_yours());
+            }
+            if rule.effect == RuleEffect::Deny {
+                return Ok(());
+            }
+            let ceiling = server.project_grant_max.risk().ok_or_else(|| {
+                ApiError::new(
+                    Kind::PolicyDenied,
+                    "This server's project admins may only deny: an owner or admin gives access.",
+                )
+            })?;
+            let within = match rule.tools {
+                ToolsKind::All => ceiling == Risk::Destructive,
+                ToolsKind::Risk => rule.risk_max.is_some_and(|r| r.risk() <= ceiling),
+                ToolsKind::Named => {
+                    let names = rule.tool_names.clone().unwrap_or_default();
+                    let risks: Vec<String> = sql::query_scalar(
+                        "SELECT risk FROM mcp_server_tools WHERE server_id = $1 AND name = ANY($2)",
+                    )
+                    .bind(server.id)
+                    .bind(&names)
+                    .fetch_all(&mut *c)
+                    .await?;
+                    risks.len() == names.len()
+                        && risks.iter().all(|r| {
+                            Risk::parse(r).is_some_and(|r| r != Risk::Unreviewed && r <= ceiling)
+                        })
+                }
+            };
+            if within {
+                Ok(())
+            } else {
+                Err(ApiError::new(
+                    Kind::PolicyDenied,
+                    format!(
+                        "A project admin gives reviewed tools up to {} on this server.",
+                        server.project_grant_max.as_str()
+                    ),
+                ))
+            }
+        }
+        (SubjectKind::Agent, Some(agent_id)) if rule.effect != RuleEffect::Allow => {
+            let connected_by: Option<Option<Uuid>> =
+                sql::query_scalar("SELECT connected_by FROM agent_profiles WHERE agent_id = $1")
+                    .bind(agent_id)
+                    .fetch_optional(&mut *c)
+                    .await?;
+            match (connected_by.flatten(), org.user) {
+                (Some(by), Some(me)) if by == me => Ok(()),
+                _ => Err(not_yours()),
+            }
+        }
+        _ => Err(not_yours()),
+    }
+}
+
+fn subject_text(kind: SubjectKind) -> Result<Text, ApiError> {
+    Text::parse(kind.as_str()).map_err(|_| ApiError::bare(Kind::Internal))
+}
+
+fn effect_text(effect: RuleEffect) -> Result<Text, ApiError> {
+    Text::parse(effect.effect().as_str()).map_err(|_| ApiError::bare(Kind::Internal))
+}
+
+/// Adds a rule in the caller's transaction, checking who may. `groups` says whether a group may be the subject:
+/// the paid build passes `true` once the plan includes groups.
+pub async fn add_rule(
+    c: &mut PgConnection,
+    access: &Access,
+    org: &OrgBinding,
+    server_id: Uuid,
+    mut input: NewMcpRule,
+    groups: bool,
+) -> Result<McpRule, ApiError> {
+    checked_shape(&mut input)?;
+    if input.subject_kind == SubjectKind::Group && !groups {
+        return Err(plan_groups());
+    }
+    let server = load_server(c, server_id, true).await?;
+    require_subject(c, input.subject_kind, input.subject_id).await?;
+    may_write_rule(c, access, org, &server, &input).await?;
+    let count: i64 = sql::query_scalar("SELECT count(*) FROM mcp_access_rules WHERE server_id = $1")
+        .bind(server_id)
+        .fetch_one(&mut *c)
+        .await?;
+    if count >= MAX_RULES {
+        return Err(ApiError::conflict(format!(
+            "a server has at most {MAX_RULES} rules"
+        )));
+    }
+    let id_for = |k: SubjectKind| (input.subject_kind == k).then_some(input.subject_id).flatten();
+    let row = sql::query(concat!(
+        "INSERT INTO mcp_access_rules (org_id, server_id, subject_kind, user_id, group_id, project_id, agent_id, \
+         tools, risk_max, tool_names, effect, expires_at, reason, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ",
+        rule_columns!()
+    ))
+    .bind(org.org_id)
+    .bind(server_id)
+    .bind(input.subject_kind.as_str())
+    .bind(id_for(SubjectKind::User))
+    .bind(id_for(SubjectKind::Group))
+    .bind(id_for(SubjectKind::Project))
+    .bind(id_for(SubjectKind::Agent))
+    .bind(match input.tools {
+        ToolsKind::All => "all",
+        ToolsKind::Risk => "risk",
+        ToolsKind::Named => "named",
+    })
+    .bind(input.risk_max.map(|r| r.risk().as_str()))
+    .bind(input.tool_names.clone())
+    .bind(input.effect.effect().as_str())
+    .bind(input.expires_at)
+    .bind(input.reason.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+    .bind(org.user)
+    .fetch_one(&mut *c)
+    .await?;
+    let rule = rule_from_row(&row)?;
+    let event = audit::mcp_rule_changed(
+        kind::MCP_RULE_ADDED,
+        org.actor(),
+        org.org_id,
+        server_id,
+        rule.id,
+        subject_text(rule.subject_kind)?,
+        effect_text(rule.effect)?,
+    );
+    audit::append(c, org.org_id, &event).await?;
+    Ok(rule)
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/mcp-servers/{server_id}/rules",
+    operation_id = "list_mcp_rules",
+    tag = "mcp",
+    summary = "A server's access rules (expired ones included)",
+    params(("server_id" = String, Path, description = "Server id")),
+    responses(
+        (status = 200, description = "Oldest first", body = McpRuleList),
+        ReadErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn rules(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+) -> Result<Json<McpRuleList>, ApiError> {
+    let items = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                load_server(c, server_id, false).await?;
+                let rows = sql::query(concat!(
+                    "SELECT ",
+                    rule_columns!(),
+                    " FROM mcp_access_rules WHERE server_id = $1 ORDER BY created_at, id LIMIT $2"
+                ))
+                .bind(server_id)
+                .bind(MAX_RULES)
+                .fetch_all(c)
+                .await?;
+                rows.iter().map(rule_from_row).collect::<Result<Vec<_>, _>>()
+            })
+        })
+        .await?;
+    Ok(Json(McpRuleList { items }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/mcp-servers/{server_id}/rules",
+    operation_id = "create_mcp_rule",
+    tag = "mcp",
+    summary = "Add an access rule",
+    description = "Owners, admins and the server's stewards add any rule; a project's admins add rules for \
+                   their project up to the server's `project_grant_max` (and any deny); a member adds deny or \
+                   approve rules for an agent they connected. A group subject is part of the Team plan.",
+    params(("server_id" = String, Path, description = "Server id")),
+    request_body = NewMcpRule,
+    responses(
+        (status = 201, description = "Created", body = McpRule),
+        CreateErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn create_rule(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<NewMcpRule>,
+) -> Result<Response, ApiError> {
+    let access = state.access(org);
+    let rule = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move { add_rule(c, &access, &org, server_id, input, false).await })
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(rule)).into_response())
+}
+
+/// Removes a rule; the same people who may add it may remove it.
+#[utoipa::path(
+    delete,
+    path = "/v1/mcp-servers/{server_id}/rules/{rule_id}",
+    operation_id = "delete_mcp_rule",
+    tag = "mcp",
+    summary = "Remove an access rule",
+    params(
+        ("server_id" = String, Path, description = "Server id"),
+        ("rule_id" = String, Path, description = "Rule id"),
+    ),
+    responses(
+        (status = 204, description = "Removed"),
+        DeleteErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn delete_rule(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath((server_id, rule_id)): ApiPath<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    let access = state.access(org);
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let server = load_server(c, server_id, true).await?;
+                let row = sql::query(concat!(
+                    "SELECT ",
+                    rule_columns!(),
+                    " FROM mcp_access_rules WHERE id = $1 AND server_id = $2"
+                ))
+                .bind(rule_id)
+                .bind(server_id)
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+                let rule = rule_from_row(&row)?;
+                // Removing a deny or approve rule widens access: it takes what adding an allow would.
+                let as_new = NewMcpRule {
+                    subject_kind: rule.subject_kind,
+                    subject_id: rule.subject_id,
+                    tools: rule.tools,
+                    risk_max: rule.risk_max,
+                    tool_names: (rule.tools == ToolsKind::Named).then(|| rule.tool_names.clone()),
+                    effect: if rule.effect == RuleEffect::Allow {
+                        RuleEffect::Deny
+                    } else {
+                        RuleEffect::Allow
+                    },
+                    expires_at: None,
+                    reason: None,
+                };
+                may_write_rule(c, &access, &org, &server, &as_new).await?;
+                sql::query("DELETE FROM mcp_access_rules WHERE id = $1")
+                    .bind(rule_id)
+                    .execute(&mut *c)
+                    .await?;
+                let event = audit::mcp_rule_changed(
+                    kind::MCP_RULE_REMOVED,
+                    org.actor(),
+                    org.org_id,
+                    server_id,
+                    rule_id,
+                    subject_text(rule.subject_kind)?,
+                    effect_text(rule.effect)?,
+                );
+                audit::append(c, org.org_id, &event).await?;
+                Ok::<_, ApiError>(StatusCode::NO_CONTENT)
+            })
+        })
+        .await
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Decisions
+
+/// What an agent gets on one tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolDecision {
+    Allow,
+    /// Listed; each call waits for a person's approval.
+    Approve,
+    /// Not listed, and refused if called.
+    Hide,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ToolAnswer {
+    pub name: String,
+    pub decision: ToolDecision,
+    /// The rule that decided; `null` when none did.
+    #[schema(required = true)]
+    pub rule_id: Option<Uuid>,
+    /// Why a tool is hidden: `server_off`, `no_rule` or `denied`.
+    #[schema(required = true)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AccessCheck {
+    /// Whether the agent sees the server at all.
+    pub reachable: bool,
+    pub tools: Vec<ToolAnswer>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CheckQuery {
+    /// The agent to check.
+    pub agent_id: Uuid,
+}
+
+/// Who an agent is for the rules: its person, their groups, and the projects it works in.
+pub async fn caller_of(
+    c: &mut PgConnection,
+    agent_id: Uuid,
+) -> Result<mcp_access::Caller, ApiError> {
+    let found: Option<i32> = sql::query_scalar("SELECT 1 FROM agents WHERE id = $1")
+        .bind(agent_id)
+        .fetch_optional(&mut *c)
+        .await?;
+    if found.is_none() {
+        return Err(ApiError::validation("`agent_id` is not an agent of this org"));
+    }
+    let person: Option<Uuid> =
+        sql::query_scalar("SELECT connected_by FROM agent_profiles WHERE agent_id = $1")
+            .bind(agent_id)
+            .fetch_optional(&mut *c)
+            .await?
+            .flatten();
+    let groups: Vec<Uuid> = match person {
+        Some(p) => {
+            sql::query_scalar("SELECT group_id FROM group_members WHERE user_id = $1")
+                .bind(p)
+                .fetch_all(&mut *c)
+                .await?
+        }
+        None => Vec::new(),
+    };
+    let projects: Vec<Uuid> = sql::query_scalar(
+        "SELECT project_id FROM agent_scope_grants WHERE agent_id = $1 \
+           AND (expires_at IS NULL OR expires_at > now()) \
+         UNION \
+         SELECT project_id FROM project_members WHERE user_id = $2 OR group_id = ANY($3)",
+    )
+    .bind(agent_id)
+    .bind(person)
+    .bind(&groups)
+    .fetch_all(&mut *c)
+    .await?;
+    Ok(mcp_access::Caller {
+        agent: agent_id,
+        person,
+        groups: groups.into_iter().collect(),
+        projects: projects.into_iter().collect(),
+    })
+}
+
+async fn eval_rules(c: &mut PgConnection, server_id: Uuid) -> Result<Vec<mcp_access::Rule>, ApiError> {
+    let rows = sql::query(concat!(
+        "SELECT ",
+        rule_columns!(),
+        " FROM mcp_access_rules WHERE server_id = $1 LIMIT $2"
+    ))
+    .bind(server_id)
+    .bind(MAX_RULES)
+    .fetch_all(c)
+    .await?;
+    rows.iter().map(eval_rule).collect()
+}
+
+fn answer(name: String, d: mcp_access::Decision) -> ToolAnswer {
+    let (decision, reason) = match d {
+        mcp_access::Decision::Allow { .. } => (ToolDecision::Allow, None),
+        mcp_access::Decision::Approve { .. } => (ToolDecision::Approve, None),
+        mcp_access::Decision::Hide { reason, .. } => {
+            (ToolDecision::Hide, Some(reason.as_str().to_owned()))
+        }
+    };
+    ToolAnswer {
+        name,
+        decision,
+        rule_id: d.rule(),
+        reason,
+    }
+}
+
+/// The decisions for an agent on a server's known tools, for a person checking the rules.
+#[utoipa::path(
+    get,
+    path = "/v1/mcp-servers/{server_id}/check",
+    operation_id = "check_mcp_access",
+    tag = "mcp",
+    summary = "What an agent gets on a server's tools",
+    params(
+        ("server_id" = String, Path, description = "Server id"),
+        CheckQuery,
+    ),
+    responses(
+        (status = 200, description = "OK", body = AccessCheck),
+        ReadErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn check(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+    ApiQuery(q): ApiQuery<CheckQuery>,
+) -> Result<Json<AccessCheck>, ApiError> {
+    let out = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let server = load_server(c, server_id, false).await?;
+                let caller = caller_of(c, q.agent_id).await?;
+                let rules = eval_rules(c, server_id).await?;
+                let tools = sql::query(
+                    "SELECT name, risk FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2",
+                )
+                .bind(server_id)
+                .bind(MAX_TOOLS as i64)
+                .fetch_all(&mut *c)
+                .await?;
+                let now = OffsetDateTime::now_utc();
+                let enabled = server_on(&server);
+                let mut answers = Vec::with_capacity(tools.len());
+                for r in &tools {
+                    let tool = mcp_access::Tool {
+                        name: r.try_get("name")?,
+                        risk: risk_of(r, "risk")?,
+                    };
+                    let d = mcp_access::decide(&caller, enabled, &rules, &tool, now);
+                    answers.push(answer(tool.name, d));
+                }
+                Ok::<_, ApiError>(AccessCheck {
+                    reachable: mcp_access::reachable(&caller, enabled, &rules, now),
+                    tools: answers,
+                })
+            })
+        })
+        .await?;
+    Ok(Json(out))
+}
+
+/// A server serves only when it is on and, if it needs a secret, still has one.
+fn server_on(server: &McpServer) -> bool {
+    server.enabled && (server.auth == ServerAuth::None || server.secret_id.is_some())
+}
+
+/// A tool as the gateway saw it in the server's `tools/list`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SeenTool {
+    pub name: String,
+    pub title: Option<String>,
+    /// SHA-256 of the tool's description, lowercase hex.
+    pub description_sha256: Option<String>,
+    pub read_only_hint: Option<bool>,
+    pub destructive_hint: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionsRequest {
+    pub agent_id: Uuid,
+    /// Every tool the server listed, at most 500. Leave empty to ask only whether the agent reaches the server.
+    pub tools: Vec<SeenTool>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DecisionsAnswer {
+    pub reachable: bool,
+    pub tools: Vec<ToolAnswer>,
+}
+
+/// The gateway reports the tools a server listed and gets each one's decision for the agent. A tool seen for the
+/// first time is kept unreviewed; a tool whose description changed goes back to unreviewed.
+#[utoipa::path(
+    post,
+    path = "/internal/v1/gateway/mcp-servers/{server_id}/decisions",
+    operation_id = "decide_mcp_tools",
+    tag = "internal",
+    summary = "Decide an agent's access to a server's tools (gateway only)",
+    params(
+        ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
+        ("server_id" = Uuid, Path, description = "Server id"),
+    ),
+    request_body = DecisionsRequest,
+    responses(
+        (status = 200, description = "OK", body = DecisionsAnswer),
+        InternalWriteErrors,
+    ),
+    security(("service_token" = []))
+)]
+pub async fn decisions(
+    State(state): State<AppState>,
+    org: ServiceOrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<DecisionsRequest>,
+) -> Result<Json<DecisionsAnswer>, ApiError> {
+    if input.tools.len() > MAX_TOOLS {
+        return Err(ApiError::validation(format!(
+            "`tools` holds at most {MAX_TOOLS} tools"
+        )));
+    }
+    for t in &input.tools {
+        let hash_ok = t.description_sha256.as_deref().is_none_or(|h| {
+            h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+        if !tool_name_ok(&t.name) || !hash_ok || t.title.as_ref().is_some_and(|s| s.chars().count() > 200)
+        {
+            return Err(ApiError::validation(
+                "each tool needs a name of [A-Za-z0-9_.-]{1,128}, a title of at most 200 characters and a \
+                 lowercase hex SHA-256",
+            ));
+        }
+    }
+    let org_id = org.org_id;
+    let out = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                let server = load_server(c, server_id, false).await?;
+                let caller = caller_of(c, input.agent_id).await?;
+                let rules = eval_rules(c, server_id).await?;
+                let enabled = server_on(&server);
+                let now = OffsetDateTime::now_utc();
+                let mut answers = Vec::with_capacity(input.tools.len());
+                for t in input.tools {
+                    let risk: String = sql::query_scalar(
+                        "INSERT INTO mcp_server_tools AS t (org_id, server_id, name, title, description_sha256, \
+                           read_only_hint, destructive_hint) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                         ON CONFLICT (org_id, server_id, name) DO UPDATE SET \
+                           title = excluded.title, read_only_hint = excluded.read_only_hint, \
+                           destructive_hint = excluded.destructive_hint, last_seen = now(), \
+                           description_sha256 = excluded.description_sha256, \
+                           risk = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
+                                  THEN 'unreviewed' ELSE t.risk END, \
+                           reviewed_by = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
+                                  THEN NULL ELSE t.reviewed_by END, \
+                           reviewed_at = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
+                                  THEN NULL ELSE t.reviewed_at END, \
+                           changed_at = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
+                                  THEN now() ELSE t.changed_at END \
+                         RETURNING risk",
+                    )
+                    .bind(org_id)
+                    .bind(server_id)
+                    .bind(&t.name)
+                    .bind(&t.title)
+                    .bind(&t.description_sha256)
+                    .bind(t.read_only_hint)
+                    .bind(t.destructive_hint)
+                    .fetch_one(&mut *c)
+                    .await?;
+                    let tool = mcp_access::Tool {
+                        name: t.name,
+                        risk: Risk::parse(&risk).ok_or_else(|| ApiError::bare(Kind::Internal))?,
+                    };
+                    let d = mcp_access::decide(&caller, enabled, &rules, &tool, now);
+                    answers.push(answer(tool.name, d));
+                }
+                Ok::<_, ApiError>(DecisionsAnswer {
+                    reachable: mcp_access::reachable(&caller, enabled, &rules, now),
+                    tools: answers,
+                })
+            })
+        })
+        .await?;
+    Ok(Json(out))
+}
+
+/// The gateway's document entry for each server that serves: what to connect to and which secret to send.
+pub(crate) async fn upstreams(c: &mut PgConnection) -> Result<Vec<serde_json::Value>, ApiError> {
+    let rows = sql::query(concat!(
+        "SELECT ",
+        server_columns!(),
+        " FROM mcp_servers WHERE enabled ORDER BY slug LIMIT $1"
+    ))
+    .bind(MAX_SERVERS)
+    .fetch_all(c)
+    .await?;
+    let mut out = Vec::new();
+    for r in &rows {
+        let s = server_from_row(r)?;
+        if !server_on(&s) {
+            continue;
+        }
+        let mut entry = serde_json::json!({
+            "name": s.slug,
+            "server_id": s.id,
+            "url": s.url,
+            "require_secret_grant": s.require_secret_grant,
+        });
+        if let (Some(fields), Some(secret_id)) = (entry.as_object_mut(), s.secret_id) {
+            fields.insert("secret_id".into(), secret_id.to_string().into());
+            fields.insert("version".into(), s.secret_version.unwrap_or(1).into());
+            fields.insert("header".into(), s.header.unwrap_or_default().into());
+            fields.insert("template".into(), s.template.unwrap_or_default().into());
+        }
+        out.push(entry);
+    }
+    Ok(out)
+}

@@ -303,6 +303,75 @@ pub fn binding_changed(
     admin(kind, actor, Target::Org(org_id), attrs)
 }
 
+/// An MCP server change (`mcp.server_added`, `mcp.server_changed`, `mcp.server_removed`,
+/// `mcp.steward_changed`): the org and the server's id. Never its URL, header or template.
+pub fn mcp_server_changed(kind: Code, actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().id(attr::SERVER_ID, server_id),
+    )
+}
+
+/// `mcp.tool_reviewed`: who set which tool's risk.
+pub fn mcp_tool_reviewed(
+    actor: Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    tool: ls_audit::Text,
+    risk: ls_audit::Text,
+) -> Event {
+    admin(
+        kind::MCP_TOOL_REVIEWED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::SERVER_ID, server_id)
+            .text(attr::TOOL, tool)
+            .text(attr::RISK, risk),
+    )
+}
+
+/// An access rule added or removed (`mcp.rule_added`, `mcp.rule_removed`): the server, the rule,
+/// whom it is for and its effect.
+pub fn mcp_rule_changed(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    rule_id: Uuid,
+    subject: ls_audit::Text,
+    effect: ls_audit::Text,
+) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::SERVER_ID, server_id)
+            .id(attr::RULE_ID, rule_id)
+            .text(attr::SUBJECT, subject)
+            .text(attr::EFFECT, effect),
+    )
+}
+
+/// A request opened or decided (`mcp.request_opened`, `mcp.request_decided`): the request, and
+/// the server when it names one.
+pub fn mcp_request_changed(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    request_id: Uuid,
+    server_id: Option<Uuid>,
+) -> Event {
+    let mut attrs = Attrs::new().id(attr::REQUEST_ID, request_id);
+    if let Some(server_id) = server_id {
+        attrs = attrs.id(attr::SERVER_ID, server_id);
+    }
+    admin(kind, actor, Target::Org(org_id), attrs)
+}
+
 /// `binding.pinned`: the gateway pinned a secret to the host an agent first relayed it to.
 pub fn binding_pinned(
     agent_id: Uuid,

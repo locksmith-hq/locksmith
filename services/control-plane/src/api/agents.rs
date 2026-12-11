@@ -666,6 +666,18 @@ pub(crate) async fn check_give_secret(
     if !policy::may_see(reach, &facts) {
         return Err(ApiError::not_found());
     }
+    // An MCP server's credential is reached through the server's rules. Only a server moved from an old binding
+    // still asks for a relay grant on its secret.
+    let server_secret: Option<bool> =
+        sql::query_scalar("SELECT require_secret_grant FROM mcp_servers WHERE secret_id = $1")
+            .bind(secret_id)
+            .fetch_optional(&mut *c)
+            .await?;
+    if server_secret == Some(false) {
+        return Err(ApiError::conflict(
+            "the secret is an MCP server's credential: give access on the server's rules",
+        ));
+    }
     let manages = policy::manages_production(caller, &reach.scope, project_id);
     if restricted && !manages {
         return Err(policy::grant_managers_only());

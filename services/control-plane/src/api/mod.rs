@@ -25,6 +25,7 @@ pub(crate) mod grant_batch;
 mod integrations;
 mod internal;
 mod mcp;
+pub mod mcp_servers;
 mod me;
 mod members;
 mod notifications;
@@ -131,6 +132,19 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(gateway_bindings::replace, gateway_bindings::delete))
         .routes(routes!(gateway_bindings::document))
         .routes(routes!(gateway_bindings::pin))
+        .routes(routes!(mcp_servers::catalog))
+        .routes(routes!(mcp_servers::list, mcp_servers::create))
+        .routes(routes!(
+            mcp_servers::get_one,
+            mcp_servers::update,
+            mcp_servers::delete
+        ))
+        .routes(routes!(mcp_servers::tools))
+        .routes(routes!(mcp_servers::review))
+        .routes(routes!(mcp_servers::rules, mcp_servers::create_rule))
+        .routes(routes!(mcp_servers::delete_rule))
+        .routes(routes!(mcp_servers::check))
+        .routes(routes!(mcp_servers::decisions))
         .routes(routes!(projects::roles))
         .routes(routes!(projects::create, projects::list))
         .routes(routes!(

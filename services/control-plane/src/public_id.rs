@@ -48,6 +48,9 @@ pub enum Kind {
     Binding,
     Connection,
     Sync,
+    McpServer,
+    McpRule,
+    McpRequest,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -62,7 +65,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 27] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -87,6 +90,9 @@ impl Kind {
         Self::Binding,
         Self::Connection,
         Self::Sync,
+        Self::McpServer,
+        Self::McpRule,
+        Self::McpRequest,
     ];
 
     /// The prefix before the underscore.
@@ -116,6 +122,9 @@ impl Kind {
             Self::Binding => "bnd",
             Self::Connection => "cnx",
             Self::Sync => "syn",
+            Self::McpServer => "mcs",
+            Self::McpRule => "mcr",
+            Self::McpRequest => "mrq",
         }
     }
 
@@ -146,6 +155,9 @@ impl Kind {
             Self::Binding => "gateway_binding_defs",
             Self::Connection => "integration_connections",
             Self::Sync => "integration_syncs",
+            Self::McpServer => "mcp_servers",
+            Self::McpRule => "mcp_access_rules",
+            Self::McpRequest => "mcp_requests",
         }
     }
 

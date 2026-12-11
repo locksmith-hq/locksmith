@@ -685,17 +685,31 @@ pub async fn invite(
                 let invite = invite_from_row(&row)?;
                 let event = audit::member_invited(me, org_id, invite.key, role_text(role)?);
                 audit::append(c, org_id, &event).await?;
-                Ok::<_, ApiError>(invite)
+                // Who invited, and to which workspace, for the email.
+                let from = sql::query(
+                    "SELECT o.name AS workspace, coalesce(nullif(u.display_name, ''), u.email) AS inviter \
+                       FROM orgs o LEFT JOIN users u ON u.id = $2 WHERE o.id = $1",
+                )
+                .bind(org_id)
+                .bind(me)
+                .fetch_optional(&mut *c)
+                .await?;
+                let from = InviteFrom {
+                    workspace: from.as_ref().and_then(|r| r.try_get("workspace").ok()),
+                    inviter: from.as_ref().and_then(|r| r.try_get("inviter").ok()),
+                };
+                Ok::<_, ApiError>((invite, from))
             })
         })
         .await?;
+    let (invite, from) = invite;
     // A self-hosted install that sends email mails the link too; elsewhere the inviter passes it on (T6 decision 4).
     let mut emailed = false;
     if state.single_workspace().is_some()
         && let (Some(mailer), Some(console)) =
             (state.mailer().cloned(), state.emailed_console_url())
     {
-        let mail = invite_mail(&invite.email, console, token.link_text(), invite.key);
+        let mail = invite_mail(&invite.email, console, token.link_text(), invite.key, &from);
         emailed = mailer.send(&mail).await.is_ok();
         if !emailed {
             tracing::warn!("invite email not sent");
@@ -1018,21 +1032,41 @@ pub async fn accept(
 const INVITE_FOOTER: &str = "Locksmith sent this because an owner or admin of a Locksmith workspace invited this \
                              address. If you did not expect it, ignore this email.";
 
-/// The email with an invite link, in the branded template.
+/// Who sent an invite and to which workspace, as the email names them. Either may be missing.
+#[derive(Default)]
+struct InviteFrom {
+    workspace: Option<String>,
+    inviter: Option<String>,
+}
+
+/// The email with an invite link, in the branded template: it names who invited and the workspace.
 fn invite_mail(
     to: &str,
     console: &str,
     token: &str,
     invite: Uuid,
+    from: &InviteFrom,
 ) -> crate::notify::mailer::OutboundMail {
     use crate::notify::email::{self, Content, Tone};
     let link = format!("{}/#/invite/{token}", console.trim_end_matches('/'));
-    let title = "You are invited to Locksmith".to_owned();
-    let body = "Open this link and create your account with this email address to join the workspace. It works \
-                once, for 7 days."
-        .to_owned();
+    let title = match &from.workspace {
+        Some(w) => format!("Join {w} on Locksmith"),
+        None => "You are invited to Locksmith".to_owned(),
+    };
+    let who = match (&from.inviter, &from.workspace) {
+        (Some(i), Some(w)) => format!("{i} invited you to the {w} workspace on Locksmith. "),
+        (Some(i), None) => format!("{i} invited you to a workspace on Locksmith. "),
+        _ => String::new(),
+    };
+    let body = format!(
+        "{who}Open this link and create your account with this email address to join the workspace. It works \
+         once, for 7 days."
+    );
     let html = email::html(&Content {
-        workspace: "Locksmith".to_owned(),
+        workspace: from
+            .workspace
+            .clone()
+            .unwrap_or_else(|| "Locksmith".to_owned()),
         product: "Invite".to_owned(),
         tone: Tone::Brand,
         title: title.clone(),
@@ -1057,6 +1091,36 @@ fn invite_mail(
 mod tests {
     use super::*;
     use OrgRole::{Admin, Member as Plain, Owner};
+
+    #[test]
+    fn the_invite_email_names_who_invited_and_the_workspace() {
+        let from = InviteFrom {
+            workspace: Some("Acme".to_owned()),
+            inviter: Some("Olivia Owner".to_owned()),
+        };
+        let mail = invite_mail(
+            "mia@acme.test",
+            "https://ls.acme.test/",
+            "tok",
+            Uuid::nil(),
+            &from,
+        );
+        assert_eq!(mail.subject, "Join Acme on Locksmith");
+        assert!(
+            mail.text
+                .contains("Olivia Owner invited you to the Acme workspace on Locksmith.")
+        );
+        assert!(mail.text.contains("https://ls.acme.test/#/invite/tok"));
+        let plain = invite_mail(
+            "mia@acme.test",
+            "https://ls.acme.test",
+            "tok",
+            Uuid::nil(),
+            &InviteFrom::default(),
+        );
+        assert_eq!(plain.subject, "You are invited to Locksmith");
+        assert!(plain.text.contains("\n\nOpen this link"));
+    }
 
     #[test]
     fn an_owner_manages_everyone_an_admin_never_an_owner_a_member_nobody() {

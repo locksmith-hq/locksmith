@@ -51,6 +51,9 @@ LABEL org.opencontainers.image.title="Locksmith sign-in" \
       org.opencontainers.image.version="${VERSION}"
 COPY --from=build /opt/keycloak/ /opt/keycloak/
 COPY infra/docker/keycloak-realm.json /opt/keycloak/data/import/locksmith.json
+# Passwords of 12 characters or more that leaked most often (the NCSC's 100k list, via SecLists, MIT), lower case: the
+# realm's passwordBlacklist policy refuses them.
+COPY infra/docker/keycloak-common-passwords.txt /opt/keycloak/data/password-blacklists/common-passwords.txt
 # Starts Keycloak and brings the realm of an install made by an older release up to date (password reset).
 COPY --chmod=755 infra/docker/keycloak-start.sh /opt/keycloak/bin/locksmith-start.sh
 ENV KC_DB=postgres KC_HEALTH_ENABLED=true KC_HTTP_ENABLED=true KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true

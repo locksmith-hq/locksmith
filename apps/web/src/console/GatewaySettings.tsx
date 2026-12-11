@@ -103,6 +103,7 @@ export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; 
           return (
             <SettingRow key={p.policy} title={text.title} about={p.enabled ? text.on : text.off}>
               <Switch
+                data-plain=""
                 checked={p.enabled}
                 disabled={!owner}
                 aria-label={text.title}

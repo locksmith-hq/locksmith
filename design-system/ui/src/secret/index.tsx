@@ -13,12 +13,17 @@ export interface SecretProps extends Omit<ComponentProps<"span">, "children"> {
    * @default "value"
    */
   label?: string;
+  /**
+   * Start revealed, for a page whose own step already revealed the value (a share link's "Reveal secret").
+   * @default false
+   */
+  defaultRevealed?: boolean;
 }
 
 // A secret value: sealed (always twelve asterisks, so the length does not leak) until it is unlocked.
-export function Secret({ value, label = "value", className, ...props }: SecretProps) {
+export function Secret({ value, label = "value", defaultRevealed = false, className, ...props }: SecretProps) {
   const t = useLabels();
-  const [shown, show] = useState(false);
+  const [shown, show] = useState(defaultRevealed);
   return (
     <span data-slot="secret" className={cn("ls-copyid ls-secret", className)} {...props}>
       {shown ? (

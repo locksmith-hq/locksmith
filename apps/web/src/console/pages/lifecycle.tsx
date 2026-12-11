@@ -229,7 +229,7 @@ function Syncs({ project, say }: PageProps) {
             </div>
             <p className="hint">
               The first push happens now. The destination then holds real values, so anyone who can read it can read
-              them. Locksmith can only push; it never reads them back.
+              them. Locksmith reads them only to skip the ones that did not change, and never stores them.
             </p>
           </form>
         </Card>

@@ -214,7 +214,8 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
     };
     if !shared.internal_hosts.is_empty() {
         tracing::info!(
-            "internal hosts are set ({}): bindings may reach them",
+            internal_hosts = %shared.internal_hosts.describe(),
+            "internal hosts are set ({}): saved bindings may reach them",
             config::ENV_INTERNAL_HOSTS
         );
     }
@@ -226,11 +227,14 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
     });
     // Syncs to other systems: the control plane asks this gateway to run one (it reads the sync back from there).
-    let syncs = crate::sync_run::router(crate::sync_run::SyncState::new(
-        control_plane.clone(),
-        shared.unwrapper.clone(),
-        config.bindings.as_ref().map(|b| b.org_id),
-    ));
+    let syncs = crate::sync_run::router(
+        crate::sync_run::SyncState::new(
+            control_plane.clone(),
+            shared.unwrapper.clone(),
+            config.bindings.as_ref().map(|b| b.org_id),
+        )
+        .with_internal_hosts(shared.internal_hosts.clone()),
+    );
     let mut pg_task = None;
     let mut _fixed_app = None;
     let (router, binding_count) = match config.bindings {
@@ -286,6 +290,7 @@ pub async fn run() -> ExitCode {
         Err(e) => {
             tracing_subscriber::fmt()
                 .with_env_filter(env_filter())
+                .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
                 .init();
             tracing::error!(error = %e, "settings could not be read from SSM");
             return ExitCode::FAILURE;
@@ -302,6 +307,7 @@ pub async fn run_with_lookup(lookup: impl Fn(&str) -> Option<String>) -> ExitCod
         Err(e) => {
             tracing_subscriber::fmt()
                 .with_env_filter(env_filter())
+                .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
                 .init();
             tracing::error!(error = %e, "invalid configuration");
             return ExitCode::FAILURE;

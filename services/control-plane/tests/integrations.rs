@@ -451,6 +451,38 @@ async fn the_gateway_reads_a_sync_only_while_it_runs_and_never_its_sign_in_secre
         .map(|x| x["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["DATABASE_URL"]);
+    // An owner or admin (here the dev header) pointed the connection: internal hosts may be reached.
+    assert_eq!(spec["internal_allowed"], true);
+
+    // A member cannot change where it points at all (open build); a project admin of a paid build who
+    // is not a workspace owner or admin can, and that clears the mark, as here.
+    let mia = s.w.person("mia").await;
+    s.w.plant(s.org, mia.id, "member").await;
+    let public = s.w.public_id("integration_connections", conn).await;
+    s.w.as_("mia")
+        .org(s.org)
+        .patch(
+            &format!("/v1/connections/{public}"),
+            json!({ "config": {} }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    sql::query("UPDATE integration_connections SET target_by_admin = false WHERE id = $1")
+        .bind(conn)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    sql::query("UPDATE integration_syncs SET state = 'running', last_run_at = now() WHERE id = $1")
+        .bind(sync)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let spec = as_gateway(s.org)
+        .get(&uri)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(spec["internal_allowed"], false);
 
     // Another org, or no token: nothing.
     as_gateway(s.other)
@@ -462,4 +494,73 @@ async fn the_gateway_reads_a_sync_only_while_it_runs_and_never_its_sign_in_secre
         .get(&uri)
         .await
         .expect(StatusCode::UNAUTHORIZED);
+}
+
+/// Self-host trial 4, finding 13: a GitLab connection to the company's own instance moves its sign-in secret's catalog
+/// binding (gitlab.com) to that instance, so an agent granted the token reaches the company's GitLab. gitlab.com itself
+/// changes nothing, and a binding a person set is left alone.
+#[tokio::test]
+async fn a_self_managed_connection_moves_its_sign_in_secrets_catalog_binding() {
+    let s = setup("int-follow").await;
+    let mut c = s.w.pg.admin().await;
+    let spec = json!({
+        "secret_id": s.token_secret.to_string(), "origin": "https://gitlab.com",
+        "header": "PRIVATE-TOKEN", "template": "{secret}",
+    });
+    sql::query(
+        "INSERT INTO gateway_binding_defs (org_id, kind, name, spec, source) \
+         VALUES ($1, 'http', 'gitlab-abc123', $2::jsonb, 'catalog')",
+    )
+    .bind(s.org)
+    .bind(spec.to_string())
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let binding = async || {
+        let r = s.w.anonymous().dev(s.org).get("/v1/gateway-bindings").await;
+        r.expect(StatusCode::OK).body["items"][0].clone()
+    };
+    let gitlab = |url: &str| {
+        json!({
+            "project_id": s.project,
+            "name": format!("GitLab {url}"),
+            "provider": "gitlab",
+            "auth_method": "api-key",
+            "config": { "instance_url": url },
+            "credentials": { "token": { "secret_id": s.token_secret } },
+        })
+    };
+    let r =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/connections", gitlab("https://gitlab.com"))
+            .await;
+    r.expect(StatusCode::CREATED);
+    assert_eq!(binding().await["spec"]["origin"], "https://gitlab.com");
+    assert_eq!(binding().await["source"], "catalog");
+
+    let r =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/connections", gitlab("https://git.corp.example"))
+            .await;
+    r.expect(StatusCode::CREATED);
+    let moved = binding().await;
+    assert_eq!(moved["spec"]["origin"], "https://git.corp.example");
+    assert_eq!(moved["spec"]["header"], "PRIVATE-TOKEN");
+    assert_eq!(moved["source"], "manual");
+    let kinds: Vec<_> = s.w.ledger(s.org).await.into_iter().map(|e| e.0).collect();
+    assert!(kinds.iter().any(|k| k == "binding.updated"), "{kinds:?}");
+
+    // Now the person's: another instance does not move it again.
+    let r =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/connections", gitlab("https://git2.corp.example"))
+            .await;
+    r.expect(StatusCode::CREATED);
+    assert_eq!(
+        binding().await["spec"]["origin"],
+        "https://git.corp.example"
+    );
 }

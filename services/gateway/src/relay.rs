@@ -832,6 +832,14 @@ async fn pin_first_use(relay: &Relay, agent_id: Uuid, candidate: &Binding) -> Re
             Ok(())
         }
         Ok(_) | Err(crate::pin::PinError::Refused) => Err(denied()),
+        Err(crate::pin::PinError::Production) => {
+            tracing::info!("first-use pin refused: the secret is in production");
+            Err(Failure::new(
+                Outcome::Denied,
+                StatusCode::FORBIDDEN,
+                "binding_required",
+            ))
+        }
         Err(crate::pin::PinError::Unavailable) => {
             tracing::warn!("first-use pin not written");
             Err(Failure::new(
@@ -3504,6 +3512,8 @@ mod tests {
         /// Another origin: someone else's pin won.
         Other,
         Refused,
+        /// A production secret: only an owner or admin binds it.
+        Production,
         Unavailable,
     }
 
@@ -3542,6 +3552,7 @@ mod tests {
                     ..candidate.clone()
                 }),
                 PinAnswer::Refused => Err(crate::pin::PinError::Refused),
+                PinAnswer::Production => Err(crate::pin::PinError::Production),
                 PinAnswer::Unavailable => Err(crate::pin::PinError::Unavailable),
             };
             Box::pin(async move { out })
@@ -3746,6 +3757,11 @@ mod tests {
         for (answer, want, slug) in [
             (PinAnswer::Other, StatusCode::FORBIDDEN, "\"denied\""),
             (PinAnswer::Refused, StatusCode::FORBIDDEN, "\"denied\""),
+            (
+                PinAnswer::Production,
+                StatusCode::FORBIDDEN,
+                "binding_required",
+            ),
             (
                 PinAnswer::Unavailable,
                 StatusCode::SERVICE_UNAVAILABLE,

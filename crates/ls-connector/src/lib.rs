@@ -309,6 +309,14 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
             " (an admin paused this organization's agents; ask them to resume agents)"
         }
         403 if error_slug(body) == "no_grant" => " (not granted)",
+        403 if error_slug(body) == "denied_address" => {
+            " (refused: the URL's host resolves to a private or internal address; on a self-hosted \
+             install an owner can list it in LOCKSMITH_INTERNAL_HOSTS and bind the key to it)"
+        }
+        403 if error_slug(body) == "binding_required" => {
+            " (refused: this key is in a production environment and has no binding yet; an owner or \
+             admin binds it to its service on the Bindings page)"
+        }
         // The gateway answers every other refusal the same way: a missing grant, or a URL whose
         // host is not the one bound to the key.
         403 if what == "relay" => {
@@ -662,6 +670,18 @@ mod tests {
             relay.message.contains("host is the one bound"),
             "{}",
             relay.message
+        );
+        let internal = super::http_fail(forbidden, br#"{"error":"denied_address"}"#, "relay");
+        assert!(
+            internal.message.contains("LOCKSMITH_INTERNAL_HOSTS"),
+            "{}",
+            internal.message
+        );
+        let prod = super::http_fail(forbidden, br#"{"error":"binding_required"}"#, "relay");
+        assert!(
+            prod.message.contains("production environment"),
+            "{}",
+            prod.message
         );
         let grants = super::http_fail(forbidden, br#"{"type":"forbidden"}"#, "grants");
         assert!(grants.message.ends_with("(refused)"), "{}", grants.message);

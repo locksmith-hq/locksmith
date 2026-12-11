@@ -172,9 +172,22 @@ export function useLocked(feature: Feature) {
   return lacks(useContext(PlanContext), feature);
 }
 
+/** The plan that brings a feature: on a self-hosted install every paid feature comes with an Enterprise licence. */
+const planFor = (feature: Feature): PlanId => (selfHosted() ? "Enterprise" : FEATURES[feature].plan);
+
+/** On a self-hosted build with a licence page, the link to it: where a licence that unlocks the feature is added. */
+export function LicenceLink({ variant = "outline" }: { variant?: "outline" | "default" }) {
+  if (!selfHosted() || !paid.billing) return null;
+  return (
+    <Button asChild variant={variant} size={variant === "outline" ? "sm" : "default"}>
+      <a href="#/billing">Enterprise licence</a>
+    </Button>
+  );
+}
+
 /** The plan's name with a lock, shown only while the feature is locked. */
 export function GateBadge({ feature }: { feature: Feature }) {
-  return useLocked(feature) ? <PlanBadge plan={FEATURES[feature].plan} /> : null;
+  return useLocked(feature) ? <PlanBadge plan={planFor(feature)} /> : null;
 }
 
 /** The notice that stands in place of a locked page or section. */
@@ -186,10 +199,12 @@ export function Locked({ feature, size }: { feature: Feature; size?: "default" |
   return (
     <UpgradeNotice
       size={size}
-      plan={f.plan}
+      plan={planFor(feature)}
       title={f.title}
       action={
-        upgrade ? (
+        selfHosted() ? (
+          <LicenceLink variant="default" />
+        ) : upgrade ? (
           <Button asChild>
             <a href="#/upgrade">Upgrade</a>
           </Button>

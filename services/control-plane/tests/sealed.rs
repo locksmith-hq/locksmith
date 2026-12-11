@@ -369,7 +369,7 @@ async fn a_known_service_gets_its_binding_and_only_a_catalog_binding_is_replaced
     assert_eq!(made[0]["source"], "catalog");
     assert_eq!(
         made[0]["name"],
-        format!("github-{}", &s.secret.to_string()[..6])
+        format!("github-{}", &s.secret.simple().to_string()[26..])
     );
     assert_eq!(
         made[0]["spec"],

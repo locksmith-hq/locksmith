@@ -72,3 +72,19 @@ test("a project's syncs show their state, and Run now reports a failure in words
   );
   expect(fake.runSync).toHaveBeenCalledWith(expect.anything(), "y1");
 });
+
+test("someone who does not manage the project gets one note instead of an error and enabled buttons", async () => {
+  const refused = Object.assign(new Error("Forbidden"), { problem: { status: 403 } });
+  fake.listConnections.mockRejectedValueOnce(refused);
+  render(<LiveSyncs project="billing" say={vi.fn()} />);
+  expect(await screen.findByText(/Only the project's admins manage syncs/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Connect a system/ })).toBeNull();
+  expect(screen.queryByText(/No syncs in/)).toBeNull();
+});
+
+test("a run's counts say what was unchanged", async () => {
+  const { runSummary } = await import("./syncs");
+  expect(runSummary({ created: 0, updated: 0, deleted: 0, unchanged: 5 })).toBe("5 unchanged");
+  expect(runSummary({ created: 2, updated: 1 })).toBe("2 added, 1 changed");
+  expect(runSummary({})).toBe("nothing to change");
+});

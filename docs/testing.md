@@ -18,6 +18,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 | `crates/ls-diag` | Rust lib | `just test ls-diag` | no | `just test-rust` |  |
 | `crates/ls-entitlements` | Rust lib | `just test ls-entitlements` | no | `just test-rust` |  |
 | `crates/ls-envelope` | Rust lib | `just test ls-envelope` | no | `just test-rust` | Envelope crypto |
+| `crates/ls-kms` | Rust lib | `just test ls-kms` | no | `just test-rust` | KMS key engine: AES-256-GCM, X-Wing, HMAC, ML-DSA and hybrid signatures; independent vectors in `tests/` |
 | `crates/ls-http` | Rust lib | `just test ls-http` | no | `just test-rust` | Shared outbound TLS client policy |
 | `crates/ls-hooks` | Rust lib | `just test ls-hooks` | no | `just test-rust` |  |
 | `crates/ls-mcp-server` | Rust lib | `just test ls-mcp-server` | no | `just test-rust` | Shared Hub and Agent MCP tool registry, switch check and no-value schema test |

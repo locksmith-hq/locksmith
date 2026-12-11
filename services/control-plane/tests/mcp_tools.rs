@@ -321,17 +321,28 @@ impl Person {
         r["result"]["tools"].as_array().expect("tools").clone()
     }
 
-    /// Call a tool; returns `(is_error, structuredContent)`. Panics on a protocol error.
+    /// Call a tool; returns `(is_error, structuredContent or the error JSON)`. Panics on a protocol error.
     async fn call(&mut self, tool: &str, args: Value) -> (bool, Value) {
         let r = self
             .rpc("tools/call", json!({"name": tool, "arguments": args}))
             .await;
         let result = &r["result"];
         assert!(result.is_object(), "protocol error calling {tool}: {r}");
-        (
-            result["isError"].as_bool().unwrap_or(false),
-            result["structuredContent"].clone(),
-        )
+        let is_error = result["isError"].as_bool().unwrap_or(false);
+        if is_error {
+            // An error carries its JSON in the text only: clients check structuredContent against
+            // the tool's output schema even on an error.
+            assert!(
+                result["structuredContent"].is_null(),
+                "an error with structuredContent: {r}"
+            );
+            let text = result["content"][0]["text"].as_str().expect("error text");
+            let json = text
+                .strip_prefix(ls_mcp_server::ERROR_PREFIX)
+                .expect("error prefix");
+            return (true, serde_json::from_str(json).expect("error JSON"));
+        }
+        (false, result["structuredContent"].clone())
     }
 }
 

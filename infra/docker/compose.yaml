@@ -60,6 +60,10 @@ services:
     command: ["serve", "gateway"]
     environment:
       LOCKSMITH_CONTROL_PLANE_URL: http://locksmith:8080
+      # OAuth discovery for MCP clients: a 401 on /mcp names the sign-in, so an agent (Codex, Gemini CLI, Cursor...)
+      # connects with only the /mcp address and signs in through the console.
+      LOCKSMITH_GATEWAY_PUBLIC_URL: ${LOCKSMITH_GATEWAY_URL:-http://localhost:8081}
+      LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER: ${LOCKSMITH_URL:-http://localhost:8080}/v1/oauth
       # Internal services the gateway may call for your agents (Git server, internal APIs, MCP servers on private
       # addresses): host names, addresses or networks, separated by commas. Empty: public addresses only.
       LOCKSMITH_GATEWAY_INTERNAL_HOSTS: ${LOCKSMITH_INTERNAL_HOSTS:-}

@@ -56,12 +56,12 @@ struct ExplainArgs {
 
 /// A typed tool error: a fixed code and status, never upstream or internal text.
 fn tool_error(code: &str, status: u16) -> CallToolResult {
-    CallToolResult::structured_error(json!({"error": {"code": code, "status": status}}))
+    ls_mcp_server::error_result(json!({"error": {"code": code, "status": status}}))
 }
 
 /// A refusal with the fixed slug of the check it failed, so the agent can fix its arguments.
 fn tool_error_reason(code: &str, reason: &str, status: u16) -> CallToolResult {
-    CallToolResult::structured_error(
+    ls_mcp_server::error_result(
         json!({"error": {"code": code, "reason": reason, "status": status}}),
     )
 }
@@ -76,7 +76,7 @@ fn slug(v: Option<&Value>) -> Option<&str> {
 /// The tool error for every call of an agent blocked from the console. The agent stays connected
 /// and signed in, so the text tells the person why and that nothing needs to be redone.
 pub(crate) fn blocked_result() -> CallToolResult {
-    CallToolResult::structured_error(json!({"error": {
+    ls_mcp_server::error_result(json!({"error": {
         "code": "agent_blocked",
         "status": 403,
         "message": "Locksmith has blocked this agent. A workspace admin blocked it in the Locksmith console (Agents page). \

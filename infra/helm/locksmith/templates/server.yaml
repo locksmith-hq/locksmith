@@ -139,6 +139,12 @@ spec:
             # The API in the same pod.
             - name: LOCKSMITH_CONTROL_PLANE_URL
               value: http://127.0.0.1:8080
+            # OAuth discovery for MCP clients: a 401 on /mcp names the sign-in, so an agent (Codex, Gemini CLI,
+            # Cursor...) connects with only the /mcp address and signs in through the console.
+            - name: LOCKSMITH_GATEWAY_PUBLIC_URL
+              value: {{ .Values.urls.gateway | quote }}
+            - name: LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER
+              value: {{ printf "%s/v1/oauth" (trimSuffix "/" .Values.urls.console) | quote }}
             {{- with .Values.gateway.internalHosts }}
             - name: LOCKSMITH_GATEWAY_INTERNAL_HOSTS
               value: {{ join "," . | quote }}

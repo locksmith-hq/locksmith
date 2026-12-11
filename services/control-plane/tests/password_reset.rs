@@ -612,3 +612,61 @@ async fn an_install_left_on_localhost_emails_no_links() {
             .all(|m| !m.text.contains("localhost"))
     );
 }
+
+#[tokio::test]
+async fn a_link_ends_when_its_maker_could_no_longer_make_it() {
+    let t = Install::new(false).await;
+    let mia = t.public_id("mia").await;
+    let ben = t.public_id("ben").await;
+    let use_link = |token: Value| {
+        let t = &t;
+        async move {
+            t.w.anonymous()
+                .post(
+                    RESET,
+                    json!({ "token": token, "password": "correct horse battery" }),
+                )
+                .await
+        }
+    };
+
+    // Ben, an admin, makes Mia a link; Ada then makes Mia an owner. Only an owner makes an owner's link, so it is dead.
+    let made = t.link("ben", "mia").await.expect(StatusCode::CREATED);
+    t.w.as_("ada")
+        .org(t.workspace)
+        .patch(
+            &format!("/v1/orgs/current/members/{mia}"),
+            json!({ "role": "owner" }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    use_link(made.body["token"].clone())
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    t.w.as_("ada")
+        .org(t.workspace)
+        .patch(
+            &format!("/v1/orgs/current/members/{mia}"),
+            json!({ "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::OK);
+
+    // Ben makes another, then leaves the workspace: his link goes with him.
+    let made = t.link("ben", "mia").await.expect(StatusCode::CREATED);
+    t.w.as_("ada")
+        .org(t.workspace)
+        .delete(&format!("/v1/orgs/current/members/{ben}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    use_link(made.body["token"].clone())
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    assert!(t.set().is_empty(), "no password was set");
+
+    // An owner's link still works.
+    let made = t.link("ada", "mia").await.expect(StatusCode::CREATED);
+    use_link(made.body["token"].clone())
+        .await
+        .expect(StatusCode::NO_CONTENT);
+}

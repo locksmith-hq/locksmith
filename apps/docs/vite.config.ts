@@ -6,7 +6,7 @@ import { pageMeta, readPages } from "./lib/pages.mjs";
 
 // The docs site. `npm run build` (build.mjs) runs this config twice, for the browser and for prerendering, then
 // writes one HTML file per page; `npm run dev` serves it as a single-page app. Where it is hosted is not decided
-// here: deploys live in the private repo. DOCS_BASE is the path it is served under (default /).
+// here (.github/workflows/docs-deploy.yml publishes it). DOCS_BASE is the path it is served under (default /).
 
 const VIRTUAL = "virtual:docs-pages";
 

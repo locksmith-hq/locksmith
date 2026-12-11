@@ -214,28 +214,20 @@ fn cline_integration_replays_recorded_fixtures() {
     );
 }
 
-/// Windsurf stays gated: no hook handler yet, so the README must say it is not protected and
-/// every shipped command must name `smith hook windsurf`.
+/// Windsurf (Devin Desktop): the shipped `.devin/hooks.v1.json` is the hooks object itself; each
+/// command is run as Devin would (`sh -c`, JSON on stdin) and only exit 2 blocks. The payload is
+/// doc-derived, so the README keeps the "unknown, not protected" label until one is recorded.
 #[test]
-fn windsurf_integration_is_labelled_not_protected() {
-    assert!(!smith_agents_ready());
+fn windsurf_integration_blocks_with_exit_2() {
     let readme = std::fs::read_to_string(root().join("integrations/windsurf/README.md")).unwrap();
     assert!(readme.contains("unknown, not protected"), "{readme}");
-    let v = json(&root().join("integrations/windsurf/hooks.json"));
-    for ev in ["pre_read_code", "pre_run_command", "pre_user_prompt"] {
-        let c = v["hooks"][ev][0]["command"].as_str().unwrap();
-        assert!(c.contains(&format!("smith hook windsurf {ev}")), "{c}");
+    let v = json(&root().join("integrations/windsurf/hooks.v1.json"));
+    assert!(v.get("hooks").is_none(), "no wrapper key in hooks.v1.json");
+    for ev in ["PreToolUse", "UserPromptSubmit"] {
+        let cmd = v[ev][0]["hooks"][0]["command"].as_str().unwrap();
+        assert!(cmd.contains(&format!("smith hook windsurf {ev}")), "{cmd}");
+        replay("windsurf", ev, cmd);
     }
-}
-
-fn smith_agents_ready() -> bool {
-    // `smith doctor` reports Windsurf as unknown until a fixture confirms the format.
-    let o = Command::new(env!("CARGO_BIN_EXE_smith"))
-        .args(["hook", "windsurf", "pre_run_command"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    o.status.success()
 }
 
 /// Kiro: the shipped hook file is a versioned list; its `PreToolUse` command is run as Kiro would

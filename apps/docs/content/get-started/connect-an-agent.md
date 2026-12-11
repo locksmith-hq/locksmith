@@ -57,11 +57,11 @@ before they run; **none** means only the MCP server is set up and nothing blocks
 | Cursor | `smith init` | prevention |
 | Codex | `smith init` | prevention |
 | Gemini CLI | `smith init`, then trust the folder in `gemini` | prevention, in a trusted folder |
-| GitHub Copilot (VS Code agent mode, CLI) | `smith init` | prevention, with a fail-open timeout |
+| GitHub Copilot (VS Code agent mode, CLI) | `smith init` | prevention |
 | Cline | `smith init`, and add the MCP server in Cline's MCP Servers panel | prevention, not yet confirmed against a live agent |
 | OpenCode | `smith init` | not protected yet |
-| Kiro | `smith init` | not protected yet |
-| Windsurf | generated config only | not protected yet |
+| Kiro | `smith init` | not protected yet (hook installed, not yet confirmed against a live agent) |
+| Windsurf (Devin Desktop) | `smith init` | not protected yet (hook installed, not yet confirmed against a live agent) |
 | Any other MCP client | add the MCP entry by hand | none |
 
 Each agent's folder under [`integrations/`](https://github.com/locksmith-hq/locksmith/tree/main/integrations) says

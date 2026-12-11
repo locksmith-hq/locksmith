@@ -19,7 +19,7 @@ call `smith hook` or the Locksmith MCP server and hold no security logic of thei
 | Cline | `cline` | `.clinerules/hooks/PreToolUse` |
 | OpenCode | `opencode` | `.opencode/plugins/locksmith.js`, `opencode.json` |
 | Kiro | `kiro` | `.kiro/hooks/locksmith.json`, `.kiro/settings/mcp.json` |
-| Windsurf | `windsurf` | `.windsurf/hooks.json` (no hook handler yet); MCP in `~/.codeium/windsurf/mcp_config.json` by hand |
+| Windsurf (Devin Desktop) | `windsurf` | `.devin/hooks.v1.json`, `.devin/mcp_config.json` |
 | Any MCP client | `generic-mcp` | `mcp.json`, merged by hand |
 | Claude through a gateway | `claude-gateway` | nothing local: a plugin that signs in to a gateway's MCP server |
 | GitHub Actions | `github-action` | nothing local: an action that signs a job in with its own GitHub identity (`smith login --workload github`) |

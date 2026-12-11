@@ -163,18 +163,6 @@ fn build(root: &Path, hub: Option<&str>, gateway: Option<&[String]>) -> Result<P
 
     // 5. agent hooks and the MCP server. Codex keeps both in one file, so its text is chained.
     for a in agents::detect(root) {
-        // Only Windsurf (Devin Desktop) is still gated: wiring its hooks now would install a hook
-        // that exits 2 on every call. Say so instead of skipping silently.
-        if !agents::hook_handler_ready(a) {
-            p.notes.push(format!(
-                "{}: detected but not wired (no hook handler for its format yet), so it is not protected{}",
-                a.id(),
-                agents::mcp_user_hint(a).map_or(String::new(), |h| format!(
-                    "; add the locksmith MCP server by hand to {h} (command `locksmith-mcp`)"
-                ))
-            ));
-            continue;
-        }
         if let Some(h) = agents::user_level_hint(a) {
             p.notes.push(format!(
                 "{}: user-level config in {h} is not edited by `smith init`; a hook or server there applies to every project",

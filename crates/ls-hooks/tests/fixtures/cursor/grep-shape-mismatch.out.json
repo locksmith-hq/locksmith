@@ -1,0 +1,8 @@
+{
+  "code": 0,
+  "stdout": {
+    "agent_message": "Locksmith hook could not read the event; run `smith doctor`",
+    "permission": "deny",
+    "user_message": "Locksmith hook could not read the event; run `smith doctor`"
+  }
+}

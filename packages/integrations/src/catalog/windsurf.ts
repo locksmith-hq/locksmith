@@ -3,17 +3,17 @@ import type { Integration } from "../types";
 
 export const windsurf: Integration = {
   id: "windsurf",
-  name: "Windsurf",
+  name: "Windsurf (Devin Desktop)",
   kind: "ide",
-  docs: "https://docs.windsurf.com/windsurf/cascade/mcp",
+  docs: "https://docs.devin.ai/desktop/cascade/mcp",
   methods: [
     {
       kind: "config",
       label: "Config file",
-      file: "~/.codeium/windsurf/mcp_config.json",
+      file: "~/.config/devin/mcp_config.json",
       format: "json",
-      value: (s) => ({ mcpServers: { [s.name]: entry(s, "serverUrl", (e) => `\${env:${e}}`) } }),
-      note: "Or open Cascade, then MCP servers, then View raw config, and paste it there.",
+      value: (s) => ({ mcpServers: { [s.name]: entry(s, "url", (e) => `\${env:${e}}`) } }),
+      note: "Devin Desktop moved MCP servers here from ~/.codeium/windsurf/mcp_config.json (Local 3.6); a repo can also use .devin/mcp_config.json.",
     },
   ],
 };

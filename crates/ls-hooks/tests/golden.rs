@@ -25,6 +25,7 @@ fn golden() {
         "cline",
         "opencode",
         "kiro",
+        "windsurf",
     ] {
         let mut files: Vec<_> = std::fs::read_dir(root.join(agent))
             .unwrap()

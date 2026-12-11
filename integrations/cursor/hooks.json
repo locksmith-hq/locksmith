@@ -20,6 +20,14 @@
         "failClosed": true,
         "timeout": 10
       }
+    ],
+    "preToolUse": [
+      {
+        "command": "command -v smith >/dev/null 2>&1 || { echo '{\"agent_message\":\"Locksmith hook unavailable: run smith doctor\",\"permission\":\"deny\",\"user_message\":\"Locksmith hook unavailable: run smith doctor\"}'; exit 0; }; smith hook cursor preToolUse",
+        "failClosed": true,
+        "matcher": "Grep",
+        "timeout": 10
+      }
     ]
   },
   "version": 1

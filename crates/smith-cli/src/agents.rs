@@ -79,10 +79,11 @@ impl Agent {
                 "beforeShellExecution",
                 "beforeReadFile",
                 "beforeSubmitPrompt",
+                "preToolUse",
             ],
             Agent::GeminiCli => &["BeforeTool", "BeforeAgent"],
             Agent::Copilot => &["preToolUse"],
-            Agent::Windsurf => &["pre_run_command", "pre_read_code", "pre_user_prompt"],
+            Agent::Windsurf => &["PreToolUse", "UserPromptSubmit"],
             Agent::Cline => &["PreToolUse"],
             Agent::OpenCode => &["tool.execute.before"],
             Agent::Kiro => &["PreToolUse"],
@@ -93,7 +94,7 @@ impl Agent {
     pub fn protection(self) -> Protection {
         if self.events().is_empty() {
             Protection::None
-        } else if matches!(self, Agent::OpenCode | Agent::Kiro) {
+        } else if matches!(self, Agent::OpenCode | Agent::Kiro | Agent::Windsurf) {
             Protection::Unknown
         } else {
             Protection::Prevention
@@ -125,13 +126,6 @@ pub fn wrapper(a: Agent, event: &str) -> String {
         }
         _ => format!("{test} {{ echo '{MISSING}' >&2; exit 2; }}; {run}"),
     }
-}
-
-/// True once `smith hook <agent>` can parse the agent's payload. Windsurf waits for a fixture of
-/// the Devin Desktop hook format (docs/research/agent-plugin-formats.md), so `smith init` does not
-/// wire a hook that always denies.
-pub fn hook_handler_ready(a: Agent) -> bool {
-    !matches!(a, Agent::Windsurf)
 }
 
 /// Agents the repo shows signs of using.
@@ -169,7 +163,8 @@ pub fn config_path(a: Agent, repo: &Path) -> PathBuf {
         Agent::Codex => ".codex/config.toml",
         Agent::GeminiCli => ".gemini/settings.json",
         Agent::Copilot => ".github/hooks/locksmith.json",
-        Agent::Windsurf => ".windsurf/hooks.json",
+        // Devin Desktop (formerly Windsurf): the whole file is the hooks object.
+        Agent::Windsurf => ".devin/hooks.v1.json",
         // Cline hooks are executable scripts named after the event, not a config file.
         Agent::Cline => ".clinerules/hooks/PreToolUse",
         // OpenCode loads every file in `.opencode/plugins/` (both plugin APIs, task 1.1 notes).
@@ -187,17 +182,23 @@ pub fn installed(a: Agent, repo: &Path) -> bool {
 fn json_entry(a: Agent, event: &str) -> Value {
     let command = wrapper(a, event);
     match a {
+        // preToolUse only for Grep: shell and reads have their own events.
+        Agent::Cursor if event == "preToolUse" => json!({"command": command, "matcher": "Grep",
+            "failClosed": true, "timeout": 10}),
         Agent::Cursor => json!({"command": command, "failClosed": true, "timeout": 10}),
         // Gemini CLI timeouts are milliseconds. No matcher: the hook sees every tool call.
         Agent::GeminiCli => json!({"hooks": [{"name": "locksmith", "type": "command",
             "command": command, "timeout": 10000}]}),
         Agent::Copilot => json!({"type": "command", "bash": command, "timeoutSec": 10}),
-        Agent::Windsurf => json!({"command": command, "show_output": false}),
+        // Devin Desktop: Claude-style, seconds; no matcher, so the hook sees every tool call.
+        Agent::Windsurf => {
+            json!({"hooks": [{"type": "command", "command": command, "timeout": 10}]})
+        }
         // Cline has no JSON config; `cline_script` builds its hook file.
         Agent::Cline => json!({"command": command}),
-        // Kiro: no timeout key, its unit is not documented (task 1.1 notes).
+        // Kiro: timeout in seconds (https://kiro.dev/docs/hooks/actions/, default 60).
         Agent::Kiro => json!({"name": "locksmith", "trigger": "PreToolUse", "matcher": "",
-            "action": {"type": "command", "command": command}, "enabled": true}),
+            "action": {"type": "command", "command": command}, "timeout": 10, "enabled": true}),
         // OpenCode has no JSON config; `opencode_plugin` builds its plugin file.
         Agent::OpenCode => json!({"command": command}),
         _ => {
@@ -256,6 +257,11 @@ fn versioned(a: Agent) -> bool {
     matches!(a, Agent::Cursor | Agent::Copilot)
 }
 
+/// Whether the hooks object is the whole file, with no `hooks` key (Devin's `hooks.v1.json`).
+fn unwrapped(a: Agent) -> bool {
+    a == Agent::Windsurf
+}
+
 /// Hooks object for the JSON agents (Claude Code, Cursor, Gemini CLI, Copilot, Windsurf). Cline
 /// uses `cline_script` and Codex TOML, so they get an empty object.
 #[cfg(test)]
@@ -273,6 +279,8 @@ pub fn hooks_json(a: Agent) -> Value {
         .collect();
     if versioned(a) {
         json!({"version": 1, "hooks": hooks})
+    } else if unwrapped(a) {
+        Value::Object(hooks)
     } else {
         json!({"hooks": hooks})
     }
@@ -305,11 +313,14 @@ pub fn merge_hooks(a: Agent, existing: Option<&str>) -> Result<String, String> {
     if versioned(a) {
         obj.entry("version").or_insert(json!(1));
     }
-    let hooks = obj
-        .entry("hooks")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or("`hooks` is not an object")?;
+    let hooks = if unwrapped(a) {
+        obj
+    } else {
+        obj.entry("hooks")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or("`hooks` is not an object")?
+    };
     let mut changed = false;
     for e in a.events() {
         let list = hooks
@@ -331,7 +342,7 @@ pub fn merge_hooks(a: Agent, existing: Option<&str>) -> Result<String, String> {
 const MCP_COMMAND: &str = "locksmith-mcp";
 
 /// Repo-level file the agent reads MCP servers from (Codex and Gemini CLI share their hooks
-/// file). `None` when the agent only reads a user-level file (Windsurf, Cline): `smith init`
+/// file). `None` when the agent only reads a user-level file (Cline): `smith init`
 /// never edits the home directory, so it prints `mcp_user_hint` instead.
 pub fn mcp_path(a: Agent, repo: &Path) -> Option<PathBuf> {
     Some(match a {
@@ -339,7 +350,8 @@ pub fn mcp_path(a: Agent, repo: &Path) -> Option<PathBuf> {
         Agent::Cursor => repo.join(".cursor/mcp.json"),
         Agent::Codex | Agent::GeminiCli => config_path(a, repo),
         Agent::Copilot => repo.join(".vscode/mcp.json"),
-        Agent::Windsurf | Agent::Cline => return None,
+        Agent::Windsurf => repo.join(".devin/mcp_config.json"),
+        Agent::Cline => return None,
         // An existing `opencode.jsonc` is the project config; never create a second file next to it.
         Agent::OpenCode => {
             let jsonc = repo.join("opencode.jsonc");
@@ -357,7 +369,6 @@ pub fn mcp_path(a: Agent, repo: &Path) -> Option<PathBuf> {
 /// `docs/research/agent-plugin-formats.md`).
 pub fn mcp_user_hint(a: Agent) -> Option<&'static str> {
     match a {
-        Agent::Windsurf => Some("~/.codeium/windsurf/mcp_config.json"),
         Agent::Cline => Some("cline_mcp_settings.json (Cline MCP Servers panel)"),
         _ => None,
     }
@@ -369,6 +380,7 @@ pub fn user_level_hint(a: Agent) -> Option<&'static str> {
     match a {
         Agent::OpenCode => Some("~/.config/opencode/opencode.json"),
         Agent::Kiro => Some("~/.kiro/settings/mcp.json and ~/.kiro/hooks/"),
+        Agent::Windsurf => Some("~/.config/devin/mcp_config.json and ~/.config/devin/config.json"),
         _ => None,
     }
 }
@@ -1014,9 +1026,13 @@ mod tests {
                 .unwrap()
                 .contains("smith hook copilot preToolUse")
         );
+        // Devin's hooks.v1.json is the hooks object itself, with no `hooks` key.
         let w = hooks_json(Agent::Windsurf);
-        for e in ["pre_run_command", "pre_read_code", "pre_user_prompt"] {
-            assert!(w["hooks"][e][0]["command"].as_str().unwrap().contains(e));
+        assert!(w.get("hooks").is_none());
+        for e in ["PreToolUse", "UserPromptSubmit"] {
+            let cmd = w[e][0]["hooks"][0]["command"].as_str().unwrap();
+            assert!(cmd.contains(&format!("smith hook windsurf {e}")));
+            assert_eq!(w[e][0]["hooks"][0]["timeout"], 10);
         }
         assert_eq!(hooks_json(Agent::Cline), json!({}));
     }
@@ -1143,7 +1159,6 @@ mod tests {
         assert!(detect(&d).contains(&Agent::OpenCode) && !detect(&d).contains(&Agent::Kiro));
         std::fs::create_dir_all(d.join(".kiro")).unwrap();
         assert!(detect(&d).contains(&Agent::Kiro));
-        assert!(hook_handler_ready(Agent::OpenCode) && hook_handler_ready(Agent::Kiro));
         assert!(!Agent::OpenCode.remote_mcp() && !Agent::Kiro.remote_mcp());
         assert_eq!(
             config_path(Agent::OpenCode, &d),
@@ -1195,7 +1210,12 @@ mod tests {
             assert!(merge_hooks(a, Some("{oops")).is_err(), "{a:?}");
             assert!(merge_mcp(a, Some("{oops")).is_err(), "{a:?}");
             assert!(merge_hooks(a, Some("[]")).is_err(), "{a:?} not an object");
-            assert!(merge_hooks(a, Some(r#"{"hooks":[]}"#)).is_err(), "{a:?}");
+            let bad = if a == Agent::Windsurf {
+                r#"{"PreToolUse":{}}"#
+            } else {
+                r#"{"hooks":[]}"#
+            };
+            assert!(merge_hooks(a, Some(bad)).is_err(), "{a:?}");
         }
         assert!(merge_mcp(Agent::Copilot, Some(r#"{"servers":[]}"#)).is_err());
         assert!(merge_mcp(Agent::GeminiCli, Some(r#"{"mcpServers":1}"#)).is_err());
@@ -1204,7 +1224,7 @@ mod tests {
     #[test]
     fn protection_labels_and_paths() {
         for a in ALL {
-            let want = if matches!(a, Agent::OpenCode | Agent::Kiro) {
+            let want = if matches!(a, Agent::OpenCode | Agent::Kiro | Agent::Windsurf) {
                 Protection::Unknown
             } else {
                 Protection::Prevention
@@ -1219,12 +1239,14 @@ mod tests {
         assert!(
             user_level_hint(Agent::OpenCode).is_some() && user_level_hint(Agent::Kiro).is_some()
         );
-        assert!(hook_handler_ready(Agent::OpenCode) && hook_handler_ready(Agent::Kiro));
         assert!(Protection::None.label().contains("no preventing hook"));
         let repo = Path::new("/r");
-        assert_eq!(mcp_path(Agent::Windsurf, repo), None);
+        assert_eq!(
+            mcp_path(Agent::Windsurf, repo),
+            Some(repo.join(".devin/mcp_config.json"))
+        );
         assert_eq!(mcp_path(Agent::Cline, repo), None);
-        assert!(mcp_user_hint(Agent::Windsurf).is_some() && mcp_user_hint(Agent::Cline).is_some());
+        assert!(mcp_user_hint(Agent::Cline).is_some());
         assert_eq!(
             mcp_path(Agent::GeminiCli, repo),
             Some(config_path(Agent::GeminiCli, repo))
@@ -1337,8 +1359,12 @@ mod tests {
         );
         check("copilot/mcp.json", merge_mcp(Agent::Copilot, None).unwrap());
         check(
-            "windsurf/hooks.json",
+            "windsurf/hooks.v1.json",
             merge_hooks(Agent::Windsurf, None).unwrap(),
+        );
+        check(
+            "windsurf/mcp_config.json",
+            merge_mcp(Agent::Windsurf, None).unwrap(),
         );
         check("cline/PreToolUse", cline_script());
         check("opencode/plugins/locksmith.js", opencode_plugin());

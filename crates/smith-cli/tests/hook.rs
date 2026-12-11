@@ -489,3 +489,58 @@ fn doc_derived_adapter_denials_are_audited() {
     }
     let _ = std::fs::remove_dir_all(&run);
 }
+
+/// Starts the hook and never closes stdin, so it cannot decide: the watchdog must answer with the
+/// agent's blocking reply before the agent's own timeout (which some agents treat as allow).
+fn stuck(h: &Home, agent: &str, event: &str) -> (Output, std::time::Duration) {
+    let t = std::time::Instant::now();
+    let mut c = h.cmd(&["hook", agent, event]);
+    c.env("LOCKSMITH_HOOK_DEADLINE_MS", "300");
+    let mut child = c.spawn().unwrap();
+    // Hold the pipe so stdin stays open until the process exits.
+    let _stdin = child.stdin.take();
+    let o = child.wait_with_output().unwrap();
+    (o, t.elapsed())
+}
+
+#[test]
+fn a_hook_that_cannot_decide_in_time_blocks() {
+    let h = Home::new();
+    for (agent, event) in [("copilot", "preToolUse"), ("windsurf", "PreToolUse")] {
+        let (o, took) = stuck(&h, agent, event);
+        assert_eq!(o.status.code(), Some(2), "{agent}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains("Locksmith hook timed out"), "{agent}: {err}");
+        assert!(
+            took < std::time::Duration::from_secs(5),
+            "{agent}: {took:?}"
+        );
+    }
+    let (o, _) = stuck(&h, "cursor", "beforeShellExecution");
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(out_json(&o)["permission"], "deny");
+}
+
+#[test]
+fn windsurf_blocks_with_exit_2_and_allows_silently() {
+    let h = Home::new();
+    let w = work(&h);
+    let deny = hook(
+        &h,
+        "windsurf",
+        "PreToolUse",
+        &json!({"cwd": w, "hook_event_name": "PreToolUse",
+        "tool_name": "exec", "tool_input": {"command": "cat .env", "shell_id": "main"}}),
+    );
+    assert_eq!(deny.status.code(), Some(2));
+    assert_eq!(out_json(&deny)["decision"], "block");
+    let ok = hook(
+        &h,
+        "windsurf",
+        "PreToolUse",
+        &json!({"cwd": w, "hook_event_name": "PreToolUse",
+        "tool_name": "exec", "tool_input": {"command": "ls"}}),
+    );
+    assert_eq!(ok.status.code(), Some(0));
+    assert!(ok.stdout.is_empty());
+}

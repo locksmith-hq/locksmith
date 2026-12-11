@@ -65,10 +65,13 @@ export function Settings({
   ws,
   say,
   canManage = true,
+  canLoosen = true,
 }: {
   ws: seed.Workspace;
   say: (note: string) => void;
   canManage?: boolean;
+  /** Owners only: turning the code off or letting a sign-in method back in (admins only tighten the rules). */
+  canLoosen?: boolean;
 }) {
   const { name, org } = ws;
   const r = seed.signInRules;
@@ -142,8 +145,11 @@ export function Settings({
   // Only the sign-in ways this console offers (a self-hosted install's sign-in has only email unless it set up more).
   const providers = parseProviders(setting("VITE_OIDC_PROVIDERS"));
   const offered = (p: "google" | "github") => !providers || providers.includes(p);
+  // An admin may switch a method off or require the code, never the other way round (the API refuses it).
+  const locked = (k: Flag) => !canLoosen && (k === "emailCode" ? saved.emailCode : !saved[k]);
+  const anyLocked = (["password", "google", "github", "emailCode"] as const).some(locked);
   const toggle = (k: Flag, label: string, off = false) => (
-    <Switch label={label} checked={s[k]} disabled={fixed || off} onChange={(on) => set(k, on)} />
+    <Switch label={label} checked={s[k]} disabled={fixed || off || locked(k)} onChange={(on) => set(k, on)} />
   );
   const noSignIn = !s.password && !s.google && !s.github;
   const rulesChanged = (["password", "google", "github", "emailCode"] as const).some((k) => s[k] !== saved[k]);
@@ -253,6 +259,9 @@ export function Settings({
               ? "Your personal workspace follows your own sign-in settings, under User settings."
               : "Only owners and admins change how people sign in."}
           </p>
+        )}
+        {!fixed && anyLocked && (
+          <p className="text-muted-foreground">Only owners turn the code off or let a sign-in method back in.</p>
         )}
         <SettingRow title="Email and password">{toggle("password", "Allow email and password")}</SettingRow>
         {offered("google") && <SettingRow title="Google">{toggle("google", "Allow Google sign-in")}</SettingRow>}

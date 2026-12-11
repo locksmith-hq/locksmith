@@ -16,7 +16,8 @@ allows 5 tries.
 ## Require it for a workspace
 
 Owners and admins can set the workspace's sign-in rules in **Settings**: which ways of signing in are allowed, and
-whether every member must enter an email code. A member who signs in a way the workspace does not allow, or without a
+whether every member must enter an email code. Admins can only tighten them: turning the code off, or letting a way of
+signing in back in, is for owners. A member who signs in a way the workspace does not allow, or without a
 code it requires, cannot open that workspace.
 
 ## Lost access to your email

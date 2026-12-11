@@ -394,10 +394,15 @@ pub async fn reset(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    // Only for someone still in the workspace: removing a member ends their links.
+                    // Only for someone still in the workspace: removing a member ends their links. A link an owner
+                    // or admin made works only while its maker could still make it: an admin removed or demoted
+                    // since, or a member made an owner since (only owners make an owner's link), ends it.
                     "UPDATE password_resets r SET used_at = now() FROM users u, memberships m \
                      WHERE r.org_id = $1 AND r.token_hash = $2 AND r.used_at IS NULL AND r.expires_at > now() \
                      AND u.id = r.user_id AND m.org_id = r.org_id AND m.user_id = r.user_id \
+                     AND (r.made_by IS NULL OR EXISTS (SELECT 1 FROM memberships k \
+                       WHERE k.org_id = r.org_id AND k.user_id = r.made_by \
+                       AND (k.role = 'owner' OR (k.role = 'admin' AND m.role <> 'owner')))) \
                      RETURNING r.id, r.user_id, u.issuer, u.subject, u.email",
                 )
                 .bind(org_id)

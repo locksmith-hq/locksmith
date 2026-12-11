@@ -676,3 +676,111 @@ async fn a_pass_never_lowers_an_owner_or_a_users_own_code() {
         .await
         .expect(StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn a_pass_ends_when_its_giver_could_no_longer_give_it() {
+    let (w, outbox) = world().await;
+    let (_, org) = team(&w).await;
+    let bob = w.person("bob").await;
+    let carol = w.person("carol").await;
+    w.plant(org, carol.id, "admin").await;
+    require_code(&w, &outbox, org, 1).await;
+    let bob_public = w.user_public(bob.id).await;
+    let role = |who: Uuid, role: &'static str| {
+        let w = &w;
+        async move {
+            let mut c = w.pg.admin().await;
+            ls_control_plane::db::sql::query(
+                "UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2",
+            )
+            .bind(org)
+            .bind(who)
+            .bind(role)
+            .execute(&mut c)
+            .await
+            .unwrap();
+        }
+    };
+
+    prove(&w, &outbox, "carol", 2).await;
+    w.as_with("carol", sid(2))
+        .org(org)
+        .post(
+            &format!("/v1/orgs/current/members/{bob_public}/sign-in-pass"),
+            json!({}),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    w.as_with("bob", sid(3))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+
+    // Carol is no longer an admin: the pass she gave stops counting.
+    role(carol.id, "member").await;
+    w.as_with("bob", sid(4))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    role(carol.id, "admin").await;
+    w.as_with("bob", sid(5))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+
+    // Bob is made an owner: an admin's pass never stands in for an owner's code.
+    role(bob.id, "owner").await;
+    w.as_with("bob", sid(6))
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn admins_tighten_the_sign_in_rules_and_only_owners_loosen_them() {
+    let (w, outbox) = world().await;
+    let (_, org) = team(&w).await;
+    let carol = w.person("carol").await;
+    w.plant(org, carol.id, "admin").await;
+    require_code(&w, &outbox, org, 1).await;
+    prove(&w, &outbox, "carol", 2).await;
+    let put = |rules: Value| {
+        let w = &w;
+        async move {
+            w.as_with("carol", sid(2))
+                .org(org)
+                .put("/v1/orgs/current/sign-in-rules", rules)
+                .await
+        }
+    };
+
+    // Dropping the code, or letting GitHub back in, is an owner's call.
+    for rules in [
+        json!({ "allow_password": true, "allow_google": true, "allow_github": false, "require_email_code": false }),
+        json!({ "allow_password": true, "allow_google": true, "allow_github": true, "require_email_code": true }),
+    ] {
+        let r = put(rules).await.expect(StatusCode::FORBIDDEN);
+        assert!(
+            r.body["detail"].as_str().unwrap().contains("owner"),
+            "{}",
+            r.body
+        );
+    }
+    // Turning Google off tightens them: an admin may.
+    put(json!({ "allow_password": true, "allow_google": false, "allow_github": false, "require_email_code": true }))
+        .await
+        .expect(StatusCode::OK);
+    // The owner loosens them.
+    w.as_with("alice", sid(1))
+        .org(org)
+        .put(
+            "/v1/orgs/current/sign-in-rules",
+            json!({ "allow_password": true, "allow_google": true, "allow_github": true, "require_email_code": false }),
+        )
+        .await
+        .expect(StatusCode::OK);
+}

@@ -419,9 +419,14 @@ pub async fn end(
 pub async fn has_pass(db: &Database, org_id: Uuid, user_id: Uuid) -> Result<bool, ApiError> {
     db.with_org(org_id, move |c| {
         Box::pin(async move {
+            // A pass counts only while its giver could still give it: an admin removed or demoted since, or a
+            // member made an owner since (only owners pass an owner), ends it.
             let live: bool = sql::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM sign_in_passes \
-                 WHERE org_id = $1 AND user_id = $2 AND expires_at > now())",
+                "SELECT EXISTS (SELECT 1 FROM sign_in_passes p \
+                 JOIN memberships m ON m.org_id = p.org_id AND m.user_id = p.user_id \
+                 JOIN memberships k ON k.org_id = p.org_id AND k.user_id = p.given_by \
+                 WHERE p.org_id = $1 AND p.user_id = $2 AND p.expires_at > now() \
+                 AND (k.role = 'owner' OR (k.role = 'admin' AND m.role <> 'owner')))",
             )
             .bind(org_id)
             .bind(user_id)

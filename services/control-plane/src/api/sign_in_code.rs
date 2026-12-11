@@ -314,7 +314,7 @@ pub async fn get_rules(
     operation_id = "set_sign_in_rules",
     tag = "orgs",
     summary = "Change the workspace's sign-in rules",
-    description = "Owners and admins. At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required). Not for a personal workspace (`409`).",
+    description = "Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required). Not for a personal workspace (`409`).",
     request_body = SignInRulesBody,
     responses((status = 200, description = "Saved", body = SignInRulesView), WriteErrors),
 )]
@@ -343,6 +343,19 @@ pub async fn set_rules(
         ));
     }
     let (_, before) = crate::users::access_in(state.db(), me, org.org_id).await?;
+    // Admins may tighten the rules; only an owner loosens them. Dropping the workspace's code, or letting a sign-in
+    // method back in, lowers every member's second step, owners' included, and would let an admin take over a
+    // member with a reset link alone (no second person giving a pass).
+    let loosens = (before.require_email_code && !rules.require_email_code)
+        || (rules.allow_password && !before.allow_password)
+        || (rules.allow_google && !before.allow_google)
+        || (rules.allow_github && !before.allow_github);
+    if loosens && org.role != Some(crate::auth::OrgRole::Owner) {
+        return Err(ApiError::new(
+            crate::problem::Kind::Forbidden,
+            "Only a workspace owner turns off the sign-in code or lets a sign-in method back in.",
+        ));
+    }
     if rules.require_email_code && !before.require_email_code {
         if state.mailer().is_none() {
             return Err(ApiError::conflict(

@@ -1291,7 +1291,7 @@ export function Console() {
                 ) : page === "environments" ? (
                   <Environments env={route[1]} secrets={db.secrets} />
                 ) : page === "settings" ? (
-                  <Settings key={ws.name} ws={ws} say={say} canManage={isAdmin} />
+                  <Settings key={ws.name} ws={ws} say={say} canManage={isAdmin} canLoosen={viewer.role === "Owner"} />
                 ) : page === "integrations" ? (
                   <Integrations say={say} />
                 ) : page === "sharing" ? (

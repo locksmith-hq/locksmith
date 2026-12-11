@@ -847,6 +847,8 @@ export function Console() {
       .querySelector('.page-tabs [data-slot="tabs-trigger"][data-state="active"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [where]);
+  // User Management's rows (users and open invites) once the page has changed them, so the sidebar count follows.
+  const [memberCount, setMemberCount] = useState<number>();
   const countOf = (product: string, pg: string) =>
     product === "access" && pg === "sessions"
       ? live.filter((x) => inProjectScope(x, inScope)).length
@@ -854,7 +856,7 @@ export function Console() {
         ? secrets.filter((x) => (scope === "all" ? visible.some((p) => p.id === x.project) : x.project === scope))
             .length
         : product === "workspace" && pg === "members"
-          ? seed.members.length
+          ? (memberCount ?? seed.members.length)
           : undefined;
   const count = (n?: number) =>
     n !== undefined && <span className="count ml-auto text-xs font-medium text-muted-foreground">{n}</span>;
@@ -1326,7 +1328,7 @@ export function Console() {
                     viewerEmail={viewer.email}
                   />
                 ) : page === "members" ? (
-                  <Members acl={acl} tab={route[1]} />
+                  <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
                 ) : page === "account" ? (
                   <Account appearance={appearance} setAppearance={setAppearance} say={say} />
                 ) : page === "app" ? (
@@ -1635,10 +1637,11 @@ function Integrations({ say }: { say: (note: string) => void }) {
   );
 }
 
-function Members({ acl, tab }: { acl: Acl; tab?: string }) {
+function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: number) => void }) {
   const at = tab === "groups" || tab === "roles" ? tab : "users";
   const roles = seed.roles;
   const [users, setUsers] = useState(() => seed.members.map((m, i) => ({ ...m, i, invited: m.invited ?? false })));
+  useEffect(() => onCount?.(users.length), [users.length, onCount]);
   const [inviting, setInviting] = useState(false);
   // A new invite's link, held only while its panel is open. On sample data there is none.
   const [link, setLink] = useState<{ email: string; url: string; emailed: boolean } | null>(null);

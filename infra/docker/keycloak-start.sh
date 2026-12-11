@@ -93,10 +93,11 @@ bring_realm_up_to_date() {
 }
 
 # Settings every install gets, checked at each start (cheap, and idempotent):
-#   * a password policy (at least 12 characters, as the console's reset page asks, and not the email itself);
+#   * a password policy (at least 12 characters, as the console's reset page asks, not the email itself, and not one of
+#     the common passwords in keycloak-common-passwords.txt);
 #   * Keycloak's own account console off: names come from the console and the email from the invite, so it would only
 #     be a second, unbranded settings page.
-PASSWORD_POLICY='length(12) and maxLength(128) and notUsername and notEmail'
+PASSWORD_POLICY='length(12) and maxLength(128) and notUsername and notEmail and passwordBlacklist(common-passwords.txt)'
 keep_realm_settings() {
   local policy
   policy=$(kcadm get realms/locksmith --fields passwordPolicy --format csv --noquotes 2>/dev/null | head -n1)

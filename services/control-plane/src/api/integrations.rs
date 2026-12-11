@@ -47,7 +47,7 @@ const MAX_NAME_CHARS: usize = 100;
 const MAX_FIELD_CHARS: usize = 2000;
 const MAX_AFFIX_CHARS: usize = 64;
 /// How long the gateway may take to read a run's spec after the run started.
-const RUN_WINDOW_SECS: f64 = 120.0;
+pub(crate) const RUN_WINDOW_SECS: f64 = 120.0;
 /// Most entries a sync's report keeps by name.
 const MAX_REPORT_NAMES: usize = 200;
 

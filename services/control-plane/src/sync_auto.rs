@@ -18,7 +18,7 @@ use ls_audit::{Actor, Code};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::api::integrations::{begin_run, facts_of, finish_run};
+use crate::api::integrations::{RUN_WINDOW_SECS, begin_run, facts_of, finish_run};
 use crate::audit::IntegrationFacts;
 use crate::db::Database;
 use crate::db::sql;
@@ -29,8 +29,10 @@ use crate::sync_run::SyncRunner;
 pub const AUTO_DELAY_SECS: f64 = 10.0;
 /// How often the job looks for due work.
 pub const TICK: Duration = Duration::from_secs(5);
-/// Syncs started per org and claim, so one busy org does not hold the others back.
-const BATCH: i64 = 10;
+/// Syncs started per org and claim, so one busy org does not hold the others back. No more than [`PARALLEL`]:
+/// every claimed sync starts its gateway call at once, so each ends (the gateway gives up after 60 s) well inside
+/// the run window, and a person's Run now never starts a second run beside it.
+const BATCH: i64 = PARALLEL as i64;
 /// Orgs claimed per pass.
 const ORGS_PER_PASS: usize = 50;
 /// Runs in flight at once in this process.
@@ -90,7 +92,8 @@ impl AutoSync {
                     Some(Ok(Ok(sync))) if sync.state == "ok" => pass.ok += 1,
                     Some(Ok(Ok(_))) => pass.failed += 1,
                     Some(_) => {
-                        // The run stays `running` until the window passes, then the job starts it again.
+                        // The run stays `running` until its lease (the run window) passes; then the job
+                        // starts it again.
                         tracing::warn!("sync.auto: could not record a run");
                         pass.failed += 1;
                     }
@@ -124,6 +127,20 @@ impl AutoSync {
                     };
                     // Transaction-local, like Database::with_org: RLS now limits this transaction to org_id.
                     ls_audit::pg::bind_org(c, org_id).await?;
+                    // As in Database::with_org, nothing acts in a deleted organization: no secret leaves it.
+                    let deleted: bool = sql::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM orgs WHERE id = $1 AND deleted_at IS NOT NULL)",
+                    )
+                    .bind(org_id)
+                    .fetch_one(&mut *c)
+                    .await?;
+                    if deleted {
+                        sql::query("UPDATE integration_sync_jobs SET due_at = NULL WHERE org_id = $1")
+                            .bind(org_id)
+                            .execute(&mut *c)
+                            .await?;
+                        return Ok(Some((org_id, Vec::new())));
+                    }
                     let due: Vec<Uuid> = sql::query_scalar(
                         "SELECT id FROM integration_syncs \
                          WHERE auto_sync \
@@ -139,6 +156,16 @@ impl AutoSync {
                     for sync_id in due {
                         // A run still in its window (a person's, or another process's) keeps it.
                         if begin_run(c, sync_id).await? {
+                            // A lease: if this run is never recorded (a crash, a deploy, a failed write), the
+                            // sync is due again once the run window has passed. finish_run replaces it.
+                            sql::query(
+                                "UPDATE integration_syncs SET retry_at = now() + make_interval(secs => $2) \
+                                 WHERE id = $1",
+                            )
+                            .bind(sync_id)
+                            .bind(RUN_WINDOW_SECS)
+                            .execute(&mut *c)
+                            .await?;
                             started.push((sync_id, facts_of(c, org_id, sync_id).await?));
                         }
                     }

@@ -24,12 +24,17 @@ const TOKEN: &str = "test-only-gateway-service-token-0123456789";
 struct FakeGateway {
     asked: Mutex<Vec<(Uuid, Uuid)>>,
     next: Mutex<Option<Result<RunReport, RunError>>>,
+    /// When set, a run never answers, as if the process stopped mid-run.
+    hang: std::sync::atomic::AtomicBool,
 }
 
 impl SyncRunner for FakeGateway {
     fn run(&self, org_id: Uuid, sync_id: Uuid) -> RunFuture<'_> {
         Box::pin(async move {
             self.asked.lock().unwrap().push((org_id, sync_id));
+            if self.hang.load(std::sync::atomic::Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
             match self.next.lock().unwrap().take() {
                 Some(Ok(mut r)) => {
                     r.sync_id = sync_id;
@@ -471,7 +476,7 @@ async fn time_passes(s: &Setup, sync: Uuid) {
     let mut c = s.w.pg.admin().await;
     sql::query(
         "UPDATE integration_syncs SET stale_since = stale_since - interval '1 hour', \
-         retry_at = retry_at - interval '1 hour' WHERE id = $1",
+         retry_at = retry_at - interval '1 hour', last_run_at = last_run_at - interval '1 hour' WHERE id = $1",
     )
     .bind(sync)
     .execute(&mut c)
@@ -688,6 +693,12 @@ async fn a_sync_with_auto_sync_off_waits_for_a_person_and_a_running_sync_is_not_
         .await
         .unwrap();
     time_passes(&s, sync).await;
+    // The person's run started just now: still in its window.
+    sql::query("UPDATE integration_syncs SET last_run_at = now() WHERE id = $1")
+        .bind(sync)
+        .execute(&mut c)
+        .await
+        .unwrap();
     auto.run_pass().await;
     assert_eq!(s.runs(), 0);
 
@@ -699,4 +710,62 @@ async fn a_sync_with_auto_sync_off_waits_for_a_person_and_a_running_sync_is_not_
             .iter()
             .any(|(o, _)| *o == s.other);
     assert!(!other_ran);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_organization_sends_nothing_and_a_run_that_never_finished_is_started_again() {
+    let s = setup("int-auto-lease").await;
+    let auto = s.auto();
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+
+    // The process stops in the middle of an automatic run: nothing records it.
+    s.gw.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+    time_passes(&s, sync).await;
+    let stopped = tokio::time::timeout(std::time::Duration::from_secs(2), auto.run_pass()).await;
+    assert!(stopped.is_err(), "the run hangs");
+    s.gw.hang.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(s.runs(), 1);
+    let y = read(&s, sync).await;
+    assert_eq!(y["state"], "running");
+
+    // Within its run window, the job leaves it alone.
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 1);
+
+    // Once the window has passed, the change is sent after all.
+    time_passes(&s, sync).await;
+    s.answer(worked());
+    assert_eq!(auto.run_pass().await.ok, 1);
+    assert_eq!(s.runs(), 2);
+    assert_eq!(read(&s, sync).await["state"], "ok");
+
+    // A secret changes, then the organization is deleted before the sync is due: nothing is sent.
+    let mut c = s.w.pg.admin().await;
+    sql::query(
+        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
+         VALUES ($1, $2, 2, $3, $4, 'gateway:v1')",
+    )
+    .bind(s.org)
+    .bind(s.value_secret)
+    .bind(vec![2u8; 60])
+    .bind(vec![9u8; 80])
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sql::query("UPDATE orgs SET deleted_at = now() WHERE id = $1")
+        .bind(s.org)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    time_passes(&s, sync).await;
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 2, "no run in a deleted organization");
+    let due: Option<time::OffsetDateTime> =
+        sql::query_scalar("SELECT due_at FROM integration_sync_jobs WHERE org_id = $1")
+            .bind(s.org)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert!(due.is_none(), "its job stops asking");
 }

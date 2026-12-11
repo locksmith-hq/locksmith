@@ -42,6 +42,10 @@ CREATE TABLE certificate_authorities (
     crl_number       bigint      NOT NULL DEFAULT 0 CHECK (crl_number >= 0),
     crl              bytea       CHECK (octet_length(crl) <= 8388608),
     crl_next_update  timestamptz,
+    -- An intermediate turned off goes on its parent's revocation list.
+    revoked_at        timestamptz,
+    revocation_reason text        CHECK (revocation_reason IN ('unspecified', 'key_compromise', 'ca_compromise',
+                          'affiliation_changed', 'superseded', 'cessation_of_operation', 'privilege_withdrawn')),
     created_by       uuid,
     created_at       timestamptz NOT NULL DEFAULT now(),
     updated_at       timestamptz NOT NULL DEFAULT now(),
@@ -49,7 +53,9 @@ CREATE TABLE certificate_authorities (
     UNIQUE (org_id, name),
     FOREIGN KEY (org_id, parent_id) REFERENCES certificate_authorities (org_id, id),
     CHECK (status = 'pending' OR certificate IS NOT NULL),
-    CHECK (NOT (external AND parent_id IS NOT NULL))
+    CHECK (NOT (external AND parent_id IS NOT NULL)),
+    CHECK ((revoked_at IS NULL) = (revocation_reason IS NULL)),
+    CHECK (revoked_at IS NULL OR (parent_id IS NOT NULL AND status = 'disabled'))
 );
 CREATE INDEX certificate_authorities_parent_idx ON certificate_authorities (org_id, parent_id);
 CREATE UNIQUE INDEX certificate_authorities_public_id_key ON certificate_authorities (public_id);

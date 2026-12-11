@@ -1236,6 +1236,20 @@
               "null"
             ]
           },
+          "revocation_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revoked_at": {
+            "description": "For a turned-off intermediate: when it went on its parent's revocation list, and why.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "description": "`pending` (an external authority waiting for its certificate), `active` or `disabled`.",
             "example": "active",
@@ -18443,6 +18457,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "For an intermediate: `cessation_of_operation` (the default), `key_compromise`, `ca_compromise`,\n`superseded`, `affiliation_changed`, `privilege_withdrawn` or `unspecified`. A root takes none: it is on\nno list, so take it out of trust stores instead.",
+            "in": "query",
+            "name": "reason",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -18522,7 +18545,7 @@
             "dev_org": []
           }
         ],
-        "summary": "Turn an authority off: it issues nothing more. Its revocation list is still signed. Owners and admins.",
+        "summary": "Turn an authority off: it issues nothing more. An intermediate is also revoked: it goes on its parent's revocation list, signed again at once. Owners and admins.",
         "tags": [
           "certificates"
         ]

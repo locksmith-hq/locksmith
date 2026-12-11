@@ -529,6 +529,95 @@ async fn revoking_puts_the_serial_on_a_signed_list_and_a_disabled_authority_issu
 }
 
 #[tokio::test]
+async fn a_disabled_intermediate_goes_on_its_parents_list_and_roots_take_no_reason() {
+    let s = setup("pki-inter-revoke").await;
+    let root = make(&s, root_body("Top")).await;
+    let root_id = root["id"].as_str().unwrap();
+    let root_cert = Certificate::from_pem(root["certificate_pem"].as_str().unwrap()).unwrap();
+    let mut body = root_body("Middle");
+    body["parent_id"] = json!(root_id);
+    let inter = make(&s, body).await;
+    let inter_id = inter["id"].as_str().unwrap();
+    let inter_cert = Certificate::from_pem(inter["certificate_pem"].as_str().unwrap()).unwrap();
+    assert_eq!(inter["revoked_at"], Value::Null);
+
+    let dev = || s.w.anonymous().dev(s.org);
+    dev()
+        .post(
+            &format!("/v1/pki/authorities/{inter_id}/disable?reason=bored"),
+            json!({}),
+        )
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    dev()
+        .post(
+            &format!("/v1/pki/authorities/{root_id}/disable?reason=key_compromise"),
+            json!({}),
+        )
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    let off = dev()
+        .post(
+            &format!("/v1/pki/authorities/{inter_id}/disable?reason=key_compromise"),
+            json!({}),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(off["status"], "disabled");
+    assert_eq!(off["revocation_reason"], "key_compromise");
+    assert!(off["revoked_at"].is_string());
+
+    // The parent's list was signed again at once and names the intermediate.
+    let mut c = s.w.pg.admin().await;
+    let der: Vec<u8> = sql::query_scalar("SELECT crl FROM certificate_authorities WHERE id = $1")
+        .bind(s.w.internal_id(root_id).await)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    let crl = Crl::from_der(&der).unwrap();
+    assert!(crl.verify_signed_by(&root_cert));
+    assert_eq!(crl.revoked_serials(), vec![inter_cert.serial_hex()]);
+    dev()
+        .get(&format!("/v1/pki/authorities/{root_id}/crl"))
+        .await
+        .expect(StatusCode::OK);
+
+    // Turning it off twice changes nothing; a root turned off goes on no list.
+    let again = dev()
+        .post(
+            &format!("/v1/pki/authorities/{inter_id}/disable"),
+            json!({}),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(again["revocation_reason"], "key_compromise");
+    let root_off = dev()
+        .post(&format!("/v1/pki/authorities/{root_id}/disable"), json!({}))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(root_off["revoked_at"], Value::Null);
+
+    // More intermediates below than the table allows is refused before any key is made.
+    let mut deep = root_body("Deep");
+    deep["path_len"] = json!(11);
+    dev()
+        .post("/v1/pki/authorities", deep)
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    let reasons: Vec<String> = s.w.ledger(s.org).await.into_iter().map(|e| e.0).collect();
+    assert_eq!(
+        reasons
+            .iter()
+            .filter(|k| *k == "certificate_authority.disabled")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
 async fn the_gateway_reads_an_issuance_once_and_only_for_its_own_workspace() {
     let s = setup("pki-issuance").await;
     let root = make(&s, root_body("Reader")).await;
@@ -593,6 +682,16 @@ async fn when_the_gateway_fails_nothing_is_kept_and_a_wrong_answer_is_refused() 
     let root = make(&s, root_body("Parent")).await;
     let mut body = root_body("Child");
     body["parent_id"] = root["id"].clone();
+    // Another request on the parent is in flight: a failed child must not take its issuance away.
+    let mut c = s.w.pg.admin().await;
+    let in_flight: Uuid = sql::query_scalar(
+        "INSERT INTO certificate_issuances (org_id, ca_id, kind, spec) VALUES ($1, $2, 'crl', '{}') RETURNING id",
+    )
+    .bind(s.org)
+    .bind(s.w.internal_id(root["id"].as_str().unwrap()).await)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
 
     s.gw.mode.store(1, Ordering::SeqCst);
     s.w.anonymous()
@@ -615,6 +714,12 @@ async fn when_the_gateway_fails_nothing_is_kept_and_a_wrong_answer_is_refused() 
             .expect(StatusCode::OK)
             .body;
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    let kept: i64 = sql::query_scalar("SELECT count(*) FROM certificate_issuances WHERE id = $1")
+        .bind(in_flight)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(kept, 1, "the parent's other issuance is still there");
     s.gw.mode.store(0, Ordering::SeqCst);
     let child = make(&s, body).await;
     assert_eq!(child["status"], "active");

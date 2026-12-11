@@ -1079,9 +1079,20 @@ pub fn authority_activated(actor: Actor, f: &AuthorityFacts) -> Event {
     authority(kind::CERTIFICATE_AUTHORITY_ACTIVATED, actor, f)
 }
 
-/// `certificate_authority.disabled`: it issues nothing more.
-pub fn authority_disabled(actor: Actor, f: &AuthorityFacts) -> Event {
-    authority(kind::CERTIFICATE_AUTHORITY_DISABLED, actor, f)
+/// `certificate_authority.disabled`: it issues nothing more. An intermediate also goes on its parent's
+/// revocation list, with its `reason`.
+pub fn authority_disabled(
+    actor: Actor,
+    f: &AuthorityFacts,
+    reason: Option<ls_pki::crl::Reason>,
+) -> Event {
+    let mut e = authority(kind::CERTIFICATE_AUTHORITY_DISABLED, actor, f);
+    if let Some(r) = reason
+        && let Ok(r) = ls_audit::Text::parse(r.key())
+    {
+        e.attrs = e.attrs.text(attr::REASON, r);
+    }
+    e
 }
 
 fn certificate(

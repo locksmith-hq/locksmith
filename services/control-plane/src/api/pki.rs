@@ -76,6 +76,8 @@ const ISSUANCE_WINDOW_SECS: f64 = 60.0;
 /// Clock skew: a new certificate is valid from a minute ago.
 const BACKDATE_SECS: i64 = 60;
 const MAX_NAME_CHARS: usize = 100;
+/// The most intermediates an authority may allow below it (the table's own limit).
+const MAX_PATH_LEN: u8 = 10;
 const MAX_LIST: i64 = 500;
 
 /// A certificate authority. Its key is never here; its certificate is public.
@@ -112,6 +114,11 @@ pub struct Authority {
     /// The DNS names it may never issue for.
     pub excluded_dns: Vec<String>,
     pub crl_url: Option<String>,
+    /// For a turned-off intermediate: when it went on its parent's revocation list, and why.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub revoked_at: Option<OffsetDateTime>,
+    pub revocation_reason: Option<String>,
     /// SHA-256 of its certificate, lower-case hex.
     pub fingerprint: Option<String>,
     /// Its certificate (PEM).
@@ -403,7 +410,7 @@ macro_rules! ca_cols {
         "id, public_id, (SELECT p.public_id FROM certificate_authorities p \
          WHERE p.org_id = certificate_authorities.org_id AND p.id = certificate_authorities.parent_id) AS parent_public_id, \
          name, parent_id, external, algorithm, status, certificate, request, chain, subject, not_before, \
-         not_after, path_len, name_constraints::text AS name_constraints, crl_url, created_at"
+         not_after, path_len, name_constraints::text AS name_constraints, crl_url, revoked_at, revocation_reason, created_at"
     };
 }
 
@@ -446,6 +453,10 @@ fn authority_of(r: &PgRow) -> Result<Authority, ApiError> {
         permitted_dns: constraints.permitted,
         excluded_dns: constraints.excluded,
         crl_url: r.try_get("crl_url")?,
+        revoked_at: r
+            .try_get::<Option<OffsetDateTime>, _>("revoked_at")?
+            .map(|t| t.to_offset(time::UtcOffset::UTC)),
+        revocation_reason: r.try_get("revocation_reason")?,
         fingerprint: cert.as_ref().map(Certificate::fingerprint_sha256),
         certificate_pem: cert.as_ref().map(Certificate::to_pem),
         request_pem: match (status.as_str(), request) {
@@ -629,6 +640,9 @@ pub async fn create_authority(
         return Err(ApiError::validation(
             "`crl_url` must be an http or https URL",
         ));
+    }
+    if input.path_len.is_some_and(|n| n > MAX_PATH_LEN) {
+        return Err(ApiError::validation("`path_len` must be between 0 and 10"));
     }
     let keys = ca_keys(&state)?;
     let now = OffsetDateTime::now_utc()
@@ -834,7 +848,7 @@ pub async fn create_authority(
     let cert = match checked {
         Ok(c) => c,
         Err(e) => {
-            discard_pending(&state, org_id, ca_id).await;
+            discard_pending(&state, org_id, ca_id, issuance).await;
             return Err(match e {
                 PkiError::Refused => {
                     ApiError::unprocessable("the gateway refused to sign this authority")
@@ -954,13 +968,14 @@ async fn activate(c: &mut PgConnection, ca_id: Uuid, cert: &Certificate) -> Resu
 }
 
 /// Remove an intermediate whose certificate never came back, so its name is free again.
-async fn discard_pending(state: &AppState, org_id: Uuid, ca_id: Uuid) {
+/// Only this intermediate's own issuance goes: other requests on the parent may be in flight.
+async fn discard_pending(state: &AppState, org_id: Uuid, ca_id: Uuid, issuance: Uuid) {
     let done = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                sql::query("DELETE FROM certificate_issuances WHERE ca_id IN (SELECT parent_id FROM certificate_authorities WHERE id = $1) AND completed_at IS NULL")
-                    .bind(ca_id)
+                sql::query("DELETE FROM certificate_issuances WHERE id = $1 AND completed_at IS NULL")
+                    .bind(issuance)
                     .execute(&mut *c)
                     .await?;
                 sql::query("DELETE FROM certificate_authorities WHERE id = $1 AND status = 'pending' AND NOT external")
@@ -976,13 +991,25 @@ async fn discard_pending(state: &AppState, org_id: Uuid, ca_id: Uuid) {
     }
 }
 
+/// Why an intermediate is turned off. It goes on its parent's revocation list with this reason.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct DisableQuery {
+    /// For an intermediate: `cessation_of_operation` (the default), `key_compromise`, `ca_compromise`,
+    /// `superseded`, `affiliation_changed`, `privilege_withdrawn` or `unspecified`. A root takes none: it is on
+    /// no list, so take it out of trust stores instead.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
 #[utoipa::path(
     post,
     path = "/v1/pki/authorities/{ca_id}/disable",
     operation_id = "disable_certificate_authority",
     tag = "certificates",
-    summary = "Turn an authority off: it issues nothing more. Its revocation list is still signed. Owners and admins.",
-    params(("ca_id" = String, Path, description = "Authority id (`ca_...`)")),
+    summary = "Turn an authority off: it issues nothing more. An intermediate is also revoked: it goes on its parent's revocation list, signed again at once. Owners and admins.",
+    params(("ca_id" = String, Path, description = "Authority id (`ca_...`)"), DisableQuery),
     responses((status = 200, description = "Turned off", body = Authority), WriteErrors),
     security(("dev_org" = []))
 )]
@@ -990,43 +1017,75 @@ pub async fn disable_authority(
     State(state): State<AppState>,
     org: OrgBinding,
     ApiPath(ca_id_ref): ApiPath<String>,
+    ApiQuery(query): ApiQuery<DisableQuery>,
 ) -> Result<Json<Authority>, ApiError> {
     let ca_id = resolve(&state, org, Pid::CertificateAuthority, &ca_id_ref).await?;
     require_manager(&org)?;
+    let reason = match query.reason.as_deref() {
+        None => None,
+        Some(r) => Some(Reason::from_key(r.trim()).ok_or_else(|| {
+            ApiError::validation(
+                "`reason` must be unspecified, key_compromise, ca_compromise, affiliation_changed, superseded, \
+                 cessation_of_operation or privilege_withdrawn",
+            )
+        })?),
+    };
     let org_id = org.org_id;
     let actor = org.actor();
-    let a = state
+    let (a, parent) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                let current = read_authority(c, ca_id).await?;
+                let intermediate = current.kind == "intermediate";
+                if reason.is_some() && !intermediate {
+                    return Err(ApiError::validation(
+                        "a root is on no revocation list, so it takes no `reason`: take it out of trust stores instead",
+                    ));
+                }
+                let revocation = intermediate.then(|| reason.unwrap_or(Reason::CessationOfOperation));
                 let row = sql::query(
-                    "UPDATE certificate_authorities SET status = 'disabled', updated_at = now() \
+                    "UPDATE certificate_authorities SET status = 'disabled', updated_at = now(), \
+                         revoked_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END, revocation_reason = $2 \
                      WHERE id = $1 AND status = 'active' RETURNING parent_id, algorithm",
                 )
                 .bind(ca_id)
+                .bind(revocation.map(Reason::key))
                 .fetch_optional(&mut *c)
                 .await?;
                 let Some(row) = row else {
-                    // Unknown, or already off: say which.
-                    let a = read_authority(c, ca_id).await?;
-                    return if a.status == "disabled" {
-                        Ok(a)
+                    // Already off, or never on: say which.
+                    return if current.status == "disabled" {
+                        Ok((current, None))
                     } else {
                         Err(ApiError::conflict("this authority is not active"))
                     };
                 };
+                let parent_id: Option<Uuid> = row.try_get("parent_id")?;
+                if let Some(parent) = parent_id {
+                    // The parent's next list carries this intermediate, even if it cannot be signed now.
+                    sql::query("UPDATE certificate_authorities SET crl_next_update = NULL WHERE id = $1")
+                        .bind(parent)
+                        .execute(&mut *c)
+                        .await?;
+                }
                 let alg: String = row.try_get("algorithm")?;
                 let facts = AuthorityFacts {
                     org_id,
                     ca_id,
-                    parent_id: row.try_get("parent_id")?,
+                    parent_id,
                     algorithm: Algorithm::from_key(&alg).unwrap_or_default(),
                 };
-                audit::append(c, org_id, &audit::authority_disabled(actor, &facts)).await?;
-                read_authority(c, ca_id).await
+                audit::append(c, org_id, &audit::authority_disabled(actor, &facts, revocation)).await?;
+                Ok::<_, ApiError>((read_authority(c, ca_id).await?, parent_id))
             })
         })
         .await?;
+    if let Some(parent) = parent
+        && let Err(e) = sign_crl(&state, org_id, parent).await
+    {
+        tracing::warn!(ca.id = %parent, kind = ?e.kind, "the revocation list was not signed again at once");
+    }
     Ok(Json(a))
 }
 
@@ -1210,6 +1269,11 @@ pub async fn activate_external(
                     .and_then(|nc| DnsConstraints::from_extension(&nc).ok())
                     .unwrap_or_default();
                 let path_len = cert.basic_constraints().ok().flatten().and_then(|b| b.path_len_constraint).map(i32::from);
+                if path_len.is_some_and(|n| n > i32::from(MAX_PATH_LEN)) {
+                    return Err(ApiError::validation(
+                        "the certificate allows more than 10 intermediates below it; Locksmith keeps to 10",
+                    ));
+                }
                 sql::query(
                     "UPDATE certificate_authorities SET chain = $2, path_len = $3, name_constraints = $4::text::jsonb \
                      WHERE id = $1",
@@ -1649,6 +1713,27 @@ pub async fn sign_crl(state: &AppState, org_id: Uuid, ca_id: Uuid) -> Result<Vec
                         })
                     })
                     .collect::<Result<Vec<_>, ApiError>>()?;
+                // Intermediates it certified that were turned off.
+                let below = sql::query(
+                    "SELECT certificate, revoked_at, revocation_reason FROM certificate_authorities \
+                     WHERE parent_id = $1 AND revoked_at IS NOT NULL AND not_after > now() ORDER BY revoked_at",
+                )
+                .bind(ca_id)
+                .fetch_all(&mut *c)
+                .await?;
+                let mut revoked = revoked;
+                for r in &below {
+                    let der: Vec<u8> = r.try_get("certificate")?;
+                    let cert = Certificate::from_der(&der)
+                        .map_err(|_| ApiError::new(Kind::Internal, "a stored certificate does not parse"))?;
+                    let at: OffsetDateTime = r.try_get("revoked_at")?;
+                    let reason: String = r.try_get("revocation_reason")?;
+                    revoked.push(RevokedSpec {
+                        serial: cert.serial_hex(),
+                        revoked_at: at.unix_timestamp(),
+                        reason: Reason::from_key(&reason).unwrap_or(Reason::Unspecified),
+                    });
+                }
                 let spec = CrlSpec {
                     number: u64::try_from(number).unwrap_or_default(),
                     this_update: now.unix_timestamp() - BACKDATE_SECS,

@@ -1,0 +1,1 @@
+{"tool":"apply_patch","args":{"patchText":"*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** End Patch"}}

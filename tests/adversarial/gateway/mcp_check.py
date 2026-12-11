@@ -247,6 +247,10 @@ def keys_of(v, path=""):
             yield from keys_of(x, path)
 
 
+# The words before the JSON of a Locksmith tool error (ls_mcp_server::ERROR_PREFIX).
+ERROR_PREFIX = "Locksmith error: "
+
+
 def cmd_scan_keys(path):
     n = 0
     for r in read_replies(path):
@@ -256,10 +260,21 @@ def cmd_scan_keys(path):
         docs = []
         if res.get("structuredContent") is not None:
             docs.append(res["structuredContent"])
-        for c in res.get("content") or []:
+        texts = [c.get("text", "") for c in res.get("content") or [] if isinstance(c, dict)]
+        if res.get("isError"):
+            # A Locksmith tool error carries its JSON only in the text, after ERROR_PREFIX
+            # (crates/ls-mcp-server): MCP clients check structuredContent against the output
+            # schema even on an error. Keep the scan and the server in step.
+            if res.get("structuredContent") is not None:
+                die("scan-keys: error reply %s carries structuredContent" % r.get("id"))
+            if not any(isinstance(t, str) and t.startswith(ERROR_PREFIX) for t in texts):
+                die("scan-keys: error reply %s has no %r text" % (r.get("id"), ERROR_PREFIX))
+        for t in texts:
+            if isinstance(t, str) and t.startswith(ERROR_PREFIX):
+                t = t[len(ERROR_PREFIX):]
             try:
-                docs.append(json.loads(c.get("text", "")))
-            except (ValueError, TypeError, AttributeError):
+                docs.append(json.loads(t))
+            except (ValueError, TypeError):
                 pass
         for d in docs:
             for p, k in keys_of(d):

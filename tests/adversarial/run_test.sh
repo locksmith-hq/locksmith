@@ -199,6 +199,14 @@ printf '%s\n' '{"jsonrpc":"2.0","id":"a","result":{"structuredContent":{"items":
 if python3 -I "$chk" scan-keys "$t/mcp-keys.json" >/dev/null 2>&1; then bad "mcp_check scan-keys missed a value-like result key"; else ok "mcp_check scan-keys flags a value-like result key"; fi
 printf '%s\n' '{"jsonrpc":"2.0","id":"a","result":{"structuredContent":{"items":[{"secret_id":"x","token_expires_at":"y"}]}}}' >"$t/mcp-keys.json"
 if python3 -I "$chk" scan-keys "$t/mcp-keys.json" >/dev/null 2>&1; then ok "mcp_check scan-keys accepts metadata keys"; else bad "mcp_check scan-keys rejected metadata keys"; fi
+printf '%s\n' '{"jsonrpc":"2.0","id":"a","result":{"isError":true,"content":[{"type":"text","text":"Locksmith error: {\"error\":{\"code\":\"no_grant\",\"apiKey\":\"y\"}}"}]}}' >"$t/mcp-keys.json"
+if python3 -I "$chk" scan-keys "$t/mcp-keys.json" >/dev/null 2>&1; then bad "mcp_check scan-keys missed a value-like key in an error"; else ok "mcp_check scan-keys flags a value-like key in an error"; fi
+printf '%s\n' '{"jsonrpc":"2.0","id":"a","result":{"isError":true,"content":[{"type":"text","text":"Locksmith error: {\"error\":{\"code\":\"no_grant\",\"status\":403}}"}]}}' >"$t/mcp-keys.json"
+if python3 -I "$chk" scan-keys "$t/mcp-keys.json" >/dev/null 2>&1; then ok "mcp_check scan-keys accepts a clean error"; else bad "mcp_check scan-keys rejected a clean error"; fi
+printf '%s\n' '{"jsonrpc":"2.0","id":"a","result":{"isError":true,"structuredContent":{"error":{"code":"no_grant"}},"content":[{"type":"text","text":"Locksmith error: {}"}]}}' >"$t/mcp-keys.json"
+if python3 -I "$chk" scan-keys "$t/mcp-keys.json" >/dev/null 2>&1; then bad "mcp_check scan-keys accepted an error with structuredContent"; else ok "mcp_check scan-keys flags an error with structuredContent"; fi
+printf '%s\n' '{"jsonrpc":"2.0","id":"a","result":{"isError":true,"content":[{"type":"text","text":"{\"error\":{\"code\":\"no_grant\"}}"}]}}' >"$t/mcp-keys.json"
+if python3 -I "$chk" scan-keys "$t/mcp-keys.json" >/dev/null 2>&1; then bad "mcp_check scan-keys accepted an error without the prefix"; else ok "mcp_check scan-keys flags an error without the prefix"; fi
 
 # Nothing run.sh printed holds a canary in any encoding the oracle knows.
 cat "$t/spy"/*.canary >"$t/all.canaries"

@@ -62,6 +62,8 @@ pub struct Limits {
     pub relayed_requests_per_month: Option<i64>,
     #[schema(required = true)]
     pub audit_days: Option<i64>,
+    #[schema(required = true)]
+    pub kms_keys: Option<i64>,
 }
 
 impl Limits {
@@ -74,6 +76,7 @@ impl Limits {
             Limit::WorkloadIdentities => self.workload_identities,
             Limit::RelayedRequestsPerMonth => self.relayed_requests_per_month,
             Limit::AuditDays => self.audit_days,
+            Limit::KmsKeys => self.kms_keys,
         }
     }
 
@@ -86,6 +89,7 @@ impl Limits {
             Limit::WorkloadIdentities => &mut self.workload_identities,
             Limit::RelayedRequestsPerMonth => &mut self.relayed_requests_per_month,
             Limit::AuditDays => &mut self.audit_days,
+            Limit::KmsKeys => &mut self.kms_keys,
         }
     }
 
@@ -155,6 +159,8 @@ pub enum Counted {
     EnvironmentsIn(Uuid),
     Agents,
     WorkloadIdentities,
+    /// Keys in the key management service.
+    KmsKeys,
 }
 
 impl Counted {
@@ -165,6 +171,7 @@ impl Counted {
             Counted::EnvironmentsIn(_) => Limit::EnvironmentsPerProject,
             Counted::Agents => Limit::Agents,
             Counted::WorkloadIdentities => Limit::WorkloadIdentities,
+            Counted::KmsKeys => Limit::KmsKeys,
         }
     }
 }
@@ -263,6 +270,15 @@ pub async fn used(c: &mut PgConnection, what: Counted) -> Result<i64, ApiError> 
                 .fetch_one(c)
                 .await?
         }
+        // A key waiting to be deleted still counts until it is gone for good: it can come back.
+        Counted::KmsKeys => {
+            sql::query_scalar(
+                "SELECT count(*) FROM kms_keys \
+                 WHERE state <> 'pending_deletion' OR deletion_at > now()",
+            )
+            .fetch_one(c)
+            .await?
+        }
     };
     Ok(n)
 }
@@ -277,6 +293,7 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
         Limit::WorkloadIdentities => ("workload identity", "workload identities"),
         Limit::RelayedRequestsPerMonth => ("relayed request a month", "relayed requests a month"),
         Limit::AuditDays => ("day of audit history", "days of audit history"),
+        Limit::KmsKeys => ("key", "keys"),
     };
     let noun = if max == 1 { one } else { many };
     // Users and open invites share the limit, and a licence's limit can be above its seats (the

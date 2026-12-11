@@ -65,8 +65,9 @@ jobs:
           live=$(aws s3api head-object --bucket "$(jq -r .site_bucket.value <<<"$json")" --key index.html \
             --query 'Metadata."public-sha"' --output text 2>/dev/null || true)
           if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [[ "$live" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$live^{commit}" 2>/dev/null &&
-            git diff --quiet "$live" HEAD -- apps/site design-system package.json package-lock.json turbo.json; then
-            echo "deploy=false" >>"$GITHUB_OUTPUT"; echo "the live page (${live:0:7}) has the same sources: nothing to publish"
+            { git merge-base --is-ancestor HEAD "$live" ||
+              git diff --quiet "$live" HEAD -- apps/site design-system package.json package-lock.json turbo.json; }; then
+            echo "deploy=false" >>"$GITHUB_OUTPUT"; echo "the live page (${live:0:7}) has the same sources: nothing to publish (or this commit is older than the live one: ci runs can finish out of order)"
           else
             echo "deploy=true" >>"$GITHUB_OUTPUT"
           fi
@@ -77,8 +78,13 @@ jobs:
       - name: Build
         if: steps.target.outputs.deploy != 'false'
         env:
+          # npm install scripts and the build never get the deploy role's credentials.
+          AWS_ACCESS_KEY_ID: ""
+          AWS_SECRET_ACCESS_KEY: ""
+          AWS_SESSION_TOKEN: ""
           VITE_WAITLIST_URL: ${{ steps.target.outputs.waitlist_url || 'https://waitlist.invalid' }}
         run: |
+          unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
           npm ci --no-audit --no-fund
           npx turbo run build --filter=@locksmith/site
       - name: Publish

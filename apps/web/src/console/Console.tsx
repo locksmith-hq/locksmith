@@ -112,6 +112,7 @@ import {
 } from "@locksmith-hq/ui/dropdown-menu";
 import type { AgentProfile } from "@locksmith/control-plane-client";
 import { liveReady, pageFor, withoutSampleOnly } from "./pages";
+import { LiveIntegrations } from "./pages/integrations";
 import { useSecrets } from "./pages/gateway-data";
 import { useNotices } from "./pages/platform-store";
 import { AnnouncementMenu } from "./Announcements";
@@ -1293,7 +1294,11 @@ export function Console() {
                 ) : page === "settings" ? (
                   <Settings key={ws.name} ws={ws} say={say} canManage={isAdmin} canLoosen={viewer.role === "Owner"} />
                 ) : page === "integrations" ? (
-                  <Integrations say={say} />
+                  seed.live.on ? (
+                    <LiveIntegrations />
+                  ) : (
+                    <Integrations say={say} />
+                  )
                 ) : page === "sharing" ? (
                   <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
                 ) : page === "sm" && route[1] === "activity" ? (

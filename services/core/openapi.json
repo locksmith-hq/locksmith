@@ -855,6 +855,25 @@
                 }
               }
             ]
+          },
+          "request": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "subject"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "subject": {
+                    "type": "object"
+                  }
+                }
+              }
+            ]
           }
         }
       },
@@ -867,7 +886,8 @@
           "public_key",
           "wrapped_key",
           "wrap_key_id",
-          "certificate"
+          "certificate",
+          "request"
         ],
         "properties": {
           "ca_id": {
@@ -900,6 +920,13 @@
               "null"
             ],
             "description": "The root certificate (DER, base64) when self_sign was given"
+          },
+          "request": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A certificate request signed by the new key (DER, base64) when `request` was given"
           }
         }
       }

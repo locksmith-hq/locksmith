@@ -325,6 +325,46 @@ pub fn issue(t: &Template, by: IssuedBy<'_>) -> Result<Certificate, Error> {
     Ok(cert)
 }
 
+/// Run every check [`issue`] makes for an authority-issued certificate, without its key: the
+/// control plane answers a request that would fail with the reason before it asks the gateway,
+/// which checks everything again when it signs.
+pub fn check(t: &Template, chain: &[Certificate]) -> Result<(), Error> {
+    struct DryRun {
+        algorithm: Algorithm,
+        public: Vec<u8>,
+    }
+    impl Signer for DryRun {
+        fn algorithm(&self) -> Algorithm {
+            self.algorithm
+        }
+        fn public_key(&self) -> &[u8] {
+            &self.public
+        }
+        fn sign(&self, _: &[u8]) -> Result<Vec<u8>, Error> {
+            Err(Error::Sign)
+        }
+    }
+    let issuer = chain
+        .first()
+        .ok_or_else(|| Error::Invalid("the issuing authority's certificate is missing".into()))?;
+    let algorithm = Algorithm::from_key_algorithm(&issuer.subject_public_key_info().algorithm)
+        .ok_or(Error::UnsupportedAlgorithm)?;
+    let dry = DryRun {
+        algorithm,
+        public: issuer.public_key().to_vec(),
+    };
+    match issue(
+        t,
+        IssuedBy::Authority {
+            chain,
+            signer: &dry,
+        },
+    ) {
+        Ok(_) | Err(Error::Sign) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// The issuer's chain must let it issue `t`: each certificate an authority, inside its validity,
 /// path lengths room for one more intermediate, and every name inside every name constraint.
 /// An intermediate that asks for no constraints inherits the issuer's.

@@ -454,3 +454,32 @@ fn an_independent_parser_reads_every_certificate() {
         );
     }
 }
+
+#[test]
+fn check_agrees_with_issue_without_the_key() {
+    let r = root(Algorithm::MlDsa65);
+    let i = intermediate(&r, Algorithm::MlDsa65EcdsaP256, |t| {
+        t.name_constraints.permitted = vec!["corp.example".into()]
+    })
+    .unwrap();
+    let (k, _) = SigningKey::generate(Algorithm::MlDsa44).unwrap();
+    for (dns, days, ok) in [
+        ("api.corp.example", 30, true),
+        ("evil.example", 30, false),
+        ("api.corp.example", 500, false),
+    ] {
+        let mut t = template(Profile::Server, "svc", &k, days);
+        t.alt_names.dns = vec![dns.into()];
+        let checked = cert::check(&t, &i.chain);
+        let issued = cert::issue(
+            &t,
+            IssuedBy::Authority {
+                chain: &i.chain,
+                signer: &i.key,
+            },
+        );
+        assert_eq!(checked.is_ok(), ok, "{dns} {days}");
+        assert_eq!(issued.is_ok(), ok, "{dns} {days}");
+    }
+    assert!(cert::check(&template(Profile::Server, "svc", &k, 30), &[]).is_err());
+}

@@ -193,3 +193,22 @@ async fn a_kms_that_will_not_wrap_means_no_key() {
     .await;
     assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
 }
+
+#[tokio::test]
+async fn an_authority_for_an_outside_root_comes_with_a_request_its_key_signed() {
+    let kms = Arc::new(FakeKms::default());
+    let (st, v) = call(
+        state(kms),
+        json!({"org_id": ORG, "ca_id": CA, "algorithm": "ml-dsa-65",
+               "request": {"subject": {"common_name": "Acme Issuing CA"}}}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(v["certificate"].is_null());
+    let csr =
+        ls_pki::csr::Csr::parse(&B64.decode(v["request"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(
+        der::Encode::to_der(&csr.public_key).unwrap(),
+        B64.decode(v["public_key"].as_str().unwrap()).unwrap()
+    );
+}

@@ -2,7 +2,8 @@
 //!
 //! `POST /v1/pki/ca-keys/provision` makes a fresh 32-byte master seed for one certificate
 //! authority inside the core, derives the CA's signing key from it (ML-DSA, ECDSA P-256 or both,
-//! see `ls_pki::KeySeed::from_master`), and, for a root, signs the root's own certificate with it.
+//! see `ls_pki::KeySeed::from_master`), and, for a root, signs the root's own certificate with it; for an authority an outside root certifies, it signs
+//! a certificate request instead, for the outside root's owner to sign.
 //! It then wraps the master seed with the KMS under `(org, ca id, CA_KEY_BINDING_VERSION,
 //! dek-wrap)` and answers with the public key, the wrapped seed and the root certificate. The key
 //! itself never leaves this process and is zeroized before the response is sent.
@@ -54,13 +55,12 @@ impl CaKeyProvisioner {
             return Err(CaKeyError::Invalid("ids must not be nil".into()));
         }
         let master = SecretKey32::random().map_err(|_| CaKeyError::KeyGeneration)?;
-        let (spki, certificate) =
-            wire::provision_with_master(req, master.expose()).map_err(|e| match e {
-                PkiError::Rng | PkiError::BadKey | PkiError::Sign | PkiError::CrossCheck => {
-                    CaKeyError::KeyGeneration
-                }
-                other => CaKeyError::Invalid(other.to_string()),
-            })?;
+        let made = wire::provision_with_master(req, master.expose()).map_err(|e| match e {
+            PkiError::Rng | PkiError::BadKey | PkiError::Sign | PkiError::CrossCheck => {
+                CaKeyError::KeyGeneration
+            }
+            other => CaKeyError::Invalid(other.to_string()),
+        })?;
         let binding = Binding {
             org_id: *req.org_id.as_bytes(),
             secret_id: *req.ca_id.as_bytes(),
@@ -77,10 +77,11 @@ impl CaKeyProvisioner {
         Ok(ProvisionResponse {
             ca_id: req.ca_id,
             algorithm: req.algorithm,
-            public_key: wire::b64(&spki),
+            public_key: wire::b64(&made.spki),
             wrapped_key: wire::b64(wrapped.as_bytes()),
             wrap_key_id: wrapped.key_id().to_string(),
-            certificate: certificate.as_deref().map(wire::b64),
+            certificate: made.certificate.as_deref().map(wire::b64),
+            request: made.request.as_deref().map(wire::b64),
         })
     }
 }

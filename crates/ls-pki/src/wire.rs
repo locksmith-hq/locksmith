@@ -51,6 +51,17 @@ pub struct ProvisionRequest {
     /// For a root: the certificate the core signs with the new key before it wraps it.
     #[serde(default)]
     pub self_sign: Option<RootSpec>,
+    /// For an authority an outside root certifies: a certificate request the new key signs, for
+    /// the outside root's owner to sign. At most one of `self_sign` and `request`.
+    #[serde(default)]
+    pub request: Option<RequestSpec>,
+}
+
+/// What a certificate request for a new authority key names.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestSpec {
+    pub subject: Subject,
 }
 
 /// A root certificate's contents.
@@ -82,6 +93,9 @@ pub struct ProvisionResponse {
     /// For a root: its self-signed certificate (DER, base64).
     #[serde(default)]
     pub certificate: Option<String>,
+    /// For an authority an outside root certifies: the certificate request (DER, base64).
+    #[serde(default)]
+    pub request: Option<String>,
 }
 
 /// What the gateway reads back for `POST /internal/v1/pki/issuances/{id}/sign`:
@@ -264,17 +278,32 @@ pub fn sign_issuance(issuance: &Issuance, key: &crate::SigningKey) -> Result<Vec
     }
 }
 
-/// Make a CA key from a fresh master seed and, for a root, self-sign it: what the core does for
-/// `POST /v1/pki/ca-keys/provision`, before it wraps the master seed. Returns the key's SPKI DER
-/// and the root certificate's DER.
+/// What the core makes for `POST /v1/pki/ca-keys/provision` before it wraps the master seed.
+pub struct Provisioned {
+    /// The key's `SubjectPublicKeyInfo` (DER).
+    pub spki: Vec<u8>,
+    /// A root's self-signed certificate (DER).
+    pub certificate: Option<Vec<u8>>,
+    /// A certificate request signed by the new key (DER).
+    pub request: Option<Vec<u8>>,
+}
+
+/// Make a CA key from a fresh master seed and, for a root, self-sign it, or, for an authority an
+/// outside root certifies, sign a certificate request with it: what the core does for
+/// `POST /v1/pki/ca-keys/provision`, before it wraps the master seed.
 pub fn provision_with_master(
     req: &ProvisionRequest,
     master: &[u8; 32],
-) -> Result<(Vec<u8>, Option<Vec<u8>>), Error> {
+) -> Result<Provisioned, Error> {
+    if req.self_sign.is_some() && req.request.is_some() {
+        return Err(Error::Invalid(
+            "a key is either a root or certified by another authority".into(),
+        ));
+    }
     let seed = crate::KeySeed::from_master(req.algorithm, master)?;
     let key = crate::SigningKey::from_seed(&seed)?;
     let spki = key.spki()?;
-    let cert = match &req.self_sign {
+    let certificate = match &req.self_sign {
         Some(root) => {
             let t = root.to_template(spki.clone())?;
             Some(
@@ -285,7 +314,19 @@ pub fn provision_with_master(
         }
         None => None,
     };
-    Ok((spki.to_der()?, cert))
+    let request = match &req.request {
+        Some(r) => Some(crate::csr::build(
+            &key,
+            &r.subject.to_name()?,
+            &AltNames::default(),
+        )?),
+        None => None,
+    };
+    Ok(Provisioned {
+        spki: spki.to_der()?,
+        certificate,
+        request,
+    })
 }
 
 #[cfg(test)]
@@ -302,6 +343,7 @@ mod tests {
             org_id: org,
             ca_id: root_id,
             algorithm: Algorithm::MlDsa65,
+            request: None,
             self_sign: Some(RootSpec {
                 subject: Subject::common_name("Wire Root"),
                 not_before: now - 60,
@@ -313,9 +355,28 @@ mod tests {
         };
         let json = serde_json::to_string(&req).unwrap();
         let req: ProvisionRequest = serde_json::from_str(&json).unwrap();
-        let (spki, cert) = provision_with_master(&req, &master).unwrap();
-        let root = Certificate::from_der(&cert.unwrap()).unwrap();
-        assert_eq!(root.subject_public_key_info().to_der().unwrap(), spki);
+        let made = provision_with_master(&req, &master).unwrap();
+        let root = Certificate::from_der(&made.certificate.unwrap()).unwrap();
+        assert_eq!(root.subject_public_key_info().to_der().unwrap(), made.spki);
+        assert!(made.request.is_none());
+
+        // An authority for an outside root gets a request its new key signed.
+        let external = ProvisionRequest {
+            self_sign: None,
+            request: Some(RequestSpec {
+                subject: Subject::common_name("Acme Issuing CA"),
+            }),
+            ..req.clone()
+        };
+        let made = provision_with_master(&external, &[6u8; 32]).unwrap();
+        let csr = crate::csr::Csr::parse(&made.request.unwrap()).unwrap();
+        assert_eq!(csr.public_key.to_der().unwrap(), made.spki);
+        assert!(made.certificate.is_none());
+        let both = ProvisionRequest {
+            request: external.request.clone(),
+            ..req.clone()
+        };
+        assert!(provision_with_master(&both, &master).is_err());
 
         let (leaf_key, _) = crate::SigningKey::generate(Algorithm::MlDsa44).unwrap();
         let issuance = Issuance {

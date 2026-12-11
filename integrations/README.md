@@ -52,10 +52,10 @@ blocks the agent's own shell.
 |---|---|---|---|
 | Claude Code | `claude-code` | `/plugin marketplace add <repo>` then `/plugin install locksmith@locksmith`, or `smith init` | prevention |
 | Cursor | `cursor` | `smith init` (`.cursor/hooks.json`, `.cursor/mcp.json`) | prevention |
-| Codex | `codex` | `smith init` (`.codex/config.toml`) | prevention |
-| Gemini CLI | `gemini-cli` | `smith init`, then trust the folder in `gemini` | prevention (needs a trusted folder) |
+| Codex | `codex` | `smith init` (`.codex/config.toml`), then trust the project and review its hooks once with `/hooks` | prevention (confirmed live with Codex CLI 0.177) |
+| Gemini CLI | `gemini-cli` | `smith init`, then trust the folder in `gemini` | prevention (needs a trusted folder; confirmed live with Gemini CLI 0.73) |
 | Copilot (VS Code agent mode, CLI) | `copilot` | `smith init` (`.github/hooks/locksmith.json`, `.vscode/mcp.json`) | prevention, with a fail-open timeout |
-| Cline | `cline` | `smith init` (`.clinerules/hooks/PreToolUse`; add the MCP server by hand in Cline's MCP Servers panel) | prevention, unconfirmed against a live agent |
+| Cline | `cline` | `smith init` (`.clinerules/hooks/PreToolUse`; add the MCP server by hand in Cline's MCP Servers panel) | prevention (confirmed live with Cline CLI 3.0.76; a block ends the whole run; VS Code extension unconfirmed) |
 | OpenCode | `opencode` | `smith init` (`.opencode/plugins/locksmith.js`, `opencode.json`) | unknown, not protected (V1 plugin API, docs-derived) |
 | Kiro | `kiro` | `smith init` (`.kiro/hooks/locksmith.json`, `.kiro/settings/mcp.json`) | unknown, not protected (docs-derived payload) |
 | Windsurf (Devin Desktop) | `windsurf` | generated only; no hook handler yet | unknown, not protected |

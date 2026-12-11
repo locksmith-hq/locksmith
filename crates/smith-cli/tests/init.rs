@@ -359,14 +359,14 @@ fn init_and_doctor_wire_opencode_and_kiro() {
             .unwrap_or_else(|| panic!("no {id} line in {text}"))
             .to_string()
     };
-    for id in ["hooks.opencode ", "hooks.kiro "] {
-        assert!(
-            line(id).contains("protection: unknown, not protected"),
-            "{}",
-            line(id)
-        );
-        assert!(!line(id).contains("prevention"), "{}", line(id));
-    }
+    let oc = line("hooks.opencode ");
+    assert!(oc.contains("protection: prevention"), "{oc}");
+    let kiro = line("hooks.kiro ");
+    assert!(
+        kiro.contains("protection: unknown, not protected"),
+        "{kiro}"
+    );
+    assert!(!kiro.contains("prevention"), "{kiro}");
 }
 
 /// An unparsable OpenCode or Kiro config stops init and is left as it was.

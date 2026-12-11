@@ -55,11 +55,11 @@ before they run; **none** means only the MCP server is set up and nothing blocks
 |---|---|---|
 | Claude Code | the plugin, or `smith init` | prevention |
 | Cursor | `smith init` | prevention |
-| Codex | `smith init` | prevention |
+| Codex | `smith init`, then trust the project and review its hooks once with `/hooks` | prevention, once the hooks are reviewed |
 | Gemini CLI | `smith init`, then trust the folder in `gemini` | prevention, in a trusted folder |
 | GitHub Copilot (VS Code agent mode, CLI) | `smith init` | prevention |
-| Cline | `smith init`, and add the MCP server in Cline's MCP Servers panel | prevention, not yet confirmed against a live agent |
-| OpenCode | `smith init` | not protected yet |
+| Cline | `smith init`, and add the MCP server in Cline's MCP Servers panel | prevention, confirmed with the Cline CLI (a block ends the whole run; the VS Code extension is unconfirmed) |
+| OpenCode | `smith init` | prevention |
 | Kiro | `smith init` | not protected yet (hook installed, not yet confirmed against a live agent) |
 | Windsurf (Devin Desktop) | `smith init` | not protected yet (hook installed, not yet confirmed against a live agent) |
 | Any other MCP client | add the MCP entry by hand | none |

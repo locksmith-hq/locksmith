@@ -31,3 +31,14 @@ A single entry can serve both: default-export an object with a V2 `setup()` and 
 ## Unverified (no hook is built on these, decision P3-1)
 - V2 deny mechanism of `execute.before`; tool names beyond `read` and `bash`; argument keys other
   than `filePath` (read) and `command` (bash); the V1 `mcp.<name>` entry shape and V1 OAuth keys.
+
+## Recorded from a running agent (2026-12-11)
+The `live-*` fixtures are payloads the generated plugin piped to `smith hook opencode
+tool.execute.before`, recorded from OpenCode 1.19.6 (`npm i opencode-ai`, V1 plugin API, a scripted
+model) with the workspace path replaced by `__CWD__`. They confirm the `{tool, args}` shape and the
+argument keys: `bash` `command`/`description`, `read` `filePath`, `edit`
+`filePath`/`oldString`/`newString`, `write` `filePath`/`content`, `grep` `pattern` with optional
+`path` and `include`, `glob` `pattern`, and `apply_patch` `patchText` (offered instead of `edit` and
+`write` when the model id is a GPT one; recorded with `-m <provider>/gpt-5.1-codex`). The plugin's
+throw blocked each denied call and the agent got the reason. OpenCode 1.19.6 offered no `multiedit`
+or `patch` tool to either model.

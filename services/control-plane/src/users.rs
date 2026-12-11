@@ -76,6 +76,18 @@ pub async fn resolve_with(
     identity: &HumanIdentity,
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
+    resolve_linking(db, identity, admission, true).await
+}
+
+/// [`resolve_with`], where `link_by_email` false keeps a new identity out of an existing user's personal org even when
+/// their verified emails match: it gets a personal org of its own. A paid sign-in policy asks for that when a
+/// workspace's own connection vouched for the identity ([`crate::sign_in_policy`]).
+pub async fn resolve_linking(
+    db: &Database,
+    identity: &HumanIdentity,
+    admission: Admission,
+    link_by_email: bool,
+) -> Result<ResolvedUser, ApiError> {
     if !identity.email_verified && !admission.links_prove_email() {
         record_unverified(db, identity).await;
         return Err(ApiError::email_verification_required());
@@ -98,6 +110,7 @@ pub async fn resolve_with(
                 subject: &subject,
                 email: email_owned.as_deref(),
                 verified,
+                link_by_email,
             };
             resolve_in_tx(c, login, admission).await
         })
@@ -270,6 +283,8 @@ struct Login<'a> {
     subject: &'a str,
     email: Option<&'a str>,
     verified: bool,
+    /// A new identity may join the personal org of an existing user with the same verified email.
+    link_by_email: bool,
 }
 
 async fn resolve_in_tx(
@@ -282,6 +297,7 @@ async fn resolve_in_tx(
         subject,
         email,
         verified,
+        link_by_email,
     } = login;
     if let Some(found) = find(c, issuer, subject).await? {
         return known(c, found, email, verified).await;
@@ -308,11 +324,11 @@ async fn resolve_in_tx(
     }
 
     // Link by verified email: join the personal org of an existing user with the same address.
-    let linked: Option<Uuid> = match email.filter(|_| verified) {
+    let linked: Option<Uuid> = match email.filter(|_| verified && link_by_email) {
         Some(email) => {
             sql::query_scalar(
                 "SELECT personal_org_id FROM users \
-                 WHERE email_verified AND lower(email) = lower($1) \
+                 WHERE email_verified AND links_by_email AND lower(email) = lower($1) \
                  ORDER BY created_at, id LIMIT 1",
             )
             .bind(email)
@@ -331,13 +347,14 @@ async fn resolve_in_tx(
             .await?;
     }
     let user_id: Uuid = sql::query_scalar(
-        "INSERT INTO users (issuer, subject, email, email_verified, personal_org_id) \
-         VALUES ($1, $2, $3, true, $4) RETURNING id",
+        "INSERT INTO users (issuer, subject, email, email_verified, personal_org_id, links_by_email) \
+         VALUES ($1, $2, $3, true, $4, $5) RETURNING id",
     )
     .bind(issuer)
     .bind(subject)
     .bind(email)
     .bind(org_id)
+    .bind(link_by_email)
     .fetch_one(&mut *c)
     .await?;
     // As the 0023 backfill does for older users: every user is an owner of their personal org.
@@ -353,8 +370,10 @@ async fn resolve_in_tx(
     // Invite-only: the first sign-in accepts the open invite for this address, or nothing above
     // is kept (the error rolls the transaction back). A linked identity joins an existing user,
     // who was admitted already.
+    // An identity whose email the policy would not link by is not trusted with an invite sent to that address either.
     if linked.is_none() {
         let accepted = match (admission, email) {
+            (Admission::Invited | Admission::InviteLink(_), Some(_)) if !link_by_email => false,
             (Admission::Invited, Some(email)) => accept_install_invite(c, user_id, email).await?,
             (Admission::InviteLink(hash), Some(email)) => {
                 accept_invite_link(c, user_id, email, hash).await?

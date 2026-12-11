@@ -141,6 +141,7 @@ pub struct AppState {
     issuer_admin: Option<Arc<IssuerAdmin>>,
     web_origins: Vec<HeaderValue>,
     project_access: Arc<dyn ProjectAccessSource>,
+    sign_in_policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
@@ -166,6 +167,7 @@ impl AppState {
             issuer_admin: None,
             web_origins: Vec::new(),
             project_access: Arc::new(OpenAccess),
+            sign_in_policy: Arc::new(crate::sign_in_policy::OpenSignIn),
             seal_keys: None,
             share_rewrap: None,
             sync_runner: None,
@@ -284,6 +286,21 @@ impl AppState {
     pub fn with_project_access(mut self, source: Arc<dyn ProjectAccessSource>) -> Self {
         self.project_access = source;
         self
+    }
+
+    /// Take paid sign-in rules (single sign-on connections) from `policy`. Without one, a workspace's own sign-in
+    /// rules decide alone.
+    pub fn with_sign_in_policy(
+        mut self,
+        policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
+    ) -> Self {
+        self.sign_in_policy = policy;
+        self
+    }
+
+    /// The installed sign-in policy.
+    pub fn sign_in_policy(&self) -> Arc<dyn crate::sign_in_policy::SignInPolicy> {
+        Arc::clone(&self.sign_in_policy)
     }
 
     /// The project access seam, bound to this request's caller.

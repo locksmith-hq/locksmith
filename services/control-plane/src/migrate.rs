@@ -349,8 +349,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         69,
+        "users_links_by_email",
+        include_str!("../migrations/0069_users_links_by_email.sql"),
+    ),
+    (
+        70,
         "integration sync auto run",
-        include_str!("../migrations/0069_integration_sync_auto_run.sql"),
+        include_str!("../migrations/0070_integration_sync_auto_run.sql"),
     ),
 ];
 
@@ -417,7 +422,72 @@ impl From<sqlx_core::Error> for RunError {
 /// Run the migrator on `pool` (one connection, so the advisory lock and the check below share a session). sqlx
 /// refuses with `VersionMissing` when the database has a migration it does not carry; that is read back as
 /// [`NewerSchema`] when the database's newest migration is past this binary's.
+/// Migrations a paid build adds (locksmith-roadmap `sso-scim-audit-streaming.md`, decision EE-1): applied after the
+/// public ones by every path that migrates (start, `locksmith migrate`, a self-hosted install), tracked in their own
+/// table so the public history stays exactly the public migrations. The open build registers none.
+pub struct ExtraMigrations {
+    /// The table that records them. Never `_sqlx_migrations`.
+    pub table: &'static str,
+    /// `(version, description, sql)`, in order, as [`MIGRATIONS`] is. Each file sets its own role, as the public ones
+    /// do (`SET LOCAL ROLE locksmith_owner`), and gives every product table RLS and the `keep_deleted_row` trigger.
+    pub migrations: &'static [(i64, &'static str, &'static str)],
+}
+
+static EXTRA: std::sync::OnceLock<ExtraMigrations> = std::sync::OnceLock::new();
+
+/// Registers a paid build's migrations, once per process, before anything migrates. `false` when some were already
+/// registered or the table name is the public one (nothing is registered then).
+pub fn register_extra(extra: ExtraMigrations) -> bool {
+    let plain = !extra.table.is_empty()
+        && extra
+            .table
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    plain && extra.table != "_sqlx_migrations" && EXTRA.set(extra).is_ok()
+}
+
+fn extra_migrator(extra: &ExtraMigrations) -> Migrator {
+    let mut m = Migrator::with_migrations(
+        extra
+            .migrations
+            .iter()
+            .map(|&(version, description, sql)| {
+                Migration::new(
+                    version,
+                    Cow::Borrowed(description),
+                    MigrationType::Simple,
+                    sql.into_sql_str(),
+                    false,
+                )
+            })
+            .collect(),
+    );
+    m.dangerous_set_table_name(extra.table);
+    m
+}
+
 async fn apply(pool: &sqlx_postgres::PgPool) -> Result<(), RunError> {
+    apply_public(pool).await?;
+    let Some(extra) = EXTRA.get() else {
+        return Ok(());
+    };
+    extra_migrator(extra).run(pool).await?;
+    // As migration 0001 does for `_sqlx_migrations`: a first run as the bootstrap user created the table, and the
+    // owner role must own it to migrate on the next start. The name is a checked identifier from code.
+    let owner = sqlx_core::sql_str::AssertSqlSafe(format!(
+        "DO $$ BEGIN \
+           IF (SELECT relowner::regrole::text FROM pg_class WHERE oid = to_regclass('public.{t}')) \
+              <> 'locksmith_owner' THEN \
+             ALTER TABLE public.{t} OWNER TO locksmith_owner; \
+           END IF; \
+         END $$",
+        t = extra.table
+    ));
+    sqlx_core::query::query(owner).execute(pool).await?;
+    Ok(())
+}
+
+async fn apply_public(pool: &sqlx_postgres::PgPool) -> Result<(), RunError> {
     match migrator().run(pool).await {
         Ok(()) => Ok(()),
         Err(MigrateError::VersionMissing(missing)) => {

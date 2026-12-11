@@ -125,6 +125,7 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     let tool_settings = Arc::new(SettingsCache::new(control_plane.clone(), MAX_CACHE_TTL));
     let clients = Arc::new(ClientsCache::new(control_plane.clone(), MAX_CACHE_TTL));
     let pinner: Arc<dyn crate::pin::BindingPinner> = control_plane.clone();
+    let kms: Arc<dyn crate::kms::KmsSource> = control_plane.clone();
     let audit = Arc::new(HttpAudit::new(control_plane));
     let mcp = McpEndpoint::new(auth.clone(), &shared.mcp_allowed_hosts)
         .with_settings_source(tool_settings)
@@ -146,6 +147,7 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     // Short-lived credentials of a revoked agent are refused on `/v1` too.
     .with_revoked_agents(clients)
     .with_aws(shared.aws.clone())
+    .with_kms(kms)
     .with_internal_hosts(shared.internal_hosts.clone());
     if shared.first_use_pins {
         relay = relay.with_pinner(pinner);

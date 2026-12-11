@@ -1,5 +1,5 @@
 //! The org's MCP servers (`/v1/mcp-servers`): connecting, the access rules and who may write them, the gateway's
-//! decisions, the check, one purpose per secret, and the move of the old `mcp` bindings (migration 0067).
+//! decisions, the check, one purpose per secret, and the move of the old `mcp` bindings (migration 0070).
 
 mod common;
 
@@ -800,10 +800,10 @@ async fn a_secret_a_binding_uses_as_its_username_or_client_id_is_no_servers_cred
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Migration 0067
+// Migration 0070
 
 #[tokio::test]
-async fn migration_0067_moves_an_mcp_binding_to_a_server_with_rules() {
+async fn migration_0070_moves_an_mcp_binding_to_a_server_with_rules() {
     use ls_control_plane::migrate;
     use sqlx_core::migrate::Migrator;
     use sqlx_postgres::PgPoolOptions;

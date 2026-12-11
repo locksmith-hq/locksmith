@@ -613,7 +613,7 @@ pub async fn document(
                         }
                         BindingKind::Git => doc.git_binding.push(spec),
                         BindingKind::Aws => doc.aws_binding.push(spec),
-                        // Moved to `mcp_servers` (migration 0067); none is left.
+                        // Moved to `mcp_servers` (migration 0070); none is left.
                         BindingKind::Mcp => {}
                     }
                 }

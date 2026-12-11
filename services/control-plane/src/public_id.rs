@@ -370,7 +370,7 @@ mod tests {
         // Tables made later give themselves a public id and register it in their own migration.
         let later = [
             include_str!("../migrations/0065_integrations.sql"),
-            include_str!("../migrations/0067_mcp_servers.sql"),
+            include_str!("../migrations/0070_mcp_servers.sql"),
         ];
         for k in Kind::ALL {
             let own = format!("DEFAULT new_public_id('{}')", k.prefix());

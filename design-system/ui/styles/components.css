@@ -127,11 +127,14 @@
 .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(8), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(8)::after { animation-delay: 490ms; }
 .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(9), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(9)::after { animation-delay: 560ms; }
 .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(10), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(10)::after { animation-delay: 630ms; }
+.ls-timeline[data-reveal] > .ls-timeline-item:nth-child(n+11), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(n+11)::after { animation-delay: 700ms; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
   [data-slot="skeleton"] { animation: none; }
   .ls-loader { opacity: 1; }
+  /* Reveal is off: the global rule keeps each entry's delay, which would hide it for a moment. */
+  .ls-timeline[data-reveal] > .ls-timeline-item, .ls-timeline[data-reveal] > .ls-timeline-item:not(:last-child)::after { animation: none; }
 }
 
 /* ---------- Added for the product's pages: secret, checkbox, radio, alert, menu, avatar, side nav, facts, setting row, meter ---------- */

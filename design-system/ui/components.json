@@ -83,7 +83,7 @@
   "tabs": "Tabs, from shadcn/ui.",
   "tags-input": "the TagsInput component.",
   "textarea": "Textarea, from shadcn/ui.",
-  "timeline": "the Timeline component.",
+  "timeline": "Timeline, a rail of key-tag nodes for a log of events or a plan's progress; TimelineItem, one entry; TimelineSubject, the session, project or secret the rail hangs from.",
   "toggle": "Toggle, from shadcn/ui.",
   "toggle-group": "ToggleGroup, from shadcn/ui.",
   "tooltip": "Tooltip, from shadcn/ui.",

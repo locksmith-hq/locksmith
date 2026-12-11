@@ -110,6 +110,23 @@
 @keyframes ls-home-bolt { from, 58% { transform: scaleX(0.3); } to { transform: scaleX(1); } }
 @keyframes ls-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @keyframes ls-throw { 0% { transform: translateX(-100%); } 55%, 100% { transform: translateX(334%); } }
+@keyframes ls-timeline-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes ls-timeline-draw { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes ls-timeline-beacon { 0%, 100% { box-shadow: 0 0 0 3px var(--brand-weak); } 50% { box-shadow: 0 0 0 7px transparent; } }
+
+/* Timeline: the step in progress breathes; with `reveal` the entries rise in turn and the rail draws down. */
+.ls-timeline-item[data-state="current"] .ls-timeline-node { animation: ls-timeline-beacon 2400ms var(--ease-in-out) infinite; }
+.ls-timeline[data-reveal] > .ls-timeline-item { animation: ls-timeline-in 480ms var(--ease-out) both; }
+.ls-timeline[data-reveal] > .ls-timeline-item:not(:last-child)::after { transform-origin: top; animation: ls-timeline-draw 560ms var(--ease-out) both; }
+.ls-timeline[data-reveal] > .ls-timeline-item:nth-child(2), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(2)::after { animation-delay: 70ms; }
+.ls-timeline[data-reveal] > .ls-timeline-item:nth-child(3), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(3)::after { animation-delay: 140ms; }
+.ls-timeline[data-reveal] > .ls-timeline-item:nth-child(4), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(4)::after { animation-delay: 210ms; }
+.ls-timeline[data-reveal] > .ls-timeline-item:nth-child(5), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(5)::after { animation-delay: 280ms; }
+.ls-timeline[data-reveal] > .ls-timeline-item:nth-child(6), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(6)::after { animation-delay: 350ms; }
+.ls-timeline[data-reveal] > .ls-timeline-item:nth-child(7), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(7)::after { animation-delay: 420ms; }
+.ls-timeline[data-reveal] > .ls-timeline-item:nth-child(8), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(8)::after { animation-delay: 490ms; }
+.ls-timeline[data-reveal] > .ls-timeline-item:nth-child(9), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(9)::after { animation-delay: 560ms; }
+.ls-timeline[data-reveal] > .ls-timeline-item:nth-child(10), .ls-timeline[data-reveal] > .ls-timeline-item:nth-child(10)::after { animation-delay: 630ms; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
@@ -263,19 +280,50 @@
 .ls-steps li[data-state="done"]::after { background: var(--brand); }
 @media (max-width: 560px) { .ls-steps { flex-direction: column; gap: 10px; } .ls-steps li::after { display: none; } }
 
-/* Timeline: a rail of lamps. */
-.ls-timeline { margin: 0; padding: 0; list-style: none; }
-.ls-timeline li { --lamp: var(--muted-foreground); position: relative; padding: 0 0 18px 22px; font-size: var(--font-size-sm); }
-.ls-timeline li:last-child { padding-bottom: 0; }
-.ls-timeline li::before { content: ""; position: absolute; left: 0; top: 6px; width: 8px; height: 8px; border-radius: 1px; background: var(--lamp); }
-.ls-timeline li:not(:last-child)::after { content: ""; position: absolute; left: 3.5px; top: 19px; bottom: 1px; width: 1px; background: var(--input); }
-.ls-timeline li[data-by="agent"] { --lamp: var(--agent); }
-.ls-timeline li[data-tone="live"] { --lamp: var(--live); }
-.ls-timeline li[data-tone="warning"] { --lamp: var(--warning); }
-.ls-timeline li[data-tone="danger"] { --lamp: var(--destructive); }
-.ls-timeline-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; font-weight: 500; }
-.ls-timeline time { flex: none; font-size: var(--font-size-xs); font-weight: 400; color: var(--muted-foreground); }
-.ls-timeline .ls-muted { margin-top: 2px; }
+/* Timeline: a rail of key-tag nodes. Each entry sets the colours of its node (--node-*) and of the rail below it
+   (--rail); tones and agents tint the node, a plan's states fill the rail up to the entry in progress. */
+.ls-timeline { --tl-node: 24px; margin: 0; padding: 0; list-style: none; }
+.ls-timeline-item { --lamp: var(--muted-foreground); --node-bg: var(--card); --node-border: var(--input); --node-fg: var(--muted-foreground); --rail: var(--input); position: relative; display: grid; grid-template-columns: var(--tl-node) minmax(0, 1fr); column-gap: 14px; padding-bottom: 22px; font-size: var(--font-size-sm); }
+.ls-timeline-item:last-child { padding-bottom: 0; }
+.ls-timeline-item:not(:last-child)::after { content: ""; position: absolute; left: calc(var(--tl-node) / 2 - 1px); top: calc(var(--tl-node) + 4px); bottom: 4px; width: 2px; border-radius: 1px; background: var(--rail); }
+.ls-timeline-node { position: relative; z-index: 1; display: grid; place-items: center; width: var(--tl-node); height: var(--tl-node); border: 1px solid var(--node-border); border-radius: var(--radius-md); background: var(--node-bg); color: var(--node-fg); box-shadow: var(--shadow-xs); transition: background-color var(--duration-slow) var(--ease-out), border-color var(--duration-slow) var(--ease-out); }
+.ls-timeline-node:empty::before { content: ""; width: 8px; height: 8px; border-radius: 1px; background: var(--lamp); }
+.ls-timeline-node svg { width: 13px; height: 13px; stroke-width: 2.25; }
+.ls-timeline-item[data-by="agent"] { --lamp: var(--agent); --node-bg: var(--agent-weak); --node-border: var(--agent-border); --node-fg: var(--agent-text); }
+.ls-timeline-item[data-tone="live"] { --lamp: var(--live); --node-bg: var(--live-weak); --node-border: var(--live-border); --node-fg: var(--live-text); }
+.ls-timeline-item[data-tone="warning"] { --lamp: var(--warning); --node-bg: var(--warning-weak); --node-border: var(--warning-border); --node-fg: var(--warning-text); }
+.ls-timeline-item[data-tone="danger"] { --lamp: var(--destructive); --node-bg: var(--destructive-weak); --node-border: var(--destructive-border); --node-fg: var(--destructive-text); }
+/* A plan: done is filled, the current step rings and breathes, what is to come is hollow on a dashed rail. */
+.ls-timeline-item[data-state="done"] { --node-bg: var(--brand); --node-border: var(--brand); --node-fg: var(--brand-foreground); --rail: var(--brand); }
+.ls-timeline-item[data-state="current"] { --lamp: var(--brand); --node-border: var(--brand); --node-fg: var(--brand-text); --rail: linear-gradient(var(--brand), var(--input)); }
+.ls-timeline-item[data-state="current"] .ls-timeline-node { box-shadow: 0 0 0 3px var(--brand-weak); }
+.ls-timeline-item[data-state="upcoming"] { --node-bg: transparent; --node-fg: var(--muted-foreground); }
+.ls-timeline-item[data-state="upcoming"] .ls-timeline-node { border-style: dashed; box-shadow: none; }
+.ls-timeline-item[data-state="upcoming"] .ls-timeline-node:empty::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--input); }
+.ls-timeline-item[data-state="upcoming"]:not(:last-child)::after { background: repeating-linear-gradient(var(--input) 0 4px, transparent 4px 8px); }
+.ls-timeline-item[data-state="upcoming"] .ls-timeline-title { color: var(--muted-foreground); font-weight: 500; }
+.ls-timeline-body { display: grid; gap: 3px; min-width: 0; padding-top: 2px; }
+.ls-timeline-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.ls-timeline-title { min-width: 0; font-size: var(--font-size-md); font-weight: 600; line-height: 20px; color: var(--foreground); }
+.ls-timeline-head time { flex: none; font: 400 var(--font-size-xs)/20px var(--font-mono); font-variant-ligatures: none; color: var(--muted-foreground); white-space: nowrap; }
+.ls-timeline-item[data-state="current"] time { color: var(--brand-text); font-weight: 500; }
+.ls-timeline-detail { line-height: 20px; }
+.ls-timeline-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+
+/* The head of a timeline: what its entries belong to, with the rail hanging from its mark. */
+.ls-timeline-subject { position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding-bottom: 22px; }
+.ls-timeline-subject::after { content: ""; position: absolute; left: 15px; top: 36px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--input); }
+.ls-timeline-subject-mark { position: relative; z-index: 1; }
+.ls-timeline-subject-icon { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--input); border-radius: var(--radius-lg); background: var(--card); color: var(--foreground); box-shadow: var(--shadow-sm); }
+.ls-timeline-subject-icon svg { width: 18px; height: 18px; }
+.ls-timeline-subject-main { display: grid; gap: 2px; min-width: 0; }
+.ls-timeline-subject-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ls-timeline-subject-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-lg); font-weight: 600; line-height: 22px; }
+.ls-timeline-subject-badge { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font: var(--font-size-xs) var(--font-mono); font-variant-ligatures: none; }
+.ls-timeline-subject-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--font-size-sm); line-height: 20px; }
+.ls-timeline-subject-aside { display: inline-flex; align-items: center; gap: 6px; }
+/* Its rail runs on into the timeline's: the nodes centre under the subject's mark. */
+.ls-timeline-subject + .ls-timeline { padding-left: 4px; }
 
 /* File upload: the empty slot, waiting. */
 .ls-upload-wrap { display: flex; flex-direction: column; gap: 8px; }

@@ -190,7 +190,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { TagsInput } from "@locksmith-hq/ui/tags-input";
 import { Textarea } from "@locksmith-hq/ui/textarea";
-import { Timeline } from "@locksmith-hq/ui/timeline";
+import { Timeline, TimelineItem, TimelineSubject } from "@locksmith-hq/ui/timeline";
 import { Toggle } from "@locksmith-hq/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
@@ -1117,27 +1117,70 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     </Col>,
   ],
   timeline: [
-    "What happened, newest first, on a rail of lamps. Violet means an agent did it.",
-    <div style={{ maxWidth: 520 }}>
-      <Timeline
-        items={[
-          {
-            title: "Grant refused",
-            when: "2 min ago",
-            tone: "danger",
-            children: "billing-sync asked for refunds:write.",
-          },
-          { title: "Key rotated", when: "3 hours ago", by: "agent", tone: "live" },
-          {
-            title: "Rotation due",
-            when: "Yesterday",
-            tone: "warning",
-            children: "STRIPE_SECRET_KEY rotates in 12 days.",
-          },
-          { title: "Secret created", when: "12 March", children: "by dana" },
-        ]}
-      />
-    </div>,
+    "What happened, or what is planned, on a rail of key-tag nodes. Violet means an agent did it. Hang the rail from a TimelineSubject to show whose activity it is; give the entries a state to show a plan's progress.",
+    <Col>
+      <Card className="w-full max-w-xl">
+        <CardContent>
+          <TimelineSubject
+            logo="claude"
+            title="Claude Code"
+            badge="ls_8f2a1c04"
+            detail="claude in payments-api / production"
+            aside={<Pill tone="live">Live</Pill>}
+          />
+          <Timeline reveal aria-label="What the agent did">
+            <TimelineItem title="Push signed for acme/payments-api" when="2 min ago" by="agent" tags={["git"]}>
+              With key github-deploy. The agent got the result.
+            </TimelineItem>
+            <TimelineItem title="GET api.stripe.com/v1/charges relayed" when="9 min ago" by="agent" tags={["http"]}>
+              Key stripe-live added on the way out and removed from the answer.
+            </TimelineItem>
+            <TimelineItem title="Call to pastebin.com blocked" when="14 min ago" tone="danger">
+              The host is not in this session's grant.
+            </TimelineItem>
+            <TimelineItem title="Session started" when="18 min ago" tone="live">
+              Scopes run, git and http, for 60 minutes.
+            </TimelineItem>
+          </Timeline>
+        </CardContent>
+      </Card>
+      <div className="w-full max-w-xl">
+        <TimelineSubject
+          icon={<Mark small size={18} />}
+          title="Locksmith Cloud"
+          detail="From the open-source core to the hosted service"
+          aside={<Pill tone="live">Building</Pill>}
+        />
+        <Timeline
+          aria-label="Roadmap"
+          items={[
+            { title: "Foundations", when: "Done", state: "done", children: "Control plane, gateway, audit ledger." },
+            { title: "Team product", when: "In progress", state: "current", children: "Sign-in, console, sessions." },
+            { title: "General availability", when: "Planned", state: "upcoming", children: "Rotation, SAML and SCIM." },
+          ]}
+        />
+      </div>
+      <div className="w-full max-w-xl">
+        <Timeline
+          items={[
+            {
+              title: "Grant refused",
+              when: "2 min ago",
+              tone: "danger",
+              children: "billing-sync asked for refunds:write.",
+            },
+            { title: "Key rotated", when: "3 hours ago", by: "agent", tone: "live" },
+            {
+              title: "Rotation due",
+              when: "Yesterday",
+              tone: "warning",
+              children: "STRIPE_SECRET_KEY rotates in 12 days.",
+            },
+            { title: "Secret created", when: "12 March", children: "by dana" },
+          ]}
+        />
+      </div>
+    </Col>,
   ],
   "code-block": [
     "A command or snippet in a well, with one click to copy. Give it a language and the code is syntax-coloured.",

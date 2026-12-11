@@ -1,0 +1,100 @@
+//! Paid sign-in rules: the seam a private build uses for single sign-on (design `sso-scim-audit-streaming.md`, E0).
+//!
+//! The open build has one answer ([`OpenSignIn`]): a workspace's own rules (`sign_in_gate` in [`crate::auth`]) decide
+//! alone, and a new identity joins the personal workspace of an existing user with the same verified email, as it
+//! always has. A paid build installs its own [`SignInPolicy`] with
+//! [`AppState::with_sign_in_policy`](crate::app::AppState::with_sign_in_policy); nothing in this repository depends on
+//! it. It can:
+//! - refuse linking by email for an identity a workspace's connection vouched for, so a connection never opens
+//!   someone else's personal workspace ([`SignInPolicy::links_by_email`]);
+//! - add or link the user as a member of the workspace whose connection they signed in through
+//!   ([`SignInPolicy::signed_in`]);
+//! - say whether a sign-in method is accepted and whether the workspace's email code is needed, before the open rules
+//!   ([`SignInPolicy::verdict`]).
+//!
+//! These run on every signed-in request, so an implementation answers from memory or one indexed query. A policy
+//! decides sign-in only: unlock, export, read and write are never gated by a plan.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::auth::human::HumanIdentity;
+use crate::db::Database;
+use crate::problem::ApiError;
+use crate::users::{self, Admission, ResolvedUser};
+
+pub type PolicyFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
+
+/// A policy's say over one sign-in to one workspace. `None` leaves the question to the workspace's open rules.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SignInVerdict {
+    /// `Some(true)`: the method is accepted whatever the open rules allow (the workspace's own connection, or an
+    /// owner's break-glass). `Some(false)`: refused (`403 sign-in-method-not-allowed`, naming what the open rules
+    /// allow).
+    pub method: Option<bool>,
+    /// `Some(false)`: the workspace's email code is not asked for this sign-in (its own connection, whose identity
+    /// provider owns the second step). `Some(true)`: asked even if the workspace does not require it. The user's own
+    /// "ask me every sign-in" setting applies either way.
+    pub email_code: Option<bool>,
+}
+
+/// Where paid sign-in rules come from.
+pub trait SignInPolicy: Send + Sync {
+    /// Whether a **new** identity may join the personal workspace of an existing user with the same verified email.
+    /// Asked on every signed-in request (it only matters the first time an identity is seen), so answer from the
+    /// token where possible: an identity no connection vouched for keeps the open answer, `true`.
+    fn links_by_email<'a>(
+        &'a self,
+        _db: &'a Database,
+        _identity: &'a HumanIdentity,
+    ) -> PolicyFuture<'a, bool> {
+        Box::pin(async { Ok(true) })
+    }
+
+    /// Runs once the user is resolved, before a workspace is chosen (just-in-time members, linking a member the
+    /// directory added).
+    fn signed_in<'a>(
+        &'a self,
+        _db: &'a Database,
+        _identity: &'a HumanIdentity,
+        _user: &'a ResolvedUser,
+    ) -> PolicyFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// The policy's say over this sign-in to `org_id`, asked before the workspace's open rules. `org_id` may be the
+    /// user's own personal workspace (`user.org_id`), which no connection governs.
+    fn verdict<'a>(
+        &'a self,
+        _db: &'a Database,
+        _identity: &'a HumanIdentity,
+        _user: &'a ResolvedUser,
+        _org_id: Uuid,
+    ) -> PolicyFuture<'a, SignInVerdict> {
+        Box::pin(async { Ok(SignInVerdict::default()) })
+    }
+}
+
+/// The open build: no connections, the workspace's own rules decide.
+#[derive(Debug, Default)]
+pub struct OpenSignIn;
+
+impl SignInPolicy for OpenSignIn {}
+
+/// Find or create the user for `identity` as [`users::resolve_with`] does, asking the installed policy whether a new
+/// identity may link by email, then letting it act on the sign-in.
+pub async fn resolve(
+    state: &AppState,
+    identity: &HumanIdentity,
+    admission: Admission,
+) -> Result<ResolvedUser, ApiError> {
+    let policy: Arc<dyn SignInPolicy> = state.sign_in_policy();
+    let link = policy.links_by_email(state.db(), identity).await?;
+    let user = users::resolve_linking(state.db(), identity, admission, link).await?;
+    policy.signed_in(state.db(), identity, &user).await?;
+    Ok(user)
+}

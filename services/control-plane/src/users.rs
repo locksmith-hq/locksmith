@@ -76,6 +76,18 @@ pub async fn resolve_with(
     identity: &HumanIdentity,
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
+    resolve_linking(db, identity, admission, true).await
+}
+
+/// [`resolve_with`], where `link_by_email` false keeps a new identity out of an existing user's personal org even when
+/// their verified emails match: it gets a personal org of its own. A paid sign-in policy asks for that when a
+/// workspace's own connection vouched for the identity ([`crate::sign_in_policy`]).
+pub async fn resolve_linking(
+    db: &Database,
+    identity: &HumanIdentity,
+    admission: Admission,
+    link_by_email: bool,
+) -> Result<ResolvedUser, ApiError> {
     if !identity.email_verified && !admission.links_prove_email() {
         record_unverified(db, identity).await;
         return Err(ApiError::email_verification_required());
@@ -98,6 +110,7 @@ pub async fn resolve_with(
                 subject: &subject,
                 email: email_owned.as_deref(),
                 verified,
+                link_by_email,
             };
             resolve_in_tx(c, login, admission).await
         })
@@ -270,6 +283,8 @@ struct Login<'a> {
     subject: &'a str,
     email: Option<&'a str>,
     verified: bool,
+    /// A new identity may join the personal org of an existing user with the same verified email.
+    link_by_email: bool,
 }
 
 async fn resolve_in_tx(
@@ -282,6 +297,7 @@ async fn resolve_in_tx(
         subject,
         email,
         verified,
+        link_by_email,
     } = login;
     if let Some(found) = find(c, issuer, subject).await? {
         return known(c, found, email, verified).await;
@@ -308,7 +324,7 @@ async fn resolve_in_tx(
     }
 
     // Link by verified email: join the personal org of an existing user with the same address.
-    let linked: Option<Uuid> = match email.filter(|_| verified) {
+    let linked: Option<Uuid> = match email.filter(|_| verified && link_by_email) {
         Some(email) => {
             sql::query_scalar(
                 "SELECT personal_org_id FROM users \

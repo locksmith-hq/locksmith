@@ -307,12 +307,20 @@ pub(crate) async fn sign_in_gate(
     org_id: Uuid,
     rules: users::SignInRules,
 ) -> Result<(), ApiError> {
-    if !SignInMethod::of(&identity.login_provider).allowed_by(&rules) {
+    let verdict = state
+        .sign_in_policy()
+        .verdict(state.db(), identity, user, org_id)
+        .await?;
+    let method_ok = verdict
+        .method
+        .unwrap_or_else(|| SignInMethod::of(&identity.login_provider).allowed_by(&rules));
+    if !method_ok {
         return Err(ApiError::sign_in_method_not_allowed(
             &SignInMethod::allowed_names(&rules),
         ));
     }
-    if rules.require_email_code || user.email_code_on {
+    let workspace_code = verdict.email_code.unwrap_or(rules.require_email_code);
+    if workspace_code || user.email_code_on {
         let key = crate::second_step::SignInKey::of(identity);
         if !crate::second_step::is_proven(state.db(), user.org_id, user.user_id, key).await?
             && (user.email_code_on
@@ -332,7 +340,7 @@ async fn human_login(
     authorization: &[u8],
 ) -> Result<(human::HumanIdentity, users::ResolvedUser), ApiError> {
     let identity = human_identity(state, authorization).await?;
-    let user = users::resolve_with(state.db(), &identity, state.admission()).await?;
+    let user = crate::sign_in_policy::resolve(state, &identity, state.admission()).await?;
     Ok((identity, user))
 }
 

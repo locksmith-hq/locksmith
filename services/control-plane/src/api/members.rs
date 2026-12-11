@@ -886,8 +886,8 @@ pub async fn accept(
                 .get(axum::http::header::AUTHORIZATION)
                 .ok_or(refused)?;
             let identity = crate::auth::human_identity(&state, authorization.as_bytes()).await?;
-            let user = crate::users::resolve_with(
-                state.db(),
+            let user = crate::sign_in_policy::resolve(
+                &state,
                 &identity,
                 crate::users::Admission::InviteLink(token_hash),
             )

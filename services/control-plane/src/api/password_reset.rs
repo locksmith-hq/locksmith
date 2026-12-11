@@ -142,6 +142,7 @@ async fn store(
     description = "Self-hosted installs with the bundled sign-in only (`409` elsewhere). Owners and admins, for another member (`409` for yourself: use Forgot your password, or ask another owner or admin); admins cannot make one for an owner, and nobody makes one for a member they gave a sign-in pass in the last 24 hours (`409`). The link works once, for 24 hours, and ends older links for the same member. Audited.",
     params(("user_id" = String, Path, description = "The member's user public id")),
     responses((status = 201, description = "Made", body = PasswordResetLink), WriteErrors),
+    security(("bearer" = [])),
 )]
 pub async fn make_link(
     State(state): State<AppState>,

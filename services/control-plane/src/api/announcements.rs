@@ -61,6 +61,7 @@ async fn seen_at(c: &mut PgConnection, user_id: Uuid) -> Result<Option<OffsetDat
     tag = "announcements",
     summary = "The announcements the signed-in user sees, and which are new to them",
     responses((status = 200, description = "OK", body = AnnouncementList), ReadErrors),
+    security(("bearer" = [])),
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -108,6 +109,7 @@ pub async fn list(
     tag = "announcements",
     summary = "Mark every announcement published until now as seen by the signed-in user",
     responses((status = 200, description = "OK", body = AnnouncementsSeen), WriteErrors),
+    security(("bearer" = [])),
 )]
 pub async fn seen(
     State(state): State<AppState>,

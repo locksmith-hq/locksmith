@@ -211,7 +211,7 @@ fn unavailable() -> ApiError {
         ReadErrors,
         (status = 503, description = "The key service is unavailable", body = Problem, content_type = "application/problem+json"),
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn key(
     State(state): State<AppState>,
@@ -342,7 +342,7 @@ pub(crate) async fn store_provisioned(
         VersionWriteErrors,
         (status = 409, description = "The seal key changed or `version` is not the next one: re-seal", body = Problem, content_type = "application/problem+json"),
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create(
     State(state): State<AppState>,

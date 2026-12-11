@@ -301,7 +301,7 @@ pub(super) async fn new_enrollment(
                     ("Cache-Control" = String, description = "`no-store`"))),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create(
     State(state): State<AppState>,
@@ -362,7 +362,7 @@ pub async fn create(
         (status = 200, description = "A page of agents", body = Paged<Agent>),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -401,7 +401,7 @@ pub async fn list(
         (status = 200, description = "OK", body = Agent),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn get_one(
     State(state): State<AppState>,
@@ -439,7 +439,7 @@ pub async fn get_one(
         (status = 204, description = "Deleted"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn delete(
     State(state): State<AppState>,
@@ -496,7 +496,7 @@ pub async fn delete(
             headers(("Cache-Control" = String, description = "`no-store`"))),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn rotate_enrollment(
     State(state): State<AppState>,
@@ -546,7 +546,7 @@ pub async fn rotate_enrollment(
         (status = 201, description = "Created", body = AgentGrant, headers(("Location" = String, description = "URL of the new grant"))),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create_grant(
     State(state): State<AppState>,
@@ -714,7 +714,7 @@ fn grant_conflict(e: sql::Error) -> ApiError {
         (status = 200, description = "A page of grants", body = Paged<AgentGrant>),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_grants(
     State(state): State<AppState>,
@@ -770,7 +770,7 @@ pub async fn list_grants(
         (status = 204, description = "Revoked"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn delete_grant(
     State(state): State<AppState>,

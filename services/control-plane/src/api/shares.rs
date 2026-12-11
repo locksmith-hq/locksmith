@@ -322,7 +322,7 @@ async fn managed_projects(
         (status = 200, description = "Newest first", body = ShareList),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -375,7 +375,7 @@ pub async fn list(
         (status = 201, description = "Created. The link is the caller's: it is never returned.", body = Share),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create(
     State(state): State<AppState>,
@@ -603,7 +603,7 @@ async fn read_one(c: &mut sql::PgConnection, id: Uuid) -> Result<Share, ApiError
         (status = 204, description = "Revoked; the link opens nothing from now on"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn revoke(
     State(state): State<AppState>,

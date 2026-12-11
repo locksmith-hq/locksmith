@@ -257,6 +257,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
     tag = "me",
     summary = "Get the signed-in user's profile",
     responses((status = 200, description = "OK", body = Me), ReadErrors),
+    security(("bearer" = [])),
 )]
 pub async fn get(
     State(state): State<AppState>,
@@ -275,6 +276,7 @@ pub async fn get(
     summary = "Change the signed-in user's display name",
     request_body = PatchMe,
     responses((status = 200, description = "OK", body = Me), WriteErrors),
+    security(("bearer" = [])),
 )]
 pub async fn patch(
     State(state): State<AppState>,
@@ -317,6 +319,7 @@ pub async fn patch(
     summary = "Set the signed-in user's picture",
     request_body = NewAvatar,
     responses((status = 200, description = "OK", body = Me), WriteErrors),
+    security(("bearer" = [])),
 )]
 pub async fn set_avatar(
     State(state): State<AppState>,
@@ -339,6 +342,7 @@ pub async fn set_avatar(
     tag = "me",
     summary = "Remove the signed-in user's picture",
     responses((status = 200, description = "OK", body = Me), WriteErrors),
+    security(("bearer" = [])),
 )]
 pub async fn delete_avatar(
     State(state): State<AppState>,

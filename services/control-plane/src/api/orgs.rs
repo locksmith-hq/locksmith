@@ -83,6 +83,7 @@ fn from_row(r: &sql::PgRow) -> sql::Result<Org> {
         (status = 201, description = "Created", body = Org, headers(("Location" = String, description = "URL of the new resource"))),
         DevCreateErrors,
     ),
+    security(("bearer" = [])),
 )]
 pub async fn create(
     State(state): State<AppState>,
@@ -154,7 +155,7 @@ pub struct OrgListItem {
         (status = 200, description = "OK", body = Paged<OrgListItem>),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -232,7 +233,7 @@ pub async fn list(
         (status = 200, description = "OK", body = Org),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn get_current(
     State(state): State<AppState>,
@@ -253,7 +254,7 @@ pub async fn get_current(
         (status = 200, description = "OK", body = Org),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn get_one(
     State(state): State<AppState>,
@@ -331,7 +332,7 @@ pub struct OrgPath {
         (status = 200, description = "OK", body = Org),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn rename(
     State(state): State<AppState>,
@@ -382,7 +383,7 @@ pub async fn rename(
         (status = 204, description = "Deleted"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn delete(
     State(state): State<AppState>,
@@ -484,7 +485,7 @@ fn is_icon_data_url(icon: &str) -> bool {
         (status = 200, description = "OK", body = OrgIcon),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn get_icon(
     State(state): State<AppState>,
@@ -520,7 +521,7 @@ pub async fn get_icon(
         (status = 200, description = "OK", body = OrgIcon),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn set_icon(
     State(state): State<AppState>,

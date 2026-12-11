@@ -40,7 +40,7 @@ pub struct EntitlementsResponse {
         (status = 200, description = "OK", body = EntitlementsResponse),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn get(
     State(state): State<AppState>,

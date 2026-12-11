@@ -396,7 +396,7 @@ fn agent_routes_are_documented() {
     ] {
         assert_eq!(
             paths[path][method]["security"],
-            serde_json::json!([{ "dev_org": [] }]),
+            serde_json::json!([{ "bearer": [] }, { "dev_org": [] }]),
             "{method} {path}"
         );
     }
@@ -425,7 +425,10 @@ fn mcp_routes_are_documented() {
     ] {
         let op = &spec["paths"][path][method];
         assert_eq!(op["operationId"], id, "{method} {path}");
-        assert_eq!(op["security"], serde_json::json!([{ "dev_org": [] }]));
+        assert_eq!(
+            op["security"],
+            serde_json::json!([{ "bearer": [] }, { "dev_org": [] }])
+        );
     }
     assert_eq!(
         spec["components"]["schemas"]["McpLayer"]["enum"],
@@ -442,4 +445,76 @@ fn mcp_routes_are_documented() {
             );
         }
     }
+}
+
+/// Operations a caller reaches with no token at all: health, discovery, the OAuth endpoints, the
+/// token exchanges, one-time links and first-run setup. A new route that takes no token must be
+/// added here on purpose; every other `/v1` operation must declare `bearer`, so generated SDKs
+/// send the person's access token (and only `/internal` routes use the gateway service token).
+const NO_TOKEN: &[&str] = &[
+    "get_healthz",
+    "get_readyz",
+    "get_jwks",
+    "get_oauth_metadata",
+    "get_oauth_metadata_inserted",
+    "get_oauth_openid_configuration",
+    "get_oauth_openid_configuration_inserted",
+    "get_oauth_jwks",
+    "register_oauth_client",
+    "create_oauth_token",
+    "create_agent_token",
+    "create_workload_token",
+    "preview_invite",
+    "open_share",
+    "reset_password",
+    "request_password_reset",
+    "claim_setup",
+];
+
+#[test]
+fn every_operation_declares_how_it_is_signed_in() {
+    let spec: Value = serde_json::from_str(&generated()).expect("spec parses");
+    let schemes = spec
+        .pointer("/components/securitySchemes")
+        .and_then(Value::as_object)
+        .expect("security schemes");
+    assert_eq!(
+        schemes
+            .get("bearer")
+            .and_then(|s| s.get("scheme"))
+            .and_then(Value::as_str),
+        Some("bearer"),
+        "the bearer scheme is registered"
+    );
+    let mut problems = Vec::new();
+    for (path, item) in spec["paths"].as_object().expect("paths") {
+        for (method, op) in item.as_object().expect("path item") {
+            let Some(id) = op.get("operationId").and_then(Value::as_str) else {
+                continue;
+            };
+            let names: Vec<&str> = op
+                .get("security")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_object)
+                .flat_map(|o| o.keys().map(String::as_str))
+                .collect();
+            let ok = if path.starts_with("/internal/") {
+                names == ["service_token"]
+            } else if NO_TOKEN.contains(&id) {
+                names.is_empty()
+            } else {
+                names.contains(&"bearer") && !names.contains(&"service_token")
+            };
+            if !ok {
+                problems.push(format!("{method} {path} ({id}): {names:?}"));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "operations with the wrong security:\n{}",
+        problems.join("\n")
+    );
 }

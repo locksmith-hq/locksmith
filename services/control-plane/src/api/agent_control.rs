@@ -110,7 +110,7 @@ pub struct AgentSessionList {
         (status = 200, description = "OK", body = AgentSessionList),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn sessions(
     State(state): State<AppState>,
@@ -134,7 +134,7 @@ pub async fn sessions(
         (status = 200, description = "OK", body = AgentSession),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn session(
     State(state): State<AppState>,
@@ -246,7 +246,7 @@ async fn read_sessions(
         (status = 204, description = "Revoked"),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn revoke(
     State(state): State<AppState>,
@@ -301,7 +301,7 @@ pub struct RevokedSessions {
         (status = 200, description = "How many sessions were revoked", body = RevokedSessions),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn revoke_all(
     State(state): State<AppState>,
@@ -354,7 +354,7 @@ pub struct NewAgentPause {
         (status = 200, description = "OK", body = AgentPause),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn pause(
     State(state): State<AppState>,
@@ -388,7 +388,7 @@ pub async fn pause(
         (status = 200, description = "OK", body = AgentPause),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn set_pause(
     State(state): State<AppState>,
@@ -500,7 +500,7 @@ impl NewAgentBlock {
         (status = 200, description = "OK", body = AgentBlock),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn block(
     State(state): State<AppState>,
@@ -570,7 +570,7 @@ pub async fn block(
         (status = 200, description = "OK", body = AgentBlock),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn unblock(
     State(state): State<AppState>,
@@ -673,7 +673,7 @@ async fn require_manages_member(
         (status = 200, description = "OK", body = AgentBlock),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn block_member(
     State(state): State<AppState>,
@@ -747,7 +747,7 @@ pub async fn block_member(
         (status = 200, description = "OK", body = AgentBlock),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn unblock_member(
     State(state): State<AppState>,

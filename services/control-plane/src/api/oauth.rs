@@ -403,7 +403,7 @@ fn redirect_back(mut back: Url, code: &SecretString, state: Option<&str>, issuer
         (status = 404, description = "Not configured, or a secret the person may not use", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "Service unavailable", body = Problem, content_type = "application/problem+json"),
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn authorize(
     State(state): State<AppState>,

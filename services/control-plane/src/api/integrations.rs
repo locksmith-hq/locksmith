@@ -178,7 +178,7 @@ fn manifest(provider: &str) -> Result<std::sync::Arc<Manifest>, ApiError> {
         (status = 200, description = "Sorted by id", body = ProviderList),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn providers(_org: OrgBinding) -> Result<Json<ProviderList>, ApiError> {
     let all = ls_providers::registry::builtin().map_err(|_| {
@@ -507,7 +507,7 @@ fn connection_facts(org_id: Uuid, c: &Connection) -> IntegrationFacts {
         (status = 200, description = "By name", body = ConnectionList),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_connections(
     State(state): State<AppState>,
@@ -547,7 +547,7 @@ pub async fn list_connections(
         (status = 201, description = "Created", body = Connection),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create_connection(
     State(state): State<AppState>,
@@ -614,7 +614,7 @@ pub async fn create_connection(
         (status = 200, description = "Changed", body = Connection),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn update_connection(
     State(state): State<AppState>,
@@ -689,7 +689,7 @@ pub async fn update_connection(
         (status = 204, description = "Removed"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn delete_connection(
     State(state): State<AppState>,
@@ -932,7 +932,7 @@ fn sync_facts(org_id: Uuid, s: &Sync) -> IntegrationFacts {
         (status = 200, description = "By name", body = SyncList),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_syncs(
     State(state): State<AppState>,
@@ -972,7 +972,7 @@ pub async fn list_syncs(
         (status = 201, description = "Created; it has not run yet", body = Sync),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create_sync(
     State(state): State<AppState>,
@@ -1052,7 +1052,7 @@ pub async fn create_sync(
         (status = 200, description = "Changed", body = Sync),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn update_sync(
     State(state): State<AppState>,
@@ -1125,7 +1125,7 @@ pub async fn update_sync(
         (status = 204, description = "Removed"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn delete_sync(
     State(state): State<AppState>,
@@ -1188,7 +1188,7 @@ fn stored_report(r: &RunReport) -> Value {
         (status = 503, description = "This server is not connected to a gateway"),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn run_sync(
     State(state): State<AppState>,

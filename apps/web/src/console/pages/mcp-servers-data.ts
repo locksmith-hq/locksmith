@@ -165,7 +165,7 @@ export function reasonLabel(reason: string | null): string {
 export const decisionLabel = (d: McpAccessCheck["tools"][number]["decision"]) =>
   d === "allow" ? "Allowed" : d === "approve" ? "Needs approval" : "Hidden";
 
-/** A slug for a server's address on the gateway (`/mcp/<slug>`): lower case, digits and dashes, 32 at most. */
+/** A slug for a server's address on the gateway (`/mcp/upstream/<slug>`): lower case, digits and dashes, 32 at most. */
 export function slugify(name: string, taken: readonly string[] = []): string {
   const base =
     name

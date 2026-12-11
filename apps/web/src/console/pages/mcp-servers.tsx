@@ -57,6 +57,7 @@ import {
   type PageProps,
   type Pages,
 } from "../kit";
+import { paid } from "../paid";
 import { GateBadge, Locked, useLocked } from "../plans";
 import { useBindings } from "./bindings-data";
 import { useSecrets, type Secret } from "./gateway-data";
@@ -515,7 +516,7 @@ function ConnectSheet({
               <FieldLabel htmlFor="mcp-slug">Address on the gateway</FieldLabel>
               <InputGroup>
                 <InputGroupAddon>
-                  <InputGroupText>/mcp/</InputGroupText>
+                  <InputGroupText>/mcp/upstream/</InputGroupText>
                 </InputGroupAddon>
                 <InputGroupInput
                   id="mcp-slug"
@@ -698,7 +699,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
                     <a href={`${BASE}/${s.id}`} className="grid min-w-0 gap-0.5">
                       <span className="strong">{s.display_name}</span>
                       <span className="mono truncate text-xs text-muted-foreground">
-                        /mcp/{s.slug} · {s.url}
+                        /mcp/upstream/{s.slug} · {s.url}
                       </span>
                     </a>
                   </TableCell>
@@ -864,6 +865,31 @@ function ToolsTab({
   );
 }
 
+/** The rule sheet's form; a plain box when the group form inside it submits itself, since a form may not hold another. */
+function SheetForm({
+  plain,
+  className,
+  onSubmit,
+  label,
+  children,
+}: {
+  plain: boolean;
+  className: string;
+  onSubmit: (e: FormEvent) => void;
+  label: string;
+  children: ReactNode;
+}) {
+  return plain ? (
+    <div className={className} role="group" aria-label={label}>
+      {children}
+    </div>
+  ) : (
+    <form className={className} onSubmit={onSubmit} aria-label={label} noValidate>
+      {children}
+    </form>
+  );
+}
+
 /** The add-rule panel. Non-admins see the rules they may add: for a project, or narrowing an agent. */
 function RuleSheet({
   server,
@@ -889,6 +915,9 @@ function RuleSheet({
   // A member narrows their own agent (deny or approve); a project admin's project rules stop at the server's ceiling.
   const effects = !admin && f.subjectKind === "agent" ? EFFECTS.filter((e) => e.id !== "allow") : EFFECTS;
   const groupBlocked = f.subjectKind === "group" && (groupsLocked || planLocked);
+  // A build with group rules (see ../paid.ts) brings its own form for a group subject; without it the group is locked.
+  const GroupRule = paid.pages["mcp/group-rule"];
+  const groupForm = f.subjectKind === "group" && !groupBlocked && !!GroupRule;
   const tomorrow = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
 
   const pickKind = (subjectKind: SubjectKind) => {
@@ -921,7 +950,7 @@ function RuleSheet({
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        <form className="flex h-full min-h-0 flex-col" onSubmit={submit} aria-label="Add a rule" noValidate>
+        <SheetForm plain={groupForm} className="flex h-full min-h-0 flex-col" onSubmit={submit} label="Add a rule">
           <SheetHeader>
             <SheetTitle>Add a rule</SheetTitle>
             <SheetDescription>
@@ -981,7 +1010,7 @@ function RuleSheet({
                   ))}
                 </Dropdown>
               )}
-              {f.subjectKind === "group" && !groupBlocked && (
+              {f.subjectKind === "group" && !groupBlocked && !groupForm && (
                 <Input
                   aria-label="Group id"
                   className="mono"
@@ -1003,6 +1032,8 @@ function RuleSheet({
             </Field>
             {groupBlocked ? (
               <Locked feature="groups" size="compact" />
+            ) : groupForm && GroupRule ? (
+              <GroupRule serverId={server.id} onAdded={onDone} />
             ) : (
               <>
                 <FieldSet>
@@ -1119,14 +1150,16 @@ function RuleSheet({
             )}
           </SheetBody>
           <SheetFooter className="flex-row border-t">
-            <Button type="submit" disabled={busy || groupBlocked}>
-              Add rule
-            </Button>
+            {!groupForm && (
+              <Button type="submit" disabled={busy || groupBlocked}>
+                Add rule
+              </Button>
+            )}
             <Button variant="outline" type="button" onClick={onClose}>
               Cancel
             </Button>
           </SheetFooter>
-        </form>
+        </SheetForm>
       </SheetContent>
     </Sheet>
   );
@@ -1365,6 +1398,8 @@ function SettingsTab({
   const [failed, setFailed] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [servers, setServers] = useState<McpServer[]>([server]);
+  // Who runs the server day to day: a page that only a build with it has (see ../paid.ts).
+  const Steward = paid.pages["mcp/server-steward"];
   useEffect(() => {
     call((r) => r.listMcpServers()).then(setServers, () => undefined);
   }, []);
@@ -1441,7 +1476,7 @@ function SettingsTab({
           <Field>
             <FieldLabel>Address</FieldLabel>
             <p className="mono text-sm">{server.url}</p>
-            <FieldDescription>Set by the catalog. Agents reach it at /mcp/{server.slug}.</FieldDescription>
+            <FieldDescription>Set by the catalog. Agents reach it at /mcp/upstream/{server.slug}.</FieldDescription>
           </Field>
         ) : (
           <TextField
@@ -1449,7 +1484,7 @@ function SettingsTab({
             label="Address"
             value={f.url}
             error={errs.url}
-            hint={`Agents reach it at /mcp/${server.slug}.`}
+            hint={`Agents reach it at /mcp/upstream/${server.slug}.`}
             onChange={(url) => set({ url })}
           />
         )}
@@ -1479,6 +1514,7 @@ function SettingsTab({
           </Button>
         </div>
       </form>
+      {Steward && <Steward serverId={server.id} />}
       <SectionHead spaced>
         <h2>Delete this server</h2>
       </SectionHead>
@@ -1534,7 +1570,7 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
         title={server.display_name}
         sub={
           <span className="mono text-xs">
-            /mcp/{server.slug} → {server.url}
+            /mcp/upstream/{server.slug} → {server.url}
           </span>
         }
       >
@@ -1583,4 +1619,19 @@ export function McpServers({ sub, say }: PageProps) {
   return <ServerList say={say} />;
 }
 
-export const pages: Pages = { "access/mcp-servers": McpServers };
+/**
+ * Page: requests for a new server or for access. The inbox comes from a build that has it
+ * (`paid.pages["mcp/requests"]`), and the menu lists this page only then; an address typed by hand says it is not here.
+ */
+export function McpRequests(props: PageProps) {
+  const Inbox = paid.pages["mcp/requests"];
+  if (Inbox) return <Inbox {...props} />;
+  return (
+    <section>
+      <Head title="Requests" sub="Requests for a new MCP server or for access to one." />
+      <Empty icon="token">This build has no requests inbox. Owners and admins connect servers and write rules.</Empty>
+    </section>
+  );
+}
+
+export const pages: Pages = { "access/mcp-servers": McpServers, "access/mcp-requests": McpRequests };

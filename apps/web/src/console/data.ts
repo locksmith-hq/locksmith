@@ -665,6 +665,8 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["grants", "Grants", "key"],
     ["bindings", "Bindings", "relay"],
     ["mcp-servers", "MCP servers", "s_terminal"],
+    // Listed only in a build that has the requests inbox (navModel's `mcpRequests`).
+    ["mcp-requests", "Requests", "token"],
     ["activity", "Activity", "doc"],
     ["settings", "Settings", "s_window"],
   ],

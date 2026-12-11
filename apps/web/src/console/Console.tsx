@@ -819,6 +819,7 @@ export function Console() {
     isAdmin,
     // A self-hosted install has no bill: its billing page is the licence page, when the build has one.
     billing: !selfHosted() || !!paid.billing,
+    mcpRequests: "mcp/requests" in paid.pages,
   });
   const here = current(nav, route);
   // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
@@ -1214,8 +1215,10 @@ export function Console() {
                         {tabs.map((t) => (
                           <TabsTrigger key={t.id} value={t.id} asChild>
                             <a href={t.href}>
-                              {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets". */}
-                              {t.label === here.page.label ? `All ${t.label.toLowerCase()}` : t.label}
+                              {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets" (an acronym keeps its case: "All MCP servers"). */}
+                              {t.label === here.page.label
+                                ? `All ${t.label.replace(/^[A-Z][a-z]/, (c) => c.toLowerCase())}`
+                                : t.label}
                             </a>
                           </TabsTrigger>
                         ))}

@@ -110,7 +110,8 @@ test("every section belongs to exactly one page", () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual(spaces[space]!.map(([t]) => t).sort());
   };
-  const n = navModel(input());
+  // With every optional page there (Requests is listed only in a build with its inbox).
+  const n = navModel(input({ mcpRequests: true }));
   for (const p of [...n.products, ...n.planned])
     // A project's environments are a part of its Project Settings page, not a tab of their own.
     check(
@@ -160,4 +161,13 @@ test("a page's own address opens its first tab", () => {
   expect(pageRedirect(n, ["secrets", "acme-api", "lifecycle"])).toBe("#/secrets/acme-api/rotation");
   expect(pageRedirect(n, ["secrets", "acme-api", "rotation"])).toBeUndefined();
   expect(pageRedirect(n, ["secrets", "acme-api", "nothing"])).toBeUndefined();
+});
+
+test("MCP servers has a Requests tab only in a build with the requests inbox", () => {
+  expect(tabs("access", "MCP servers")).toEqual(["#/access/mcp-servers"]);
+  expect(where("access/mcp-requests")).toBeUndefined();
+  const inbox = { mcpRequests: true };
+  expect(tabs("access", "MCP servers", inbox)).toEqual(["#/access/mcp-servers", "#/access/mcp-requests"]);
+  expect(where("access/mcp-requests", inbox)).toEqual(["Agent Gateway", "MCP servers", "Requests"]);
+  expect(where("access/mcp-servers/s1/rules", inbox)).toEqual(["Agent Gateway", "MCP servers", "MCP servers"]);
 });

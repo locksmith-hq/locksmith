@@ -1,5 +1,6 @@
 import type { McpRule, McpServer, McpServerTool } from "@locksmith/control-plane-client";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { members } from "../kit";
 
@@ -188,4 +189,90 @@ test("a refused read shows the API's message", async () => {
   fake.getMcpServer.mockRejectedValueOnce(new Error("Only owners and admins may open this server."));
   render(<McpServers sub="s1/tools" say={vi.fn()} />);
   expect(await screen.findByText("Only owners and admins may open this server.")).toBeTruthy();
+});
+
+// The pages a paid build adds (../paid.ts): each slot shows its page only when one is registered.
+const { paid } = await import("../paid");
+const { PlanContext } = await import("../plans");
+const { McpRequests } = await import("./mcp-servers");
+const registered = (key: string, page: (p: Record<string, unknown>) => ReactNode) => {
+  paid.pages[key] = page;
+  return () => delete paid.pages[key];
+};
+
+test("a build with group rules shows its own form for a group subject on a plan with groups", async () => {
+  const seen: Record<string, unknown>[] = [];
+  const done = registered("mcp/group-rule", (p) => {
+    seen.push(p);
+    return (
+      <button type="button" onClick={() => (p.onAdded as (r: McpRule) => void)({ ...rule, id: "r2" })}>
+        Paid group form
+      </button>
+    );
+  });
+  try {
+    render(
+      <PlanContext.Provider value="Team">
+        <McpServers sub="s1/rules" say={vi.fn()} />
+      </PlanContext.Provider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Add a rule/ }));
+    // The open form until a group is chosen.
+    const form = await screen.findByRole("form", { name: "Add a rule" });
+    fireEvent.keyDown(within(form).getByRole("combobox", { name: "For" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: /A group's agents/ }));
+    const box = await screen.findByRole("group", { name: "Add a rule" });
+    expect(within(box).queryByRole("button", { name: "Add rule" })).toBeNull();
+    expect(within(box).queryByRole("textbox", { name: "Group id" })).toBeNull();
+    expect(within(box).queryByText("Groups and project roles")).toBeNull();
+    expect(seen.at(-1)).toMatchObject({ serverId: "s1" });
+    fireEvent.click(within(box).getByRole("button", { name: "Paid group form" }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Add a rule" })).toBeNull());
+    expect(fake.createMcpRule).not.toHaveBeenCalled();
+  } finally {
+    done();
+  }
+});
+
+test("on a plan without groups the group subject stays locked, even in a build with group rules", async () => {
+  const done = registered("mcp/group-rule", () => <p>Paid group form</p>);
+  try {
+    render(<McpServers sub="s1/rules" say={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add a rule/ }));
+    const form = await screen.findByRole("form", { name: "Add a rule" });
+    fireEvent.keyDown(within(form).getByRole("combobox", { name: "For" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: /A group's agents/ }));
+    expect(await within(form).findByText("Groups and project roles")).toBeTruthy();
+    expect(screen.queryByText("Paid group form")).toBeNull();
+  } finally {
+    done();
+  }
+});
+
+test("the Settings tab shows the steward page only in a build that has it", async () => {
+  const { unmount } = render(<McpServers sub="s1/settings" say={vi.fn()} />);
+  expect(await screen.findByRole("form", { name: "Server settings" })).toBeTruthy();
+  expect(screen.queryByText(/Paid steward/)).toBeNull();
+  unmount();
+  const done = registered("mcp/server-steward", (p) => <p>Paid steward for {String(p.serverId)}</p>);
+  try {
+    render(<McpServers sub="s1/settings" say={vi.fn()} />);
+    expect(await screen.findByText("Paid steward for s1")).toBeTruthy();
+  } finally {
+    done();
+  }
+});
+
+test("the requests page is the paid inbox when a build has it, and says it is not here otherwise", async () => {
+  const { unmount } = render(<McpRequests say={vi.fn()} />);
+  expect(screen.getByText(/This build has no requests inbox/)).toBeTruthy();
+  unmount();
+  const done = registered("mcp/requests", (p) => <p>Paid inbox {String(p.sub ?? "")}</p>);
+  try {
+    render(<McpRequests sub="mrq_1" say={vi.fn()} />);
+    expect(screen.getByText("Paid inbox mrq_1")).toBeTruthy();
+    expect(screen.queryByText(/This build has no requests inbox/)).toBeNull();
+  } finally {
+    done();
+  }
 });

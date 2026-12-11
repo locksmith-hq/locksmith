@@ -17,22 +17,26 @@ import { parseProviders } from "./auth";
 import { selfHosted, setting } from "./runtimeSettings";
 import { FEATURES, GateBadge, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
 import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
+import { paid } from "./paid";
 import "./settings.css";
 
 const START = { name: "", password: true, google: true, github: true, emailCode: false };
 type S = typeof START;
 type Flag = { [K in keyof S]: S[K] extends boolean ? K : never }[keyof S];
 
-// A setting that not every plan has: its switch or button when the plan includes it, and the way to get it
-// when it does not. The row is always shown, so people can see the feature exists.
-function Paid({ feature, action }: { feature: Feature; action: string }) {
+// A setting that not every plan has: its setup when the plan includes it, and the way to get it when it does not.
+// The row is always shown, so people can see the feature exists. A paid build brings the setup as the page
+// "settings/<feature>"; until one does, the row says the feature comes in a later version instead of offering a
+// button that does nothing.
+export function Paid({ feature, action }: { feature: Feature; action: string }) {
   const f = FEATURES[feature];
   const sales = salesLink();
   if (!useLocked(feature)) {
-    return (
-      <Button variant="outline" size="sm" type="button">
-        {action}
-      </Button>
+    const Setup = paid.pages[`settings/${feature}`];
+    return Setup ? (
+      <Setup action={action} />
+    ) : (
+      <span className="text-muted-foreground text-sm">Coming in a later version</span>
     );
   }
   return f.plan !== "Enterprise" && offersUpgrade() ? (

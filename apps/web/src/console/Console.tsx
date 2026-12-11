@@ -1195,6 +1195,8 @@ export function Console() {
           </header>
           <TabBusy value={loaded.where !== where}>
             <main className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
+              {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
+              {paid.Banner && <paid.Banner isAdmin={isAdmin} owner={viewer.role === "Owner"} />}
               {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
               {here && tabs.length > 0 && (
                 <>

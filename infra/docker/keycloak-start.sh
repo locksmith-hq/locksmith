@@ -112,9 +112,12 @@ keep_realm_settings() {
 }
 
 # Single sign-on (self-hosted Enterprise): with LOCKSMITH_SSO_ADMIN_CLIENT_SECRET (or _FILE) set, the
-# `locksmith-sso` client exists with that secret and may only manage identity providers, which is how the Locksmith
-# server adds a company's sign-in connection. Its secret is set by the operator in both containers. Unset: nothing
-# changes, and a client left by an earlier start loses its secret to a random one nobody holds.
+# `locksmith-sso` client exists with that secret and holds `manage-identity-providers`, which is how the Locksmith
+# server adds a company's sign-in connection. Its secret is set by the operator in both containers. Unset: a client
+# left by an earlier start is turned off and loses its secret to a random one nobody holds.
+# That right is not narrow: whoever holds the secret can add an identity provider they control with mappers that
+# grant roles, so treat the secret like a realm admin's. Only the paid server holds it, and it adds providers with no
+# mappers and Keycloak's default first sign-in flow (an existing account is linked only after its own sign-in).
 # A secret that was given but cannot be used is logged, never silently treated as "not set".
 sso_secret() {
   local file=${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET_FILE:-}
@@ -133,22 +136,23 @@ sso_secret() {
 }
 
 keep_sso_client() {
-  local sso secret
+  local sso
   sso=$(client_id locksmith locksmith-sso)
-  if sso_secret; then
-    secret=$LOCKSMITH_SSO_ADMIN_CLIENT_SECRET
-  else
+  if [ -z "$sso_on" ]; then
     [ -n "$sso" ] || return 0
-    secret=$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n')
+    kcadm update "clients/$sso" -r locksmith -s enabled=false \
+      -s "secret=$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n')" >/dev/null ||
+      log "could not turn off the single sign-on client"
+    return 0
   fi
   if [ -z "$sso" ]; then
     kcadm create clients -r locksmith -s clientId=locksmith-sso -s enabled=true -s publicClient=false \
       -s serviceAccountsEnabled=true -s standardFlowEnabled=false -s directAccessGrantsEnabled=false \
-      -s "secret=$secret" >/dev/null || { log "could not create the single sign-on client"; return 0; }
+      -s "secret=$LOCKSMITH_SSO_ADMIN_CLIENT_SECRET" >/dev/null || { log "could not create the single sign-on client"; return 0; }
     sso=$(client_id locksmith locksmith-sso)
   else
-    kcadm update "clients/$sso" -r locksmith -s serviceAccountsEnabled=true -s "secret=$secret" >/dev/null ||
-      log "could not update the single sign-on client"
+    kcadm update "clients/$sso" -r locksmith -s enabled=true -s serviceAccountsEnabled=true \
+      -s "secret=$LOCKSMITH_SSO_ADMIN_CLIENT_SECRET" >/dev/null || log "could not update the single sign-on client"
   fi
   kcadm add-roles -r locksmith --uusername service-account-locksmith-sso --cclientid realm-management \
     --rolename manage-identity-providers >/dev/null || log "could not let the single sign-on client manage providers"
@@ -178,6 +182,12 @@ else
   export LOCKSMITH_SERVER_SECRET
   manage=
 fi
+# Read once, so a secret that cannot be used is reported once.
+sso_on=
+if sso_secret; then
+  export LOCKSMITH_SSO_ADMIN_CLIENT_SECRET
+  sso_on=1
+fi
 # This start's one-time admin client. On a new install Keycloak makes it with the master realm, from the
 # KC_BOOTSTRAP_ADMIN_CLIENT_* variables; on an existing one Keycloak's `bootstrap-admin` command makes it before the
 # server starts (it fails on a new install, which has no database yet).
@@ -185,7 +195,7 @@ SETUP_CLIENT=$SETUP_PREFIX$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
 KC_BOOTSTRAP_ADMIN_CLIENT_ID=$SETUP_CLIENT
 KC_BOOTSTRAP_ADMIN_CLIENT_SECRET=$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n')
 export KC_BOOTSTRAP_ADMIN_CLIENT_ID KC_BOOTSTRAP_ADMIN_CLIENT_SECRET
-if [ -n "$manage" ]; then
+if [ -n "$manage" ] || [ -n "$sso_on" ]; then
   "$KC/kc.sh" bootstrap-admin service --optimized --no-prompt --client-id:env KC_BOOTSTRAP_ADMIN_CLIENT_ID \
     --client-secret:env KC_BOOTSTRAP_ADMIN_CLIENT_SECRET >/dev/null 2>&1 || true
 fi
@@ -211,8 +221,12 @@ fi
         if signs_in locksmith locksmith-server; then log "the sign-in realm is up to date"; else log "the realm update did not take"; fi
         rm -f "$ADMIN_CONFIG"
       fi
-    elif [ -n "$manage" ] && [ -z "$current" ]; then
-      log "WARNING: could not sign in as this start's one-time admin client, so the sign-in realm was not updated and password reset stays off"
+    else
+      if [ -n "$manage" ] && [ -z "$current" ]; then
+        log "WARNING: could not sign in as this start's one-time admin client, so the sign-in realm was not updated and password reset stays off"
+      fi
+      [ -n "$sso_on" ] &&
+        log "WARNING: could not sign in as this start's one-time admin client, so the single sign-on client was not set up"
     fi
   fi
 ) &

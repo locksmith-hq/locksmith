@@ -25,25 +25,25 @@ Each [release](https://github.com/locksmith-hq/locksmith/releases) has a `smith`
 download it and put it on your `PATH`.
 
 ```sh tab="macOS (Apple silicon)"
-VERSION=0.1.0-beta.4   # the latest release
+VERSION=0.1.0-beta.5   # the latest release
 curl -fLo smith "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/smith-aarch64-apple-darwin"
 chmod +x smith && sudo mv smith /usr/local/bin/
 ```
 
 ```sh tab="macOS (Intel)"
-VERSION=0.1.0-beta.4   # the latest release
+VERSION=0.1.0-beta.5   # the latest release
 curl -fLo smith "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/smith-x86_64-apple-darwin"
 chmod +x smith && sudo mv smith /usr/local/bin/
 ```
 
 ```sh tab="Linux (x86-64)"
-VERSION=0.1.0-beta.4   # the latest release
+VERSION=0.1.0-beta.5   # the latest release
 curl -fLo smith "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/smith-x86_64-unknown-linux-gnu"
 chmod +x smith && sudo mv smith /usr/local/bin/
 ```
 
 ```sh tab="Linux (Arm)"
-VERSION=0.1.0-beta.4   # the latest release
+VERSION=0.1.0-beta.5   # the latest release
 curl -fLo smith "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/smith-aarch64-unknown-linux-gnu"
 chmod +x smith && sudo mv smith /usr/local/bin/
 ```

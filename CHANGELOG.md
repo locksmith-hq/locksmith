@@ -3,6 +3,32 @@
 Every release, newest first. The Cut release workflow (.github/workflows/cut-release.yml) writes each entry from
 the pull requests merged since the previous release.
 
+## v0.1.0-beta.5 (2026-12-11)
+
+<!-- Release notes generated using configuration in .github/release.yml at a91bae50b533e07131248038be6c8176cf202494 -->
+
+### Everything else
+* feat(ls-providers): framework for secrets-provider integrations by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1011
+* feat(console): import secrets from .env, JSON or YAML (IN0) by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1014
+* Fix self-host trial 3 findings: 2FA pass, takeover, CSP, password policy, signed bundle, invite email by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1012
+* Let a self-hosted gateway reach internal hosts by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1013
+* Link the landing page and docs on withlocksmith.com; canonical, og:url, robots, sitemap by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1016
+* feat(integrations): connections, syncs run by the gateway, console Syncs page, 9 destinations by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1015
+* Site and docs: Cloud is in development, docs show the latest release by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1017
+* fix(console): rename the import parser (case clash on macOS) by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1018
+* feat(timeline): key-tag rail, TimelineSubject and plan states by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1019
+* ci: deploy the landing page and docs when they change by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1020
+* fix(agents): make the gateway work in Gemini CLI, OpenCode, Cline and Codex by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1021
+* docs(integrations): mark Codex, Gemini CLI and Cline hooks as confirmed live by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1022
+* feat(hooks): OpenCode prevention from recorded payloads (edit, write, grep) by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1023
+* site: self-hosting before the team product on the roadmap by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1025
+* fix(hooks): block secret reads in Devin Desktop, Kiro's shell, Cursor's Grep and on hook timeouts by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1024
+* feat(design-system): one logo animation everywhere by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1026
+* fix(design-system): keep loader and hover logo motion; loop only for big animated marks by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1027
+
+
+**Full Changelog**: https://github.com/locksmith-hq/locksmith/compare/v0.1.0-beta.4...v0.1.0-beta.5
+
 ## v0.1.0-beta.4 (2026-12-10)
 
 <!-- Release notes generated using configuration in .github/release.yml at 6fbd34dd2363c8aecadc104b5289537e0d2fad71 -->

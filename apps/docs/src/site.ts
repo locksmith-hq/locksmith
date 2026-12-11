@@ -7,7 +7,7 @@ export const EDIT_BASE = `${REPO}/edit/main/apps/docs/content/`;
 export const RELEASES = `${REPO}/releases`;
 
 /** The latest release. scripts/set-version.sh rewrites it, and the `VERSION=` lines in content/, at each release. */
-const LATEST = "0.1.0-beta.4";
+const LATEST = "0.1.0-beta.5";
 
 /** The docs versions. Pages under content/ are the current one; older ones will be built from release tags. */
 export const VERSIONS = [{ id: "0.1", label: LATEST, current: true }] as const;

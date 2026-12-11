@@ -37,12 +37,15 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   await reload(page);
   await open(page, "#/members");
   await expect(page.getByText(USERS.bob.email).first()).toBeVisible();
+  // The row's actions are named after Bob's display name, which the console now saves from his token, so find his row
+  // by email instead.
+  const bobRow = page.getByRole("row").filter({ hasText: USERS.bob.email });
   const removed = page.waitForResponse((r) => r.request().method() === "DELETE" && /\/members\//.test(r.url()));
-  await page.getByRole("button", { name: `Actions for ${USERS.bob.email}` }).click();
+  await bobRow.getByRole("button", { name: /^Actions for / }).click();
   await page.getByRole("menuitem", { name: "Remove from workspace" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
   expect((await removed).status()).toBe(204);
-  await expect(page.getByRole("button", { name: `Actions for ${USERS.bob.email}` })).toHaveCount(0);
+  await expect(bobRow).toHaveCount(0);
 
   await open(page, "#/settings");
   await page.getByLabel("Name", { exact: true }).fill(renamed);

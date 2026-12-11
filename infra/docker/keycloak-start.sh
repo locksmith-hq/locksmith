@@ -115,12 +115,21 @@ keep_realm_settings() {
 # `locksmith-sso` client exists with that secret and may only manage identity providers, which is how the Locksmith
 # server adds a company's sign-in connection. Its secret is set by the operator in both containers. Unset: nothing
 # changes, and a client left by an earlier start loses its secret to a random one nobody holds.
+# A secret that was given but cannot be used is logged, never silently treated as "not set".
 sso_secret() {
-  [ -n "${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET:-}" ] && return 0
   local file=${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET_FILE:-}
-  [ -n "$file" ] && [ -s "$file" ] || return 1
-  LOCKSMITH_SSO_ADMIN_CLIENT_SECRET=$(tr -d '\r\n' <"$file")
-  [ "${#LOCKSMITH_SSO_ADMIN_CLIENT_SECRET}" -ge 32 ]
+  if [ -z "${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET:-}" ] && [ -n "$file" ]; then
+    if [ -s "$file" ]; then
+      LOCKSMITH_SSO_ADMIN_CLIENT_SECRET=$(tr -d '\r\n' <"$file")
+    else
+      log "WARNING: LOCKSMITH_SSO_ADMIN_CLIENT_SECRET_FILE names a missing or empty file; single sign-on stays off"
+      return 1
+    fi
+  fi
+  [ -n "${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET:-}" ] || return 1
+  [ "${#LOCKSMITH_SSO_ADMIN_CLIENT_SECRET}" -ge 32 ] && return 0
+  log "WARNING: the single sign-on client secret is shorter than 32 characters; single sign-on stays off"
+  return 1
 }
 
 keep_sso_client() {

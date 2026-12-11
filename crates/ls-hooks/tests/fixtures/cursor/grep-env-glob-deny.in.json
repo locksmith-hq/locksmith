@@ -1,0 +1,1 @@
+{"hook_event_name":"preToolUse","conversation_id":"c1","generation_id":"g1","workspace_roots":["__CWD__"],"cwd":"__CWD__","tool_name":"Grep","tool_input":{"pattern":"KEY","glob":"**/.env*"}}

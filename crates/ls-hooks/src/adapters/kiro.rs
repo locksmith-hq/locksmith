@@ -1,14 +1,38 @@
 //! Kiro: a project `PreToolUse` command hook (`.kiro/hooks/*.json`, https://kiro.dev/docs/hooks/)
 //! gets `{"hook_event_name", "cwd", "tool_name", "tool_input"}` on stdin; a non-zero exit blocks
 //! the tool call and stderr goes to the agent. The payload is documented for MCP tools and for
-//! `read_file` (`path`) only (tests/fixtures/kiro/SOURCE.md), so only `read_file` is checked and
-//! any other tool name passes as unknown; a payload that does not fit the shape denies.
+//! `read_file` (`path`) only (tests/fixtures/kiro/SOURCE.md). The other built-in tool IDs are listed
+//! (https://kiro.dev/docs/tools/, V3 and 2.x aliases) but their argument names are not, so their
+//! input is judged key by key: every string as a path or glob, and in a shell tool also as a
+//! command. Any other tool name passes as unknown; a payload that does not fit the shape denies.
 use super::{Call, MALFORMED, Out, cwd_of, field, input_object};
 use crate::{Decision, Event};
 use serde_json::Value;
 use std::path::PathBuf;
 
-pub(crate) const KNOWN_TOOLS: &[&str] = &["read_file"];
+pub(crate) const KNOWN_TOOLS: &[&str] = &[
+    "read_file",
+    "fs_read",
+    "fsRead",
+    "read",
+    "list_directory",
+    "file_search",
+    "glob",
+    "grep_search",
+    "grep",
+    "fs_write",
+    "fsWrite",
+    "write",
+    "fs_append",
+    "str_replace",
+    "delete_file",
+    "execute_bash",
+    "execute_cmd",
+    "shell",
+];
+
+/// Kiro's shell tools (V3 `execute_bash`, 2.x `shell` and `execute_cmd`).
+const SHELL_TOOLS: &[&str] = &["execute_bash", "execute_cmd", "shell"];
 
 pub(crate) fn call(event: &str, v: &Value) -> Call {
     if event != "PreToolUse" {
@@ -27,8 +51,14 @@ pub(crate) fn call(event: &str, v: &Value) -> Call {
     }
 }
 
-pub(crate) fn shell_keys(_name: &str) -> &'static [&'static str] {
-    &[]
+/// A shell tool's argument names are undocumented: naming any key makes `input_events` judge every
+/// string of its input as a shell command too.
+pub(crate) fn shell_keys(name: &str) -> &'static [&'static str] {
+    if SHELL_TOOLS.contains(&name) {
+        &["command"]
+    } else {
+        &[]
+    }
 }
 
 pub(crate) fn content_keys(_name: &str) -> &'static [&'static str] {
@@ -41,7 +71,8 @@ pub(crate) fn primary(name: &str, t: &Value, cwd: PathBuf) -> Option<Vec<Event>>
             path: field(t, "path").map(PathBuf::from)?,
             cwd,
         }]),
-        _ => None,
+        // Undocumented argument names: `input_events` judges every string of the input.
+        _ => Some(Vec::new()),
     }
 }
 

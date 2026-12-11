@@ -1,0 +1,8 @@
+{
+  "code": 2,
+  "stderr": "Blocked by Locksmith: `cat` would read .env, which holds secrets. Instead: use `smith ls` to see key names, or `smith run -- <command>` to give a command the values",
+  "stdout": {
+    "decision": "block",
+    "reason": "Blocked by Locksmith: `cat` would read .env, which holds secrets. Instead: use `smith ls` to see key names, or `smith run -- <command>` to give a command the values"
+  }
+}

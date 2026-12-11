@@ -10,6 +10,7 @@ pub mod cursor;
 pub mod gemini_cli;
 pub mod kiro;
 pub mod opencode;
+pub mod windsurf;
 
 use crate::{Decision, Event, Vault, decide};
 use serde_json::Value;
@@ -103,6 +104,23 @@ pub fn target_of(ev: &Event) -> String {
     }
 }
 
+/// The agent's blocking answer when the hook cannot decide (malformed input, a crash, or no
+/// decision before the agent's timeout). `None` means an unknown agent.
+pub fn cannot_decide(agent: &str, event: &str) -> Option<Out> {
+    Some(match agent {
+        "claude-code" => claude_code::malformed(event),
+        "cursor" => cursor::malformed(event),
+        "codex" => codex::malformed(event),
+        "gemini-cli" => gemini_cli::malformed(event),
+        "copilot" => copilot::malformed(event),
+        "cline" => cline::malformed(event),
+        "opencode" => opencode::malformed(event),
+        "kiro" => kiro::malformed(event),
+        "windsurf" => windsurf::malformed(event),
+        _ => return None,
+    })
+}
+
 /// Parse, decide, render. `None` means an unknown agent.
 pub fn handle(agent: &str, event: &str, input: &str, v: &dyn Vault) -> Option<Handled> {
     type Parse = fn(&str, &Value) -> Option<Event>;
@@ -121,6 +139,7 @@ pub fn handle(agent: &str, event: &str, input: &str, v: &dyn Vault) -> Option<Ha
         "cline" => (cline::parse, cline::render, cline::malformed),
         "opencode" => (opencode::parse, opencode::render, opencode::malformed),
         "kiro" => (kiro::parse, kiro::render, kiro::malformed),
+        "windsurf" => (windsurf::parse, windsurf::render, windsurf::malformed),
         _ => return None,
     };
     let bad_in = || Handled {
@@ -239,12 +258,26 @@ fn guard(agent: &str) -> Option<Guard> {
             shell: opencode::shell_keys,
             content: opencode::content_keys,
         },
+        "cursor" => Guard {
+            call: cursor::call,
+            known: cursor::KNOWN_TOOLS,
+            primary: cursor::primary,
+            shell: cursor::shell_keys,
+            content: cursor::content_keys,
+        },
         "kiro" => Guard {
             call: kiro::call,
             known: kiro::KNOWN_TOOLS,
             primary: kiro::primary,
             shell: kiro::shell_keys,
             content: kiro::content_keys,
+        },
+        "windsurf" => Guard {
+            call: windsurf::call,
+            known: windsurf::KNOWN_TOOLS,
+            primary: windsurf::primary,
+            shell: windsurf::shell_keys,
+            content: windsurf::content_keys,
         },
         _ => return None,
     })

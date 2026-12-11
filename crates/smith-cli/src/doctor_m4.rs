@@ -45,15 +45,6 @@ fn agent_outcome_with(a: Agent, protection: Protection, repo: &Path) -> Outcome 
             "no hook available for this agent; protection: {label}"
         ));
     }
-    if !agents::hook_handler_ready(a) {
-        return Outcome::warn(
-            format!(
-                "agent detected but its hook format is unknown to `smith hook {}`: not protected",
-                a.id()
-            ),
-            "use the MCP server only and keep secrets out of the repo; support is tracked in OpenSpec change p3-agent-plugins",
-        );
-    }
     if agents::installed(a, repo) {
         let note = if protection == Protection::Unknown {
             "; the hook can be switched off from the repo config or never loaded"
@@ -100,8 +91,8 @@ fn gemini_trust_outcome(repo: &Path, home: Option<&Path>) -> Outcome {
     }
 }
 
-/// Copilot lets the tool call proceed when a hook times out (fail-open), so the timeout must stay
-/// the one `smith init` wrote.
+/// Copilot lets the tool call proceed when a hook times out (fail-open). `smith hook` blocks on
+/// its own after 7 s, so Copilot's timeout must leave it that long (8 s or more).
 fn copilot_timeout_outcome(repo: &Path) -> Outcome {
     if !agents::detect(repo).contains(&Agent::Copilot) {
         return Outcome::skip("not used in this project");
@@ -116,11 +107,11 @@ fn copilot_timeout_outcome(repo: &Path) -> Outcome {
                 .and_then(|e| e["timeoutSec"].as_u64())
         });
     match timeout {
-        Some(t) if t <= 10 => Outcome::ok(format!(
-            "Copilot hook timeout is {t}s; a hook that times out lets the tool call proceed (fail-open)"
+        Some(t) if t >= 8 => Outcome::ok(format!(
+            "Copilot hook timeout is {t}s; Copilot is fail-open on a timeout, so the hook blocks on its own after 7s"
         )),
         _ => Outcome::warn(
-            "Copilot hook timeout is missing or above 10s; a hook that times out lets the tool call proceed (fail-open)",
+            "Copilot hook timeout is missing or below 8s; Copilot is fail-open and could cut the hook off before it blocks",
             "smith init",
         ),
     }
@@ -402,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn windsurf_is_reported_as_not_protected() {
+    fn windsurf_hook_is_installed_but_not_claimed_as_prevention() {
         let t = Tmp::new("windsurf");
         let repo = t.0.as_path();
         expect(
@@ -412,8 +403,11 @@ mod tests {
             None,
         );
         std::fs::create_dir_all(repo.join(".devin")).unwrap();
+        assert_eq!(agent_outcome(Agent::Windsurf, repo).status, Status::Warn);
+        let cfg = agents::config_path(Agent::Windsurf, repo);
+        std::fs::write(&cfg, agents::merge_hooks(Agent::Windsurf, None).unwrap()).unwrap();
         let o = agent_outcome(Agent::Windsurf, repo);
-        assert_eq!(o.status, Status::Warn);
+        assert_eq!(o.status, Status::Ok);
         assert!(o.summary.contains("unknown") && o.summary.contains("not protected"));
     }
 
@@ -461,7 +455,7 @@ mod tests {
         assert!(o.summary.contains("fail-open"));
         std::fs::write(
             &cfg,
-            ours.replace("\"timeoutSec\": 10", "\"timeoutSec\": 120"),
+            ours.replace("\"timeoutSec\": 10", "\"timeoutSec\": 5"),
         )
         .unwrap();
         assert_eq!(copilot_timeout_outcome(repo).status, Status::Warn);

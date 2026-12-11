@@ -1,0 +1,24 @@
+{
+  "PreToolUse": [
+    {
+      "hooks": [
+        {
+          "command": "command -v smith >/dev/null 2>&1 || { echo 'Locksmith hook unavailable: run smith doctor' >&2; exit 2; }; smith hook windsurf PreToolUse",
+          "timeout": 10,
+          "type": "command"
+        }
+      ]
+    }
+  ],
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        {
+          "command": "command -v smith >/dev/null 2>&1 || { echo 'Locksmith hook unavailable: run smith doctor' >&2; exit 2; }; smith hook windsurf UserPromptSubmit",
+          "timeout": 10,
+          "type": "command"
+        }
+      ]
+    }
+  ]
+}

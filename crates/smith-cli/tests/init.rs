@@ -278,7 +278,8 @@ fn preview_is_shown_and_no_terminal_without_yes_refuses() {
 }
 
 /// Every new agent marker in one repo: hooks and MCP are merged, user-level MCP configs get a
-/// manual-step note, Windsurf is reported as not wired, and a second run changes nothing.
+/// manual-step note, Windsurf (Devin Desktop) gets `.devin/hooks.v1.json`, and a second run changes
+/// nothing.
 #[test]
 fn init_wires_new_agents_idempotently_and_prints_manual_steps() {
     let h = Home::new();
@@ -304,13 +305,11 @@ fn init_wires_new_agents_idempotently_and_prints_manual_steps() {
             .mode();
         assert_ne!(mode & 0o111, 0, "Cline hook must be executable");
     }
-    assert!(!r.0.join(".windsurf").exists(), "windsurf stays unwired");
+    let devin = read(".devin/hooks.v1.json");
+    assert!(devin.contains("smith hook windsurf PreToolUse"), "{devin}");
+    assert!(read(".devin/mcp_config.json").contains("locksmith-mcp"));
     assert!(
         out.contains("note: cline: add the locksmith MCP server by hand"),
-        "{out}"
-    );
-    assert!(
-        out.contains("note: windsurf: detected but not wired"),
         "{out}"
     );
     let before = tree(&r.0);
@@ -411,7 +410,7 @@ fn init_leaves_invalid_agent_configs_untouched() {
     }
 }
 
-/// Doctor names the protection of hooked agents and flags Windsurf as not protected.
+/// Doctor names the protection of hooked agents; Windsurf's hook is not claimed as prevention.
 #[test]
 fn doctor_reports_new_agents_with_protection_labels() {
     let h = Home::new();
@@ -424,10 +423,6 @@ fn doctor_reports_new_agents_with_protection_labels() {
     assert!(
         text.contains("hooks.gemini_cli ")
             && text.contains("agent detected but Locksmith hooks are missing"),
-        "{text}"
-    );
-    assert!(
-        text.contains("hooks.windsurf") && text.contains("not protected"),
         "{text}"
     );
     init_yes(&h, &r);
@@ -443,6 +438,7 @@ fn doctor_reports_new_agents_with_protection_labels() {
     assert!(line("hooks.copilot ").contains("protection: prevention (blocking hook)"));
     assert!(line("hooks.copilot.timeout").contains("fail-open"));
     assert!(line("hooks.cline ").contains("skip"));
+    assert!(line("hooks.windsurf ").contains("not protected"));
 }
 
 /// `smith init --hub`: Claude Code and Codex get the remote Hub entry (URL and public client id

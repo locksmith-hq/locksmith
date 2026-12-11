@@ -3517,6 +3517,7 @@ dependencies = [
  "sha2 0.10.9",
  "spki",
  "time",
+ "uuid",
  "x509-cert",
  "x509-parser",
  "zeroize",

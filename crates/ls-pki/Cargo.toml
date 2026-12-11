@@ -26,10 +26,11 @@ hex = "0.4"
 time = { version = "0.3.55" }
 zeroize = { version = "1", features = ["derive"] }
 serde = { workspace = true }
+base64 = "0.22"
+uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
-base64 = "0.22"
-hex = "0.4"
 serde_json = { workspace = true }
+hex = "0.4"
 x509-parser = { version = "0.18", default-features = false, features = ["verify"] }
 proptest = { workspace = true }

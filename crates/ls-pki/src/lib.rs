@@ -18,6 +18,7 @@ pub mod key;
 pub mod name;
 pub mod pem;
 pub mod verify;
+pub mod wire;
 
 pub use alg::Algorithm;
 pub use error::Error;

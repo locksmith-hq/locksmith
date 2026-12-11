@@ -43,6 +43,33 @@ pub struct KeySeed {
     bytes: Zeroizing<Vec<u8>>,
 }
 
+/// The `version` of the KMS binding a CA's master seed is wrapped under:
+/// `(org, ca id, CA_KEY_BINDING_VERSION, dek-wrap)`. Secret versions start at 1 and environment
+/// seal keys use 0, so no other key Locksmith wraps shares this binding.
+pub const CA_KEY_BINDING_VERSION: u32 = u32::MAX;
+
+/// The label an ECDSA scalar is derived under from a CA's master seed.
+const EC_FROM_MASTER: &[u8] = b"locksmith/pki/v1/ecdsa-p256-scalar";
+
+/// Derive a valid P-256 scalar from a master seed: SHA-512(label || counter || master), first
+/// 32 bytes, the first counter that gives a valid scalar.
+fn ec_scalar_from_master(master: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>, Error> {
+    for counter in 0u8..16 {
+        let mut h = Sha512::new();
+        h.update(EC_FROM_MASTER);
+        h.update([counter]);
+        h.update(master);
+        let mut digest = Zeroizing::new([0u8; 64]);
+        h.finalize_into((&mut *digest).into());
+        let mut s = Zeroizing::new([0u8; 32]);
+        s.copy_from_slice(&digest[..32]);
+        if p256::ecdsa::SigningKey::from_slice(s.as_ref()).is_ok() {
+            return Ok(s);
+        }
+    }
+    Err(Error::BadKey)
+}
+
 impl KeySeed {
     /// From stored bytes (for instance just unwrapped by the KMS). Refuses a wrong length.
     pub fn from_bytes(algorithm: Algorithm, bytes: Zeroizing<Vec<u8>>) -> Result<Self, Error> {
@@ -50,6 +77,25 @@ impl KeySeed {
             return Err(Error::BadKey);
         }
         Ok(Self { algorithm, bytes })
+    }
+
+    /// The seed for `algorithm` derived from a 32-byte master seed, the one secret a
+    /// certificate authority keeps (the KMS wraps 32-byte keys). ML-DSA uses the master seed as
+    /// its FIPS 204 seed; ECDSA derives its scalar from it ([`EC_FROM_MASTER`]); the composite
+    /// does both.
+    pub fn from_master(algorithm: Algorithm, master: &[u8; 32]) -> Result<Self, Error> {
+        let bytes = match algorithm {
+            Algorithm::EcdsaP256 => Zeroizing::new(ec_scalar_from_master(master)?.to_vec()),
+            Algorithm::MlDsa65EcdsaP256 => {
+                let ec = ec_scalar_from_master(master)?;
+                let mut v = Zeroizing::new(Vec::with_capacity(64));
+                v.extend_from_slice(master);
+                v.extend_from_slice(ec.as_ref());
+                v
+            }
+            _ => Zeroizing::new(master.to_vec()),
+        };
+        KeySeed::from_bytes(algorithm, bytes)
     }
 
     pub fn algorithm(&self) -> Algorithm {
@@ -421,6 +467,27 @@ mod tests {
                 &sig2
             ));
         }
+    }
+
+    #[test]
+    fn master_seed_derivation_is_stable_and_distinct() {
+        let master = [9u8; 32];
+        let mut publics = Vec::new();
+        for alg in Algorithm::ALL {
+            let a = SigningKey::from_seed(&KeySeed::from_master(alg, &master).unwrap()).unwrap();
+            let b = SigningKey::from_seed(&KeySeed::from_master(alg, &master).unwrap()).unwrap();
+            assert_eq!(a.public_key(), b.public_key(), "{alg}");
+            publics.push(a.public_key().to_vec());
+        }
+        // The composite's halves are the ML-DSA-65 key and the ECDSA key of the same master.
+        let composite = &publics[3];
+        assert_eq!(&composite[..1952], publics[1].as_slice());
+        assert_eq!(&composite[1952..], publics[4].as_slice());
+        let other = KeySeed::from_master(Algorithm::EcdsaP256, &[8u8; 32]).unwrap();
+        assert_ne!(
+            SigningKey::from_seed(&other).unwrap().public_key(),
+            publics[4].as_slice()
+        );
     }
 
     #[test]

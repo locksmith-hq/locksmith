@@ -6,10 +6,9 @@ import { cn } from "cn";
 // the outer ring's gaps, a keyhole hub. The bolts are in the brand colour; the rings and hub take the text colour.
 // `small` is the bolder cut for 16-42px, with no inner ring. Geometry matches docs/brand/gen.py.
 //
-// The mark has one motion, the same everywhere it moves: with the bolts in, the outer ring turns a sixth of a turn
-// clockwise, then the inner ring a sixth of a turn counter-clockwise, then the bolts throw out, and later draw back
-// in. `animated` loops it (loaders, heroes); `open` plays it step by step: opening draws the bolts in, closing
-// plays the turns and throws the bolts. Both rings have six-fold symmetry, so every turn lands on the same picture.
+// `open` turns the ring 30 degrees clockwise and withdraws the bolts; closing turns it on, never back. `animated`
+// plays the brand loop, for big marks that move on their own: the outer ring turns a sixth of a turn clockwise, then
+// the inner ring a sixth counter-clockwise carrying the bolts, then the bolts throw out and draw back in.
 const C = 60;
 
 function ring(r: number, n: number, gap: number, off: number) {
@@ -30,7 +29,7 @@ const OUTER = ring(42, 6, 20, -90),
   INNER_SMALL = ring(24, 6, 30, -60);
 
 export interface MarkProps extends Omit<ComponentProps<"svg">, "children"> {
-  /** Draws the unlocked mark: the bolts withdraw. Closing plays the motion's steps: outer ring, inner ring with the bolts, then the bolts throw out. */
+  /** Draws the unlocked mark: the ring turns a sixth of a turn and the bolts withdraw. */
   open?: boolean;
   /** The bolder cut, for sizes from 16 to 42 pixels. */
   small?: boolean;
@@ -58,13 +57,13 @@ export function Mark({
   ...props
 }: MarkProps) {
   const [w, rIn, rOut] = small ? [10, 26, 53] : [7, 25, 52];
-  // The rings never turn back: every close adds a sixth of a turn to each (outer clockwise, inner counter-clockwise),
-  // which lands on the same picture.
-  const turns = useRef(0);
+  // The ring only ever turns clockwise: every change of `open` adds a twelfth of a turn, and since the ring has
+  // six-fold symmetry, two of them land on the locked picture again.
+  const turns = useRef(open ? 1 : 0);
   const was = useRef(open);
   if (was.current !== open) {
     was.current = open;
-    if (!open) turns.current += 1;
+    turns.current += 1;
   }
   const inner = !small ? INNER : animated ? INNER_SMALL : null;
   return (
@@ -81,8 +80,8 @@ export function Mark({
       {...props}
     >
       <g fill="none" stroke="currentColor" strokeWidth={w}>
-        {/* The bolts ride on the inner ring: they turn with it, then throw out through the outer ring's gaps. */}
-        <g className="ls-vm-bolts" style={{ transform: `rotate(${turns.current * -60}deg)` }}>
+        {/* In the loop the bolts ride on the inner ring: they turn with it, then throw out through the outer ring's gaps. */}
+        <g className="ls-vm-bolts">
           {[0, 1, 2, 3, 4, 5].map((i) => (
             <g key={i} transform={`rotate(${-90 + i * 60} 60 60)`}>
               <line
@@ -100,16 +99,9 @@ export function Mark({
         <path
           className="ls-vm-ring"
           d={small ? OUTER_SMALL : OUTER}
-          style={{ transform: `rotate(${turns.current * 60}deg)` }}
+          style={{ transform: `rotate(${turns.current * 30}deg)` }}
         />
-        {inner && (
-          <path
-            className="ls-vm-inner"
-            d={inner}
-            strokeWidth={small ? 7 : undefined}
-            style={{ transform: `rotate(${turns.current * -60}deg)` }}
-          />
-        )}
+        {inner && <path className="ls-vm-inner" d={inner} strokeWidth={small ? 7 : undefined} />}
       </g>
       <g fill="currentColor">
         <circle cx="60" cy="56" r="8.5" />

@@ -62,32 +62,36 @@
 
 /* ---------- Motion (tokens: duration-fast 120ms, duration-base 180ms, duration-slow 240ms, ease-out, ease-in-out) ---------- */
 
-/* The mark's one motion, the same everywhere: with the bolts in, the outer ring turns a sixth of a turn clockwise,
-   then the inner ring a sixth counter-clockwise carrying the bolts, then the bolts throw out; later they draw back in. One move at a
-   time, so a bolt never crosses a ring while it turns. `open` plays it in steps (opening draws the bolts in; closing
-   turns both rings, then throws the bolts); `animated` loops it. Both rings are six-fold, so each turn lands on
-   the same picture and the loop has no seam. */
-.ls-vault-mark { --ls-mark-turn: 300ms; --ls-mark-throw: 260ms; display: block; overflow: visible; flex: none; }
-.ls-vault-mark :is(.ls-vm-ring, .ls-vm-inner, .ls-vm-bolts) { transform-box: view-box; transform-origin: 60px 60px; transition: transform var(--ls-mark-turn) var(--ease-in-out); }
-.ls-vault-mark :is(.ls-vm-inner, .ls-vm-bolts) { transition-delay: var(--ls-mark-turn); }
+/* The mark's motion (from the desktop app): unlocking turns the outer ring a sixth of a turn and withdraws the bolts. */
+.ls-vault-mark { display: block; overflow: visible; flex: none; }
+/* One move at a time, so a bolt never crosses the ring: to open, the bolts draw back and then the ring turns; to
+   lock, the ring turns home and then the bolts throw. */
+.ls-vault-mark .ls-vm-ring { transform-box: view-box; transform-origin: 60px 60px; transition: transform 480ms var(--ease-out); }
 /* The bolts are the brand colour. One colour (the text colour) where the mark is `mono` or says why a slot is
    empty, since there its whole colour is the message. */
-.ls-vault-mark .ls-vm-bolt { stroke: var(--brand); transform-box: view-box; transition: transform var(--ls-mark-throw) var(--ease-bolt, var(--ease-out)) calc(2 * var(--ls-mark-turn)); }
+.ls-vault-mark .ls-vm-bolt { stroke: var(--brand); transform-box: view-box; transition: transform 320ms var(--ease-bolt, var(--ease-out)) 440ms; }
 :is(.ls-vault-mark[data-mono], [data-slot="empty-icon"] .ls-vault-mark) .ls-vm-bolt { stroke: currentColor; }
-.ls-vault-mark[data-open="true"] .ls-vm-bolt { transform: scaleX(0.3); transition: transform var(--ls-mark-throw) var(--ease-out); }
-/* The loop, 3.6 s at the default pace: turn outer (0-1/6), turn inner (1/6-1/3), throw (1/3-4/9), hold out,
-   draw in (7/9-8/9), hold in. */
-/* Stepped (hover, state) moves are quick; the loop takes its time. */
-.ls-vault-mark[data-animated] { --ls-mark-turn: 600ms; --ls-mark-loop: calc(6 * var(--ls-mark-turn)); }
-.ls-vault-mark[data-animated] .ls-vm-ring { transition: none; animation: ls-mark-outer var(--ls-mark-loop) var(--ease-in-out) infinite; }
-.ls-vault-mark[data-animated] :is(.ls-vm-inner, .ls-vm-bolts) { transition: none; animation: ls-mark-inner var(--ls-mark-loop) var(--ease-in-out) infinite; }
-.ls-vault-mark[data-animated] .ls-vm-bolt { transition: none; animation: ls-mark-bolt var(--ls-mark-loop) var(--ease-in-out) infinite; }
-/* Loader: the mark's loop, faded in after a beat so quick loads show nothing. */
+.ls-vault-mark[data-open="true"] .ls-vm-ring { transform: rotate(30deg); transition-delay: 280ms; }
+.ls-vault-mark[data-open="true"] .ls-vm-bolt { transform: scaleX(0.3); transition: transform 300ms var(--ease-out); }
+/* The brand loop (`animated`), for the big marks that move on their own (landing hero, product emblems, the
+   waiting-list page): with the bolts in, the outer ring turns a sixth of a turn clockwise, then the inner ring a
+   sixth counter-clockwise carrying the bolts, then the bolts throw out and later draw back in. 3.6 s: turn outer
+   (0-1/6), turn inner (1/6-1/3), throw (1/3-4/9), hold out, draw in (7/9-8/9), hold in. Both rings are six-fold, so
+   the loop has no seam. Hover and state marks (`open`) and the Loader keep their own motion. */
+.ls-vault-mark :is(.ls-vm-inner, .ls-vm-bolts) { transform-box: view-box; transform-origin: 60px 60px; }
+.ls-vault-mark[data-animated] .ls-vm-ring { transition: none; animation: ls-mark-outer 3.6s var(--ease-in-out) infinite; }
+.ls-vault-mark[data-animated] :is(.ls-vm-inner, .ls-vm-bolts) { animation: ls-mark-inner 3.6s var(--ease-in-out) infinite; }
+.ls-vault-mark[data-animated] .ls-vm-bolt { transition: none; animation: ls-mark-bolt 3.6s var(--ease-in-out) infinite; }
+/* Loader and button spinner: the product loader. The ring has six-fold symmetry, so a 60 degree turn lands on
+   the same picture and the loop has no seam: locked (0), unlocked (30, bolts drawn in), locked (60). */
 .ls-loader { display: grid; place-items: center; gap: 12px; padding: 48px 0; color: var(--brand); opacity: 0; animation: ls-loader-in 240ms var(--ease-out) 160ms forwards; }
 .ls-loader-fill { position: fixed; inset: 0; z-index: 40; padding: 0; background: var(--background); }
+.ls-loader .ls-vm-ring { transition: none; animation: ls-dial 1.8s var(--ease-in-out) infinite; }
+.ls-loader .ls-vm-bolt { transition: none; animation: ls-bolt 1.8s var(--ease-in-out) infinite; }
 .ls-loader-text { font-size: var(--font-size-sm); line-height: 20px; color: var(--muted-foreground); }
-/* Done: the loop stops where it is, so the mark keeps its shape and nothing jumps. */
-.ls-loader[data-done] .ls-vault-mark :is(.ls-vm-ring, .ls-vm-inner, .ls-vm-bolts, .ls-vm-bolt) { animation-play-state: paused; }
+/* Done: the dial finishes its turn and the bolts throw home once. */
+.ls-loader[data-done] .ls-vm-ring { animation: ls-home-ring 420ms var(--ease-out) both; }
+.ls-loader[data-done] .ls-vm-bolt { animation: ls-home-bolt 420ms var(--ease-bolt) both; }
 
 .ls-copy-button { transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out); }
 .ls-copy-button.ls-done { color: var(--live-text); }
@@ -99,6 +103,8 @@
 .ls-state-ic[data-tone="danger"] { background: var(--destructive-weak); border-color: var(--destructive-border); color: var(--destructive-text); }
 
 @keyframes ls-loader-in { to { opacity: 1; } }
+@keyframes ls-dial { 0%, 18% { transform: rotate(0deg); } 44%, 58% { transform: rotate(30deg); } 84%, 100% { transform: rotate(60deg); } }
+@keyframes ls-bolt { 0%, 4% { transform: scaleX(1); } 18%, 84% { transform: scaleX(0.3); } 98%, 100% { transform: scaleX(1); } }
 @keyframes ls-mark-outer { 0% { transform: rotate(0deg); } 16.667%, 100% { transform: rotate(60deg); } }
 @keyframes ls-mark-inner { 0%, 16.667% { transform: rotate(0deg); } 33.333%, 100% { transform: rotate(-60deg); } }
 @keyframes ls-mark-bolt { 0%, 33.333% { transform: scaleX(0.3); } 44.444%, 77.778% { transform: scaleX(1); } 88.889%, 100% { transform: scaleX(0.3); } }
@@ -112,6 +118,8 @@
 @keyframes ls-unseal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 @keyframes ls-pin { 0%, 100% { transform: translateY(6px); background: var(--pin); } 22%, 62% { transform: none; background: var(--brand); } 84% { transform: translateY(6px); background: var(--pin); } }
 @keyframes ls-click { 0%, 20% { transform: rotate(0deg); } 80%, 100% { transform: rotate(60deg); } }
+@keyframes ls-home-ring { from { transform: rotate(30deg); } 60%, to { transform: rotate(60deg); } }
+@keyframes ls-home-bolt { from, 58% { transform: scaleX(0.3); } to { transform: scaleX(1); } }
 @keyframes ls-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @keyframes ls-throw { 0% { transform: translateX(-100%); } 55%, 100% { transform: translateX(334%); } }
 @keyframes ls-timeline-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -498,7 +506,7 @@
 @media (prefers-reduced-motion: reduce) {
   [data-slot="spinner"], .ls-loader:not([data-done]) .ls-vault-mark, .ls-tumblers, [data-slot="progress"][data-state="indeterminate"] [data-slot="progress-indicator"] { animation: ls-breathe 2s var(--ease-in-out) infinite !important; }
   .ls-tumblers i { transform: none; background: var(--brand); }
-  .ls-vault-mark :is(.ls-vm-ring, .ls-vm-inner, .ls-vm-bolts, .ls-vm-bolt) { animation: none !important; }
+  .ls-vault-mark[data-animated] :is(.ls-vm-ring, .ls-vm-inner, .ls-vm-bolts, .ls-vm-bolt) { animation: none !important; }
   [data-slot="progress"][data-state="indeterminate"] [data-slot="progress-indicator"] { margin-inline: auto; transform: none !important; }
 }
 }

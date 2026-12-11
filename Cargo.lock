@@ -3374,6 +3374,7 @@ dependencies = [
  "ls-control-plane",
  "ls-envelope",
  "ls-http",
+ "ls-kms",
  "ls-mcp-server",
  "ls-pg-test",
  "ls-providers",

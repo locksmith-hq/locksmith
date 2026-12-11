@@ -13,7 +13,7 @@ Locksmith is also a secrets manager for one developer, a team or an organization
 versioned secrets, users and roles, and an activity trail.
 
 > [!NOTE]
-> Locksmith is pre-release. The open-source core is in the [repository](https://github.com/locksmith-hq/locksmith)
+> Locksmith is in beta. The open-source core is in the [repository](https://github.com/locksmith-hq/locksmith)
 > and the first beta releases are published. The hosted service, Locksmith Cloud, is not open yet:
 > [join the waiting list](locksmith-cloud.md) to hear when it opens.
 

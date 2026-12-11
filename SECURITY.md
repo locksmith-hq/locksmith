@@ -6,7 +6,7 @@ Report vulnerabilities privately through GitHub Security Advisories on this repo
 Please include affected component and version or commit, steps to reproduce, and the impact you see. We aim to acknowledge a report within 3 working days and to agree a fix and disclosure timeline with you.
 
 ## Supported versions
-Locksmith is in public beta (v0.x). Only the latest published beta release is supported: the newest `v0.x.y-beta.N` on the [releases page](https://github.com/locksmith-hq/locksmith/releases) and its images. Older betas are not supported and fixes are not backported, so check that a problem still occurs on the latest beta (or on `main`) when you can.
+Locksmith is in beta (releases below 1.0). Only the latest published beta release is supported: the newest `v0.x.y-beta.N` on the [releases page](https://github.com/locksmith-hq/locksmith/releases) and its images. Older betas are not supported and fixes are not backported, so check that a problem still occurs on the latest beta (or on `main`) when you can.
 
 | Version | Supported |
 |---|---|

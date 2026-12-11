@@ -337,6 +337,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent_grant_giver",
         include_str!("../migrations/0066_agent_grant_giver.sql"),
     ),
+    (
+        67,
+        "integration sync auto run",
+        include_str!("../migrations/0067_integration_sync_auto_run.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

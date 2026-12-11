@@ -66,6 +66,7 @@ const KIND_LABEL: Record<string, string> = {
   "certificate_authority.disabled": "Certificate authority turned off",
   "certificate.issued": "Certificate issued",
   "certificate.revoked": "Certificate revoked",
+  "certificate.expiring": "Certificate expires soon",
   "integration.connection_created": "Connection added",
   "integration.connection_changed": "Connection changed",
   "integration.connection_deleted": "Connection removed",

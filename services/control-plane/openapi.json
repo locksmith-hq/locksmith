@@ -7214,6 +7214,10 @@
           "environment_name": {
             "type": "string"
           },
+          "internal_allowed": {
+            "description": "An owner or admin set where the connection points, so the gateway may reach a host on the\ninstall's internal list for it (as it does for a binding an owner or admin saved).",
+            "type": "boolean"
+          },
           "managed": {
             "description": "Remote names the sync wrote before.",
             "items": {
@@ -7264,7 +7268,8 @@
           "environment_name",
           "project_name",
           "entries",
-          "managed"
+          "managed",
+          "internal_allowed"
         ],
         "type": "object"
       },

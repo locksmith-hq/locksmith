@@ -4903,6 +4903,11 @@ export interface components {
             /** @description The environment's keys to write, by secret id and version. */
             entries: components["schemas"]["SpecSecret"][];
             environment_name: string;
+            /**
+             * @description An owner or admin set where the connection points, so the gateway may reach a host on the
+             *     install's internal list for it (as it does for a binding an owner or admin saved).
+             */
+            internal_allowed: boolean;
             /** @description Remote names the sync wrote before. */
             managed: string[];
             options: components["schemas"]["SyncSettings"];

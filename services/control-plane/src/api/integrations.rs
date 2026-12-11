@@ -34,7 +34,7 @@ use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors, Write
 use super::{created, utc};
 use crate::app::AppState;
 use crate::audit::{self, IntegrationFacts, RunCounts};
-use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::auth::{OrgBinding, OrgRole, ServiceOrgBinding};
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::policy;
 use crate::problem::{ApiError, Kind};
@@ -569,6 +569,12 @@ pub async fn list_connections(
     Ok(Json(ConnectionList { items }))
 }
 
+/// Whether this caller decides where secrets go: an owner or admin of the workspace (or the dev
+/// header, which stands for one).
+fn decides_targets(org: OrgBinding) -> bool {
+    org.user.is_none() || matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin))
+}
+
 #[utoipa::path(
     post,
     path = "/v1/connections",
@@ -605,8 +611,9 @@ pub async fn create_connection(
                 check_credential_secrets(c, input.project_id, &creds).await?;
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO integration_connections \
-                         (org_id, project_id, name, provider, auth_method, config, credentials, created_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8) RETURNING id",
+                         (org_id, project_id, name, provider, auth_method, config, credentials, created_by, \
+                          target_by_admin) \
+                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9) RETURNING id",
                 )
                 .bind(org_id)
                 .bind(input.project_id)
@@ -616,6 +623,7 @@ pub async fn create_connection(
                 .bind(&config_json)
                 .bind(&creds_json)
                 .bind(me)
+                .bind(decides_targets(binder))
                 .fetch_one(&mut *c)
                 .await?;
                 follow_instance(c, binder, &m, &config, &creds).await?;
@@ -682,13 +690,17 @@ pub async fn update_connection(
                 };
                 check_credential_secrets(c, current.project_id, &creds).await?;
                 sql::query(
-                    "UPDATE integration_connections SET name = $2, config = $3::jsonb, credentials = $4::jsonb, updated_at = now() \
+                    "UPDATE integration_connections SET name = $2, config = $3::jsonb, credentials = $4::jsonb, \
+                         target_by_admin = CASE WHEN $5::boolean IS NULL THEN target_by_admin ELSE $5 END, \
+                         updated_at = now() \
                      WHERE id = $1",
                 )
                 .bind(connection_id)
                 .bind(&name)
                 .bind(to_json(&config)?)
                 .bind(to_json(&creds)?)
+                // A change of settings (where the connection points) takes the role of whoever made it.
+                .bind(input.config.as_ref().map(|_| decides_targets(binder)))
                 .execute(&mut *c)
                 .await?;
                 follow_instance(c, binder, &m, &config, &creds).await?;
@@ -1387,6 +1399,9 @@ pub struct SyncSpec {
     pub entries: Vec<SpecSecret>,
     /// Remote names the sync wrote before.
     pub managed: Vec<String>,
+    /// An owner or admin set where the connection points, so the gateway may reach a host on the
+    /// install's internal list for it (as it does for a binding an owner or admin saved).
+    pub internal_allowed: bool,
 }
 
 #[utoipa::path(
@@ -1419,7 +1434,7 @@ pub async fn sync_spec(
                     "SELECT y.environment_id, y.public_id AS sync_public_id, o.public_id AS org_public_id, \
                          y.scope::text AS scope, y.options::text AS options, \
                          y.managed::text AS managed, c.provider, c.auth_method, c.config::text AS config, \
-                         c.credentials::text AS credentials, e.name AS environment_name, p.name AS project_name \
+                         c.credentials::text AS credentials, c.target_by_admin, e.name AS environment_name, p.name AS project_name \
                      FROM integration_syncs y \
                      JOIN integration_connections c ON c.org_id = y.org_id AND c.id = y.connection_id \
                      JOIN environments e ON e.org_id = y.org_id AND e.id = y.environment_id \
@@ -1495,6 +1510,7 @@ pub async fn sync_spec(
                     options: from_json(row.try_get("options")?),
                     environment_name: row.try_get("environment_name")?,
                     project_name: row.try_get("project_name")?,
+                    internal_allowed: row.try_get("target_by_admin")?,
                     entries: secrets
                         .into_iter()
                         .filter_map(|(name, secret_id, v)| {

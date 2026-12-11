@@ -451,6 +451,38 @@ async fn the_gateway_reads_a_sync_only_while_it_runs_and_never_its_sign_in_secre
         .map(|x| x["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["DATABASE_URL"]);
+    // An owner or admin (here the dev header) pointed the connection: internal hosts may be reached.
+    assert_eq!(spec["internal_allowed"], true);
+
+    // A member cannot change where it points at all (open build); a project admin of a paid build who
+    // is not a workspace owner or admin can, and that clears the mark, as here.
+    let mia = s.w.person("mia").await;
+    s.w.plant(s.org, mia.id, "member").await;
+    let public = s.w.public_id("integration_connections", conn).await;
+    s.w.as_("mia")
+        .org(s.org)
+        .patch(
+            &format!("/v1/connections/{public}"),
+            json!({ "config": {} }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    sql::query("UPDATE integration_connections SET target_by_admin = false WHERE id = $1")
+        .bind(conn)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    sql::query("UPDATE integration_syncs SET state = 'running', last_run_at = now() WHERE id = $1")
+        .bind(sync)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let spec = as_gateway(s.org)
+        .get(&uri)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(spec["internal_allowed"], false);
 
     // Another org, or no token: nothing.
     as_gateway(s.other)

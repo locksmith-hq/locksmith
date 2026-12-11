@@ -45,7 +45,7 @@ const ERRORS: Record<string, string> = {
   transient: "The other system did not answer. Run it again.",
   unsupported: "This system cannot be synced to yet.",
   egress_denied:
-    "The other system's address is private or internal. On a self-hosted install an owner lists its host in LOCKSMITH_INTERNAL_HOSTS; otherwise use its public address.",
+    "The other system's address is private or internal. On a self-hosted install, list its host in LOCKSMITH_INTERNAL_HOSTS and have a workspace owner or admin save the connection; otherwise use its public address.",
   decrypt: "A value could not be opened. Save it again, then run the sync.",
   some_keys_failed: "Some keys could not be written; the others were.",
   gateway_unavailable: "The gateway did not answer. Run it again.",
@@ -309,8 +309,8 @@ function SyncSheet({
           <SheetHeader>
             <SheetTitle>Add a sync</SheetTitle>
             <SheetDescription>
-              Copy one environment to a place in a connected system. Locksmith only writes there; it never reads values
-              back.
+              Copy one environment to a place in a connected system. Locksmith reads the values there only to skip the
+              ones that did not change; they stay in the gateway and are never stored.
             </SheetDescription>
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
@@ -453,7 +453,7 @@ export function LiveSyncs({ project, say }: PageProps) {
     <section>
       <Head
         title="Syncs"
-        sub="Copy this project's environments to where your apps run. Locksmith writes; it never reads back."
+        sub="Copy this project's environments to where your apps run. Only the values that changed are written."
       >
         <Button type="button" variant="outline" onClick={() => setSheet("connect")}>
           <Icon name="plus" />

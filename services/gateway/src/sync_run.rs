@@ -136,6 +136,10 @@ struct Spec {
     entries: Vec<SpecSecret>,
     #[serde(default)]
     managed: Vec<String>,
+    /// An owner or admin set where the connection points: only then may the sync reach a host on
+    /// the internal list, as a relay reaches one only through a binding an owner or admin saved.
+    #[serde(default)]
+    internal_allowed: bool,
 }
 
 #[derive(Serialize, Default)]
@@ -340,11 +344,13 @@ async fn carry_out(
     if !manifest.capabilities.sync_out {
         return Err("unsupported");
     }
-    if !config_hosts_allowed(
-        &spec.config,
-        state.local_test_provider,
-        &state.internal_hosts,
-    ) {
+    // The internal list counts only for a connection an owner or admin pointed somewhere.
+    let internal = if spec.internal_allowed {
+        state.internal_hosts.clone()
+    } else {
+        Arc::new(InternalHosts::default())
+    };
+    if !config_hosts_allowed(&spec.config, state.local_test_provider, &internal) {
         return Err("egress_denied");
     }
     let refused = Arc::new(AtomicBool::new(false));
@@ -381,11 +387,7 @@ async fn carry_out(
         desired.push((s.name.clone(), value));
     }
 
-    let http = client(
-        state.local_test_provider,
-        state.internal_hosts.clone(),
-        refused.clone(),
-    )?;
+    let http = client(state.local_test_provider, internal, refused.clone())?;
     let mut provider = HttpProvider::new(manifest.clone(), http, auth).map_err(|e| e.slug())?;
     if state.local_test_provider {
         provider = provider.allow_http_for_tests();
@@ -715,6 +717,42 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             refused.load(Ordering::Relaxed),
             "the refusal is noted, so the run says egress_denied"
         );
+    }
+
+    #[tokio::test]
+    async fn an_internal_host_is_reached_only_for_a_connection_an_owner_or_admin_pointed_there() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/syncs/{SYNC}/spec")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sync_id": SYNC,
+                "provider": "fake",
+                "auth_method": "api-key",
+                "config": { "url": "https://10.9.0.5" },
+                "environment_name": "PROD",
+                "project_name": "shop",
+                "internal_allowed": false,
+            })))
+            .mount(&server)
+            .await;
+        let cp = ControlPlane::new(
+            Url::parse(&server.uri()).unwrap(),
+            Uuid::nil(),
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+        let mut state = SyncState::new(
+            Arc::new(cp),
+            Arc::new(testkit::FakeKms {
+                dek: None,
+                calls: Default::default(),
+            }),
+            None,
+        )
+        .with_internal_hosts(Arc::new(InternalHosts::parse("10.9.0.0/16").unwrap()));
+        state.manifests = Arc::new(|id| (id == "fake").then(|| manifest_of(false)));
+        // A member saved the connection: the listed host is refused, as for a public-only client.
+        assert_eq!(report(router(state)).await["error"], "egress_denied");
     }
 
     #[test]

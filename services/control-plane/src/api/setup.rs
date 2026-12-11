@@ -20,7 +20,7 @@ use crate::db::sql;
 use crate::invite_token::PresentedInvite;
 use crate::problem::ApiError;
 use crate::public_id::Kind;
-use crate::users::{self, Admission};
+use crate::users::Admission;
 
 /// The token from the setup link. It travels in the body, never a query string. No `Debug`.
 #[derive(Deserialize, ToSchema)]
@@ -86,7 +86,7 @@ async fn set_up(
     if existing.is_some() {
         return Err(ApiError::not_found());
     }
-    let user = users::resolve_with(state.db(), identity, Admission::Setup).await?;
+    let user = crate::sign_in_policy::resolve(state, identity, Admission::Setup).await?;
     let id = Uuid::now_v7();
     let owner = user.user_id;
     let org_id = state

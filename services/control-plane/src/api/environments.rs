@@ -286,6 +286,7 @@ pub async fn patch(
 ) -> Result<Json<Environment>, ApiError> {
     input.validate()?;
     let access = state.access(org);
+    let source = state.project_access();
     let row = state
         .db()
         .with_org(org, move |c| {
@@ -319,6 +320,16 @@ pub async fn patch(
                 .fetch_optional(&mut *c)
                 .await?;
                 let env = one(row, from_row)?;
+                // Newly production: agent grants into it from someone who does not manage the project end now.
+                if tag == Some(true) {
+                    crate::policy::revoke_unmanaged_production_grants(
+                        c,
+                        source,
+                        org.org_id,
+                        Some(environment_id),
+                    )
+                    .await?;
+                }
                 let event = audit::environment_event(
                     kind::ENVIRONMENT_CHANGED,
                     org.actor(),

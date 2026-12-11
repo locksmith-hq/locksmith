@@ -369,7 +369,17 @@ pub async fn give(
                             && agents::service_expiry_applies(c, *a).await?;
                         for t in &targets {
                             match t.secret_id {
-                                Some(s) => match give_agent_key(c, &org, *a, s, input.expires_at, default_expiry).await? {
+                                Some(s) => match give_agent_key(
+                                    c,
+                                    &org,
+                                    *a,
+                                    s,
+                                    input.expires_at,
+                                    default_expiry,
+                                    policy::manages_production(&caller, &reach.scope, t.project_id),
+                                )
+                                .await?
+                                {
                                     Some(g) => out.agent_grants.push(g),
                                     None => out.unchanged += 1,
                                 },
@@ -414,10 +424,11 @@ async fn give_agent_key(
     secret_id: Uuid,
     expires_at: Option<OffsetDateTime>,
     default_expiry: bool,
+    giver_manages: bool,
 ) -> Result<Option<AgentGrant>, ApiError> {
     let row = sql::query(concat!(
-        "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, expires_at) \
-         VALUES ($1, $2, $3, 'relay', COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END)) \
+        "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, expires_at, created_by) \
+         VALUES ($1, $2, $3, 'relay', COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END), $7) \
          ON CONFLICT (org_id, agent_id, secret_id, mode) DO NOTHING RETURNING *) \
          SELECT ",
         agents::grant_cols!(),
@@ -429,9 +440,25 @@ async fn give_agent_key(
     .bind(expires_at)
     .bind(default_expiry)
     .bind(policy::SERVICE_GRANT_LIFETIME)
+    .bind(org.user)
     .fetch_optional(&mut *c)
     .await?;
     let Some(row) = row else {
+        // Already held. A manager giving it again takes it over, so a later production tag does not end a grant
+        // a manager gave (`policy::revoke_unmanaged_production_grants`).
+        if giver_manages && org.user.is_some() {
+            sql::query(
+                "UPDATE agent_grants SET created_by = $4 \
+                 WHERE org_id = $1 AND agent_id = $2 AND secret_id = $3 AND mode = 'relay' \
+                 AND created_by IS DISTINCT FROM $4",
+            )
+            .bind(org.org_id)
+            .bind(agent_id)
+            .bind(secret_id)
+            .bind(org.user)
+            .execute(&mut *c)
+            .await?;
+        }
         return Ok(None);
     };
     let grant = agents::grant_from_row(&row)?;

@@ -457,13 +457,13 @@ export const OPEN = {
   source: "Read the source on GitHub",
   phases: [
     { name: "Foundations", text: "Control plane, envelope encryption, HTTP gateway, audit ledger.", state: "Done" },
-    { name: "Team product", text: "Sign-in, web console, sessions and revoke, organizations.", state: "In progress" },
-    { name: "Delegation beyond HTTP", text: "Git, AWS, Postgres and workload identity.", state: "In progress" },
     {
-      name: "Deployable",
-      text: "Self-hosting and signed releases are in public beta. SDKs are next.",
+      name: "Self-hosting",
+      text: "Free to run on your own servers today. Signed releases are in public beta, SDKs are next.",
       state: "In progress",
     },
+    { name: "Team product", text: "Sign-in, web console, sessions and revoke, organizations.", state: "In progress" },
+    { name: "Delegation beyond HTTP", text: "Git, AWS, Postgres and workload identity.", state: "In progress" },
     {
       name: "Locksmith Cloud",
       text: "The hosted service, run by us. In development, with a waiting list.",

@@ -106,6 +106,7 @@ pub async fn set(
         return Err(ApiError::forbidden());
     }
     let enabled = input.enabled;
+    let source = state.project_access();
     state
         .db()
         .with_org(org, move |c| {
@@ -127,6 +128,11 @@ pub async fn set(
                     &audit::policy_changed(org.actor(), org.org_id, key.code(), enabled),
                 )
                 .await?;
+                // Switched on: agent grants into production that their giver could not give now end.
+                if enabled && key == PolicyKey::ProtectProduction {
+                    crate::policy::revoke_unmanaged_production_grants(c, source, org.org_id, None)
+                        .await?;
+                }
                 Ok::<_, ApiError>(())
             })
         })

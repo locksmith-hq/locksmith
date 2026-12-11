@@ -416,8 +416,8 @@ async fn give_agent_key(
     default_expiry: bool,
 ) -> Result<Option<AgentGrant>, ApiError> {
     let row = sql::query(concat!(
-        "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, expires_at) \
-         VALUES ($1, $2, $3, 'relay', COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END)) \
+        "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, expires_at, created_by) \
+         VALUES ($1, $2, $3, 'relay', COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END), $7) \
          ON CONFLICT (org_id, agent_id, secret_id, mode) DO NOTHING RETURNING *) \
          SELECT ",
         agents::grant_cols!(),
@@ -429,6 +429,7 @@ async fn give_agent_key(
     .bind(expires_at)
     .bind(default_expiry)
     .bind(policy::SERVICE_GRANT_LIFETIME)
+    .bind(org.user)
     .fetch_optional(&mut *c)
     .await?;
     let Some(row) = row else {

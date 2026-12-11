@@ -11,7 +11,8 @@
 //!   logged, not fatal.
 //!
 //! An event holds the agent, the upstream's configured name, a catalogue tool name (else
-//! `unknown`), the decision and a closed reason. It is built from those and nothing else: no
+//! `unknown`), the decision, a closed reason and, when an org server's rules decided, the rule's
+//! id. It is built from those and nothing else: no
 //! argument, result, upstream text or credential is in reach of this module.
 
 use ls_mcp_server::upstream::ToolDecision;
@@ -38,6 +39,8 @@ pub(super) struct CallAudit<'a> {
     relay: &'a Relay,
     agent: AgentIdentity,
     upstream: &'a str,
+    /// The access rule that decided the call, recorded on every event once known.
+    rule_id: Option<Uuid>,
 }
 
 impl<'a> CallAudit<'a> {
@@ -46,7 +49,14 @@ impl<'a> CallAudit<'a> {
             relay,
             agent,
             upstream,
+            rule_id: None,
         }
+    }
+
+    /// Record `rule_id` as the rule that decided the call.
+    pub(super) fn with_rule(mut self, rule_id: Option<Uuid>) -> Self {
+        self.rule_id = rule_id;
+        self
     }
 
     fn event(
@@ -68,6 +78,7 @@ impl<'a> CallAudit<'a> {
             reason,
             attempt_id,
             token_jti: self.agent.jti,
+            rule_id: self.rule_id,
         }
     }
 

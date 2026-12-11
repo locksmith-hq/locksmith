@@ -1,8 +1,9 @@
 //! Task 6.1 of m2-mcp-gateway: `GET /v1/mcp/upstreams`, the names of the upstreams the calling
 //! agent may use, so `smith init --mcp-gateway` rewrites only those MCP entries.
 //!
-//! An upstream is listed only when the agent holds an unexpired `relay` grant on its
-//! `secret_id` (the same test as `/mcp/upstream/{name}`). The answer is names and nothing else:
+//! An upstream is listed only when the agent passes the same gate as `/mcp/upstream/{name}`: an
+//! unexpired `relay` grant on its `secret_id` where one is needed and, for an org's MCP server,
+//! its access rules' `reachable` (an evaluator that cannot answer leaves it out). The answer is names and nothing else:
 //! no URL, header, template, secret id or tool rule.
 
 use axum::Json;
@@ -14,8 +15,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::grants::allows_relay;
 use crate::relay::{Relay, error};
+use ls_mcp_server::upstream::ToolPolicy;
 
 /// The route.
 pub const PATH: &str = "/v1/mcp/upstreams";
@@ -34,7 +35,12 @@ fn with_request_id(mut r: Response, request_id: &str) -> Response {
     r
 }
 
-async fn list(relay: &Relay, headers: &HeaderMap, request_id: &str) -> Response {
+async fn list(
+    relay: &Relay,
+    policy: Option<&dyn ToolPolicy>,
+    headers: &HeaderMap,
+    request_id: &str,
+) -> Response {
     let agent = match relay.auth().authenticate(headers).await {
         Ok(a) => a,
         Err(e) => {
@@ -51,13 +57,12 @@ async fn list(relay: &Relay, headers: &HeaderMap, request_id: &str) -> Response 
     };
     // The expiry is re-checked because the set may come from the cache.
     let now = OffsetDateTime::now_utc();
-    let mut upstreams: Vec<String> = relay
-        .bindings()
-        .mcp_upstreams
-        .iter()
-        .filter(|u| allows_relay(&grants, u.secret_id, now))
-        .map(|u| u.name.clone())
-        .collect();
+    let mut upstreams = Vec::new();
+    for u in &relay.bindings().mcp_upstreams {
+        if super::admits(policy, &grants, agent, u, now).await {
+            upstreams.push(u.name.clone());
+        }
+    }
     upstreams.sort();
     tracing::info!(upstreams = upstreams.len(), "mcp upstreams listed");
     with_request_id(
@@ -70,7 +75,10 @@ async fn list(relay: &Relay, headers: &HeaderMap, request_id: &str) -> Response 
 pub async fn route(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let request_id = Uuid::new_v4().to_string();
     match state.relay() {
-        Some(relay) => list(&relay, &headers, &request_id).await,
+        Some(relay) => {
+            let policy = state.tool_policy();
+            list(&relay, policy.as_deref(), &headers, &request_id).await
+        }
         None => error(StatusCode::SERVICE_UNAVAILABLE, "unavailable", &request_id),
     }
 }

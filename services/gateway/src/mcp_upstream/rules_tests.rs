@@ -1,0 +1,362 @@
+//! The access-rule policy against a stand-in control plane (wiremock): the request it sends, the
+//! mapping of each answer, fail-closed on every kind of failure, the cache and the fallback to
+//! the static table for a config-file upstream.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ls_mcp_server::upstream::{CatalogueEntry, ToolDecision, ToolPolicy, ToolQuery};
+use serde_json::{Value, json};
+use uuid::Uuid;
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::RulesToolPolicy;
+use crate::config::McpUpstream;
+use crate::decrypt::{ControlPlane, ORG_HEADER};
+
+const ORG: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000e1);
+const AGENT: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000e2);
+const SERVER: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000e3);
+const RULE: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000e4);
+const TOKEN: &str = "service-token-for-tests-0123456789";
+const DIGEST: &str = "3b0e6b6a1cd2f3e3c6bc3c2e0b0f6f4f6d4f2b5c1e9a8b7c6d5e4f3a2b1c0d9e";
+
+fn decisions_path() -> String {
+    format!("/internal/v1/gateway/mcp-servers/{SERVER}/decisions")
+}
+
+fn server(name: &str) -> McpUpstream {
+    McpUpstream {
+        name: name.to_owned(),
+        url: "https://mcp.example.com/mcp".to_owned(),
+        server_id: Some(SERVER),
+        require_secret_grant: false,
+        secret_id: None,
+        header: None,
+        template: None,
+        default: ToolDecision::Hide,
+        allow_private_hosts: false,
+        version: 1,
+        tools: Default::default(),
+    }
+}
+
+fn fixed(name: &str) -> McpUpstream {
+    McpUpstream {
+        server_id: None,
+        secret_id: Some(Uuid::from_u128(5)),
+        header: Some("Authorization".to_owned()),
+        template: Some("Bearer {secret}".to_owned()),
+        default: ToolDecision::Deny,
+        tools: [("list".to_owned(), ToolDecision::Allow)].into(),
+        ..server(name)
+    }
+}
+
+fn client(uri: &str) -> ControlPlane {
+    ControlPlane::new(uri.parse().unwrap(), ORG, TOKEN.to_owned().into()).unwrap()
+}
+
+fn policy_for(cp: &MockServer, upstreams: &[McpUpstream]) -> RulesToolPolicy {
+    RulesToolPolicy::new(Arc::new(client(&cp.uri())), upstreams)
+}
+
+fn entry(name: &str) -> CatalogueEntry {
+    CatalogueEntry {
+        name: name.to_owned(),
+        ..CatalogueEntry::default()
+    }
+}
+
+fn query(upstream: &str, catalogue: Vec<CatalogueEntry>) -> ToolQuery {
+    ToolQuery {
+        org: ORG.to_string(),
+        agent: AGENT.to_string(),
+        upstream: upstream.to_owned(),
+        catalogue,
+    }
+}
+
+fn answer(reachable: bool, tools: Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({"reachable": reachable, "tools": tools}))
+}
+
+/// The bodies the stand-in control plane received.
+async fn bodies(cp: &MockServer) -> Vec<Value> {
+    cp.received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect()
+}
+
+async fn asked(cp: &MockServer) -> usize {
+    cp.received_requests().await.unwrap_or_default().len()
+}
+
+#[tokio::test]
+async fn sends_the_agent_and_digests_and_maps_each_decision() {
+    let cp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(decisions_path()))
+        .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
+        .and(header(ORG_HEADER, ORG.to_string().as_str()))
+        .respond_with(answer(
+            true,
+            json!([
+                {"name": "read", "decision": "allow", "rule_id": RULE, "reason": null},
+                {"name": "write", "decision": "approve", "rule_id": RULE, "reason": null},
+                {"name": "drop", "decision": "hide", "rule_id": null, "reason": "denied"},
+                {"name": "not_asked", "decision": "allow", "rule_id": null, "reason": null},
+            ]),
+        ))
+        .expect(1)
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("docs")]);
+    let catalogue = vec![
+        CatalogueEntry {
+            name: "read".to_owned(),
+            title: Some("Read".to_owned()),
+            description_sha256: Some(DIGEST.to_owned()),
+            read_only_hint: Some(true),
+            destructive_hint: Some(false),
+        },
+        entry("write"),
+        entry("drop"),
+        entry("silent"),
+    ];
+    let d = policy
+        .decide_detailed(&query("docs", catalogue))
+        .await
+        .unwrap();
+    assert!(d.reachable);
+    assert_eq!(d.tools["read"].decision, ToolDecision::Allow);
+    assert_eq!(
+        d.tools["read"].rule_id.as_deref(),
+        Some(RULE.to_string().as_str())
+    );
+    assert_eq!(d.tools["write"].decision, ToolDecision::Hold);
+    assert_eq!(d.tools["drop"].decision, ToolDecision::Hide);
+    // Not in the answer: hidden. Not in the catalogue: never decided.
+    assert_eq!(d.tools["silent"].decision, ToolDecision::Hide);
+    assert!(!d.tools.contains_key("not_asked"));
+
+    let sent = bodies(&cp).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["agent_id"], AGENT.to_string());
+    assert_eq!(
+        sent[0]["tools"][0],
+        json!({
+            "name": "read",
+            "title": "Read",
+            "description_sha256": DIGEST,
+            "read_only_hint": true,
+            "destructive_hint": false,
+        })
+    );
+    assert_eq!(
+        sent[0]["tools"][1],
+        json!({"name": "write", "title": null, "description_sha256": null, "read_only_hint": null, "destructive_hint": null})
+    );
+}
+
+#[tokio::test]
+async fn an_unreachable_server_hides_everything() {
+    let cp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(answer(
+            false,
+            json!([{"name": "read", "decision": "allow", "rule_id": RULE, "reason": null}]),
+        ))
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("docs")]);
+    let d = policy
+        .decide_detailed(&query("docs", vec![entry("read")]))
+        .await
+        .unwrap();
+    assert!(!d.reachable);
+    assert_eq!(d.tools["read"].decision, ToolDecision::Hide);
+    let plain = policy
+        .decide(&query("docs", vec![entry("read")]))
+        .await
+        .unwrap();
+    assert_eq!(plain["read"], ToolDecision::Hide);
+}
+
+#[tokio::test]
+async fn every_failure_fails_closed_and_is_not_cached() {
+    let failures = [
+        ResponseTemplate::new(500),
+        ResponseTemplate::new(503),
+        ResponseTemplate::new(404),
+        ResponseTemplate::new(403),
+        ResponseTemplate::new(400),
+        // A success that is not the answer.
+        ResponseTemplate::new(201).set_body_json(json!({"reachable": true, "tools": []})),
+        ResponseTemplate::new(200).set_body_string("not json"),
+        ResponseTemplate::new(200).set_body_json(json!({"tools": []})),
+        ResponseTemplate::new(200).set_body_json(json!({
+            "reachable": true,
+            "tools": [{"name": "read", "decision": "deny"}]
+        })),
+        ResponseTemplate::new(200).set_body_json(json!({
+            "reachable": true,
+            "tools": [{"name": "read", "decision": "ALLOW"}]
+        })),
+        // Too slow.
+        answer(true, json!([{"name": "read", "decision": "allow"}]))
+            .set_delay(Duration::from_millis(500)),
+    ];
+    for failure in failures {
+        let cp = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(failure)
+            .mount(&cp)
+            .await;
+        let policy = policy_for(&cp, &[server("docs")])
+            .with_timings(Duration::from_secs(10), Duration::from_millis(200));
+        let q = query("docs", vec![entry("read")]);
+        assert!(policy.decide_detailed(&q).await.is_err());
+        assert!(policy.decide(&q).await.is_err());
+        // Never cached: each question asks again.
+        assert_eq!(asked(&cp).await, 2);
+    }
+}
+
+#[tokio::test]
+async fn an_unreachable_control_plane_fails_closed() {
+    // A port nothing listens on (not a pooled mock server, which another test may get).
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let uri = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let policy = RulesToolPolicy::new(Arc::new(client(&uri)), &[server("docs")]);
+    let q = query("docs", vec![entry("read")]);
+    assert!(policy.decide_detailed(&q).await.is_err());
+}
+
+#[tokio::test]
+async fn a_query_for_another_org_or_a_bad_agent_is_refused_without_asking() {
+    let cp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(answer(true, json!([{"name": "read", "decision": "allow"}])))
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("docs")]);
+    let mut q = query("docs", vec![entry("read")]);
+    q.org = Uuid::from_u128(99).to_string();
+    assert!(policy.decide_detailed(&q).await.is_err());
+    let mut q = query("docs", vec![entry("read")]);
+    q.agent = "not-a-uuid".to_owned();
+    assert!(policy.decide_detailed(&q).await.is_err());
+    assert_eq!(asked(&cp).await, 0);
+}
+
+#[tokio::test]
+async fn answers_are_cached_per_agent_and_catalogue_for_the_ttl() {
+    let cp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(answer(
+            true,
+            json!([{"name": "read", "decision": "allow", "rule_id": RULE}]),
+        ))
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("docs")])
+        .with_timings(Duration::from_millis(300), Duration::from_secs(5));
+    let q = query("docs", vec![entry("read")]);
+    for _ in 0..3 {
+        assert_eq!(
+            policy.decide_detailed(&q).await.unwrap().tools["read"].decision,
+            ToolDecision::Allow
+        );
+    }
+    assert_eq!(asked(&cp).await, 1);
+
+    // Another agent, and a changed catalogue (a new description digest), ask again.
+    let mut other = q.clone();
+    other.agent = Uuid::from_u128(77).to_string();
+    policy.decide_detailed(&other).await.unwrap();
+    let mut changed = q.clone();
+    changed.catalogue[0].description_sha256 = Some("ab".repeat(32));
+    policy.decide_detailed(&changed).await.unwrap();
+    assert_eq!(asked(&cp).await, 3);
+
+    // Past the TTL the first answer is asked again.
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    policy.decide_detailed(&q).await.unwrap();
+    assert_eq!(asked(&cp).await, 4);
+}
+
+#[tokio::test]
+async fn an_empty_catalogue_asks_only_for_reachability() {
+    let cp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(answer(true, json!([])))
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("docs")]);
+    let d = policy
+        .decide_detailed(&query("docs", Vec::new()))
+        .await
+        .unwrap();
+    assert!(d.reachable);
+    assert!(d.tools.is_empty());
+    assert_eq!(bodies(&cp).await[0]["tools"], json!([]));
+}
+
+#[tokio::test]
+async fn a_large_catalogue_is_asked_in_parts_of_at_most_500() {
+    let cp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(move |req: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            let tools: Vec<Value> = body["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| json!({"name": t["name"], "decision": "allow"}))
+                .collect();
+            answer(true, Value::Array(tools))
+        })
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("docs")]);
+    let catalogue: Vec<CatalogueEntry> = (0..1001).map(|i| entry(&format!("t{i}"))).collect();
+    let d = policy
+        .decide_detailed(&query("docs", catalogue))
+        .await
+        .unwrap();
+    assert_eq!(d.tools.len(), 1001);
+    assert!(d.tools.values().all(|v| v.decision == ToolDecision::Allow));
+    let sizes: Vec<usize> = bodies(&cp)
+        .await
+        .iter()
+        .map(|b| b["tools"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(sizes, [500, 500, 1]);
+}
+
+#[tokio::test]
+async fn a_config_file_upstream_keeps_its_static_table() {
+    let cp = MockServer::start().await;
+    let policy = policy_for(&cp, &[server("docs"), fixed("github")]);
+    let d = policy
+        .decide_detailed(&query("github", vec![entry("list"), entry("other")]))
+        .await
+        .unwrap();
+    assert_eq!(d.tools["list"].decision, ToolDecision::Allow);
+    assert_eq!(d.tools["other"].decision, ToolDecision::Deny);
+    assert!(d.tools["list"].rule_id.is_none());
+    // An upstream neither knows: fail closed.
+    assert!(
+        policy
+            .decide_detailed(&query("nope", vec![entry("list")]))
+            .await
+            .is_err()
+    );
+    assert_eq!(asked(&cp).await, 0);
+}

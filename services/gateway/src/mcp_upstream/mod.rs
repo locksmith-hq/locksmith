@@ -32,6 +32,13 @@
 //! appended) and `mcp.upstream_outcome` after; one `denied` `mcp.upstream_call` for every refusal.
 //! Never arguments or results.
 //!
+//! Change mcp-gateway-access-model: an org's MCP server (an upstream with a `server_id`, from the
+//! org document) is decided by its access rules in the control plane ([`rules::RulesToolPolicy`]):
+//! it needs no relay grant unless `require_secret_grant`, an agent its rules do not let reach it
+//! gets the unknown-name `404` (as does any failure to read them), `approve` is held, and the
+//! deciding rule's id goes on every `mcp.upstream_call` event. A server with no credential is
+//! called with no credential header.
+//!
 //! Spike 2.1: the rmcp client transport runs over the gateway's own pinned HTTP client
 //! (`http_client.rs`: no redirects, no env proxy, pinned addresses); see the spike test.
 
@@ -45,7 +52,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{MethodRouter, any};
-use ls_mcp_server::upstream::{ToolDecision, ToolPolicy, ToolQuery};
+use ls_mcp_server::upstream::{Decisions, ToolDecision, ToolPolicy, ToolQuery};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, InitializeRequestParams, InitializeResult,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
@@ -62,10 +69,11 @@ pub mod catalogue;
 pub mod hop;
 pub mod list;
 pub mod policy;
+pub mod rules;
 
 use crate::app::AppState;
 use crate::auth::AgentIdentity;
-use crate::config::McpUpstream;
+use crate::config::{McpGate, McpUpstream};
 use crate::grants::allows_relay;
 use crate::mcp_endpoint::{admit, is_blocked, unauthorized};
 use crate::relay::{Relay, error};
@@ -84,16 +92,39 @@ fn not_found(request_id: &str) -> Response {
     error(StatusCode::NOT_FOUND, "not_found", request_id)
 }
 
-/// One configured upstream: the secret its grant check is on, and its MCP service.
+/// One configured upstream: its gate, whether its server's rules decide, and its MCP service.
 struct Upstream {
-    secret_id: Uuid,
+    gate: McpGate,
+    by_rules: bool,
     service: StreamableHttpService<UpstreamMcp, LocalSessionManager>,
 }
 
-/// The configured upstreams by name.
+/// The configured upstreams by name, and the policy that decides their tools.
 #[derive(Default)]
 struct Upstreams {
     by_name: HashMap<String, Upstream>,
+    policy: Option<Arc<dyn ToolPolicy>>,
+}
+
+/// Whether the agent may connect to `upstream` at all: its gate (a relay grant, or none for a
+/// server its rules decide) and, for an org's server, the rules' `reachable`. An evaluator that
+/// cannot answer closes it (fail closed).
+pub(crate) async fn admits(
+    policy: Option<&dyn ToolPolicy>,
+    grants: &[crate::grants::Grant],
+    agent: AgentIdentity,
+    upstream: &McpUpstream,
+    now: OffsetDateTime,
+) -> bool {
+    let gated = match upstream.gate() {
+        McpGate::Grant(secret) => allows_relay(grants, secret, now),
+        McpGate::Rules => true,
+        McpGate::Closed => false,
+    };
+    if !gated || upstream.server_id.is_none() {
+        return gated;
+    }
+    reaches(policy, agent, Some(&upstream.name)).await
 }
 
 impl Upstreams {
@@ -123,13 +154,17 @@ impl Upstreams {
                     config,
                 );
                 let upstream = Upstream {
-                    secret_id: b.secret_id,
+                    gate: b.gate(),
+                    by_rules: b.server_id.is_some(),
                     service,
                 };
                 (b.name.clone(), upstream)
             })
             .collect();
-        Self { by_name }
+        Self {
+            by_name,
+            policy: Some(policy.clone()),
+        }
     }
 }
 
@@ -201,12 +236,42 @@ async fn serve(
     let now = OffsetDateTime::now_utc();
     let upstream = name
         .and_then(|n| upstreams.by_name.get(n))
-        .filter(|u| allows_relay(&grants, u.secret_id, now));
+        .filter(|u| match u.gate {
+            McpGate::Grant(secret) => allows_relay(&grants, secret, now),
+            McpGate::Rules => true,
+            McpGate::Closed => false,
+        });
     drop(grants);
     let Some(upstream) = upstream else {
         return not_found(&request_id);
     };
+    // An org's server the agent does not reach (or whose rules cannot be read) answers like an
+    // unknown name.
+    if upstream.by_rules && !reaches(upstreams.policy.as_deref(), agent, name).await {
+        return not_found(&request_id);
+    }
     upstream.service.handle(request).await.map(Body::new)
+}
+
+/// The rules' `reachable` for the agent on `name`; `false` when they cannot answer.
+async fn reaches(
+    policy: Option<&dyn ToolPolicy>,
+    agent: AgentIdentity,
+    name: Option<&str>,
+) -> bool {
+    let (Some(policy), Some(name)) = (policy, name) else {
+        return false;
+    };
+    let query = ToolQuery {
+        org: agent.org_id.to_string(),
+        agent: agent.agent_id.to_string(),
+        upstream: name.to_owned(),
+        catalogue: Vec::new(),
+    };
+    policy
+        .decide_detailed(&query)
+        .await
+        .is_ok_and(|d| d.reachable)
 }
 
 /// The one error for a name outside the catalogue and for a `hide` tool.
@@ -264,20 +329,22 @@ impl UpstreamMcp {
     }
 
     /// The policy's decision for every catalogue tool; a tool it does not name is hidden. An
-    /// evaluator error is `None` (the caller hides everything and refuses the call).
-    async fn decisions(
-        &self,
-        agent: AgentIdentity,
-        catalogue: &Catalogue,
-    ) -> Option<std::collections::HashMap<String, ToolDecision>> {
+    /// evaluator error is `None` (the caller hides everything and refuses the call). An
+    /// unreachable upstream decides nothing (every tool hidden).
+    async fn decisions(&self, agent: AgentIdentity, catalogue: &Catalogue) -> Option<Decisions> {
         let query = ToolQuery {
             org: agent.org_id.to_string(),
             agent: agent.agent_id.to_string(),
             upstream: self.upstream.name.clone(),
             catalogue: catalogue.entries(),
         };
-        match self.policy.decide(&query).await {
-            Ok(d) => Some(d),
+        match self.policy.decide_detailed(&query).await {
+            Ok(mut d) => {
+                if !d.reachable {
+                    d.tools.clear();
+                }
+                Some(d)
+            }
             Err(e) => {
                 tracing::warn!(upstream = %self.upstream.name, reason = e.code, "tool policy unavailable");
                 None
@@ -323,8 +390,9 @@ impl ServerHandler for UpstreamMcp {
             .iter()
             .filter(|t| {
                 decisions
+                    .tools
                     .get(t.name.as_ref())
-                    .is_some_and(|d| *d != ToolDecision::Hide)
+                    .is_some_and(|v| v.decision != ToolDecision::Hide)
             })
             .cloned()
             .collect();
@@ -380,7 +448,14 @@ impl ServerHandler for UpstreamMcp {
                 .await;
             return Err(McpError::internal_error("policy_unavailable", None));
         };
-        match decisions.get(request.name.as_ref()) {
+        let verdict = decisions.tools.get(request.name.as_ref());
+        // The rule that decided the call goes on every event of it (an id, else nothing).
+        let audit = audit.with_rule(
+            verdict
+                .and_then(|v| v.rule_id.as_deref())
+                .and_then(|id| id.parse::<Uuid>().ok()),
+        );
+        match verdict.map(|v| v.decision) {
             Some(ToolDecision::Allow) => {}
             Some(ToolDecision::Deny) => {
                 audit

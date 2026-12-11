@@ -3,6 +3,7 @@
 // value is ever typed here; the gateway opens them when a sync runs. Only those who manage the project see this page.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
+import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
@@ -19,6 +20,7 @@ import {
 import { Switch } from "@locksmith-hq/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import type { Connection, IntegrationProvider, Sync } from "@locksmith/control-plane-client";
+import { providerIcon } from "@locksmith/integrations";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { send } from "../live";
@@ -51,6 +53,19 @@ const ERRORS: Record<string, string> = {
 };
 
 const errorText = (code: string | null | undefined) => (code ? (ERRORS[code] ?? `It failed (${code}).`) : "");
+
+/**
+ * A provider's brand mark, or a neutral glyph for a provider without one. Decorative: its name is always beside it.
+ * One-colour marks are drawn in the text colour, so they read in light and dark themes.
+ */
+export function ProviderMark({ id }: { id: string }) {
+  const icon = providerIcon(id);
+  return icon ? (
+    <BrandIcon svg={icon.svg} mono={icon.mono} size={16} className="flex-none" data-provider={id} />
+  ) : (
+    <Icon name="relay" />
+  );
+}
 
 /** One field of a provider's form: a plain input, or a choice. */
 function PlainField({ f, prefix }: { f: ProviderField; prefix: string }) {
@@ -161,7 +176,10 @@ function ConnectSheet({
               >
                 {usable.map((p) => (
                   <Option key={p.id} value={p.id}>
-                    {p.name}
+                    <span className="flex items-center gap-2">
+                      <ProviderMark id={p.id} />
+                      {p.name}
+                    </span>
                   </Option>
                 ))}
               </Dropdown>
@@ -469,7 +487,7 @@ export function LiveSyncs({ project, say }: PageProps) {
                   <TableCell>
                     <div className="grid gap-0.5">
                       <span className="flex items-center gap-1.5 font-medium">
-                        {y.env} <Icon name="arrow" /> {providerName(y.provider)}
+                        {y.env} <Icon name="arrow" /> <ProviderMark id={y.provider} /> {providerName(y.provider)}
                         <span className="mono text-muted-foreground">{place(y)}</span>
                       </span>
                       <span className="text-xs text-muted-foreground">
@@ -543,8 +561,13 @@ export function LiveSyncs({ project, say }: PageProps) {
               {connections.map((c) => (
                 <TableRow key={c.id}>
                   <TableCell>
-                    <span className="font-medium">{c.name}</span>{" "}
-                    <span className="text-muted-foreground">{providerName(c.provider)}</span>
+                    <span className="flex items-center gap-2">
+                      <ProviderMark id={c.provider} />
+                      <span>
+                        <span className="font-medium">{c.name}</span>{" "}
+                        <span className="text-muted-foreground">{providerName(c.provider)}</span>
+                      </span>
+                    </span>
                   </TableCell>
                   <TableCell className="mono text-sm">
                     {Object.values(c.credentials)

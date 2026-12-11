@@ -144,6 +144,9 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "audit_stream_cursor",
             "audit_stream_destinations",
             "audit_verify_runs",
+            "certificate_authorities",
+            "certificate_issuances",
+            "certificates",
             "default_environments",
             "deleted_rows",
             "email_codes",
@@ -199,7 +202,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 56);
+    assert_eq!(policies, 59);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -814,6 +817,9 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "agent_sessions",
             "agents",
             "audit_stream_destinations",
+            "certificate_authorities",
+            "certificate_issuances",
+            "certificates",
             "default_environments",
             "email_codes",
             "environment_seal_keys",

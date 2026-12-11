@@ -1138,6 +1138,142 @@
         ],
         "type": "object"
       },
+      "Authority": {
+        "description": "A certificate authority. Its key is never here; its certificate is public.",
+        "properties": {
+          "algorithm": {
+            "description": "`ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `ml-dsa-65+ecdsa-p256` or `ecdsa-p256`.",
+            "example": "ml-dsa-65",
+            "type": "string"
+          },
+          "certificate_pem": {
+            "description": "Its certificate (PEM).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "crl_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "excluded_dns": {
+            "description": "The DNS names it may never issue for.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fingerprint": {
+            "description": "SHA-256 of its certificate, lower-case hex.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "example": "ca_83nuRe423j3Xn4",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`root`, `intermediate` or `external` (an outside root certifies it).",
+            "example": "root",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "not_after": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "not_before": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent_id": {
+            "description": "The authority that signed it (an intermediate).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path_len": {
+            "description": "How many intermediates may follow it; null is no limit.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "permitted_dns": {
+            "description": "The DNS names it may issue for (and every name under them). Empty: any name its own issuer allows.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "post_quantum": {
+            "description": "Whether its signatures are post-quantum (every algorithm but `ecdsa-p256`).",
+            "type": "boolean"
+          },
+          "request_pem": {
+            "description": "While pending: the certificate request for the outside root's owner to sign (PEM).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "`pending` (an external authority waiting for its certificate), `active` or `disabled`.",
+            "example": "active",
+            "type": "string"
+          },
+          "subject": {
+            "description": "Its distinguished name, as in its certificate (or its request, while pending).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "algorithm",
+          "post_quantum",
+          "status",
+          "subject",
+          "permitted_dns",
+          "excluded_dns",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "AuthorityList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Authority"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "AuthorizeRequest": {
         "additionalProperties": false,
         "description": "The Connect page's approval, as the signed-in person.",
@@ -1426,6 +1562,50 @@
           "indefinite"
         ],
         "type": "string"
+      },
+      "CertificateList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IssuedCertificate"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "CertificateNames": {
+        "description": "The names a certificate is for.",
+        "properties": {
+          "dns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "email": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ip": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "uri": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
       },
       "Channel": {
         "enum": [
@@ -2144,6 +2324,108 @@
         },
         "required": [
           "email"
+        ],
+        "type": "object"
+      },
+      "IssuedCertificate": {
+        "description": "A certificate an authority issued.",
+        "properties": {
+          "ca_id": {
+            "type": "string"
+          },
+          "certificate_pem": {
+            "description": "The certificate (PEM).",
+            "type": "string"
+          },
+          "chain_pem": {
+            "description": "The certificate followed by every authority above it, up to the root (PEM): what a server presents.",
+            "type": "string"
+          },
+          "common_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "SHA-256 of the certificate, lower-case hex.",
+            "type": "string"
+          },
+          "id": {
+            "example": "crt_83nuRe423j3Xn4",
+            "type": "string"
+          },
+          "key_type": {
+            "description": "The certificate's key: `ml-dsa-65`, `ecdsa-p256`, `rsa-3072`, ...",
+            "example": "ml-dsa-65",
+            "type": "string"
+          },
+          "names": {
+            "$ref": "#/components/schemas/CertificateNames"
+          },
+          "not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "not_before": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "post_quantum": {
+            "description": "Whether its key is post-quantum.",
+            "type": "boolean"
+          },
+          "profile": {
+            "description": "`server`, `client` or `server_client`.",
+            "example": "server",
+            "type": "string"
+          },
+          "revocation_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revoked_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serial": {
+            "description": "Lower-case hex.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`active`, `expired` or `revoked`.",
+            "example": "active",
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ca_id",
+          "serial",
+          "profile",
+          "subject",
+          "names",
+          "key_type",
+          "post_quantum",
+          "not_before",
+          "not_after",
+          "fingerprint",
+          "state",
+          "certificate_pem",
+          "chain_pem",
+          "created_at"
         ],
         "type": "object"
       },
@@ -2932,6 +3214,75 @@
         ],
         "type": "object"
       },
+      "NewAuthority": {
+        "additionalProperties": false,
+        "properties": {
+          "algorithm": {
+            "description": "Default `ml-dsa-65`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "crl_url": {
+            "description": "Where relying parties will fetch its revocation list (you serve the file `GET .../crl` answers).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "excluded_dns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "What the workspace calls it (1 to 100 characters, unique in the workspace).",
+            "type": "string"
+          },
+          "parent_id": {
+            "description": "The authority that signs it: makes an intermediate. Without one, a root.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path_len": {
+            "description": "How many intermediates may follow it. Default: no limit for a root, 0 for an intermediate.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "permitted_dns": {
+            "description": "The DNS names it may issue for, and every name under them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/NewSubject"
+          },
+          "validity_days": {
+            "description": "Default 3650 for a root, 1825 for an intermediate (at most 25 and 10 years). An intermediate never outlives\nits parent.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "subject"
+        ],
+        "type": "object"
+      },
       "NewAvatar": {
         "additionalProperties": false,
         "description": "Body of `PUT /v1/me/avatar`.",
@@ -2943,6 +3294,46 @@
         },
         "required": [
           "avatar"
+        ],
+        "type": "object"
+      },
+      "NewCertificate": {
+        "additionalProperties": false,
+        "properties": {
+          "csr": {
+            "description": "The certificate request (PEM `CERTIFICATE REQUEST`), signed by the key the certificate is for.",
+            "type": "string"
+          },
+          "names": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertificateNames",
+                "description": "The names to put in the certificate. Default: the names the request asks for."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "profile": {
+            "description": "`server` (default), `client` or `server_client`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "validity_days": {
+            "description": "Default 90, at most 398. Never past the authority's own end.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "csr"
         ],
         "type": "object"
       },
@@ -3670,6 +4061,51 @@
           "max_views",
           "lookup",
           "link_public_key"
+        ],
+        "type": "object"
+      },
+      "NewSubject": {
+        "additionalProperties": false,
+        "description": "The parts of a distinguished name people fill in.",
+        "properties": {
+          "common_name": {
+            "example": "Acme Root CA",
+            "type": "string"
+          },
+          "country": {
+            "description": "Two-letter country code.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locality": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organizational_unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "common_name"
         ],
         "type": "object"
       },
@@ -6354,6 +6790,19 @@
         "required": [
           "restricted"
         ],
+        "type": "object"
+      },
+      "Revocation": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "`unspecified` (default), `key_compromise`, `ca_compromise`, `affiliation_changed`, `superseded`,\n`cessation_of_operation` or `privilege_withdrawn`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "RevokedAgentClient": {
@@ -9138,6 +9587,80 @@
           }
         ],
         "summary": "Append an `mcp.upstream_call` or `mcp.upstream_outcome` event (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/pki/issuances/{issuance_id}": {
+      "get": {
+        "operationId": "read_certificate_issuance",
+        "parameters": [
+          {
+            "description": "Issuance id",
+            "in": "path",
+            "name": "issuance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "The issuance: the authority's wrapped key and chain, and the certificate or list to sign"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (including another org's secret)"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Gateway: what to sign for an issuance, once and within a minute of it being written",
         "tags": [
           "internal"
         ]
@@ -17412,6 +17935,878 @@
         "summary": "Email a password reset link",
         "tags": [
           "members"
+        ]
+      }
+    },
+    "/v1/pki/authorities": {
+      "get": {
+        "operationId": "list_certificate_authorities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorityList"
+                }
+              }
+            },
+            "description": "Oldest first"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The workspace's certificate authorities",
+        "tags": [
+          "certificates"
+        ]
+      },
+      "post": {
+        "operationId": "create_certificate_authority",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAuthority"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Authority"
+                }
+              }
+            },
+            "description": "Made and active"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Make a root (no parent) or an intermediate (a parent signs it). Workspace owners and admins.",
+        "tags": [
+          "certificates"
+        ]
+      }
+    },
+    "/v1/pki/authorities/{ca_id}": {
+      "get": {
+        "operationId": "get_certificate_authority",
+        "parameters": [
+          {
+            "description": "Authority id (`ca_...`)",
+            "in": "path",
+            "name": "ca_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Authority"
+                }
+              }
+            },
+            "description": "The authority"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "One certificate authority, with its certificate",
+        "tags": [
+          "certificates"
+        ]
+      }
+    },
+    "/v1/pki/authorities/{ca_id}/certificates": {
+      "post": {
+        "operationId": "issue_certificate",
+        "parameters": [
+          {
+            "description": "The issuing authority (`ca_...`)",
+            "in": "path",
+            "name": "ca_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCertificate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCertificate"
+                }
+              }
+            },
+            "description": "Issued"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Issue a certificate from a certificate request. Workspace owners and admins.",
+        "tags": [
+          "certificates"
+        ]
+      }
+    },
+    "/v1/pki/authorities/{ca_id}/chain": {
+      "get": {
+        "operationId": "get_certificate_authority_chain",
+        "parameters": [
+          {
+            "description": "Authority id (`ca_...`)",
+            "in": "path",
+            "name": "ca_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pem-certificate-chain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "PEM, the authority first and the root last"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The authority's certificate and every one above it up to the root (PEM): what clients trust",
+        "tags": [
+          "certificates"
+        ]
+      }
+    },
+    "/v1/pki/authorities/{ca_id}/crl": {
+      "get": {
+        "operationId": "get_certificate_revocation_list",
+        "parameters": [
+          {
+            "description": "Authority id (`ca_...`)",
+            "in": "path",
+            "name": "ca_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pkix-crl": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "DER"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The authority's current revocation list (DER), signed again when it has less than a day left",
+        "tags": [
+          "certificates"
+        ]
+      }
+    },
+    "/v1/pki/authorities/{ca_id}/disable": {
+      "post": {
+        "operationId": "disable_certificate_authority",
+        "parameters": [
+          {
+            "description": "Authority id (`ca_...`)",
+            "in": "path",
+            "name": "ca_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Authority"
+                }
+              }
+            },
+            "description": "Turned off"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Turn an authority off: it issues nothing more. Its revocation list is still signed. Owners and admins.",
+        "tags": [
+          "certificates"
+        ]
+      }
+    },
+    "/v1/pki/certificates": {
+      "get": {
+        "operationId": "list_certificates",
+        "parameters": [
+          {
+            "description": "Only this authority's certificates.",
+            "in": "query",
+            "name": "ca_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only certificates that are not revoked and expire within this many days (expired ones included).",
+            "in": "query",
+            "name": "expires_within_days",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificateList"
+                }
+              }
+            },
+            "description": "Newest first (soonest to expire first with `expires_within_days`)"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Certificates the workspace's authorities issued",
+        "tags": [
+          "certificates"
+        ]
+      }
+    },
+    "/v1/pki/certificates/{certificate_id}": {
+      "get": {
+        "operationId": "get_certificate",
+        "parameters": [
+          {
+            "description": "Certificate id (`crt_...`)",
+            "in": "path",
+            "name": "certificate_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCertificate"
+                }
+              }
+            },
+            "description": "The certificate"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "One issued certificate, with its chain",
+        "tags": [
+          "certificates"
+        ]
+      }
+    },
+    "/v1/pki/certificates/{certificate_id}/revoke": {
+      "post": {
+        "operationId": "revoke_certificate",
+        "parameters": [
+          {
+            "description": "Certificate id (`crt_...`)",
+            "in": "path",
+            "name": "certificate_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Revocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCertificate"
+                }
+              }
+            },
+            "description": "Revoked"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Revoke a certificate: it goes on its authority's revocation list, signed again at once. Owners and admins.",
+        "tags": [
+          "certificates"
         ]
       }
     },

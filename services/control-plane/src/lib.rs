@@ -25,6 +25,7 @@ pub mod mcp_tools;
 pub mod migrate;
 pub mod notify;
 pub mod oauth_clients;
+pub mod pki;
 pub mod plans;
 pub mod policy;
 pub mod problem;

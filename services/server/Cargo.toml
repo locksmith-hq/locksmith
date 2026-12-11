@@ -27,6 +27,7 @@ path = "src/bin/locksmith.rs"
 ls-control-plane = { path = "../control-plane" }
 # The core as a library: its state from configuration, its routes, and the seal key operation.
 ls-core-service = { path = "../core" }
+ls-pki = { path = "../../crates/ls-pki" }
 # The gateway as a library, for `locksmith serve gateway` and `serve all` (self-hosted, SH-3).
 ls-gateway = { path = "../gateway" }
 axum = "0.8.9"

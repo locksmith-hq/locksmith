@@ -29,10 +29,14 @@ pub enum Feature {
     OwnKey,
     DedicatedDatabase,
     SubOrganizations,
+    /// Certificates about to expire: the inventory and the alerts (Team).
+    CertificateAlerts,
+    /// A certificate authority whose certificate an outside root signs (Enterprise).
+    ExternalCertificateAuthority,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 15] = [
+    pub const ALL: [Feature; 17] = [
         Feature::Groups,
         Feature::Approvals,
         Feature::NotificationChannels,
@@ -48,6 +52,8 @@ impl Feature {
         Feature::OwnKey,
         Feature::DedicatedDatabase,
         Feature::SubOrganizations,
+        Feature::CertificateAlerts,
+        Feature::ExternalCertificateAuthority,
     ];
 
     /// Stable wire name, used in plan rows, license files and error messages.
@@ -68,6 +74,8 @@ impl Feature {
             Feature::OwnKey => "own_key",
             Feature::DedicatedDatabase => "dedicated_database",
             Feature::SubOrganizations => "sub_organizations",
+            Feature::CertificateAlerts => "certificate_alerts",
+            Feature::ExternalCertificateAuthority => "external_certificate_authority",
         }
     }
 

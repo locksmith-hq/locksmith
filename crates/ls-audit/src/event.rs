@@ -276,6 +276,25 @@ pub mod kind {
     /// A sync ran (outcome `ok` or `error`): the ids above, the counts written (`created`, `updated`, `deleted`,
     /// `failed`) and, when it failed, `reason`. Never a key name or a value.
     pub const INTEGRATION_SYNC_RAN: Code = Code::new("integration.sync_ran");
+    /// An MCP server was connected, changed (its name, URL, credential, ceiling or on/off) or removed. Targets the
+    /// org and records `server_id` and `secret_id` when it has one; never its URL, header or template.
+    pub const MCP_SERVER_ADDED: Code = Code::new("mcp.server_added");
+    pub const MCP_SERVER_CHANGED: Code = Code::new("mcp.server_changed");
+    pub const MCP_SERVER_REMOVED: Code = Code::new("mcp.server_removed");
+    /// An admin or steward set a tool's risk: `server_id`, `tool` and `risk`.
+    pub const MCP_TOOL_REVIEWED: Code = Code::new("mcp.tool_reviewed");
+    /// An access rule was added or removed: `server_id`, `rule_id`, `subject` (its kind), the subject's id
+    /// (`member_id`, `group_id`, `project_id` or `agent_id`), `effect` and `expires_at` when it ends by itself.
+    /// Never the reason text or the tool names.
+    pub const MCP_RULE_ADDED: Code = Code::new("mcp.rule_added");
+    pub const MCP_RULE_REMOVED: Code = Code::new("mcp.rule_removed");
+    /// A server's steward group was set or cleared (Enterprise): `server_id`, and `group_id` when set.
+    pub const MCP_STEWARD_CHANGED: Code = Code::new("mcp.steward_changed");
+    /// A member asked for a server or for access, or the ask was decided (approved, denied, withdrawn or expired,
+    /// in `decision`) (Enterprise): `request_id`, `server_id` and, when approval wrote one, `rule_id`. Never the
+    /// reason or the note.
+    pub const MCP_REQUEST_OPENED: Code = Code::new("mcp.request_opened");
+    pub const MCP_REQUEST_DECIDED: Code = Code::new("mcp.request_decided");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -372,6 +391,15 @@ pub mod kind {
         INTEGRATION_SYNC_CHANGED,
         INTEGRATION_SYNC_DELETED,
         INTEGRATION_SYNC_RAN,
+        MCP_SERVER_ADDED,
+        MCP_SERVER_CHANGED,
+        MCP_SERVER_REMOVED,
+        MCP_TOOL_REVIEWED,
+        MCP_RULE_ADDED,
+        MCP_RULE_REMOVED,
+        MCP_STEWARD_CHANGED,
+        MCP_REQUEST_OPENED,
+        MCP_REQUEST_DECIDED,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -490,6 +518,19 @@ pub mod attr {
     /// Which network a relayed call went to: `internal` for one of a self-hosted install's
     /// internal hosts (absent: the public internet, or a host the binding itself allows).
     pub const NETWORK: Code = Code::new("network");
+    /// One of the org's MCP servers (`mcp_servers`).
+    pub const SERVER_ID: Code = Code::new("server_id");
+    /// One MCP access rule; on an upstream call, the rule that decided it.
+    pub const RULE_ID: Code = Code::new("rule_id");
+    /// A member's ask for an MCP server or for access.
+    pub const REQUEST_ID: Code = Code::new("request_id");
+    /// An access rule's subject kind (`everyone`, `user_agents`, `service_agents`, `user`, `group`, `project`,
+    /// `agent`).
+    pub const SUBJECT: Code = Code::new("subject");
+    /// An access rule's effect (`allow`, `approve`, `deny`).
+    pub const EFFECT: Code = Code::new("effect");
+    /// A tool's reviewed risk (`unreviewed`, `read`, `write`, `destructive`).
+    pub const RISK: Code = Code::new("risk");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -541,6 +582,12 @@ pub mod attr {
         DELETED,
         FAILED,
         NETWORK,
+        SERVER_ID,
+        RULE_ID,
+        REQUEST_ID,
+        SUBJECT,
+        EFFECT,
+        RISK,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

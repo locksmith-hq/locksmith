@@ -10,7 +10,8 @@
 # `docker compose pull && docker compose up -d`; the server migrates the database at start.
 #
 # On a host other than localhost, browsers only seal secrets on an https:// address: put a TLS proxy in front and
-# set LOCKSMITH_URL, LOCKSMITH_AUTH_URL and LOCKSMITH_GATEWAY_URL to the https addresses.
+# set LOCKSMITH_URL, LOCKSMITH_AUTH_URL and LOCKSMITH_GATEWAY_URL to the https addresses, with no trailing slash
+# (agents sign in at LOCKSMITH_URL/v1/oauth, which must match the server's own address exactly).
 name: locksmith
 
 x-locksmith: &locksmith

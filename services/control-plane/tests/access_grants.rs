@@ -846,7 +846,22 @@ async fn a_batch_follows_the_grant_rules_and_is_all_or_nothing() {
 async fn production_tagged_later_ends_the_grants_only_managers_could_give() {
     let t = Team::new(false).await;
     let ci = t.service_agent("ci").await;
+    let lint = t.service_agent("lint").await;
     let env = |e: Uuid| format!("/v1/projects/{}/environments/{e}", t.project);
+    // Bob's own agent: person agents follow their person (sync_agent), so the tag revoke leaves them alone.
+    let bobs = t.connect("bob").await;
+    // Revokes by the policy service of service-agent grants (sync_agent logs its person-agent revokes as policy too).
+    let policy_revokes = || async {
+        t.w.ledger(t.org)
+            .await
+            .into_iter()
+            .filter(|e| {
+                e.0 == "grant.revoked"
+                    && e.1 == "service:policy"
+                    && !e.3.contains(&bobs.to_string())
+            })
+            .count()
+    };
 
     // Bob, a member, gives the agent one key and then the whole development environment; Olga, the owner, gives it
     // the same key again, which makes the key grant hers.
@@ -868,24 +883,39 @@ async fn production_tagged_later_ends_the_grants_only_managers_could_give() {
     )
     .await
     .expect(StatusCode::CREATED);
+    // Bob also gives a second agent one key, which no manager gives again.
+    t.give_many(
+        "bob",
+        json!({ "agents": [lint], "targets": [{ "project_id": t.project, "environment_id": t.dev_env, "secret_id": t.db_url }] }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
     assert_eq!(t.gateway_sees(ci).await, sorted(vec![t.api_key, t.db_url]));
+    assert_eq!(t.gateway_sees(lint).await, vec![t.db_url]);
+    assert_eq!(
+        t.gateway_sees(bobs).await,
+        sorted(vec![t.api_key, t.db_url])
+    );
 
-    // Olga tags development production: Bob's environment grant ends, hers stays.
     t.w.as_("olga")
         .org(t.org)
         .patch(&env(t.dev_env), json!({ "production": true }))
         .await
         .expect(StatusCode::OK);
+    // Olga tags development production: Bob's environment grant and his key grant end, hers stays.
     assert_eq!(t.gateway_sees(ci).await, vec![t.api_key]);
-    let revoked =
-        t.w.ledger(t.org)
-            .await
-            .into_iter()
-            .filter(|e| e.0 == "grant.revoked" && e.1 == "service:policy")
-            .count();
+    assert!(
+        t.gateway_sees(lint).await.is_empty(),
+        "a member's key grant ends too"
+    );
     assert_eq!(
-        revoked, 1,
-        "the revoke is in Activity, by the policy service"
+        policy_revokes().await,
+        2,
+        "each revoke is in Activity, by the policy service"
+    );
+    assert!(
+        t.gateway_sees(bobs).await.is_empty(),
+        "Bob's own agent loses production through its person, not this revoke"
     );
 
     // With protect_production off, Bob may give a production key; switching it back on ends that grant.
@@ -910,6 +940,11 @@ async fn production_tagged_later_ends_the_grants_only_managers_could_give() {
     assert_eq!(t.gateway_sees(deploy).await, vec![t.prod_key]);
     policy(true).await;
     assert!(t.gateway_sees(deploy).await.is_empty());
+    assert_eq!(
+        policy_revokes().await,
+        3,
+        "turning the policy on logs its revoke too"
+    );
     assert_eq!(
         t.gateway_sees(ci).await,
         vec![t.api_key],

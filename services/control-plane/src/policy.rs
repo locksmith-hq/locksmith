@@ -511,6 +511,11 @@ pub async fn sync_agent(
 /// `None` covers every production environment. Only while `protect_production` is on; a grant whose giver is unknown
 /// (made by this policy service, or before givers were recorded with no person in the ledger) stays. A person's agent
 /// is left to [`sync_agent`]. Each revoke is a ledger event by the `policy` service. Answers how many were revoked.
+///
+/// The giver is judged by their role *now*, as the owner chose ("revoke grants from people who don't manage the
+/// project now"): a grant a manager gave stays only while they still manage the project or are still in the
+/// workspace. So re-tagging, or switching the policy off and on, also ends production grants from a removed or
+/// demoted manager; a manager gives them again in one step. Grants are never revoked while the policy stays as it is.
 pub async fn revoke_unmanaged_production_grants(
     c: &mut PgConnection,
     source: Arc<dyn ProjectAccessSource>,

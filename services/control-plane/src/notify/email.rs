@@ -267,6 +267,7 @@ pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Render
         let label = match p.kind {
             Kind::HoneyTriggered => "Secret",
             Kind::SignInPassGiven => "User",
+            Kind::SecurityAlert if p.reason.as_deref() == Some("sign_in_failures") => "User",
             _ => "Agent",
         };
         rows.push((label.to_owned(), name.clone()));

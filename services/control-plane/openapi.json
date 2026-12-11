@@ -1650,6 +1650,72 @@
         },
         "type": "object"
       },
+      "Decoy": {
+        "description": "A decoy secret. Never its value.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_tripped_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "description": "`project / environment`, for the list.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "template": {
+            "$ref": "#/components/schemas/Template"
+          },
+          "trips": {
+            "description": "How many times something reached for it.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "environment_id",
+          "location",
+          "name",
+          "template",
+          "trips",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "DecoyList": {
+        "description": "The decoys of a workspace, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Decoy"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "DefaultEnvironment": {
         "description": "One environment a new project starts with.",
         "properties": {
@@ -2208,9 +2274,60 @@
           "session.revoked",
           "auth.sign_in_pass.given",
           "binding.pinned",
+          "security.alert",
           "notification.test"
         ],
         "type": "string"
+      },
+      "LedgerHealth": {
+        "description": "The audit ledger's integrity, as the server last checked it.",
+        "properties": {
+          "classic_checkpoints": {
+            "description": "Older checkpoints signed with Ed25519 alone. Any hybrid checkpoint after them covers them too.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "events": {
+            "description": "Events in the workspace's chain.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hybrid_checkpoints": {
+            "description": "Checkpoints signed with Ed25519 and ML-DSA-65 together (post-quantum).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_verified_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_verify_ok": {
+            "description": "The last `locksmith-audit verify` run: `true` when the chain checked out; `null` when never run.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "latest_checkpoint_hybrid": {
+            "description": "Whether the newest checkpoint is hybrid; `null` when there is none yet.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "events",
+          "hybrid_checkpoints",
+          "classic_checkpoints",
+          "latest_checkpoint_hybrid",
+          "last_verify_ok",
+          "last_verified_at"
+        ],
+        "type": "object"
       },
       "Level": {
         "description": "How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is\nfor the record.",
@@ -2232,6 +2349,13 @@
             ]
           },
           "audit_days": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "decoys": {
             "format": "int64",
             "type": [
               "integer",
@@ -2281,7 +2405,8 @@
           "agents",
           "workload_identities",
           "relayed_requests_per_month",
-          "audit_days"
+          "audit_days",
+          "decoys"
         ],
         "type": "object"
       },
@@ -2988,6 +3113,27 @@
           "name",
           "provider",
           "auth_method"
+        ],
+        "type": "object"
+      },
+      "NewDecoy": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "description": "The name it shows under, like any secret's (`AWS_ACCESS_KEY_ID`).",
+            "type": "string"
+          },
+          "template": {
+            "$ref": "#/components/schemas/Template",
+            "description": "What its generated value looks like."
+          }
+        },
+        "required": [
+          "name",
+          "template"
         ],
         "type": "object"
       },
@@ -6120,6 +6266,32 @@
         ],
         "type": "object"
       },
+      "QuantumReadiness": {
+        "description": "How much of the workspace is sealed against a future quantum computer.",
+        "properties": {
+          "classic_seal_keys": {
+            "description": "Older environment seal keys that are X25519 alone.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "classic_sealed_versions": {
+            "description": "Secret versions whose data key is still sealed with X25519 alone; the gateway re-seals them to X-Wing.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "xwing_seal_keys": {
+            "description": "Environment seal keys that are X-Wing (ML-KEM-768 + X25519).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "xwing_seal_keys",
+          "classic_seal_keys",
+          "classic_sealed_versions"
+        ],
+        "type": "object"
+      },
       "RegisteredClient": {
         "properties": {
           "client_id": {
@@ -6396,6 +6568,47 @@
         ],
         "type": "object"
       },
+      "Rule": {
+        "description": "The closed set of detections. Their keys are the `security_rule_settings.rule` values.",
+        "enum": [
+          "denied_burst",
+          "sign_in_failures"
+        ],
+        "type": "string"
+      },
+      "RuleSettings": {
+        "description": "A detection's effective settings: the built-in default, or a paid build's override.",
+        "properties": {
+          "customized": {
+            "description": "`false` while the built-in default applies.",
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/Rule"
+          },
+          "threshold": {
+            "description": "How many matching events by one actor inside the window raise an alert.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "window_minutes": {
+            "description": "The window, in minutes.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rule",
+          "enabled",
+          "threshold",
+          "window_minutes",
+          "customized"
+        ],
+        "type": "object"
+      },
       "SealKey": {
         "description": "An environment's seal key: the public half and the core's hybrid signature over\n(org, environment, key id, public key). Public data only: the wrapped private key is never\nreturned. The signature binds internal ids, which come as opaque `_ref` values (base64url of the 16 bytes).",
         "properties": {
@@ -6610,6 +6823,108 @@
           "key_id",
           "ciphertext",
           "wrapped_dek"
+        ],
+        "type": "object"
+      },
+      "SecurityEvent": {
+        "description": "One decoy trip or alert, as the overview lists it.",
+        "properties": {
+          "actor": {
+            "description": "Who acted, as the ledger names them (`agent:<id>`, `user:<id>`, `service:<code>`).",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "count": {
+            "description": "How many events an alert counted.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "detail": {
+            "description": "An alert's detection (`denied_burst`, `sign_in_failures`); a trip's route (`relay.attempt`, `material`, ...).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`honey.triggered` or `security.alert`.",
+            "type": "string"
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "target": {
+            "description": "What it was about (`secret:<id>`, `agent:<id>`, `org:<id>`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "seq",
+          "kind",
+          "actor",
+          "target",
+          "detail",
+          "count",
+          "at"
+        ],
+        "type": "object"
+      },
+      "SecurityOverview": {
+        "description": "What a workspace's owners and admins see first on the Security page.",
+        "properties": {
+          "alerts_7d": {
+            "description": "Detection alerts in the last 7 days.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "decoys": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "ledger": {
+            "$ref": "#/components/schemas/LedgerHealth"
+          },
+          "quantum": {
+            "$ref": "#/components/schemas/QuantumReadiness"
+          },
+          "recent": {
+            "description": "The newest trips and alerts, newest first (20 at most).",
+            "items": {
+              "$ref": "#/components/schemas/SecurityEvent"
+            },
+            "type": "array"
+          },
+          "rules": {
+            "description": "Each detection's effective settings.",
+            "items": {
+              "$ref": "#/components/schemas/RuleSettings"
+            },
+            "type": "array"
+          },
+          "trips_7d": {
+            "description": "Decoy trips in the last 7 days.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decoys",
+          "trips_7d",
+          "alerts_7d",
+          "recent",
+          "rules",
+          "ledger",
+          "quantum"
         ],
         "type": "object"
       },
@@ -7313,6 +7628,16 @@
           }
         },
         "type": "object"
+      },
+      "Template": {
+        "description": "What a decoy imitates: the `secrets.honey_template` values (migration 0021).",
+        "enum": [
+          "aws_access_key",
+          "github_pat",
+          "slack_token",
+          "generic_api_key"
+        ],
+        "type": "string"
       },
       "TestState": {
         "enum": [
@@ -18739,6 +19064,121 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/environments/{environment_id}/decoys": {
+      "post": {
+        "description": "Creates a secret that looks real and is valid nowhere, with a value generated in the template's shape and sealed like any version. It lists and deletes like any secret, so only managers can tell it apart. Every use of it is refused and writes `honey.triggered` to the audit ledger, which notifies the owners.",
+        "operationId": "create_decoy",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Environment id",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDecoy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decoy"
+                }
+              }
+            },
+            "description": "Planted",
+            "headers": {
+              "Location": {
+                "description": "The workspace's decoys",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Plant a decoy secret (owners and admins)",
+        "tags": [
+          "security"
+        ]
+      }
+    },
     "/v1/projects/{project_id}/environments/{environment_id}/restricted": {
       "put": {
         "operationId": "set_environment_restricted",
@@ -20376,6 +20816,139 @@
         ]
       }
     },
+    "/v1/security/decoys": {
+      "get": {
+        "operationId": "list_decoys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecoyList"
+                }
+              }
+            },
+            "description": "Every decoy, newest first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "List the workspace's decoys (owners and admins)",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/v1/security/overview": {
+      "get": {
+        "description": "Decoys and their trips, detection alerts, each detection's settings, the audit ledger's integrity and how much is sealed post-quantum. Counts and ids only: never a value, a name of a person or a request body.",
+        "operationId": "get_security_overview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityOverview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The workspace's security overview (owners and admins)",
+        "tags": [
+          "security"
+        ]
+      }
+    },
     "/v1/setup": {
       "post": {
         "operationId": "claim_setup",
@@ -21597,6 +22170,10 @@
     },
     {
       "name": "secrets"
+    },
+    {
+      "description": "Decoy secrets, detection alerts, ledger integrity and post-quantum readiness (owners and admins)",
+      "name": "security"
     },
     {
       "description": "Notes from whoever runs this Locksmith to its users, by plan; human bearer token only",

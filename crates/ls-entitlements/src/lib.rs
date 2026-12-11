@@ -29,10 +29,16 @@ pub enum Feature {
     OwnKey,
     DedicatedDatabase,
     SubOrganizations,
+    /// Security watch: change a detection's threshold, window or switch.
+    SecurityTuning,
+    /// Security watch: send security events to signed HTTPS hooks.
+    SecurityHooks,
+    /// Security watch: block an agent and end its sessions when it trips a detection.
+    AutoResponse,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 15] = [
+    pub const ALL: [Feature; 18] = [
         Feature::Groups,
         Feature::Approvals,
         Feature::NotificationChannels,
@@ -48,6 +54,9 @@ impl Feature {
         Feature::OwnKey,
         Feature::DedicatedDatabase,
         Feature::SubOrganizations,
+        Feature::SecurityTuning,
+        Feature::SecurityHooks,
+        Feature::AutoResponse,
     ];
 
     /// Stable wire name, used in plan rows, license files and error messages.
@@ -68,6 +77,9 @@ impl Feature {
             Feature::OwnKey => "own_key",
             Feature::DedicatedDatabase => "dedicated_database",
             Feature::SubOrganizations => "sub_organizations",
+            Feature::SecurityTuning => "security_tuning",
+            Feature::SecurityHooks => "security_hooks",
+            Feature::AutoResponse => "auto_response",
         }
     }
 
@@ -88,10 +100,12 @@ pub enum Limit {
     WorkloadIdentities,
     RelayedRequestsPerMonth,
     AuditDays,
+    /// Decoy secrets in a workspace.
+    Decoys,
 }
 
 impl Limit {
-    pub const ALL: [Limit; 7] = [
+    pub const ALL: [Limit; 8] = [
         Limit::Users,
         Limit::Projects,
         Limit::EnvironmentsPerProject,
@@ -99,6 +113,7 @@ impl Limit {
         Limit::WorkloadIdentities,
         Limit::RelayedRequestsPerMonth,
         Limit::AuditDays,
+        Limit::Decoys,
     ];
 
     pub fn key(self) -> &'static str {
@@ -110,6 +125,7 @@ impl Limit {
             Limit::WorkloadIdentities => "workload_identities",
             Limit::RelayedRequestsPerMonth => "relayed_requests_per_month",
             Limit::AuditDays => "audit_days",
+            Limit::Decoys => "decoys",
         }
     }
 

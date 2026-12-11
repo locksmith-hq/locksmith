@@ -38,6 +38,7 @@ mod reseal;
 mod responses;
 mod sealed;
 pub(crate) mod secrets;
+mod security;
 mod session;
 mod setup;
 mod shares;
@@ -105,6 +106,9 @@ pub fn router() -> OpenApiRouter<AppState> {
             default_environments::put
         ))
         .routes(routes!(entitlements::get))
+        .routes(routes!(security::create))
+        .routes(routes!(security::list_decoys))
+        .routes(routes!(security::overview))
         .routes(routes!(agent_profiles::list))
         .routes(routes!(announcements::list))
         .routes(routes!(announcements::seen))

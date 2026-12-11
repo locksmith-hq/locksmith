@@ -276,6 +276,20 @@ pub mod kind {
     /// A sync ran (outcome `ok` or `error`): the ids above, the counts written (`created`, `updated`, `deleted`,
     /// `failed`) and, when it failed, `reason`. Never a key name or a value.
     pub const INTEGRATION_SYNC_RAN: Code = Code::new("integration.sync_ran");
+    /// Security watch: a decoy secret was made (its template in `reason`; never its value).
+    pub const DECOY_CREATED: Code = Code::new("decoy.created");
+    /// Security watch: someone or something reached for a decoy secret. Always refused.
+    pub const HONEY_TRIGGERED: Code = Code::new("honey.triggered");
+    /// Security watch: a detection found a pattern in the ledger (`rule`, `count`, `window_minutes`).
+    pub const SECURITY_ALERT: Code = Code::new("security.alert");
+    /// Security watch: a detection's threshold, window or switch changed (`rule`).
+    pub const SECURITY_RULES_CHANGED: Code = Code::new("security.rules_changed");
+    /// Security watch: a signed security hook was added or removed (`hook`: its name).
+    pub const SECURITY_HOOK_ADDED: Code = Code::new("security.hook_added");
+    pub const SECURITY_HOOK_REMOVED: Code = Code::new("security.hook_removed");
+    /// Security watch: an automatic response blocked an agent and ended its sessions (`rule`,
+    /// `sessions_revoked`).
+    pub const AGENT_QUARANTINED: Code = Code::new("agent.quarantined");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -372,6 +386,13 @@ pub mod kind {
         INTEGRATION_SYNC_CHANGED,
         INTEGRATION_SYNC_DELETED,
         INTEGRATION_SYNC_RAN,
+        DECOY_CREATED,
+        HONEY_TRIGGERED,
+        SECURITY_ALERT,
+        SECURITY_RULES_CHANGED,
+        SECURITY_HOOK_ADDED,
+        SECURITY_HOOK_REMOVED,
+        AGENT_QUARANTINED,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -490,6 +511,23 @@ pub mod attr {
     /// Which network a relayed call went to: `internal` for one of a self-hosted install's
     /// internal hosts (absent: the public internet, or a host the binding itself allows).
     pub const NETWORK: Code = Code::new("network");
+    /// Security watch: the detection that raised an alert (`denied_burst`, `sign_in_failures`, `decoy`).
+    pub const RULE: Code = Code::new("rule");
+    /// Security watch: how many matching events an alert counted.
+    pub const COUNT: Code = Code::new("count");
+    /// Security watch: the window an alert counted over, in minutes.
+    pub const WINDOW_MINUTES: Code = Code::new("window_minutes");
+    /// Security watch: an alert's threshold.
+    pub const THRESHOLD: Code = Code::new("threshold");
+    /// Security watch: the ledger kind of the event that reached for a decoy (`relay.attempt`,
+    /// `share.created`, ...), or `material` for the gateway's material fetch.
+    pub const VIA: Code = Code::new("via");
+    /// Security watch: the actor an alert is about (`agent:<uuid>`, `user:<uuid>`) as a
+    /// [`Text`](super::Text), so a burst by a service or a person is named the same way.
+    pub const SUBJECT: Code = Code::new("subject");
+    /// Security watch: a security hook's name (a [`Text`](super::Text) the API checks against
+    /// `[a-z0-9][a-z0-9-]{0,39}`).
+    pub const HOOK: Code = Code::new("hook");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -541,6 +579,13 @@ pub mod attr {
         DELETED,
         FAILED,
         NETWORK,
+        RULE,
+        COUNT,
+        WINDOW_MINUTES,
+        THRESHOLD,
+        VIA,
+        SUBJECT,
+        HOOK,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -557,9 +602,11 @@ pub mod service {
     pub const DEV_AUTH: Code = Code::new("dev_auth");
     /// A `locksmith` command run on the server by whoever runs the install.
     pub const SERVER_COMMAND: Code = Code::new("server_command");
+    /// The security watch: detections and automatic responses.
+    pub const SECURITY: Code = Code::new("security");
 
     /// Every service code: the allow-list a request string is checked against.
-    pub const ALL: &[Code] = &[GATEWAY, CONTROL_PLANE, DEV_AUTH, SERVER_COMMAND];
+    pub const ALL: &[Code] = &[GATEWAY, CONTROL_PLANE, DEV_AUTH, SERVER_COMMAND, SECURITY];
 
     /// The code spelled `s`, if it is on the allow-list.
     pub fn lookup(s: &str) -> Option<Code> {

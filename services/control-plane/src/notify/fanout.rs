@@ -197,6 +197,18 @@ fn id_attr(attrs: &str, key: &str) -> Option<Uuid> {
     Uuid::try_parse(v.get(key)?.get("id")?.as_str()?).ok()
 }
 
+/// A `text` attribute (`{"<key>": {"text": "..."}}`), or `None`.
+fn text_attr(attrs: &str, key: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
+    Some(v.get(key)?.get("text")?.as_str()?.to_owned())
+}
+
+/// A `code` attribute (`{"<key>": {"code": "..."}}`), or `None`.
+fn code_attr(attrs: &str, key: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
+    Some(v.get(key)?.get("code")?.as_str()?.to_owned())
+}
+
 /// A `host` or `text` attribute (`{"<key>": {"host": "api.example.com"}}`), or `None`, if it reads
 /// as a host name: letters, digits, dots, hyphens, colons and brackets only.
 fn host_attr(attrs: &str, key: &str) -> Option<String> {
@@ -258,16 +270,35 @@ async fn payload(
             Some(member) => member_email(&mut *c, member).await?,
             None => None,
         }
+    } else if kind == Kind::SecurityAlert {
+        // Who the alert is about: an agent by name, a person by email.
+        match parse_ref(text_attr(ev.try_get("attrs")?, "subject").as_deref()) {
+            Some((k, id)) if k == "user" => match Uuid::try_parse(&id) {
+                Ok(user) => member_email(&mut *c, user).await?,
+                Err(_) => None,
+            },
+            Some((k, id)) => object_name(&mut *c, org_id, &k, &id).await?,
+            None => None,
+        }
+    } else if kind == Kind::HoneyTriggered {
+        // The decoy, by name.
+        match &target {
+            Some((k, id)) if k == "secret" => match Uuid::try_parse(id) {
+                Ok(secret) => secret_name(&mut *c, org_id, secret).await?,
+                Err(_) => None,
+            },
+            _ => None,
+        }
     } else {
         match &target {
             Some((kind, id)) => object_name(&mut *c, org_id, kind, id).await?,
             None => None,
         }
     };
-    let count = if kind == Kind::SessionRevoked {
-        int_attr(ev.try_get("attrs")?, "sessions_revoked")
-    } else {
-        None
+    let count = match kind {
+        Kind::SessionRevoked => int_attr(ev.try_get("attrs")?, "sessions_revoked"),
+        Kind::SecurityAlert => int_attr(ev.try_get("attrs")?, "count"),
+        _ => None,
     };
     // Gateway events: which secret (by name), the host the gateway recorded, and why it refused.
     let gateway = matches!(
@@ -288,6 +319,11 @@ async fn payload(
             .then(|| ev.try_get::<String, _>("outcome").ok())
             .flatten();
         (secret, host_attr(attrs, "host"), reason)
+    } else if kind == Kind::SecurityAlert {
+        // The rule, as a code the words switch on.
+        let rule = code_attr(ev.try_get("attrs")?, "rule")
+            .filter(|r| crate::security::Rule::from_key(r).is_some());
+        (None, None, rule)
     } else {
         (None, None, None)
     };

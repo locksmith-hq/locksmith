@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Locksmith schema: security</title>
+  <!--
+    A detail of docs/architecture.html, drawn with the diagram-design skill (default skin, 1280 wide).
+    To update: "/diagram-design:diagram-design update docs/architecture-schema-security.html: <what changed>".
+    Budget: 4 boxes, 1 arrow, 1 orange element. Geometry sits on a 4px grid.
+  -->
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --color-link:    #2e5aa8;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1360px; width: 100%; min-width: 0; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 0.75rem;
+    }
+
+
+    .note { max-width: 70ch; font-size: 0.9rem; line-height: 1.5; color: var(--color-muted); margin-bottom: 1rem; }
+    .links { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 0.5rem; }
+    .links:last-of-type { margin-bottom: 1.5rem; }
+    .links a {
+      font-size: 0.8rem; line-height: 1; padding: 7px 10px; border-radius: 6px; text-decoration: none;
+      color: var(--color-ink); background: #ffffff; border: 1px solid rgba(45,49,66,0.16);
+    }
+    .links a:hover { border-color: var(--color-ink); }
+    .links a:focus-visible { outline: 2px solid #2e5aa8; outline-offset: 2px; }
+    .links a[aria-current="page"] { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); }
+    .links.sub a { font-size: 0.75rem; padding: 6px 8px; background: transparent; }
+    .links.sub a[aria-current="page"] { background: rgba(45,49,66,0.08); color: var(--color-ink); border-color: rgba(45,49,66,0.45); font-weight: 600; }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <h1>Security: detections tuned per org, hooks that receive signed events</h1>
+    <p class="note">Read from <code>services/control-plane/migrations</code> (0070). Every table carries <code>org_id</code> under forced row-level security and keeps deleted rows. Decoys are <code>secrets</code> rows of kind <code>honey</code>; trips and alerts are ledger events, so nothing here holds a secret or a key.</p>
+    <nav class="links" aria-label="Diagram types">
+      <a href="architecture-getting-started.html">Start here</a>
+      <a href="architecture.html">Architecture</a>
+      <a href="architecture-sign-in.html">Sequences</a>
+      <a href="architecture-relay-checks.html">Flowcharts</a>
+      <a href="architecture-agent-session.html">States</a>
+      <a href="architecture-local-stack.html">Deployment</a>
+      <a href="architecture-database-schema.html" aria-current="page">Database schema</a>
+    </nav>
+    <nav class="links sub" aria-label="Database schema diagrams">
+      <a href="architecture-database-schema.html">Secrets</a>
+      <a href="architecture-schema-people.html">People</a>
+      <a href="architecture-schema-project-settings.html">Project settings</a>
+      <a href="architecture-schema-groups.html">Groups and access</a>
+      <a href="architecture-schema-agents.html">Agents</a>
+      <a href="architecture-schema-agent-sign-in.html">Agent sign-in and MCP</a>
+      <a href="architecture-schema-gateway.html">Gateway</a>
+      <a href="architecture-schema-oauth.html">OAuth connections</a>
+      <a href="architecture-schema-audit-ledger.html">Audit ledger</a>
+      <a href="architecture-schema-audit-streaming.html">Audit streaming</a>
+      <a href="architecture-schema-notifications.html">Notifications</a>
+      <a href="architecture-schema-security.html" aria-current="page">Security</a>
+      <a href="architecture-schema-plans.html">Plans and limits</a>
+      <a href="architecture-schema-share-links.html">Share links</a>
+      <a href="architecture-schema-integrations.html">Integrations</a>
+      <a href="architecture-schema-retention.html">Deleted rows</a>
+    </nav>
+
+        <div class="diagram-container">
+      <svg viewBox="0 0 1280 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-security-title architecture-schema-security-desc">
+        <title id="architecture-schema-security-title">Locksmith schema: security</title>
+        <desc id="architecture-schema-security-desc">Database schema diagram of security_rule_settings and security_hooks, with the detection and responder cursors on notification_cursors; alerts and decoy trips are rows of audit_events.</desc>
+        <defs>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Table: public.security_rule_settings -->
+        <rect x="40" y="72" width="320" height="196" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="40" y="72" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="40" y="92" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="40" y1="100" x2="360" y2="100" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="52" y="90" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.security_rule_settings</text>
+        <rect x="308" y="80" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="328" y="89" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="40" y="100" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="52" y="116" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">org_id</text>
+        <rect x="188" y="108" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="117" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <rect x="212" y="108" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="222" y="117" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="348" y="116" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → orgs</text>
+        <text x="52" y="140" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">rule</text>
+        <rect x="188" y="132" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="141" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="348" y="140" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <rect x="40" y="148" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="52" y="164" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">enabled</text>
+        <rect x="188" y="156" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="165" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">boolean</text>
+        <text x="52" y="188" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">threshold</text>
+        <rect x="188" y="180" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="189" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="188" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">integer</text>
+        <rect x="40" y="196" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="52" y="212" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">window_minutes</text>
+        <rect x="188" y="204" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="213" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="212" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">integer</text>
+        <text x="52" y="236" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">updated_at</text>
+        <rect x="188" y="228" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="237" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="236" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <text x="52" y="256" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 1 more columns</text>
+        <!-- Table: public.security_hooks -->
+        <rect x="480" y="72" width="320" height="196" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="480" y="72" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="480" y="92" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="480" y1="100" x2="800" y2="100" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="492" y="90" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.security_hooks</text>
+        <rect x="748" y="80" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="768" y="89" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="480" y="100" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="492" y="116" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">org_id</text>
+        <rect x="628" y="108" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="117" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <rect x="652" y="108" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="662" y="117" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="788" y="116" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → orgs</text>
+        <text x="492" y="140" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">name</text>
+        <rect x="628" y="132" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="141" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="788" y="140" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <rect x="480" y="148" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="492" y="164" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">url</text>
+        <rect x="628" y="156" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="165" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <text x="492" y="188" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">enabled</text>
+        <rect x="628" y="180" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="189" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="188" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">boolean</text>
+        <rect x="480" y="196" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="492" y="212" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">last_status</text>
+        <text x="788" y="212" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">integer</text>
+        <text x="492" y="236" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">failures</text>
+        <rect x="628" y="228" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="237" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="236" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">integer</text>
+        <text x="492" y="256" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 3 more columns</text>
+        <!-- Cursors on public.notification_cursors (drawn on the notifications page) -->
+        <rect x="920" y="72" width="320" height="100" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1" stroke-dasharray="4 3"/>
+        <text x="932" y="90" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">notification_cursors (columns)</text>
+        <line x1="920" y1="100" x2="1240" y2="100" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="932" y="116" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">detect_seq</text>
+        <text x="1228" y="116" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">bigint</text>
+        <text x="932" y="140" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">respond_seq</text>
+        <text x="1228" y="140" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">bigint</text>
+        <text x="932" y="162" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">NULL: not started, begins at the head</text>
+        <!-- The ledger -->
+        <rect x="920" y="244" width="320" height="100" rx="6" fill="#ffffff" stroke="#bf4520" stroke-width="1"/>
+        <text x="932" y="262" fill="#bf4520" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">audit_events (ledger page)</text>
+        <line x1="920" y1="272" x2="1240" y2="272" stroke="rgba(191,69,32,0.30)" stroke-width="1"/>
+        <text x="932" y="290" fill="#2d3142" font-size="11" font-family="'Geist', system-ui, sans-serif">honey.triggered: a decoy was used</text>
+        <text x="932" y="310" fill="#2d3142" font-size="11" font-family="'Geist', system-ui, sans-serif">security.alert: a detection fired</text>
+        <text x="932" y="330" fill="#2d3142" font-size="11" font-family="'Geist', system-ui, sans-serif">index audit_events_security_idx</text>
+        <path d="M 1080,172 V 236" fill="none" stroke="#bf4520" stroke-width="1" marker-end="url(#arrow-accent)"/>
+        <text x="1088" y="208" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">READS AFTER, APPENDS</text>
+        <!-- Legend strip -->
+        <line x1="40" y1="448" x2="1240" y2="448" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="40" y="468" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="488" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="68" y="497" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Table</text>
+        <rect x="140" y="488" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="150" y="497" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="168" y="497" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Constraint: primary key, foreign key, not null</text>
+        <text x="420" y="497" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">uuid → orgs</text>
+        <text x="492" y="497" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Foreign key to a table on another diagram</text>
+        <rect x="720" y="488" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1" stroke-dasharray="4 3"/>
+        <text x="748" y="497" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Columns added to a table drawn on another page</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

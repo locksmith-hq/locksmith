@@ -46,13 +46,16 @@ pub enum Kind {
     /// The gateway bound a secret to the first host an agent sent it to (GW-2).
     #[serde(rename = "binding.pinned")]
     BindingPinned,
+    /// A detection of the security watch saw a burst of refusals or failed sign-ins.
+    #[serde(rename = "security.alert")]
+    SecurityAlert,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -63,6 +66,7 @@ impl Kind {
         Self::SessionRevoked,
         Self::SignInPassGiven,
         Self::BindingPinned,
+        Self::SecurityAlert,
         Self::Test,
     ];
 
@@ -78,6 +82,7 @@ impl Kind {
             Self::SessionRevoked => "session.revoked",
             Self::SignInPassGiven => "auth.sign_in_pass.given",
             Self::BindingPinned => "binding.pinned",
+            Self::SecurityAlert => "security.alert",
             Self::Test => "notification.test",
         }
     }
@@ -94,7 +99,7 @@ impl Kind {
             Self::GrantRevoked => "/access/grants",
             Self::RelayDenied | Self::GitDenied => "/access/activity/blocked",
             Self::BindingPinned => "/access/bindings",
-            Self::HoneyTriggered => "/access/activity",
+            Self::HoneyTriggered | Self::SecurityAlert => "/security",
             Self::SignInPassGiven => "/members",
             Self::Test => "/notifications",
         }
@@ -318,6 +323,30 @@ pub fn describe(p: &Payload) -> Described {
             Level::Info,
             "Organization",
         ),
+        Kind::SecurityAlert if p.reason.as_deref() == Some("sign_in_failures") => words(
+            format!(
+                "Repeated failed sign-ins for {}",
+                p.object_name.as_deref().unwrap_or("a member")
+            ),
+            format!(
+                "{} sign-in attempts failed in a short time. If it was not them, someone may be guessing their code: check with them, and give them a new sign-in only once you know it is them.",
+                p.count.unwrap_or(0)
+            ),
+            Level::Urgent,
+            "Security",
+        ),
+        Kind::SecurityAlert => words(
+            format!(
+                "{} keeps being refused",
+                p.object_name.as_deref().unwrap_or("An agent")
+            ),
+            format!(
+                "Locksmith refused {} of its requests in a short time. It may be probing for secrets it has no grant to. No secret left Locksmith; check what it was asked to do, and block it if that is not expected.",
+                p.count.unwrap_or(0)
+            ),
+            Level::Urgent,
+            "Security",
+        ),
         Kind::HoneyTriggered => words(
             "A honey token was used".into(),
             format!(
@@ -372,6 +401,7 @@ pub async fn catch_up(
     mailer: Option<&Arc<dyn mailer::Mailer>>,
     console_url: Option<&str>,
 ) {
+    crate::security::detect::run_org(db, org_id).await;
     fanout::run_org(db, org_id, mailer.is_some()).await;
     if let Some(mailer) = mailer {
         delivery::deliver_org(db, org_id, mailer.as_ref(), console_url).await;

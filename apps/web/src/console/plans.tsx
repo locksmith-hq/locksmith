@@ -106,6 +106,24 @@ export const FEATURES = {
     title: "Audit streaming",
     about: "Send every audit event to your own SIEM as it happens. Audit file export is in every plan.",
   },
+  securityTuning: {
+    plan: "Team",
+    key: "security_tuning",
+    title: "Detection tuning",
+    about: "Change how many events raise a security alert, over what window, or switch a detection off.",
+  },
+  securityHooks: {
+    plan: "Team",
+    key: "security_hooks",
+    title: "Security webhooks",
+    about: "Send decoy trips and security alerts to your own HTTPS endpoints, each signed with a post-quantum key.",
+  },
+  autoResponse: {
+    plan: "Enterprise",
+    key: "auto_response",
+    title: "Automatic response",
+    about: "Block an agent and end its sessions the moment it touches a decoy.",
+  },
 } as const satisfies Record<string, { plan: PlanId; key: string; title: string; about: string }>;
 export type Feature = keyof typeof FEATURES;
 

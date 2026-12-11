@@ -506,7 +506,7 @@
 @media (prefers-reduced-motion: reduce) {
   [data-slot="spinner"], .ls-loader:not([data-done]) .ls-vault-mark, .ls-tumblers, [data-slot="progress"][data-state="indeterminate"] [data-slot="progress-indicator"] { animation: ls-breathe 2s var(--ease-in-out) infinite !important; }
   .ls-tumblers i { transform: none; background: var(--brand); }
-  .ls-vault-mark[data-animated] :is(.ls-vm-ring, .ls-vm-inner, .ls-vm-bolts, .ls-vm-bolt) { animation: none !important; }
+  .ls-vault-mark[data-animated] :is(.ls-vm-ring, .ls-vm-inner, .ls-vm-bolts, .ls-vm-bolt), .ls-loader .ls-vault-mark :is(.ls-vm-ring, .ls-vm-bolt) { animation: none !important; }
   [data-slot="progress"][data-state="indeterminate"] [data-slot="progress-indicator"] { margin-inline: auto; transform: none !important; }
 }
 }

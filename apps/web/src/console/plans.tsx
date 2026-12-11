@@ -173,7 +173,7 @@ export function useLocked(feature: Feature) {
 }
 
 /** The plan that brings a feature: on a self-hosted install every paid feature comes with an Enterprise licence. */
-export const planFor = (feature: Feature): PlanId => (selfHosted() ? "Enterprise" : FEATURES[feature].plan);
+const planFor = (feature: Feature): PlanId => (selfHosted() ? "Enterprise" : FEATURES[feature].plan);
 
 /** On a self-hosted build with a licence page, the link to it: where a licence that unlocks the feature is added. */
 export function LicenceLink({ variant = "outline" }: { variant?: "outline" | "default" }) {

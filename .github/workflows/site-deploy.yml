@@ -1,0 +1,100 @@
+name: site-deploy
+
+# Publishes the landing page (apps/site) after every main commit that passes `ci`, when it changed the page.
+# - The job runs in the `site` environment (main only). Its two secrets name the deploy identity and where the
+#   hosting's settings are read from; this file holds no account, bucket or address, and the run masks the values it
+#   reads. The hosting and its access are managed outside this repository.
+# - It skips a commit that changed nothing the page is built from (apps/site, the design system, the lockfile).
+# - Run it by hand to publish main's newest commit now.
+# - Until the environment's secrets are set, it builds the page and stops.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: site-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: site
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      - name: Set up?
+        id: ready
+        env:
+          ROLE: ${{ secrets.AWS_ROLE_ARN }}
+          PARAMETER: ${{ secrets.OUTPUTS_PARAMETER }}
+        run: |
+          if [ -n "$ROLE" ] && [ -n "$PARAMETER" ]; then echo "ready=true" >>"$GITHUB_OUTPUT"
+          else echo "ready=false" >>"$GITHUB_OUTPUT"; echo "::notice::the site environment has no deploy secrets yet: building only"; fi
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: steps.ready.outputs.ready == 'true'
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - name: Where it goes
+        id: target
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          PARAMETER: ${{ secrets.OUTPUTS_PARAMETER }}
+        run: |
+          json=$(aws ssm get-parameter --name "$PARAMETER" --query Parameter.Value --output text)
+          for k in site_bucket site_distribution_id waitlist_url; do
+            v=$(jq -r ".$k.value // empty" <<<"$json")
+            [ -n "$v" ] || { echo "::error::the hosting settings have no $k"; exit 1; }
+            echo "::add-mask::$v"
+            echo "$k=$v" >>"$GITHUB_OUTPUT"
+          done
+          live=$(aws s3api head-object --bucket "$(jq -r .site_bucket.value <<<"$json")" --key index.html \
+            --query 'Metadata."public-sha"' --output text 2>/dev/null || true)
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [[ "$live" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$live^{commit}" 2>/dev/null &&
+            git diff --quiet "$live" HEAD -- apps/site design-system package.json package-lock.json turbo.json; then
+            echo "deploy=false" >>"$GITHUB_OUTPUT"; echo "the live page (${live:0:7}) has the same sources: nothing to publish"
+          else
+            echo "deploy=true" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.target.outputs.deploy != 'false'
+        with:
+          node-version: 24
+      - name: Build
+        if: steps.target.outputs.deploy != 'false'
+        env:
+          VITE_WAITLIST_URL: ${{ steps.target.outputs.waitlist_url || 'https://waitlist.invalid' }}
+        run: |
+          npm ci --no-audit --no-fund
+          npx turbo run build --filter=@locksmith/site
+      - name: Publish
+        if: steps.ready.outputs.ready == 'true' && steps.target.outputs.deploy == 'true'
+        env:
+          BUCKET: ${{ steps.target.outputs.site_bucket }}
+          DISTRIBUTION: ${{ steps.target.outputs.site_distribution_id }}
+        run: |
+          dist=apps/site/dist
+          # Hashed files are cached for good, pages never, the rest for an hour. index.html goes last and carries the
+          # commit, which the next run compares with.
+          aws s3 sync "$dist/assets" "s3://$BUCKET/assets" --cache-control "public,max-age=31536000,immutable" --only-show-errors
+          aws s3 sync "$dist" "s3://$BUCKET" --exclude "assets/*" --exclude "*.html" --cache-control "public,max-age=3600" --only-show-errors
+          aws s3 sync "$dist" "s3://$BUCKET" --exclude "*" --include "*.html" --exclude index.html --cache-control "no-cache" --only-show-errors
+          aws s3 sync "$dist" "s3://$BUCKET" --delete --exclude index.html --only-show-errors
+          aws s3 cp "$dist/index.html" "s3://$BUCKET/index.html" --cache-control "no-cache" \
+            --content-type "text/html; charset=utf-8" --metadata "public-sha=$(git rev-parse HEAD)" --only-show-errors
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths '/*' >/dev/null
+          echo "published $(git rev-parse --short HEAD)"

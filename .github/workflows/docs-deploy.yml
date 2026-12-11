@@ -1,0 +1,113 @@
+name: docs-deploy
+
+# Publishes the docs site (apps/docs) after every main commit that passes `ci`, when it changed the docs.
+# - The job runs in the `docs` environment (main only). Its secrets name the deploy identity and where the hosting's
+#   settings are read from; this file holds no account, bucket or address, and the run masks the values it reads. The
+#   hosting and its access are managed outside this repository.
+# - It skips a commit that changed nothing the docs are built from (apps/docs, the design system, the lockfile).
+# - Run it by hand to publish main's newest commit now.
+# - Until the environment's secrets are set, it builds the docs and stops.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: docs-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: docs
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      - name: Set up?
+        id: ready
+        env:
+          ROLE: ${{ secrets.AWS_ROLE_ARN }}
+          PARAMETER: ${{ secrets.OUTPUTS_PARAMETER }}
+        run: |
+          if [ -n "$ROLE" ] && [ -n "$PARAMETER" ]; then echo "ready=true" >>"$GITHUB_OUTPUT"
+          else echo "ready=false" >>"$GITHUB_OUTPUT"; echo "::notice::the docs environment has no deploy secrets yet: building only"; fi
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: steps.ready.outputs.ready == 'true'
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - name: Where it goes
+        id: target
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          PARAMETER: ${{ secrets.OUTPUTS_PARAMETER }}
+          WAITLIST_PARAMETER: ${{ secrets.WAITLIST_PARAMETER }}
+        run: |
+          json=$(aws ssm get-parameter --name "$PARAMETER" --query Parameter.Value --output text)
+          for k in docs_bucket docs_distribution_id docs_url; do
+            v=$(jq -r ".$k.value // empty" <<<"$json")
+            [ -n "$v" ] || { echo "::error::the hosting settings have no $k"; exit 1; }
+            echo "::add-mask::$v"
+            echo "$k=$v" >>"$GITHUB_OUTPUT"
+          done
+          # The waiting list form is optional: without it the docs show the notice alone.
+          if [ -n "$WAITLIST_PARAMETER" ]; then
+            w=$(aws ssm get-parameter --name "$WAITLIST_PARAMETER" --query Parameter.Value --output text | jq -r '.waitlist_url.value // empty')
+            if [[ "$w" == https://* ]]; then echo "::add-mask::$w"; echo "waitlist_url=$w" >>"$GITHUB_OUTPUT"; fi
+          fi
+          live=$(aws s3api head-object --bucket "$(jq -r .docs_bucket.value <<<"$json")" --key index.html \
+            --query 'Metadata."public-sha"' --output text 2>/dev/null || true)
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [[ "$live" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$live^{commit}" 2>/dev/null &&
+            git diff --quiet "$live" HEAD -- apps/docs design-system package.json package-lock.json turbo.json; then
+            echo "deploy=false" >>"$GITHUB_OUTPUT"; echo "the live docs (${live:0:7}) have the same sources: nothing to publish"
+          else
+            echo "deploy=true" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.target.outputs.deploy != 'false'
+        with:
+          node-version: 24
+      - name: Build
+        if: steps.target.outputs.deploy != 'false'
+        env:
+          DOCS_SITE_URL: ${{ steps.target.outputs.docs_url || 'https://docs.invalid' }}
+          VITE_WAITLIST_URL: ${{ steps.target.outputs.waitlist_url }}
+        run: |
+          npm ci --no-audit --no-fund
+          # The kit and other workspace dependencies through turbo, then the docs with their address (turbo would
+          # filter DOCS_SITE_URL out of the task's environment).
+          npx turbo run build --filter='@locksmith/docs^...'
+          DOCS_BASE=/ npm run build -w @locksmith/docs
+          [ -f apps/docs/dist/index.html ] && [ -f apps/docs/dist/404.html ] || { echo "::error::the build left no index.html or 404.html"; exit 1; }
+      - name: Publish
+        if: steps.ready.outputs.ready == 'true' && steps.target.outputs.deploy == 'true'
+        env:
+          BUCKET: ${{ steps.target.outputs.docs_bucket }}
+          DISTRIBUTION: ${{ steps.target.outputs.docs_distribution_id }}
+        run: |
+          dist=apps/docs/dist
+          # Hashed files first, cached for a year; pages and the rest for five minutes; the Markdown copies with their own
+          # type; then old files go. index.html goes last and carries the commit, which the next run compares with.
+          aws s3 sync "$dist/assets" "s3://$BUCKET/assets" --cache-control "public,max-age=31536000,immutable" --only-show-errors
+          aws s3 sync "$dist" "s3://$BUCKET" --exclude "assets/*" --exclude "*.md" --exclude index.html \
+            --cache-control "public,max-age=300" --only-show-errors
+          aws s3 sync "$dist" "s3://$BUCKET" --exclude "*" --include "*.md" \
+            --content-type "text/markdown; charset=utf-8" --cache-control "public,max-age=300" --only-show-errors
+          aws s3 sync "$dist" "s3://$BUCKET" --delete --exclude index.html --only-show-errors
+          aws s3 cp "$dist/index.html" "s3://$BUCKET/index.html" --cache-control "public,max-age=300" \
+            --content-type "text/html; charset=utf-8" --metadata "public-sha=$(git rev-parse HEAD)" --only-show-errors
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths '/*' >/dev/null
+          echo "published $(git rev-parse --short HEAD)"

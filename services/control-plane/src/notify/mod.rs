@@ -326,10 +326,10 @@ pub fn describe(p: &Payload) -> Described {
         Kind::SecurityAlert if p.reason.as_deref() == Some("sign_in_failures") => words(
             format!(
                 "Repeated failed sign-ins for {}",
-                p.object_name.as_deref().unwrap_or("a member")
+                p.object_name.as_deref().unwrap_or("your account")
             ),
             format!(
-                "{} sign-in attempts failed in a short time. If it was not them, someone may be guessing their code: check with them, and give them a new sign-in only once you know it is them.",
+                "{} sign-in codes for this account were used up by wrong guesses in a short time. If it was not you, someone may be trying to sign in as you: keep your email account safe and tell a workspace owner.",
                 p.count.unwrap_or(0)
             ),
             Level::Urgent,

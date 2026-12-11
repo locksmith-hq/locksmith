@@ -1455,7 +1455,7 @@ pub async fn sync_spec(
                 let versions: Vec<(Uuid, i32)> = sql::query_as(
                     "SELECT s.id, max(v.version) FROM secrets s \
                      JOIN secret_versions v ON v.org_id = s.org_id AND v.secret_id = s.id \
-                     WHERE s.id = ANY($1) GROUP BY s.id",
+                     WHERE s.id = ANY($1) AND s.kind <> 'honey' GROUP BY s.id",
                 )
                 .bind(&cred_ids)
                 .fetch_all(&mut *c)
@@ -1487,11 +1487,13 @@ pub async fn sync_spec(
                         (None, None) => {}
                     }
                 }
-                // Every secret of the environment with a value, except the connection's own sign-in secrets.
+                // Every secret of the environment with a value, except the connection's own sign-in secrets and
+                // decoys: a decoy is never pushed to a provider, and the gateway's fetch of it would trip it. (A decoy
+                // picked as a sign-in secret reads as having no value, above.)
                 let secrets: Vec<(String, Uuid, i32)> = sql::query_as(
                     "SELECT s.name, s.id, max(v.version) FROM secrets s \
                      JOIN secret_versions v ON v.org_id = s.org_id AND v.secret_id = s.id \
-                     WHERE s.environment_id = $1 AND NOT (s.id = ANY($2)) \
+                     WHERE s.environment_id = $1 AND NOT (s.id = ANY($2)) AND s.kind <> 'honey' \
                      GROUP BY s.id, s.name ORDER BY s.name",
                 )
                 .bind(environment_id)

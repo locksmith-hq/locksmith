@@ -88,11 +88,13 @@ impl Rule {
         }
     }
 
-    /// The built-in settings: ten refusals in ten minutes; five failed sign-ins in fifteen.
+    /// The built-in settings: ten refusals in ten minutes; two used-up sign-in codes (or unverified-email
+    /// refusals) in an hour. A sign-in failure is written to the person's own ledger (their personal workspace), so
+    /// that rule tells the person whose account it is, and each code is only used up after five wrong tries.
     pub fn default_settings(self) -> RuleSettings {
         let (threshold, window_minutes) = match self {
             Rule::DeniedBurst => (10, 10),
-            Rule::SignInFailures => (5, 15),
+            Rule::SignInFailures => (2, 60),
         };
         RuleSettings {
             rule: self,

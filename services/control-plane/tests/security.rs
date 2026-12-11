@@ -463,7 +463,7 @@ async fn failed_sign_ins_raise_an_alert_naming_the_person() {
         alerts[0]["body"]
             .as_str()
             .unwrap()
-            .starts_with("5 sign-in attempts failed")
+            .starts_with("5 sign-in codes for this account")
     );
 }
 

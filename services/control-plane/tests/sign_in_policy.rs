@@ -232,3 +232,77 @@ async fn the_policy_decides_method_and_email_code_before_the_workspace_rules() {
         json!("urn:locksmith:problem:sign-in-method-not-allowed")
     );
 }
+
+#[tokio::test]
+async fn a_connection_identity_seen_first_is_never_a_link_target_later() {
+    let (w, _policy) = world().await;
+    // The connection asserts Vic's address before Vic ever signed up.
+    let sso = json!({ "email": "vic@acme.test", "identity_provider": CONNECTION });
+    w.as_with("vic-sso", sso)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    let planted: Uuid = w
+        .row(
+            "SELECT personal_org_id FROM users WHERE subject = $1",
+            "vic-sso",
+        )
+        .await
+        .get("personal_org_id");
+
+    // Vic signs in with Google: a personal workspace of their own, not the one the connection's identity owns.
+    let google = json!({ "email": "vic@acme.test", "identity_provider": "google" });
+    w.as_with("vic-google", google)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    let vic: Uuid = w
+        .row(
+            "SELECT personal_org_id FROM users WHERE subject = $1",
+            "vic-google",
+        )
+        .await
+        .get("personal_org_id");
+    assert_ne!(vic, planted);
+}
+
+#[tokio::test]
+async fn a_connection_identity_cannot_take_an_invite_sent_to_its_address() {
+    let (w, _policy) = world().await;
+    let (_, org) = acme(&w).await;
+    let invite = w
+        .as_("alice")
+        .org(org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "carol@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let token = invite.body["token"].as_str().unwrap().to_owned();
+
+    let sso = json!({ "email": "carol@acme.test", "identity_provider": CONNECTION });
+    let r = w
+        .as_with("carol-sso", sso)
+        .post("/v1/invites/accept", json!({ "token": token }))
+        .await;
+    assert_ne!(r.status, StatusCode::OK);
+    assert_ne!(r.status, StatusCode::NO_CONTENT);
+    let carol: Uuid = w
+        .row("SELECT id FROM users WHERE subject = $1", "carol-sso")
+        .await
+        .get("id");
+    assert_eq!(
+        w.count("memberships", org, &format!("user_id = '{carol}'"))
+            .await,
+        0
+    );
+
+    // Carol signing in with Google takes it.
+    let google = json!({ "email": "carol@acme.test", "identity_provider": "google" });
+    let r = w
+        .as_with("carol-google", google)
+        .post("/v1/invites/accept", json!({ "token": token }))
+        .await;
+    assert!(r.status.is_success(), "{:?}", r.body);
+}

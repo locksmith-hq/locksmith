@@ -920,7 +920,9 @@ pub async fn accept(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let user = sql::query("SELECT email, email_verified FROM users WHERE id = $1")
+                let user = sql::query(
+                    "SELECT email, email_verified AND links_by_email AS email_verified FROM users WHERE id = $1",
+                )
                     .bind(me)
                     .fetch_optional(&mut *c)
                     .await?;

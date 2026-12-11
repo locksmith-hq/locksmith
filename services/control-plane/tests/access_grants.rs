@@ -848,7 +848,14 @@ async fn production_tagged_later_ends_the_grants_only_managers_could_give() {
     let ci = t.service_agent("ci").await;
     let env = |e: Uuid| format!("/v1/projects/{}/environments/{e}", t.project);
 
-    // Bob, a member, gives the agent the whole development environment; Olga, the owner, gives it one key there.
+    // Bob, a member, gives the agent one key and then the whole development environment; Olga, the owner, gives it
+    // the same key again, which makes the key grant hers.
+    t.give_many(
+        "bob",
+        json!({ "agents": [ci], "targets": [{ "project_id": t.project, "environment_id": t.dev_env, "secret_id": t.api_key }] }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
     t.give_many(
         "bob",
         json!({ "agents": [ci], "targets": [{ "project_id": t.project, "environment_id": t.dev_env }] }),

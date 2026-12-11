@@ -22,3 +22,6 @@ UPDATE agent_grants g
 ALTER TABLE users FORCE ROW LEVEL SECURITY;
 ALTER TABLE audit_events FORCE ROW LEVEL SECURITY;
 ALTER TABLE agent_grants FORCE ROW LEVEL SECURITY;
+
+-- A manager giving a key the agent already holds takes the grant over (`grant_batch::give_agent_key`).
+GRANT UPDATE (created_by) ON agent_grants TO locksmith_app;

@@ -2457,7 +2457,7 @@
             "type": "string"
           },
           "versions": {
-            "description": "`min_version..=primary_version`; empty unless the key is enabled and the agent has a live grant.",
+            "description": "The primary version and the asked `version` when it lies in `min_version..=primary_version`;\nempty unless the key is enabled and the agent has a live grant.",
             "items": {
               "$ref": "#/components/schemas/KmsVersionMaterial"
             },
@@ -9360,6 +9360,17 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            }
+          },
+          {
+            "description": "The version a ciphertext, signature or MAC names, when the operation reads one. The answer\ncarries the primary version and this one (when it is still live), never the whole history.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           {

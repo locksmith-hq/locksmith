@@ -1,4 +1,4 @@
-//! Key management (docs/design/kms.md): keys a project keeps in Locksmith that its agents use and never hold.
+//! Key management (crates/ls-kms/README.md): keys a project keeps in Locksmith that its agents use and never hold.
 //!
 //! - Keys: `POST /v1/kms/keys`, `GET /v1/projects/{project_id}/kms/keys`, `GET|PATCH /v1/kms/keys/{key_id}`.
 //!   A key has a spec ([`ls_kms::KeySpec`]: AES-256-GCM, HMAC-SHA-256, X-Wing, ML-DSA-65/87, Ed25519+ML-DSA-65,
@@ -1430,6 +1430,10 @@ pub async fn delete_grant(
 pub struct MaterialParams {
     /// The agent asking. Its grant decides `operations`.
     pub agent_id: Uuid,
+    /// The version a ciphertext, signature or MAC names, when the operation reads one. The answer
+    /// carries the primary version and this one (when it is still live), never the whole history.
+    #[serde(default)]
+    pub version: Option<u32>,
 }
 
 /// One version's wrapped seed, for the gateway to unwrap. Never the seed.
@@ -1455,7 +1459,8 @@ pub struct KmsKeyMaterial {
     pub min_version: u32,
     /// What the agent's grant allows now: empty without a live grant.
     pub operations: Vec<String>,
-    /// `min_version..=primary_version`; empty unless the key is enabled and the agent has a live grant.
+    /// The primary version and the asked `version` when it lies in `min_version..=primary_version`;
+    /// empty unless the key is enabled and the agent has a live grant.
     pub versions: Vec<KmsVersionMaterial>,
 }
 
@@ -1489,7 +1494,15 @@ pub async fn internal_material(
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                material_for(c, kms.as_deref(), org_id, key_id, params.agent_id).await
+                material_for(
+                    c,
+                    kms.as_deref(),
+                    org_id,
+                    key_id,
+                    params.agent_id,
+                    params.version,
+                )
+                .await
             })
         })
         .await?;
@@ -1497,33 +1510,44 @@ pub async fn internal_material(
 }
 
 /// The material an agent may use on a key, rotating it first when its schedule is due. Inside the bound org.
-/// Public for the certificates code, which signs with a key the same way the gateway does.
+///
+/// Ordinary reads take no row lock, so concurrent uses of one key do not queue. Only when a
+/// scheduled rotation is due is the key read again `FOR UPDATE` and checked again, so a rotation
+/// happens once however many requests see it due.
 pub async fn material_for(
     c: &mut PgConnection,
     kms: Option<&dyn DekWrapper>,
     org_id: Uuid,
     key_id: Uuid,
     agent_id: Uuid,
+    version: Option<u32>,
 ) -> Result<KmsKeyMaterial, ApiError> {
-    let mut key = read_key(c, key_id, true).await?;
-    let due = usable(&key)
-        && key
-            .next_rotation_at
-            .is_some_and(|t| t <= OffsetDateTime::now_utc());
-    if due && let Some(kms) = kms {
-        key = rotate_locked(c, kms, org_id, &key).await?;
-        crate::audit::append(
-            c,
-            org_id,
-            &key_event(
-                kind::KMS_KEY_ROTATED,
-                crate::audit::KMS_ROTATION_ACTOR,
+    let due = |k: &KmsKey| {
+        usable(k)
+            && k.next_rotation_at
+                .is_some_and(|t| t <= OffsetDateTime::now_utc())
+    };
+    let mut key = read_key(c, key_id, false).await?;
+    if due(&key)
+        && let Some(kms) = kms
+    {
+        let locked = read_key(c, key_id, true).await?;
+        key = locked;
+        if due(&key) {
+            key = rotate_locked(c, kms, org_id, &key).await?;
+            crate::audit::append(
+                c,
                 org_id,
-                &key,
-                |a| a.int(attr::VERSION, i64::from(key.primary_version)),
-            ),
-        )
-        .await?;
+                &key_event(
+                    kind::KMS_KEY_ROTATED,
+                    crate::audit::KMS_ROTATION_ACTOR,
+                    org_id,
+                    &key,
+                    |a| a.int(attr::VERSION, i64::from(key.primary_version)),
+                ),
+            )
+            .await?;
+        }
     }
     let ops: Option<Vec<String>> = sql::query_scalar(
         "SELECT operations FROM kms_key_grants \
@@ -1537,11 +1561,13 @@ pub async fn material_for(
     let versions = if usable(&key) && !operations.is_empty() {
         let rows = sql::query(
             "SELECT version, wrap_key_id, wrapped_key FROM kms_key_versions \
-             WHERE key_id = $1 AND version BETWEEN $2 AND $3 ORDER BY version",
+             WHERE key_id = $1 AND (version = $3 OR (version = $4 AND version BETWEEN $2 AND $3)) \
+             ORDER BY version",
         )
         .bind(key_id)
         .bind(key.min_version as i32)
         .bind(key.primary_version as i32)
+        .bind(version.and_then(|v| i32::try_from(v).ok()).unwrap_or(-1))
         .fetch_all(&mut *c)
         .await?;
         rows.iter()

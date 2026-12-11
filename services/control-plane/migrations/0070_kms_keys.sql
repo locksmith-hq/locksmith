@@ -1,4 +1,4 @@
--- Key management (docs/design/kms.md): keys a project keeps in Locksmith and its agents use without ever holding.
+-- Key management (crates/ls-kms/README.md): keys a project keeps in Locksmith and its agents use without ever holding.
 --
 -- A key has a spec (what it does: encrypt, sign or MAC, with which algorithm, several post-quantum) and versions.
 -- Every version is a 32-byte seed the key's material is derived from. The control plane makes the seed, wraps it

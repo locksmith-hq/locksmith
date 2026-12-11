@@ -33,6 +33,23 @@ const AGENT: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a1);
 const KEY: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000e1);
 const KEK: [u8; 32] = [0x42; 32];
 
+/// The gateway's key service, counting every unwrap.
+struct Counting {
+    inner: LocalKeyWrapper,
+    unwraps: Arc<AtomicUsize>,
+}
+
+impl crate::decrypt::Unwrapper for Counting {
+    fn unwrap_dek<'a>(
+        &'a self,
+        wrapped: &'a ls_envelope::WrappedDek,
+        binding: &'a ls_envelope::Binding,
+    ) -> BoxFuture<'a, Result<SecretKey32, ls_envelope::WrapError>> {
+        self.unwraps.fetch_add(1, Ordering::SeqCst);
+        crate::decrypt::Unwrapper::unwrap_dek(&self.inner, wrapped, binding)
+    }
+}
+
 fn wrapper(kek: [u8; 32]) -> LocalKeyWrapper {
     LocalKeyWrapper::new(
         SecretKey32::from_bytes(kek),
@@ -97,6 +114,8 @@ fn local_ring(spec: KeySpec, primary: u32, min: u32) -> KeyRing {
 struct StubKms {
     material: Mutex<Option<KmsMaterial>>,
     uses: Mutex<Vec<KmsUse>>,
+    /// The `version` the gateway asked for on each material read.
+    asked: Mutex<Vec<Option<u32>>>,
     record_fails: AtomicBool,
     record_calls: AtomicUsize,
 }
@@ -106,7 +125,9 @@ impl KmsSource for StubKms {
         &self,
         key_id: Uuid,
         agent_id: Uuid,
+        version: Option<u32>,
     ) -> BoxFuture<'_, Result<KmsMaterial, Internal>> {
+        self.asked.lock().unwrap().push(version);
         let m = self.material.lock().unwrap().clone();
         Box::pin(async move {
             assert_eq!(agent_id, AGENT);
@@ -137,10 +158,12 @@ struct Harness {
     app: Router,
     token: String,
     kms: Arc<StubKms>,
+    unwraps: Arc<AtomicUsize>,
 }
 
 impl Harness {
     fn with_kek(m: Option<KmsMaterial>, kek: [u8; 32]) -> Self {
+        let unwraps = Arc::new(AtomicUsize::new(0));
         let secret = Uuid::now_v7();
         let sealed = seal(ORG, secret, 1, b"unused");
         let decryptor = Decryptor::new(
@@ -151,7 +174,10 @@ impl Harness {
                 version: 1,
                 fetches: AtomicUsize::new(0),
             }),
-            Arc::new(wrapper(kek)),
+            Arc::new(Counting {
+                inner: wrapper(kek),
+                unwraps: unwraps.clone(),
+            }),
             Arc::new(DekCache::new(CacheSettings::default())),
         );
         let signer = AgentTokenSigner::from_seed(Zeroizing::new([9u8; 32])).unwrap();
@@ -195,7 +221,12 @@ impl Harness {
         .with_kms(kms.clone());
         let app =
             app::build(AppState::new(Arc::new(ReadyFlag::new(true))).with_relay(Arc::new(relay)));
-        Self { app, token, kms }
+        Self {
+            app,
+            token,
+            kms,
+            unwraps,
+        }
     }
 
     fn start(m: Option<KmsMaterial>) -> Self {
@@ -634,4 +665,56 @@ fn uses_serialize_like_the_control_plane_expects() {
     assert_eq!(v["operation"], "sign");
     assert_eq!(v["reason"], "no_grant");
     assert!(v.get("key_version").is_none());
+}
+
+#[tokio::test]
+async fn only_the_versions_an_operation_needs_are_unwrapped() {
+    // A key rotated 40 times with no version retired: the history must not cost 40 unwraps.
+    let local_v3 = local_ring(KeySpec::Aes256Gcm, 3, 3);
+    let old = local_v3.encrypt(b"old data", b"").unwrap();
+    let h = Harness::start(Some(
+        material(KeySpec::Aes256Gcm, 40, 1, KeySpec::Aes256Gcm.operations()).await,
+    ));
+    let unwraps = |h: &Harness| h.unwraps.swap(0, Ordering::SeqCst);
+
+    let (status, enc, _) = h.call("encrypt", json!({"plaintext": b64(b"new")})).await;
+    assert_eq!(
+        (status, enc["key_version"].clone()),
+        (StatusCode::OK, json!(40))
+    );
+    assert_eq!(unwraps(&h), 1, "encrypt unwraps only the primary");
+
+    let (status, dec, _) = h.call("decrypt", json!({"ciphertext": b64(&old)})).await;
+    assert_eq!(
+        (status, dec["key_version"].clone()),
+        (StatusCode::OK, json!(3))
+    );
+    assert_eq!(unwraps(&h), 1, "decrypt unwraps only the token's version");
+
+    let (status, re, _) = h.call("re_encrypt", json!({"ciphertext": b64(&old)})).await;
+    assert_eq!(status, StatusCode::OK, "{re}");
+    assert_eq!(
+        unwraps(&h),
+        2,
+        "re_encrypt unwraps the token's version and the primary"
+    );
+
+    // The control plane is asked for the token's version only when the operation reads a token.
+    assert_eq!(*h.kms.asked.lock().unwrap(), vec![None, Some(3), Some(3)]);
+}
+
+#[test]
+fn needed_versions_per_operation() {
+    assert_eq!(needed_versions(Operation::Sign, 9, None), vec![9]);
+    assert_eq!(needed_versions(Operation::GenerateMac, 9, Some(2)), vec![9]);
+    assert_eq!(needed_versions(Operation::Verify, 9, Some(2)), vec![2]);
+    assert_eq!(
+        needed_versions(Operation::Decrypt, 9, None),
+        Vec::<u32>::new()
+    );
+    assert_eq!(
+        needed_versions(Operation::ReEncrypt, 9, Some(2)),
+        vec![2, 9]
+    );
+    assert_eq!(needed_versions(Operation::ReEncrypt, 9, Some(9)), vec![9]);
 }

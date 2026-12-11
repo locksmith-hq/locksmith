@@ -27,6 +27,18 @@ through the Locksmith gateway, with every key quantum-safe by default.
 The control plane only **wraps**; the gateway is the only place a version is **unwrapped**,
 exactly like secret data keys. An agent receives results, never key bytes. There is no export.
 
+`decrypt` and `generate_data_key` do hand the agent a plaintext: the data it encrypted itself, or
+a fresh data key for envelope encryption. That is the point of those operations, and it is the
+one place the rule "agents never receive secret values" bends: the agent gets back only what it
+or its project sealed, never a Locksmith secret and never a key's own bytes. A grant decides
+whether an agent may call them at all, so a key can be encrypt-only for one agent and
+decrypt-only for another. Every copy of a plaintext inside the gateway is wiped when it is
+dropped.
+
+An operation unwraps only the versions it needs: the primary to seal, sign or MAC, the version a
+token names to open or verify, both to re-encrypt. The control plane sends only those, so the
+cost of a call never grows with a key's history.
+
 ## Key types
 
 | Spec | Operations | Quantum safety |

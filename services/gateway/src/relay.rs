@@ -245,7 +245,6 @@ impl Relay {
         }
     }
 
-    /// Replace the AWS route's options (D2): the STS endpoint override for tests and Floci.
     /// Serve Locksmith KMS keys from `source` (the control plane in production).
     pub fn with_kms(mut self, source: Arc<dyn crate::kms::KmsSource>) -> Self {
         self.kms = Some(source);
@@ -256,6 +255,7 @@ impl Relay {
         self.kms.as_ref()
     }
 
+    /// Replace the AWS route's options (D2): the STS endpoint override for tests and Floci.
     pub fn with_aws(mut self, aws: crate::aws::AwsOptions) -> Self {
         self.aws = aws;
         self

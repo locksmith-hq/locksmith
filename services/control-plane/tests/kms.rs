@@ -1,4 +1,4 @@
-//! Key management (docs/design/kms.md): keys, versions, grants, the gateway's material and use routes, against a
+//! Key management (crates/ls-kms/README.md): keys, versions, grants, the gateway's material and use routes, against a
 //! throwaway `postgres:18` container (testcontainers; needs Docker). The key service is the local wrapper, so the
 //! tests can unwrap what the control plane stored and prove the material works, the way the gateway would.
 
@@ -118,11 +118,17 @@ async fn grant(t: &T, key: Uuid, ops: &[&str]) -> Value {
 }
 
 async fn material(t: &T, key: Uuid) -> Value {
+    material_at(t, key, None).await
+}
+
+/// The material, asking also for `version` (the one a ciphertext names), as the gateway does.
+async fn material_at(t: &T, key: Uuid, version: Option<u32>) -> Value {
+    let extra = version.map(|v| format!("&version={v}")).unwrap_or_default();
     t.w.anonymous()
         .header("authorization", &format!("Bearer {TOKEN}"))
         .header("x-locksmith-org", &t.org.to_string())
         .get(&format!(
-            "/internal/v1/kms/keys/{key}/material?agent_id={}",
+            "/internal/v1/kms/keys/{key}/material?agent_id={}{extra}",
             t.agent
         ))
         .await
@@ -206,8 +212,16 @@ async fn a_key_lives_through_versions_and_its_material_works() {
             .await
             .expect(StatusCode::OK);
     assert_eq!(rotated.body["primary_version"], 2);
+    // Without a version asked, only the primary comes: the answer never grows with history.
     let m = material(&t, key).await;
+    assert_eq!(m["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(m["versions"][0]["version"], 2);
+    // Asking for version 1 (what an old ciphertext names) adds it, and only it.
+    let m = material_at(&t, key, Some(1)).await;
     assert_eq!(m["versions"].as_array().unwrap().len(), 2);
+    // A version that does not exist adds nothing.
+    let none = material_at(&t, key, Some(7)).await;
+    assert_eq!(none["versions"].as_array().unwrap().len(), 1);
     let r2 = ring(&t, &m).await;
     // The old version still decrypts; new tokens use version 2.
     let out = r2.decrypt(&old, b"tenant=7").unwrap();
@@ -232,7 +246,7 @@ async fn a_key_lives_through_versions_and_its_material_works() {
         .patch(&format!("/v1/kms/keys/{key}"), json!({ "min_version": 2 }))
         .await
         .expect(StatusCode::OK);
-    let m = material(&t, key).await;
+    let m = material_at(&t, key, Some(1)).await;
     assert_eq!(m["versions"].as_array().unwrap().len(), 1);
     assert!(ring(&t, &m).await.decrypt(&old, b"tenant=7").is_err());
     // Retiring only goes up.

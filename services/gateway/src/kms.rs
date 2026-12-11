@@ -8,7 +8,8 @@
 //! agent's live grant. A key of another org is a `404`. A refused use (no grant, an operation the
 //! grant or the spec does not allow, a disabled key or one pending deletion) is answered `403`
 //! with a fixed reason and recorded as `kms.used` with outcome `denied`. Only then are the
-//! versions unwrapped with the gateway's own KMS credential (binding: the org, the key id, the
+//! versions the operation needs (the primary, the one a token names, or both: never the whole
+//! history) unwrapped with the gateway's own KMS credential (binding: the org, the key id, the
 //! version, purpose `dek-wrap`), the operation runs in memory, and the seeds are dropped
 //! (zeroized) when the handler returns.
 //!
@@ -32,14 +33,16 @@ use ls_kms::{KeyMaterial, KeyRing, KeySpec, KmsError, Operation};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::decrypt::{ControlPlane, Internal};
 use crate::relay::{Relay, error};
 
 /// Largest request body: a 64 KiB input in base64 plus a signature and a context.
 pub const MAX_BODY: usize = 128 * 1024;
-/// Largest material answer: up to a few hundred wrapped versions.
-const MAX_MATERIAL: usize = 512 * 1024;
+/// Largest material answer. The control plane sends at most two versions (the primary and the one
+/// a token names), so this never grows with a key's history.
+const MAX_MATERIAL: usize = 64 * 1024;
 
 /// A key's state and the agent's grant, as the control plane answers it.
 #[derive(Debug, Clone, Deserialize)]
@@ -91,6 +94,7 @@ pub trait KmsSource: Send + Sync {
         &self,
         key_id: Uuid,
         agent_id: Uuid,
+        version: Option<u32>,
     ) -> BoxFuture<'_, Result<KmsMaterial, Internal>>;
     fn record(&self, use_: KmsUse) -> BoxFuture<'_, Result<(), RecordError>>;
 }
@@ -100,9 +104,13 @@ impl KmsSource for ControlPlane {
         &self,
         key_id: Uuid,
         agent_id: Uuid,
+        version: Option<u32>,
     ) -> BoxFuture<'_, Result<KmsMaterial, Internal>> {
         Box::pin(async move {
-            let path = format!("internal/v1/kms/keys/{key_id}/material?agent_id={agent_id}");
+            let mut path = format!("internal/v1/kms/keys/{key_id}/material?agent_id={agent_id}");
+            if let Some(v) = version {
+                path.push_str(&format!("&version={v}"));
+            }
             let body = self.internal_get(&path, MAX_MATERIAL).await?;
             serde_json::from_slice(&body).map_err(|_| Internal::BadResponse)
         })
@@ -125,7 +133,7 @@ impl KmsSource for ControlPlane {
     }
 }
 
-/// The request body. Byte fields are standard base64.
+/// The request body. Byte fields are standard base64. Every field is wiped when it is dropped.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct OpRequest {
@@ -145,6 +153,23 @@ struct OpRequest {
     signature: Option<String>,
     #[serde(default)]
     mac: Option<String>,
+}
+
+impl Drop for OpRequest {
+    fn drop(&mut self) {
+        let fields = [
+            &mut self.plaintext,
+            &mut self.ciphertext,
+            &mut self.context,
+            &mut self.new_context,
+            &mut self.message,
+            &mut self.signature,
+            &mut self.mac,
+        ];
+        for v in fields.into_iter().flatten() {
+            v.zeroize();
+        }
+    }
 }
 
 /// A refusal: status, slug and the ledger reason (when the use is recorded).
@@ -258,26 +283,41 @@ fn bad_request(reason: &'static str, request_id: &str) -> Response {
 }
 
 /// A base64 field, decoded. `Err` names the field.
-fn field(v: &Option<String>, name: &'static str) -> Result<Vec<u8>, &'static str> {
+fn field(v: &Option<String>, name: &'static str) -> Result<Zeroizing<Vec<u8>>, &'static str> {
     match v {
-        Some(s) => B64.decode(s).map_err(|_| name),
+        Some(s) => {
+            let mut out = Zeroizing::new(Vec::with_capacity(s.len()));
+            B64.decode_vec(s, &mut out).map_err(|_| name)?;
+            Ok(out)
+        }
         None => Err(name),
     }
 }
 
-fn optional(v: &Option<String>, name: &'static str) -> Result<Vec<u8>, &'static str> {
+fn optional(v: &Option<String>, name: &'static str) -> Result<Zeroizing<Vec<u8>>, &'static str> {
     match v {
         Some(_) => field(v, name),
-        None => Ok(Vec::new()),
+        None => Ok(Zeroizing::new(Vec::new())),
     }
+}
+
+fn empty() -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(Vec::new())
+}
+
+/// Standard base64 of a secret, in a buffer that is wiped when dropped.
+fn b64_secret(bytes: &[u8]) -> Zeroizing<String> {
+    let mut s = Zeroizing::new(String::with_capacity(bytes.len().div_ceil(3) * 4));
+    B64.encode_string(bytes, &mut s);
+    s
 }
 
 /// The inputs an operation needs, decoded and size-checked before any key is fetched.
 struct Inputs {
-    data: Vec<u8>,
-    context: Vec<u8>,
-    new_context: Vec<u8>,
-    token: Vec<u8>,
+    data: Zeroizing<Vec<u8>>,
+    context: Zeroizing<Vec<u8>>,
+    new_context: Zeroizing<Vec<u8>>,
+    token: Zeroizing<Vec<u8>>,
 }
 
 fn inputs(op: Operation, req: &OpRequest) -> Result<Inputs, &'static str> {
@@ -290,12 +330,12 @@ fn inputs(op: Operation, req: &OpRequest) -> Result<Inputs, &'static str> {
         return Err("context_too_large");
     }
     let (data, token) = match op {
-        Operation::Encrypt => (field(&req.plaintext, "plaintext")?, Vec::new()),
+        Operation::Encrypt => (field(&req.plaintext, "plaintext")?, empty()),
         Operation::Decrypt | Operation::ReEncrypt => {
-            (Vec::new(), field(&req.ciphertext, "ciphertext")?)
+            (empty(), field(&req.ciphertext, "ciphertext")?)
         }
-        Operation::GenerateDataKey => (Vec::new(), Vec::new()),
-        Operation::Sign | Operation::GenerateMac => (field(&req.message, "message")?, Vec::new()),
+        Operation::GenerateDataKey => (empty(), empty()),
+        Operation::Sign | Operation::GenerateMac => (field(&req.message, "message")?, empty()),
         Operation::Verify => (
             field(&req.message, "message")?,
             field(&req.signature, "signature")?,
@@ -332,81 +372,147 @@ fn allowed(m: &KmsMaterial, spec: KeySpec, op: Operation) -> Result<(), Refusal>
     Ok(())
 }
 
-/// Run `op`. The answer's byte fields are base64; plaintexts leave only in the answer.
-fn run(ring: &KeyRing, op: Operation, inp: &Inputs) -> Result<(Value, Option<u32>), KmsError> {
-    let primary = ring.primary_version();
-    let version_of = |token: &[u8]| {
-        ls_kms::TokenHeader::parse(token)
-            .ok()
-            .map(|h| h.key_version)
+/// A JSON answer that holds a secret (a plaintext or a data key): written straight into a buffer
+/// that is wiped when dropped, never through a `serde_json::Value`.
+#[derive(Serialize)]
+struct SecretAnswer<'a> {
+    plaintext: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ciphertext: Option<&'a str>,
+    key_version: u32,
+}
+
+fn secret_body(a: &SecretAnswer<'_>) -> Result<Zeroizing<Vec<u8>>, KmsError> {
+    let mut out = Zeroizing::new(Vec::with_capacity(
+        a.plaintext.len() + a.ciphertext.map_or(0, str::len) + 64,
+    ));
+    serde_json::to_writer(&mut *out, a).map_err(|_| KmsError::Rng)?;
+    Ok(out)
+}
+
+fn public_body(v: &Value) -> Result<Zeroizing<Vec<u8>>, KmsError> {
+    serde_json::to_vec(v)
+        .map(Zeroizing::new)
+        .map_err(|_| KmsError::Rng)
+}
+
+/// The version a ciphertext, signature or MAC names, when its header parses.
+fn token_version(token: &[u8]) -> Option<u32> {
+    ls_kms::TokenHeader::parse(token)
+        .ok()
+        .map(|h| h.key_version)
+}
+
+/// The versions `op` needs: the primary to seal, sign or MAC; the token's to open or verify;
+/// both to re-encrypt. Nothing else is unwrapped.
+fn needed_versions(op: Operation, primary: u32, token: Option<u32>) -> Vec<u32> {
+    let mut v = match op {
+        Operation::Encrypt
+        | Operation::GenerateDataKey
+        | Operation::Sign
+        | Operation::GenerateMac => vec![primary],
+        Operation::Decrypt | Operation::Verify | Operation::VerifyMac => {
+            token.into_iter().collect()
+        }
+        Operation::ReEncrypt => std::iter::once(primary).chain(token).collect(),
     };
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// Run `op`. The answer is JSON with base64 byte fields; plaintexts leave only in the answer, and
+/// every copy of one on the way is wiped.
+fn run(
+    ring: &KeyRing,
+    op: Operation,
+    inp: &Inputs,
+) -> Result<(Zeroizing<Vec<u8>>, Option<u32>), KmsError> {
+    let primary = ring.primary_version();
     Ok(match op {
         Operation::Encrypt => {
             let ct = ring.encrypt(&inp.data, &inp.context)?;
             (
-                json!({"ciphertext": B64.encode(ct), "key_version": primary}),
+                public_body(&json!({"ciphertext": B64.encode(ct), "key_version": primary}))?,
                 Some(primary),
             )
         }
         Operation::Decrypt => {
             let d = ring.decrypt(&inp.token, &inp.context)?;
+            let pt = b64_secret(d.plaintext.expose());
             (
-                json!({"plaintext": B64.encode(d.plaintext.expose()), "key_version": d.key_version}),
+                secret_body(&SecretAnswer {
+                    plaintext: &pt,
+                    ciphertext: None,
+                    key_version: d.key_version,
+                })?,
                 Some(d.key_version),
             )
         }
         Operation::ReEncrypt => {
             let ct = ring.re_encrypt(&inp.token, &inp.context, &inp.new_context)?;
             (
-                json!({"ciphertext": B64.encode(ct), "key_version": primary, "source_key_version": version_of(&inp.token)}),
+                public_body(&json!({
+                    "ciphertext": B64.encode(ct),
+                    "key_version": primary,
+                    "source_key_version": token_version(&inp.token),
+                }))?,
                 Some(primary),
             )
         }
         Operation::GenerateDataKey => {
             let k = ring.generate_data_key(&inp.context)?;
+            let pt = b64_secret(k.plaintext.expose());
+            let ct = B64.encode(&k.ciphertext);
             (
-                json!({
-                    "plaintext": B64.encode(k.plaintext.expose()),
-                    "ciphertext": B64.encode(&k.ciphertext),
-                    "key_version": k.key_version,
-                }),
+                secret_body(&SecretAnswer {
+                    plaintext: &pt,
+                    ciphertext: Some(&ct),
+                    key_version: k.key_version,
+                })?,
                 Some(k.key_version),
             )
         }
         Operation::Sign => {
             let sig = ring.sign(&inp.data)?;
             (
-                json!({"signature": B64.encode(sig), "key_version": primary}),
+                public_body(&json!({"signature": B64.encode(sig), "key_version": primary}))?,
                 Some(primary),
             )
         }
         Operation::GenerateMac => {
             let mac = ring.generate_mac(&inp.data)?;
             (
-                json!({"mac": B64.encode(mac), "key_version": primary}),
+                public_body(&json!({"mac": B64.encode(mac), "key_version": primary}))?,
                 Some(primary),
             )
         }
         Operation::Verify => {
             let valid = ring.verify(&inp.data, &inp.token)?;
-            let v = version_of(&inp.token);
-            (json!({"valid": valid, "key_version": v}), v)
+            let v = token_version(&inp.token);
+            (public_body(&json!({"valid": valid, "key_version": v}))?, v)
         }
         Operation::VerifyMac => {
             let valid = ring.verify_mac(&inp.data, &inp.token)?;
-            let v = version_of(&inp.token);
-            (json!({"valid": valid, "key_version": v}), v)
+            let v = token_version(&inp.token);
+            (public_body(&json!({"valid": valid, "key_version": v}))?, v)
         }
     })
 }
 
-/// Unwrap every version the answer carries into a ring. Any failure is a key-service error:
-/// the material came from the control plane, not from the agent.
-async fn ring(relay: &Relay, m: &KmsMaterial, spec: KeySpec) -> Result<KeyRing, ()> {
+/// Unwrap the versions in `needed` that the answer carries into a ring: one key-service call per
+/// version, at most two. Any failure is a key-service error: the material came from the control
+/// plane, not from the agent.
+async fn ring(
+    relay: &Relay,
+    m: &KmsMaterial,
+    spec: KeySpec,
+    needed: &[u32],
+) -> Result<KeyRing, ()> {
     let org = relay.decryptor().org_id();
     let unwrapper = relay.decryptor().unwrapper();
     let mut ring = KeyRing::new(*m.key_id.as_bytes(), spec, m.primary_version, m.min_version);
-    for v in &m.versions {
+    for v in m.versions.iter().filter(|v| needed.contains(&v.version)) {
         let blob = B64.decode(&v.wrapped_key).map_err(|_| ())?;
         let wrapped = WrappedDek::from_bytes(blob).map_err(|_| ())?;
         if wrapped.key_id().to_string() != v.wrap_key_id {
@@ -482,7 +588,13 @@ pub async fn handle(
         Ok(i) => i,
         Err(reason) => return bad_request(reason, &request_id),
     };
-    let m = match kms.material(key_id, agent.agent_id).await {
+    let asked = match op {
+        Operation::Decrypt | Operation::ReEncrypt | Operation::Verify | Operation::VerifyMac => {
+            token_version(&inp.token)
+        }
+        _ => None,
+    };
+    let m = match kms.material(key_id, agent.agent_id, asked).await {
         Ok(m) if m.key_id == key_id => m,
         Ok(_) => return error(StatusCode::BAD_GATEWAY, "key_service_error", &request_id),
         Err(Internal::NotFound) => {
@@ -520,17 +632,15 @@ pub async fn handle(
     if let Err(r) = allowed(&m, spec, op) {
         return refuse(r, None).await;
     }
-    let Ok(ring) = ring(&relay, &m, spec).await else {
+    let needed = needed_versions(op, m.primary_version, asked);
+    let Ok(ring) = ring(&relay, &m, spec, &needed).await else {
         tracing::error!("kms: a key version did not unwrap");
         return refuse(KEY_SERVICE, None).await;
     };
     let (answer, version) = match run(&ring, op, &inp) {
         Ok(a) => a,
         Err(e) => {
-            let version = ls_kms::TokenHeader::parse(&inp.token)
-                .ok()
-                .map(|h| h.key_version);
-            return refuse(kms_refusal(e), version).await;
+            return refuse(kms_refusal(e), token_version(&inp.token)).await;
         }
     };
     drop(ring);
@@ -552,7 +662,20 @@ pub async fn handle(
             &request_id,
         );
     }
-    no_store((StatusCode::OK, Json(answer)).into_response(), &request_id)
+    let body = Bytes::copy_from_slice(&answer);
+    drop(answer);
+    no_store(
+        (
+            StatusCode::OK,
+            [(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            )],
+            body,
+        )
+            .into_response(),
+        &request_id,
+    )
 }
 
 /// The route.

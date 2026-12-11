@@ -108,6 +108,13 @@ impl Respond for Vercel {
                 else {
                     return error(400, "bad_request");
                 };
+                // Vercel refuses some entries (a reserved name, a value too large) inside a 201.
+                if key.starts_with("VERCEL_") {
+                    return ResponseTemplate::new(201).set_body_json(json!({
+                        "failed": [{"error": {"code": "system_env_api_conflict", "message": "reserved name",
+                                              "key": key}}],
+                    }));
+                }
                 if !TYPES.contains(&kind)
                     || target.is_empty()
                     || !target.iter().all(|t| TARGETS.contains(&t.as_str()))
@@ -237,4 +244,22 @@ async fn a_refused_token_or_another_team_is_auth_and_a_rate_limit_is_kept() {
             retry_after: Some(std::time::Duration::from_secs(5))
         }
     );
+}
+
+#[tokio::test]
+async fn an_entry_vercel_lists_as_failed_inside_a_201_is_a_refusal_not_a_success() {
+    let fake = Vercel::with_project(PROJECT);
+    let server = serve(fake.clone()).await;
+    let refused = p()
+        .put(
+            &scope(&server, "production"),
+            vec![Item::new(
+                RemoteKey::named("VERCEL_URL"),
+                SecretBytes::new(b"x".to_vec()),
+            )],
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused, ProviderError::Invalid);
+    assert!(fake.entries(PROJECT).is_empty(), "nothing was written");
 }

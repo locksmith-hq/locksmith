@@ -25,7 +25,8 @@ test("Agent Gateway: Sessions holds Sessions and Activity, Agents holds Agent pl
   expect(tabs("access", "Sessions")).toEqual(["#/access/sessions", "#/access/activity"]);
   expect(tabs("access", "Agents")).toEqual(["#/access/agents", "#/access/platforms"]);
   expect(where("access/platforms")).toEqual(["Agent Gateway", "Agents", "Agent platforms"]);
-  for (const p of ["Grants", "Bindings", "Settings"]) expect(tabs("access", p)).toHaveLength(1);
+  for (const p of ["Grants", "Bindings", "MCP servers", "Settings"]) expect(tabs("access", p)).toHaveLength(1);
+  expect(where("access/mcp-servers/s1/rules")).toEqual(["Agent Gateway", "MCP servers", "MCP servers"]);
   expect(where("access/activity")).toEqual(["Agent Gateway", "Sessions", "Activity"]);
   expect(where("access")).toEqual(["Agent Gateway", "Sessions", "Sessions"]);
   expect(where("access/sessions/s-1")).toEqual(["Agent Gateway", "Sessions", "Sessions"]);

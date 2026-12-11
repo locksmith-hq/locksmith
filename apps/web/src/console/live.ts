@@ -23,6 +23,11 @@ import {
   type NewSync,
   type Sync,
   type GatewayBindingUpdate,
+  type McpRule,
+  type McpServerPatch,
+  type McpToolRisk,
+  type NewMcpRule,
+  type NewMcpServer,
   type NewGatewayBinding,
   type Notification,
   type NotificationChannels,
@@ -198,6 +203,14 @@ export const auditIds = {
       })
       .map(([, v]) => v),
 };
+
+/**
+ * The API's id for an agent (by name), a member (by email) or a project (by name), and back. Undefined for one the
+ * console does not know, and always on sample data.
+ */
+export const apiIdOf = (kind: "agent" | "member" | "project", key: string): string | undefined => ids[kind].get(key);
+export const apiNameOf = (kind: "agent" | "member" | "project", value: string): string | undefined =>
+  [...ids[kind]].find(([, v]) => v === value)?.[0];
 
 /** A user's public id (`usr_...`) by their email, when the console knows them as a member. */
 export const userIdOf = (email: string): string | undefined => ids.member.get(email);
@@ -474,6 +487,43 @@ export const remote = {
   },
   async deleteBinding(id: string) {
     await api!.deleteGatewayBinding(id);
+  },
+  /** MCP servers (the gateway's access model): the catalog, the org's servers, their tools, rules and a check. */
+  listMcpCatalog() {
+    return api!.listMcpCatalog();
+  },
+  listMcpServers() {
+    return api!.listMcpServers();
+  },
+  getMcpServer(serverId: string) {
+    return api!.getMcpServer(serverId);
+  },
+  createMcpServer(body: NewMcpServer) {
+    return api!.createMcpServer(body);
+  },
+  updateMcpServer(serverId: string, body: McpServerPatch) {
+    return api!.updateMcpServer(serverId, body);
+  },
+  deleteMcpServer(serverId: string) {
+    return api!.deleteMcpServer(serverId);
+  },
+  listMcpServerTools(serverId: string) {
+    return api!.listMcpServerTools(serverId);
+  },
+  reviewMcpTool(serverId: string, tool: string, risk: McpToolRisk) {
+    return api!.reviewMcpTool(serverId, tool, risk);
+  },
+  listMcpRules(serverId: string): Promise<McpRule[]> {
+    return api!.listMcpRules(serverId);
+  },
+  createMcpRule(serverId: string, body: NewMcpRule) {
+    return api!.createMcpRule(serverId, body);
+  },
+  deleteMcpRule(serverId: string, ruleId: string) {
+    return api!.deleteMcpRule(serverId, ruleId);
+  },
+  checkMcpAccess(serverId: string, agentId: string) {
+    return api!.checkMcpAccess(serverId, agentId);
   },
   /** Creates a team organization owned by the signed-in person, and opens it. */
   async createOrg(name: string) {

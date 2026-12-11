@@ -4,6 +4,7 @@ import { pages as lobby } from "./lobby";
 import { pages as lifecycle } from "./lifecycle";
 import { pages as access } from "./access";
 import { pages as bindings } from "./bindings";
+import { pages as mcpServers } from "./mcp-servers";
 import { pages as certs } from "./certs";
 import { pages as kms } from "./kms";
 import { pages as broker } from "./broker";
@@ -16,6 +17,7 @@ const PAGES: Pages = {
   ...lifecycle,
   ...access,
   ...bindings,
+  ...mcpServers,
   ...certs,
   ...kms,
   ...broker,
@@ -33,6 +35,7 @@ export const pageFor = (key: string) => PAGES[key] ?? paid.pages[key];
 const LIVE: ReadonlySet<string> = new Set([
   ...Object.keys(access),
   ...Object.keys(bindings),
+  ...Object.keys(mcpServers),
   "hub/notifications",
   "secrets/syncs",
 ]);

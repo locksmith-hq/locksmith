@@ -54,6 +54,7 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
     ["agents", "Agents", ["agents", "platforms"]],
     ["grants", "Grants", ["grants"]],
     ["bindings", "Bindings", ["bindings"]],
+    ["mcp-servers", "MCP servers", ["mcp-servers"]],
     ["settings", "Settings", ["settings"]],
   ],
   secrets: [

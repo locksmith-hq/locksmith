@@ -1258,7 +1258,8 @@ export function Console() {
                   ) : tab === "settings" ? (
                     <GatewaySettings db={db} owner={viewer.role === "Owner"} />
                   ) : (
-                    <Soon id="access" tab={tab} sub={route[2]} say={say} />
+                    // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
+                    <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
                   )
                 ) : HubPage ? (
                   <HubPage sub={route[1]} say={say} />

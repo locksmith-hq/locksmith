@@ -97,3 +97,29 @@ test("a relative base URL fetches the path on the page's own origin", async () =
   await createClient("org1").listMcpClients();
   expect(f.mock.calls[0]?.[0]).toBe("/v1/mcp/clients");
 });
+
+test("MCP servers: tools, a risk review, a rule and an access check reach their routes", async () => {
+  const f = vi
+    .fn()
+    .mockReturnValueOnce(json({ items: [{ name: "get_issue", risk: "unreviewed" }] }))
+    .mockReturnValueOnce(json({ name: "get_issue", risk: "read" }))
+    .mockReturnValueOnce(json({ id: "r1", subject_kind: "everyone" }, 201))
+    .mockReturnValueOnce(json({ reachable: true, tools: [{ name: "get_issue", decision: "approve" }] }))
+    .mockReturnValueOnce(Promise.resolve(new Response(null, { status: 204 })));
+  vi.stubGlobal("fetch", f);
+  const c = createClient("org1", B);
+  expect((await c.listMcpServerTools("s1"))[0]?.name).toBe("get_issue");
+  await c.reviewMcpTool("s1", "get_issue", "read");
+  await c.createMcpRule("s1", { subject_kind: "everyone", tools: "all", effect: "allow" });
+  expect((await c.checkMcpAccess("s1", "a1")).tools[0]?.decision).toBe("approve");
+  await c.deleteMcpRule("s1", "r1");
+  const calls = f.mock.calls.map(([url, init]) => `${(init as RequestInit).method} ${String(url).slice(B.length)}`);
+  expect(calls).toEqual([
+    "GET /v1/mcp-servers/s1/tools",
+    "PUT /v1/mcp-servers/s1/tools/get_issue/risk",
+    "POST /v1/mcp-servers/s1/rules",
+    "GET /v1/mcp-servers/s1/check?agent_id=a1",
+    "DELETE /v1/mcp-servers/s1/rules/r1",
+  ]);
+  expect(JSON.parse((f.mock.calls[1]![1] as RequestInit).body as string)).toEqual({ risk: "read" });
+});

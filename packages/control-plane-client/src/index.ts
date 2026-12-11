@@ -144,6 +144,24 @@ export type WorkloadCondition = components["schemas"]["ConditionView"];
 export type McpLayer = components["schemas"]["McpLayer"];
 export type McpToolSetting = components["schemas"]["McpToolSetting"];
 export type McpClient = components["schemas"]["McpClient"];
+/** A server the org can connect from the catalog: its URL and credential shape. */
+export type McpCatalogEntry = components["schemas"]["McpCatalogEntry"];
+/** An upstream MCP server the org connected. Its credential names a secret, never a value. */
+export type McpServer = components["schemas"]["McpServer"];
+export type NewMcpServer = components["schemas"]["NewMcpServer"];
+export type McpServerPatch = components["schemas"]["McpServerPatch"];
+export type McpServerCredential = components["schemas"]["ServerCredential"];
+export type McpGrantMax = components["schemas"]["GrantMax"];
+/** One tool the gateway saw on a server, with its reviewed risk. */
+export type McpServerTool = components["schemas"]["McpTool"];
+export type McpToolRisk = components["schemas"]["ToolRisk"];
+/** One access rule on a server: who, which tools, and allow, approve or deny. */
+export type McpRule = components["schemas"]["McpRule"];
+export type NewMcpRule = components["schemas"]["NewMcpRuleBody"];
+/** What one agent gets on each of a server's tools. */
+export type McpAccessCheck = components["schemas"]["AccessCheck"];
+/** One tool's answer in an access check: allow, approve (held for a person) or hide. */
+export type McpToolAnswer = components["schemas"]["ToolAnswer"];
 /** One gateway binding, non-secret fields only (never a password, template, secret id or key). */
 export type BindingSummary = components["schemas"]["BindingSummary"];
 export type BindingKind = components["schemas"]["BindingKind"];
@@ -432,6 +450,23 @@ export interface Client {
   setMcpTool(layer: McpLayer, tool: string, enabled: boolean): Promise<McpToolSetting>;
   /** MCP clients that signed in, revoked ones included. */
   listMcpClients(): Promise<McpClient[]>;
+  /** The servers the org can connect in a few clicks. */
+  listMcpCatalog(): Promise<McpCatalogEntry[]>;
+  /** The org's MCP servers. */
+  listMcpServers(): Promise<McpServer[]>;
+  getMcpServer(serverId: string): Promise<McpServer>;
+  /** Owners and admins. */
+  createMcpServer(body: NewMcpServer): Promise<McpServer>;
+  updateMcpServer(serverId: string, body: McpServerPatch): Promise<McpServer>;
+  deleteMcpServer(serverId: string): Promise<void>;
+  /** The tools the gateway saw on a server. */
+  listMcpServerTools(serverId: string): Promise<McpServerTool[]>;
+  reviewMcpTool(serverId: string, tool: string, risk: McpToolRisk): Promise<McpServerTool>;
+  listMcpRules(serverId: string): Promise<McpRule[]>;
+  createMcpRule(serverId: string, body: NewMcpRule): Promise<McpRule>;
+  deleteMcpRule(serverId: string, ruleId: string): Promise<void>;
+  /** What one agent would get on each of the server's tools now. */
+  checkMcpAccess(serverId: string, agentId: string): Promise<McpAccessCheck>;
   /** The gateway's bindings for the org, non-secret fields only. */
   listBindings(): Promise<BindingSummary[]>;
   /** The org's gateway bindings, by name (the shared gateway reads them). */
@@ -755,6 +790,35 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       await run(c.DELETE("/v1/gateway-bindings/{binding_id}", { params: { path: { binding_id } } }));
     },
     listMcpClients: () => all((cursor) => run(c.GET("/v1/mcp/clients", { params: { query: q(cursor) } }))),
+    listMcpCatalog: async () => (await run(c.GET("/v1/mcp-catalog"))).items,
+    listMcpServers: async () => (await run(c.GET("/v1/mcp-servers"))).items,
+    getMcpServer: (server_id) => run(c.GET("/v1/mcp-servers/{server_id}", { params: { path: { server_id } } })),
+    createMcpServer: (body) => run(c.POST("/v1/mcp-servers", { body })),
+    updateMcpServer: (server_id, body) =>
+      run(c.PATCH("/v1/mcp-servers/{server_id}", { params: { path: { server_id } }, body })),
+    deleteMcpServer: async (server_id) => {
+      await run(c.DELETE("/v1/mcp-servers/{server_id}", { params: { path: { server_id } } }));
+    },
+    listMcpServerTools: async (server_id) =>
+      (await run(c.GET("/v1/mcp-servers/{server_id}/tools", { params: { path: { server_id } } }))).items,
+    reviewMcpTool: (server_id, tool, risk) =>
+      run(
+        c.PUT("/v1/mcp-servers/{server_id}/tools/{tool}/risk", {
+          params: { path: { server_id, tool } },
+          body: { risk },
+        }),
+      ),
+    listMcpRules: async (server_id) =>
+      (await run(c.GET("/v1/mcp-servers/{server_id}/rules", { params: { path: { server_id } } }))).items,
+    createMcpRule: (server_id, body) =>
+      run(c.POST("/v1/mcp-servers/{server_id}/rules", { params: { path: { server_id } }, body })),
+    deleteMcpRule: async (server_id, rule_id) => {
+      await run(c.DELETE("/v1/mcp-servers/{server_id}/rules/{rule_id}", { params: { path: { server_id, rule_id } } }));
+    },
+    checkMcpAccess: async (server_id, agent_id) =>
+      (await run(
+        c.GET("/v1/mcp-servers/{server_id}/check", { params: { path: { server_id }, query: { agent_id } } }),
+      )) as McpAccessCheck,
     revokeMcpClient: (client_row_id) =>
       run(c.POST("/v1/mcp/clients/{client_row_id}/revoke", { params: { path: { client_row_id } } })),
     listAgentSessions: async () => (await run(c.GET("/v1/agent-sessions"))).items,

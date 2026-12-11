@@ -56,7 +56,7 @@ blocks the agent's own shell.
 | Gemini CLI | `gemini-cli` | `smith init`, then trust the folder in `gemini` | prevention (needs a trusted folder; confirmed live with Gemini CLI 0.73) |
 | Copilot (VS Code agent mode, CLI) | `copilot` | `smith init` (`.github/hooks/locksmith.json`, `.vscode/mcp.json`) | prevention, with a fail-open timeout |
 | Cline | `cline` | `smith init` (`.clinerules/hooks/PreToolUse`; add the MCP server by hand in Cline's MCP Servers panel) | prevention (confirmed live with Cline CLI 3.0.76; a block ends the whole run; VS Code extension unconfirmed) |
-| OpenCode | `opencode` | `smith init` (`.opencode/plugins/locksmith.js`, `opencode.json`) | unknown, not protected (V1 plugin API, docs-derived) |
+| OpenCode | `opencode` | `smith init` (`.opencode/plugins/locksmith.js`, `opencode.json`) | prevention (confirmed live with OpenCode 1.19.6) |
 | Kiro | `kiro` | `smith init` (`.kiro/hooks/locksmith.json`, `.kiro/settings/mcp.json`) | unknown, not protected (docs-derived payload) |
 | Windsurf (Devin Desktop) | `windsurf` | generated only; no hook handler yet | unknown, not protected |
 | Any other MCP client | `generic-mcp` | merge `mcp.json` by hand | none |

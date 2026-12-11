@@ -93,7 +93,7 @@ impl Agent {
     pub fn protection(self) -> Protection {
         if self.events().is_empty() {
             Protection::None
-        } else if matches!(self, Agent::OpenCode | Agent::Kiro) {
+        } else if matches!(self, Agent::Kiro) {
             Protection::Unknown
         } else {
             Protection::Prevention
@@ -1204,7 +1204,7 @@ mod tests {
     #[test]
     fn protection_labels_and_paths() {
         for a in ALL {
-            let want = if matches!(a, Agent::OpenCode | Agent::Kiro) {
+            let want = if matches!(a, Agent::Kiro) {
                 Protection::Unknown
             } else {
                 Protection::Prevention

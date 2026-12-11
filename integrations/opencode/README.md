@@ -5,24 +5,24 @@ from `crates/smith-cli/src/agents.rs`; `smith init` writes `.opencode/plugins/lo
 the `locksmith` server into `opencode.json` (or into `opencode.jsonc` when that is the project's only
 config), and never overwrites a plugin file someone else wrote).
 
-**Protection: unknown, not protected by a preventing hook.** The plugin's `tool.execute.before`
-pipes `{tool, args}` to `smith hook opencode tool.execute.before` and throws, which blocks the tool
-call, on a deny, a non-zero exit, a timeout or a missing `smith`. `smith doctor` still labels it
-unknown because the payload is read from OpenCode's docs, not recorded from a running agent
-(`crates/ls-hooks/tests/fixtures/opencode/SOURCE.md`), and because a repo's own config can switch a
-project plugin off.
+**Protection: prevention (blocking plugin hook).** The plugin's `tool.execute.before` pipes
+`{tool, args}` to `smith hook opencode tool.execute.before` and throws, which blocks the tool call,
+on a deny, a non-zero exit, a timeout or a missing `smith`. The payloads are recorded from OpenCode
+1.19.6 (`crates/ls-hooks/tests/fixtures/opencode/live-*`).
 
-What is checked: `bash` commands (secret reads, environment dumps) and `read` of `.env`-style files.
-Any other tool name passes as unknown, and an unexpected shape of a known tool is blocked.
+What is checked: `bash` commands (secret reads, environment dumps), `read`, `edit` and `write` of
+`.env`-style files, and `grep` aimed at them. Any other tool name passes as unknown (`glob` lists
+names only), and an unexpected shape of a known tool is blocked.
 
 Checked live on 2026-12-11 with OpenCode 1.19.6 (`npm i opencode-ai`, a scripted model): the plugin
-loaded and blocked both `bash` `cat .env` and `read` of `.env`, and the agent got the block message.
-The label stays unknown until recorded fixtures replace the doc-derived ones.
+loaded and blocked `cat .env`, `printenv`, and reading, editing or writing `.env` files, and the
+agent got the block message.
 
 Install: run `smith init --yes` in the repository. `smith init` does not edit the user-level
 `~/.config/opencode/opencode.json`.
 
 Gaps, stated honestly:
+- A repo's own config can switch a project plugin off; `smith doctor` shows whether it is loaded.
 - The plugin targets the V1 plugin API (`export const Locksmith = async () => ({ "tool.execute.before": ... })`),
   while the MCP entry uses the V2 shape (`mcp.servers.locksmith`). V2's deny mechanism for
   `execute.before` is not documented, so under V2 the plugin may not load or may not block; verify

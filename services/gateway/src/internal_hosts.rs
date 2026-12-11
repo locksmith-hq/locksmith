@@ -45,9 +45,44 @@ const RANGES: &[(&str, bool)] = &[
     ("fe80::/10", true),
 ];
 
-/// Why the setting was refused: the 1-based position of the bad entry. Never the entry's text.
+/// Why the setting was refused: the 1-based position of the bad entry and the rule it breaks.
+/// Never the entry's text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BadEntry(pub usize);
+pub struct BadEntry(pub usize, pub Reason);
+
+/// The rule a refused entry breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// A cloud metadata address, which is never reachable.
+    Metadata,
+    /// An address or network outside the private ranges (`0.0.0.0/0`, `8.8.8.0/24`): public
+    /// addresses need no entry, and a wide one is not read as "everything".
+    NotPrivate,
+    /// Neither an address, a network nor a host name (a URL, a port, an empty label).
+    NotAHost,
+}
+
+impl Reason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Metadata => "a cloud metadata address is never reachable",
+            Self::NotPrivate => {
+                "an address or network must lie inside a private range (10/8, 172.16/12, 192.168/16, \
+                 100.64/10, fc00::/7, loopback or link-local); public addresses need no entry"
+            }
+            Self::NotAHost => {
+                "it is not an address, a network or a host name (write git.corp.example, \
+                 *.corp.example or 10.20.0.0/16, with no scheme, port or path)"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for BadEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "entry {} is refused: {}", self.0, self.1.as_str())
+    }
+}
 
 /// A name entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,23 +116,35 @@ impl InternalHosts {
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|e| !e.is_empty());
         for (i, entry) in entries.enumerate() {
-            let bad = BadEntry(i + 1);
+            let bad = |reason| BadEntry(i + 1, reason);
             if let Some(net) = parse_net(entry) {
                 let net = net.trunc();
                 if is_metadata(net.addr()) {
-                    return Err(bad);
+                    return Err(bad(Reason::Metadata));
                 }
                 let sensitive = RANGES
                     .iter()
                     .find(|(r, _)| IpNet::from_str(r).is_ok_and(|r| r.contains(&net)))
                     .map(|(_, s)| *s)
-                    .ok_or(bad)?;
+                    .ok_or(bad(Reason::NotPrivate))?;
                 out.nets.push((net, sensitive));
             } else {
-                out.names.push(parse_name(entry).ok_or(bad)?);
+                out.names
+                    .push(parse_name(entry).ok_or(bad(Reason::NotAHost))?);
             }
         }
         Ok(out)
+    }
+
+    /// What the start-up log says: every entry as parsed, networks first. Host names and
+    /// private networks only, never anything secret.
+    pub fn describe(&self) -> String {
+        let nets = self.nets.iter().map(|(n, _)| n.to_string());
+        let names = self.names.iter().map(|n| match n {
+            Name::Exact(e) => e.clone(),
+            Name::Under(suffix) => format!("*{suffix}"),
+        });
+        nets.chain(names).collect::<Vec<_>>().join(", ")
     }
 
     /// Whether the setting lists nothing.
@@ -269,24 +316,32 @@ mod tests {
 
     #[test]
     fn refuses_public_wide_and_malformed_entries() {
-        for (text, at) in [
-            ("0.0.0.0/0", 1),
-            ("10.0.0.0/8, 8.8.8.0/24", 2),
-            ("10.0.0.0/7", 1),
-            ("::/0", 1),
-            ("2001:db8::/32", 1),
-            ("169.254.169.254", 1),
-            ("fd00:ec2::254", 1),
-            ("git.corp, http://x", 2),
-            ("10.0.0.300", 1),
-            ("*.", 1),
-            ("*", 1),
-            ("a..b", 1),
-            ("-bad.corp", 1),
-            ("10.0.0.0/33", 1),
-            ("host:8080", 1),
+        for (text, at, why) in [
+            ("0.0.0.0/0", 1, Reason::NotPrivate),
+            ("10.0.0.0/8, 8.8.8.0/24", 2, Reason::NotPrivate),
+            ("10.0.0.0/7", 1, Reason::NotPrivate),
+            ("::/0", 1, Reason::NotPrivate),
+            ("2001:db8::/32", 1, Reason::NotPrivate),
+            ("169.254.169.254", 1, Reason::Metadata),
+            ("fd00:ec2::254", 1, Reason::Metadata),
+            ("git.corp, http://x", 2, Reason::NotAHost),
+            ("10.0.0.300", 1, Reason::NotAHost),
+            ("*.", 1, Reason::NotAHost),
+            ("*", 1, Reason::NotAHost),
+            ("a..b", 1, Reason::NotAHost),
+            ("-bad.corp", 1, Reason::NotAHost),
+            ("10.0.0.0/33", 1, Reason::NotAHost),
+            ("host:8080", 1, Reason::NotAHost),
         ] {
-            assert_eq!(InternalHosts::parse(text), Err(BadEntry(at)), "{text}");
+            assert_eq!(InternalHosts::parse(text), Err(BadEntry(at, why)), "{text}");
         }
+        assert_eq!(
+            BadEntry(2, Reason::Metadata).to_string(),
+            "entry 2 is refused: a cloud metadata address is never reachable"
+        );
+        assert_eq!(
+            hosts("git.corp.example 10.20.0.0/16, *.corp.example").describe(),
+            "10.20.0.0/16, git.corp.example, *.corp.example"
+        );
     }
 }

@@ -259,7 +259,10 @@ async fn agents_workload_identities_and_users_are_limited() {
         .post("/v1/orgs/current/invites", invite("lea@example.com"))
         .await
         .expect(StatusCode::FORBIDDEN);
-    assert_eq!(full.body["detail"], "The Free plan includes 2 users");
+    assert_eq!(
+        full.body["detail"],
+        "This workspace has room for 2 users on the Free plan, and users and open invites both count. Remove a user or cancel an invite to make room"
+    );
     assert_eq!(entitlements(&w, olga.org).await["usage"]["users"], 2);
     // A revoked invite gives its place back.
     let invite_id = sent.body["invite"]["id"].as_str().unwrap().to_owned();

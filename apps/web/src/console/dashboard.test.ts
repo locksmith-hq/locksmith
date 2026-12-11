@@ -99,3 +99,7 @@ test("banners: red when agents are paused, amber for what needs someone soon, no
   expect([withheld?.tone, withheld?.title]).toEqual(["danger", "1 response withheld this week: redaction failed"]);
   expect(dashboardOf({ ...input, agents: [], secrets: [] }).banners).toEqual([]);
 });
+
+test("a secret made this week and never used is not idle yet", () => {
+  expect(dashboardOf({ ...input, secrets: [secret("api", now - 60, null)] }).idle).toBe(0);
+});

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowRight, Search } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
@@ -17,7 +17,7 @@ import { blockOf } from "./AgentBlock";
 import { AGENT_TYPE, AgentName, agentTitle } from "./agentName";
 import type { Agent, Session } from "./data";
 import * as seed from "./data";
-import { Head, Icon, SectionHead, ago, plural } from "./kit";
+import { Head, Icon, SectionHead, agentLogoOf, ago, plural } from "./kit";
 import { useScope } from "./scope";
 
 /** What a session reported by the gateway is for, in words. */
@@ -81,7 +81,7 @@ function rowOf(s: Session, agents: Agent[], inProject: boolean): Row {
     live: s.state === "active",
     type: p?.type ?? (agent?.icon === "s_claude" ? "person" : "service"),
     product: p?.product ?? "",
-    logo: p?.logo ?? agentLogoFor(p?.product, s.agent) ?? (agent?.icon === "s_claude" && !p ? "claude" : null),
+    logo: p?.logo ?? agentLogoFor(p?.product, s.agent) ?? agentLogoOf(agent),
     uses: where,
   };
 }
@@ -131,6 +131,14 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
   const shown = [...shownLive, ...shownEnded];
   const selected = shown.find((r) => r.s.id === picked) ?? shown[0];
 
+  // An agent that signs in again and again has several live sessions: the list shows its newest, and the rest on a click.
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const byAgent = (list: Row[]) => {
+    const by = new Map<string, Row[]>();
+    for (const r of [...list].sort((a, b) => b.s.expires - a.s.expires))
+      by.set(r.s.agent, [...(by.get(r.s.agent) ?? []), r]);
+    return [...by.values()].sort((a, b) => a[0]!.s.expires - b[0]!.s.expires) as [Row, ...Row[]][];
+  };
   const options = (f: (r: Row) => string) => [...new Set(rows.map(f))].sort();
   const card = (r: Row) => (
     <li key={r.s.id}>
@@ -144,7 +152,10 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
         state={r.live ? "live" : r.s.state === "revoked" ? "revoked" : "expired"}
         aside={
           r.live ? (
-            <LeaseTimer expiresAt={r.s.expires * 1000} total={TOKEN_MS} label={`${r.s.agent} token`} />
+            <span className="inline-flex items-center gap-1.5">
+              expires in
+              <LeaseTimer expiresAt={r.s.expires * 1000} total={TOKEN_MS} label={`${r.s.agent} token`} />
+            </span>
           ) : (
             `${r.s.state} ${clock(r.s.endedAt ?? r.s.expires)}`
           )
@@ -256,7 +267,26 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
             ) : (
               <>
                 <ul className="m-0 grid list-none gap-1 p-0" aria-label="Live sessions">
-                  {shownLive.map(card)}
+                  {byAgent(shownLive).map(([first, ...more]) =>
+                    more.length === 0 || opened.has(first.s.agent) ? (
+                      [first, ...more].map(card)
+                    ) : (
+                      <Fragment key={first.s.id}>
+                        {card(first)}
+                        <li>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            type="button"
+                            className="w-full justify-start text-muted-foreground"
+                            onClick={() => setOpened((o) => new Set(o).add(first.s.agent))}
+                          >
+                            {`${plural(more.length, "more live session")} of ${first.s.agent}`}
+                          </Button>
+                        </li>
+                      </Fragment>
+                    ),
+                  )}
                 </ul>
                 {shownLive.length === 0 && (
                   <p className="m-0 px-3.5 py-3 text-[13px] text-muted-foreground">

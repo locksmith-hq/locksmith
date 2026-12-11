@@ -191,6 +191,23 @@ export function current(nav: Nav, route: string[]): Here | undefined {
   return undefined;
 }
 
+/**
+ * Where a page's own address goes when it is not a section's (#/secrets/<project>/lifecycle): the page's first tab.
+ * Undefined when the route leads nowhere of the kind.
+ */
+export function pageRedirect(nav: Nav, route: string[]): string | undefined {
+  const last = route[route.length - 1];
+  if (!last || current(nav, route)) return undefined;
+  const parent = route.slice(0, -1).join("/");
+  for (const product of [...nav.products, nav.workspace])
+    for (const page of product.pages) {
+      const first = page.sections[0];
+      if (page.id === last && first && first.href.slice(2).split("/").slice(0, -1).join("/") === parent)
+        return first.href;
+    }
+  return undefined;
+}
+
 /** The Secret Management tabs that exist both for all projects and for one, at their all-projects address. */
 const BOTH: Record<string, string> = { secrets: "#/secrets", activity: "#/sm/activity", sharing: "#/sharing" };
 

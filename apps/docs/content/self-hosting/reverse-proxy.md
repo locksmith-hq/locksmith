@@ -61,6 +61,8 @@ locksmith.example.com {
 }
 
 auth.example.com {
+	# The sign-in service's admin console is for this machine only: Locksmith reaches it inside the compose network.
+	respond /admin* 404
 	reverse_proxy 127.0.0.1:8180
 }
 
@@ -82,6 +84,11 @@ server {
 
     ssl_certificate     /etc/ssl/auth.example.com/fullchain.pem;
     ssl_certificate_key /etc/ssl/auth.example.com/privkey.pem;
+
+    # The sign-in service's admin console is for this machine only: Locksmith reaches it inside the compose network.
+    location /admin {
+        return 404;
+    }
 
     location / {
         proxy_pass http://127.0.0.1:8180;
@@ -107,5 +114,6 @@ as they are sent.
 
 ## Other proxies and load balancers
 
-Any proxy works when it terminates TLS, passes the `Host` header and sends the three `X-Forwarded-*` headers. Do not
+Any proxy works when it terminates TLS, passes the `Host` header and sends the three `X-Forwarded-*` headers. Answer
+paths under `/admin` on the sign-in address with 404, as the examples above do. Do not
 cache responses from any of the three addresses.

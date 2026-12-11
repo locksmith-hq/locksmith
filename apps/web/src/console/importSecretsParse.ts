@@ -17,6 +17,8 @@ export interface Parsed {
   format: Format;
   entries: Entry[];
   problems: string[];
+  /** Things the import does that a person might not expect (kept, but worth a look). Name keys, never values. */
+  notes: string[];
 }
 
 /** Largest text the panel reads (a .env of a few thousand lines). */
@@ -46,16 +48,41 @@ export function detectFormat(text: string, fileName?: string): Format {
 
 export function parseSecrets(text: string, fileName?: string): Parsed {
   const format = detectFormat(text, fileName);
-  if (format === "env") return { format, ...parseDotenv(text) };
-  return { format, ...parseObject(text, format) };
+  const read = format === "env" ? parseDotenv(text) : parseObject(text, format);
+  const notes = [...(read.notes ?? []), ...sameName(read.entries)];
+  return { format, entries: read.entries, problems: read.problems, notes };
+}
+
+/** A `$NAME` or `${NAME}` reference, which a shell or some loaders would expand. */
+const VARIABLE = /\$\{?[A-Za-z_]/;
+
+/** Keys that become the same secret name (`api_key` and `API_KEY`): only the last is imported. */
+function sameName(entries: Entry[]): string[] {
+  const by = new Map<string, Entry[]>();
+  for (const e of entries) {
+    const n = secretName(e.source);
+    if (n) by.set(n, [...(by.get(n) ?? []), e]);
+  }
+  const out: string[] = [];
+  for (const [name, es] of by) {
+    const sources = [...new Set(es.map((e) => e.source))];
+    if (sources.length < 2) continue;
+    const last = es[es.length - 1]!;
+    out.push(
+      `${sources.join(", ")} all become ${name}; only the last one${last.line ? ` (line ${last.line})` : ` (${last.source})`} is imported.`,
+    );
+  }
+  return out;
 }
 
 const ESCAPES: Record<string, string> = { n: "\n", r: "\r", t: "\t", '"': '"', "\\": "\\" };
 
 /** dotenv: `KEY=value`, `export KEY=value`, quoted values (double quotes take escapes and may span lines). */
-export function parseDotenv(text: string): { entries: Entry[]; problems: string[] } {
+export function parseDotenv(text: string): { entries: Entry[]; problems: string[]; notes: string[] } {
   const entries: Entry[] = [];
   const problems: string[] = [];
+  const notes: string[] = [];
+  const variables: string[] = [];
   const lines = text.replace(/^﻿/, "").split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const start = i + 1;
@@ -100,14 +127,21 @@ export function parseDotenv(text: string): { entries: Entry[]; problems: string[
         continue;
       }
       entries.push({ source, value, line: start });
+      if (quote !== "'" && VARIABLE.test(value)) variables.push(source);
       continue;
     }
     // Unquoted: a ` #` starts a comment.
     const hash = rest.search(/\s#/);
     if (hash >= 0) rest = rest.slice(0, hash);
     entries.push({ source, value: rest.trimEnd(), line: start });
+    if (VARIABLE.test(rest)) variables.push(source);
   }
-  return { entries, problems };
+  if (variables.length)
+    notes.push(
+      `${variables.join(", ")} ${variables.length === 1 ? "refers" : "refer"} to another variable ($NAME). ` +
+        "Values are saved exactly as written: variables are not expanded.",
+    );
+  return { entries, problems, notes };
 }
 
 /** A JSON number as its source text (`1.10`, long ids), so a secret is never rewritten by float parsing. */
@@ -122,7 +156,10 @@ function keepNumberText(_key: string, v: unknown, context?: { source?: string })
 class UnsafeNumber extends Error {}
 
 /** JSON or YAML: a flat object of names to values. Nested objects and lists are kept as JSON text. */
-function parseObject(text: string, format: "json" | "yaml"): { entries: Entry[]; problems: string[] } {
+function parseObject(
+  text: string,
+  format: "json" | "yaml",
+): { entries: Entry[]; problems: string[]; notes?: string[] } {
   let data: unknown;
   try {
     // Values stay as written: YAML's failsafe schema keeps every scalar a string (`012` stays `012`, `1.10` stays
@@ -131,6 +168,14 @@ function parseObject(text: string, format: "json" | "yaml"): { entries: Entry[];
   } catch (e) {
     if (e instanceof UnsafeNumber)
       return { entries: [], problems: ["A number in this file is too long to read exactly. Put it in quotes."] };
+    // The YAML reader stops a file whose aliases (*name) would multiply into a huge document.
+    if (format === "yaml" && e instanceof Error && /alias/i.test(e.message))
+      return {
+        entries: [],
+        problems: [
+          "This YAML repeats its aliases (*name) too many times to read safely. Write the values out instead.",
+        ],
+      };
     return { entries: [], problems: [`This is not valid ${format === "json" ? "JSON" : "YAML"}.`] };
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) {
@@ -138,14 +183,21 @@ function parseObject(text: string, format: "json" | "yaml"): { entries: Entry[];
   }
   const entries: Entry[] = [];
   const problems: string[] = [];
+  const nested: string[] = [];
   for (const [source, v] of Object.entries(data as Record<string, unknown>)) {
     if (v === null || v === undefined) {
       problems.push(`${source} has no value, so it was skipped.`);
       continue;
     }
+    if (typeof v === "object") nested.push(source);
     entries.push({ source, value: typeof v === "string" ? v : JSON.stringify(v) });
   }
-  return { entries, problems };
+  const notes = nested.length
+    ? [
+        `${nested.join(", ")} ${nested.length === 1 ? "holds" : "hold"} a nested object or list, saved as one secret of JSON text.`,
+      ]
+    : [];
+  return { entries, problems, notes };
 }
 
 type RowStatus = "new" | "exists" | "empty" | "duplicate";

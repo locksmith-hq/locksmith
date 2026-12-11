@@ -14,12 +14,14 @@
 #     server sets a password from a reset link with it).
 # It also keeps the settings every install needs (keep_realm_settings: password policy, no account console).
 # Every start then deletes its one-time admin client, and any left by an earlier start that was killed, whether or not
-# the realm needed an update. Nothing here prints a secret.
+# the realm needed an update. Nothing here prints a secret. The server runs as this script's process (PID 1 in the
+# container), and the realm work runs beside it.
 set -uo pipefail
 
 KC=/opt/keycloak/bin
 ADMIN_CONFIG=/tmp/kcadm.config
-pid=
+# The server's process: this script's own, once it has become the server with `exec` (see the end).
+pid=$$
 
 log() { echo "locksmith: $*" >&2; }
 
@@ -37,16 +39,6 @@ wait_ready() {
     sleep 2
   done
   return 1
-}
-
-start() {
-  "$KC/kc.sh" "$@" &
-  pid=$!
-}
-
-stop() {
-  kill -TERM "$pid" 2>/dev/null
-  wait "$pid"
 }
 
 kcadm() { "$KC/kcadm.sh" "$@" --config "$ADMIN_CONFIG"; }
@@ -101,10 +93,11 @@ bring_realm_up_to_date() {
 }
 
 # Settings every install gets, checked at each start (cheap, and idempotent):
-#   * a password policy (at least 12 characters, as the console's reset page asks, and not the email itself);
+#   * a password policy (at least 12 characters, as the console's reset page asks, not the email itself, and not one of
+#     the common passwords in keycloak-common-passwords.txt);
 #   * Keycloak's own account console off: names come from the console and the email from the invite, so it would only
 #     be a second, unbranded settings page.
-PASSWORD_POLICY='length(12) and maxLength(128) and notUsername and notEmail'
+PASSWORD_POLICY='length(12) and maxLength(128) and notUsername and notEmail and passwordBlacklist(common-passwords.txt)'
 keep_realm_settings() {
   local policy
   policy=$(kcadm get realms/locksmith --fields passwordPolicy --format csv --noquotes 2>/dev/null | head -n1)
@@ -127,7 +120,6 @@ remove_setup_clients() {
   [ -n "$id" ] && kcadm delete "clients/$id" -r master >/dev/null
 }
 
-trap 'stop; exit 143' TERM INT
 if server_secret; then
   export LOCKSMITH_SERVER_SECRET
   manage=1
@@ -150,27 +142,30 @@ if [ -n "$manage" ]; then
   "$KC/kc.sh" bootstrap-admin service --optimized --no-prompt --client-id:env KC_BOOTSTRAP_ADMIN_CLIENT_ID \
     --client-secret:env KC_BOOTSTRAP_ADMIN_CLIENT_SECRET >/dev/null 2>&1 || true
 fi
-start "$@"
-unset KC_BOOTSTRAP_ADMIN_CLIENT_ID
-if wait_ready; then
-  current=
-  if [ -n "$manage" ] && signs_in locksmith locksmith-server; then current=1; fi
-  rm -f "$ADMIN_CONFIG"
-  if kcadm config credentials --server http://127.0.0.1:8080 --realm master --client "$SETUP_CLIENT" \
-    --secret "$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET" >/dev/null 2>&1; then
-    if [ -n "$manage" ] && [ -z "$current" ]; then
-      bring_realm_up_to_date
-    fi
-    keep_realm_settings
-    remove_setup_clients
+# The realm work runs beside the server, which takes this script's process with `exec`: the server is then PID 1, so
+# `docker compose stop` reaches it directly and it shuts down cleanly. The background part needs nothing from the
+# server's environment once it has the setup client's secret.
+(
+  unset KC_BOOTSTRAP_ADMIN_CLIENT_ID
+  if wait_ready; then
+    current=
+    if [ -n "$manage" ] && signs_in locksmith locksmith-server; then current=1; fi
     rm -f "$ADMIN_CONFIG"
-    if [ -n "$manage" ] && [ -z "$current" ]; then
-      if signs_in locksmith locksmith-server; then log "the sign-in realm is up to date"; else log "the realm update did not take"; fi
+    if kcadm config credentials --server http://127.0.0.1:8080 --realm master --client "$SETUP_CLIENT" \
+      --secret "$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET" >/dev/null 2>&1; then
+      if [ -n "$manage" ] && [ -z "$current" ]; then
+        bring_realm_up_to_date
+      fi
+      keep_realm_settings
+      remove_setup_clients
       rm -f "$ADMIN_CONFIG"
+      if [ -n "$manage" ] && [ -z "$current" ]; then
+        if signs_in locksmith locksmith-server; then log "the sign-in realm is up to date"; else log "the realm update did not take"; fi
+        rm -f "$ADMIN_CONFIG"
+      fi
+    elif [ -n "$manage" ] && [ -z "$current" ]; then
+      log "WARNING: could not sign in as this start's one-time admin client, so the sign-in realm was not updated and password reset stays off"
     fi
-  elif [ -n "$manage" ] && [ -z "$current" ]; then
-    log "WARNING: could not sign in as this start's one-time admin client, so the sign-in realm was not updated and password reset stays off"
   fi
-fi
-unset KC_BOOTSTRAP_ADMIN_CLIENT_SECRET
-wait "$pid"
+) &
+exec "$KC/kc.sh" "$@"

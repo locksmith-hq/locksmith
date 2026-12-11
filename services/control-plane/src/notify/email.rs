@@ -271,6 +271,12 @@ pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Render
         };
         rows.push((label.to_owned(), name.clone()));
     }
+    if let Some(secret) = &p.secret_name {
+        rows.push(("Secret".to_owned(), secret.clone()));
+    }
+    if let Some(host) = &p.host {
+        rows.push(("Host".to_owned(), host.clone()));
+    }
     rows.push(("When".to_owned(), when.clone()));
 
     let prefix = if level == Level::Urgent {
@@ -359,6 +365,9 @@ mod tests {
             }),
             object_name: None,
             count: None,
+            secret_name: None,
+            host: None,
+            reason: None,
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: "/access/agents".into(),
         }

@@ -54,7 +54,7 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         return Ok(0);
     };
     let events = sql::query(
-        "SELECT seq, kind, actor, target, attrs::text AS attrs, at FROM audit_events \
+        "SELECT seq, kind, actor, target, outcome, attrs::text AS attrs, at FROM audit_events \
          WHERE org_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
     )
     .bind(org_id)
@@ -197,6 +197,37 @@ fn id_attr(attrs: &str, key: &str) -> Option<Uuid> {
     Uuid::try_parse(v.get(key)?.get("id")?.as_str()?).ok()
 }
 
+/// A `host` or `text` attribute (`{"<key>": {"host": "api.example.com"}}`), or `None`, if it reads
+/// as a host name: letters, digits, dots, hyphens, colons and brackets only.
+fn host_attr(attrs: &str, key: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
+    let inner = v.get(key)?;
+    let host = inner.get("host").or_else(|| inner.get("text"))?.as_str()?;
+    let plain = (1..=253).contains(&host.len())
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'));
+    plain.then(|| host.to_ascii_lowercase())
+}
+
+/// A secret as `environment / NAME`, or `None` when it is gone.
+async fn secret_name(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<Option<String>, sql::Error> {
+    let row: Option<(String, String)> = sql::query_as(
+        "SELECT e.name, s.name FROM secrets s \
+         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+         WHERE s.org_id = $1 AND s.id = $2",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_optional(c)
+    .await?;
+    Ok(row.map(|(env, name)| format!("{env} / {name}")))
+}
+
 /// A member's email, visible while they are a member of the bound org (migration 0025).
 async fn member_email(c: &mut PgConnection, id: Uuid) -> Result<Option<String>, sql::Error> {
     Ok(
@@ -228,8 +259,8 @@ async fn payload(
             None => None,
         }
     } else {
-        match target {
-            Some((kind, id)) => object_name(&mut *c, org_id, &kind, &id).await?,
+        match &target {
+            Some((kind, id)) => object_name(&mut *c, org_id, kind, id).await?,
             None => None,
         }
     };
@@ -238,11 +269,36 @@ async fn payload(
     } else {
         None
     };
+    // Gateway events: which secret (by name), the host the gateway recorded, and why it refused.
+    let gateway = matches!(
+        kind,
+        Kind::RelayDenied | Kind::GitDenied | Kind::BindingPinned
+    );
+    let (secret, host, reason) = if gateway {
+        let attrs: &str = ev.try_get("attrs")?;
+        let secret_id = id_attr(attrs, "secret_id").or_else(|| match &target {
+            Some((kind, id)) if kind == "secret" => Uuid::try_parse(id).ok(),
+            _ => None,
+        });
+        let secret = match secret_id {
+            Some(id) => secret_name(&mut *c, org_id, id).await?,
+            None => None,
+        };
+        let reason = (kind != Kind::BindingPinned)
+            .then(|| ev.try_get::<String, _>("outcome").ok())
+            .flatten();
+        (secret, host_attr(attrs, "host"), reason)
+    } else {
+        (None, None, None)
+    };
     Ok(Payload {
         kind,
         actor,
         object_name,
         count,
+        secret_name: secret,
+        host,
+        reason,
         occurred_at: iso_millis(ev.try_get::<OffsetDateTime, _>("at")?),
         link: kind.link().to_owned(),
     })

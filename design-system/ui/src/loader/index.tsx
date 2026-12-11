@@ -17,11 +17,11 @@ export interface LoaderProps extends ComponentProps<"div"> {
    * @default 42
    */
   size?: number;
-  /** Set when the load has ended and the loader stays on screen: the dial stops and throws its bolts home once. */
+  /** Set when the load has ended and the loader stays on screen: the loop stops where it is. */
   done?: boolean;
 }
 
-// The product's loader: the vault dial turning and throwing its bolts, faded in after a beat so quick loads
+// The product's loader: the vault mark's one motion on a loop (outer ring, inner ring, bolts out, bolts in), faded in after a beat so quick loads
 // show nothing. Use Spinner for one line of text or a button; this is for a page or a panel.
 export function Loader({
   label = "Loading",
@@ -40,7 +40,7 @@ export function Loader({
       role="status"
       {...props}
     >
-      <Mark small size={size} />
+      <Mark small animated size={size} />
       {children ? <span className="ls-loader-text">{children}</span> : <span className="sr-only">{label}</span>}
     </div>
   );

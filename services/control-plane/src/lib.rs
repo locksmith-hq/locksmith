@@ -19,6 +19,7 @@ pub mod install;
 pub mod invite_token;
 pub mod issuer_admin;
 pub mod kms;
+pub mod mcp_access;
 pub mod mcp_endpoint;
 pub mod mcp_store;
 pub mod mcp_tools;

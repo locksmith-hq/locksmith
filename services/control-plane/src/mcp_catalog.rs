@@ -98,8 +98,14 @@ mod tests {
         let mut keys = std::collections::BTreeSet::new();
         for e in ENTRIES {
             assert!(keys.insert(e.key), "{} twice", e.key);
-            assert!(crate::gateway_binding_spec::https_url(e.url).is_some(), "{}", e.key);
-            assert!(e.key.len() <= 63 && e.key.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
+            assert!(
+                crate::gateway_binding_spec::https_url(e.url).is_some(),
+                "{}",
+                e.key
+            );
+            assert!(
+                e.key.len() <= 63 && e.key.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+            );
             if let Some(t) = e.template {
                 assert_eq!(t.matches("{secret}").count(), 1, "{}", e.key);
             }

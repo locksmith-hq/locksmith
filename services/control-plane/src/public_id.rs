@@ -368,7 +368,10 @@ mod tests {
         let first = include_str!("../migrations/0056_public_ids.sql");
         let registry = include_str!("../migrations/0057_public_id_registry.sql");
         // Tables made later give themselves a public id and register it in their own migration.
-        let later = [include_str!("../migrations/0065_integrations.sql")];
+        let later = [
+            include_str!("../migrations/0065_integrations.sql"),
+            include_str!("../migrations/0067_mcp_servers.sql"),
+        ];
         for k in Kind::ALL {
             let own = format!("DEFAULT new_public_id('{}')", k.prefix());
             if later.iter().any(|m| {

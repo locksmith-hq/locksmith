@@ -97,7 +97,12 @@ fn everyone_allow_allows() {
 #[test]
 fn deny_wins_over_a_more_specific_allow() {
     let r = [
-        rule(1, Subject::Agent(id(AGENT)), named(&["drop"]), Effect::Allow),
+        rule(
+            1,
+            Subject::Agent(id(AGENT)),
+            named(&["drop"]),
+            Effect::Allow,
+        ),
         rule(2, Subject::Everyone, named(&["drop"]), Effect::Deny),
     ];
     assert_eq!(
@@ -157,7 +162,12 @@ fn within_a_level_named_beats_risk_beats_all() {
 fn same_selector_approve_beats_allow() {
     let r = [
         rule(1, Subject::Group(id(GROUP)), Tools::All, Effect::Allow),
-        rule(2, Subject::Project(id(PROJECT)), Tools::All, Effect::Approve),
+        rule(
+            2,
+            Subject::Project(id(PROJECT)),
+            Tools::All,
+            Effect::Approve,
+        ),
     ];
     assert_eq!(
         d(&user_agent(), &r, &tool("x", Risk::Read)),
@@ -167,7 +177,12 @@ fn same_selector_approve_beats_allow() {
 
 #[test]
 fn risk_rules_never_cover_unreviewed_tools() {
-    let r = [rule(1, Subject::Everyone, Tools::UpTo(Risk::Destructive), Effect::Allow)];
+    let r = [rule(
+        1,
+        Subject::Everyone,
+        Tools::UpTo(Risk::Destructive),
+        Effect::Allow,
+    )];
     assert_eq!(
         d(&service_agent(), &r, &tool("new", Risk::Unreviewed)),
         Decision::Hide {
@@ -212,18 +227,35 @@ fn subjects_match_only_their_agents() {
         Subject::Agent(id(AGENT)),
     ] {
         let r = [rule(1, s, Tools::All, Effect::Allow)];
-        assert!(matches!(d(&other, &r, &tool("x", Risk::Read)), Decision::Hide { .. }), "{s:?}");
+        assert!(
+            matches!(d(&other, &r, &tool("x", Risk::Read)), Decision::Hide { .. }),
+            "{s:?}"
+        );
     }
     let r = [rule(1, Subject::UserAgents, Tools::All, Effect::Allow)];
-    assert!(matches!(d(&other, &r, &tool("x", Risk::Read)), Decision::Allow { .. }));
-    assert!(matches!(d(&service_agent(), &r, &tool("x", Risk::Read)), Decision::Hide { .. }));
+    assert!(matches!(
+        d(&other, &r, &tool("x", Risk::Read)),
+        Decision::Allow { .. }
+    ));
+    assert!(matches!(
+        d(&service_agent(), &r, &tool("x", Risk::Read)),
+        Decision::Hide { .. }
+    ));
 }
 
 #[test]
 fn a_user_agents_own_rule_narrows_but_never_widens() {
     // Widen: nothing for the person, an allow on the agent. Still hidden.
-    let r = [rule(1, Subject::Agent(id(AGENT)), Tools::All, Effect::Allow)];
-    assert!(matches!(d(&user_agent(), &r, &tool("x", Risk::Read)), Decision::Hide { .. }));
+    let r = [rule(
+        1,
+        Subject::Agent(id(AGENT)),
+        Tools::All,
+        Effect::Allow,
+    )];
+    assert!(matches!(
+        d(&user_agent(), &r, &tool("x", Risk::Read)),
+        Decision::Hide { .. }
+    ));
     assert!(!reachable(&user_agent(), true, &r, now()));
     // Loosen: approve for the person, allow on the agent. Stays approve.
     let r = [

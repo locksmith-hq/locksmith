@@ -3829,6 +3829,14 @@
               }
             ]
           },
+          "rule_id": {
+            "description": "The MCP access rule that decided the call, when an org server's rules did.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "token_jti": {
             "description": "The verified agent token's `jti`, so the event is tagged with the session it belongs to\n(`session_id`). Never stored: the ledger gets the session's id only.",
             "format": "uuid",

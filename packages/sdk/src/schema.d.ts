@@ -235,6 +235,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/gateway/mcp-servers/{server_id}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide an agent's access to a server's tools (gateway only) */
+        post: operations["decide_mcp_tools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/gateway/org-bindings": {
         parameters: {
             query?: never;
@@ -1054,6 +1071,149 @@ export interface paths {
          * @description No sign-in needed. The token travels in the body. `404` for a token that is malformed, unknown, expired, revoked or used.
          */
         post: operations["preview_invite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** MCP servers the console offers to connect */
+        get: operations["list_mcp_catalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the org's MCP servers */
+        get: operations["list_mcp_servers"];
+        put?: never;
+        /** Connect an MCP server */
+        post: operations["create_mcp_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One MCP server */
+        get: operations["get_mcp_server"];
+        put?: never;
+        post?: never;
+        /** Remove an MCP server */
+        delete: operations["delete_mcp_server"];
+        options?: never;
+        head?: never;
+        /** Change an MCP server */
+        patch: operations["update_mcp_server"];
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What an agent gets on a server's tools */
+        get: operations["check_mcp_access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A server's access rules (expired ones included) */
+        get: operations["list_mcp_rules"];
+        put?: never;
+        /**
+         * Add an access rule
+         * @description Owners, admins and the server's stewards add any rule; a project's admins add rules for their project up to the server's `project_grant_max` (and any deny); a member adds deny or approve rules for an agent they connected. A group subject is part of the Team plan.
+         */
+        post: operations["create_mcp_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/rules/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an access rule */
+        delete: operations["delete_mcp_rule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tools the gateway has seen on a server */
+        get: operations["list_mcp_server_tools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/tools/{tool}/risk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set a tool's risk */
+        put: operations["review_mcp_tool"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2288,6 +2448,11 @@ export interface components {
             org_id: string;
             role: components["schemas"]["OrgRole"];
         };
+        AccessCheck: {
+            /** @description Whether the agent sees the server at all. */
+            reachable: boolean;
+            tools: components["schemas"]["ToolAnswer"][];
+        };
         /** @description One key, every secret of one environment, or every secret of a project, given to one member or one group. */
         AccessGrant: {
             /** @description Not expired. */
@@ -2875,6 +3040,16 @@ export interface components {
             /** @description The field itself, for a field that is not secret (a user name, an account id). */
             text?: string | null;
         };
+        DecisionsAnswer: {
+            reachable: boolean;
+            tools: components["schemas"]["ToolAnswer"][];
+        };
+        DecisionsRequest: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description Every tool the server listed, at most 500. Leave empty to ask only whether the agent reaches the server. */
+            tools: components["schemas"]["SeenTool"][];
+        };
         /** @description One environment a new project starts with. */
         DefaultEnvironment: {
             name: string;
@@ -2988,6 +3163,11 @@ export interface components {
              */
             unchanged: number;
         };
+        /**
+         * @description The most a project admin may give their own project on a server.
+         * @enum {string}
+         */
+        GrantMax: "none" | "read" | "write" | "destructive";
         /**
          * @description How a grant lets the agent use the secret.
          * @enum {string}
@@ -3131,6 +3311,20 @@ export interface components {
          * @enum {string}
          */
         McpCallReason: "tool_off" | "invalid_arguments" | "tool_error" | "settings_unavailable";
+        McpCatalog: {
+            items: components["schemas"]["McpCatalogEntry"][];
+        };
+        McpCatalogEntry: {
+            auth: components["schemas"]["ServerAuth"];
+            /** @description What `catalog_key` names when a server is connected from this entry. */
+            catalog_key: string;
+            credential_hint: string;
+            display_name: string;
+            docs_url: string;
+            header: string | null;
+            template: string | null;
+            url: string;
+        };
         /** @description A client that signed in to an MCP server. Never carries a token. */
         McpClient: {
             /** @description The OAuth client id (hub) or the agent id (agent layer). */
@@ -3156,6 +3350,91 @@ export interface components {
          * @enum {string}
          */
         McpLayer: "hub" | "agent";
+        McpRule: {
+            /** Format: date-time */
+            created_at: string;
+            created_by: string | null;
+            effect: components["schemas"]["RuleEffect"];
+            /** Format: date-time */
+            expires_at: string | null;
+            id: string;
+            reason: string | null;
+            risk_max: components["schemas"]["RuleRisk"] | null;
+            server_id: string;
+            /** @description The person, group, project or agent; `null` for the kinds that name none. */
+            subject_id: string | null;
+            subject_kind: components["schemas"]["SubjectKind"];
+            tool_names: string[];
+            tools: components["schemas"]["ToolsKind"];
+        };
+        McpRuleList: {
+            items: components["schemas"]["McpRule"][];
+        };
+        McpServer: {
+            auth: components["schemas"]["ServerAuth"];
+            /** @description The catalog entry it came from; `null` for a custom server. */
+            catalog_key: string | null;
+            /** Format: date-time */
+            created_at: string;
+            created_by: string | null;
+            display_name: string;
+            enabled: boolean;
+            header: string | null;
+            id: string;
+            project_grant_max: components["schemas"]["GrantMax"];
+            /** @description Moved from an old binding: an agent also needs a relay grant on the secret. */
+            require_secret_grant: boolean;
+            /**
+             * @description The credential's secret. `null` with `secret_header` once the secret was deleted: the gateway then serves
+             *     nothing until a person sets another.
+             */
+            secret_id: string | null;
+            /** Format: int32 */
+            secret_version: number | null;
+            /** @description Unique in the org; the gateway serves the server at `/mcp/{slug}`. */
+            slug: string;
+            /** @description The group whose members run this server day to day (paid build). */
+            steward_group_id: string | null;
+            /** @description Holds `{secret}` once; never the secret. */
+            template: string | null;
+            /** Format: date-time */
+            updated_at: string;
+            url: string;
+        };
+        McpServerList: {
+            items: components["schemas"]["McpServer"][];
+        };
+        /** @description Fields to change. The URL and the credential are for owners and admins; a steward may change `enabled`. */
+        McpServerPatch: {
+            credential?: components["schemas"]["ServerCredential"] | null;
+            display_name?: string | null;
+            enabled?: boolean | null;
+            project_grant_max?: components["schemas"]["GrantMax"] | null;
+            url?: string | null;
+        };
+        McpTool: {
+            /**
+             * Format: date-time
+             * @description When the server last changed the tool's description: its review was cleared then.
+             */
+            changed_at: string | null;
+            destructive_hint: boolean | null;
+            /** Format: date-time */
+            first_seen: string;
+            /** Format: date-time */
+            last_seen: string;
+            name: string;
+            /** @description What the server says about the tool; a hint, not a review. */
+            read_only_hint: boolean | null;
+            /** Format: date-time */
+            reviewed_at: string | null;
+            reviewed_by: string | null;
+            risk: components["schemas"]["ToolRisk"];
+            title: string | null;
+        };
+        McpToolList: {
+            items: components["schemas"]["McpTool"][];
+        };
         /** @description One tool and whether it is on for this org. */
         McpToolSetting: {
             /** @description What the tool does when the org has not changed it. */
@@ -3471,6 +3750,31 @@ export interface components {
              */
             tool: string;
         };
+        NewMcpRule: {
+            effect: components["schemas"]["RuleEffect"];
+            /** Format: date-time */
+            expires_at?: string | null;
+            reason?: string | null;
+            risk_max?: components["schemas"]["RuleRisk"] | null;
+            /** @description Required for `user`, `group`, `project` and `agent`. */
+            subject_id?: string | null;
+            subject_kind: components["schemas"]["SubjectKind"];
+            /** @description Required for `tools: named`: 1 to 200 tool names. */
+            tool_names?: string[] | null;
+            tools: components["schemas"]["ToolsKind"];
+        };
+        NewMcpServer: {
+            /** @description A catalog entry: its URL and credential shape are used. Leave out for a custom server. */
+            catalog_key?: string | null;
+            credential: components["schemas"]["ServerCredential"];
+            display_name: string;
+            /** @description Defaults to `true`. */
+            enabled?: boolean | null;
+            project_grant_max?: components["schemas"]["GrantMax"] | null;
+            slug: string;
+            /** @description Required for a custom server: an https URL with no credentials, query or fragment. */
+            url?: string | null;
+        };
         /**
          * @description One MCP upstream proxy call, as the gateway records it. There is no field for arguments, a
          *     result or the upstream credential.
@@ -3491,6 +3795,11 @@ export interface components {
             outcome: components["schemas"]["McpUpstreamOutcome"];
             phase: components["schemas"]["McpUpstreamPhase"];
             reason?: components["schemas"]["McpUpstreamReason"] | null;
+            /**
+             * Format: uuid
+             * @description The MCP access rule that decided the call, when an org server's rules did.
+             */
+            rule_id?: string | null;
             /**
              * Format: uuid
              * @description The verified agent token's `jti`, so the event is tagged with the session it belongs to
@@ -4592,6 +4901,10 @@ export interface components {
             /** Format: int64 */
             revoked: number;
         };
+        /** @enum {string} */
+        RuleEffect: "allow" | "approve" | "deny";
+        /** @enum {string} */
+        RuleRisk: "read" | "write" | "destructive";
         /**
          * @description An environment's seal key: the public half and the core's hybrid signature over
          *     (org, environment, key id, public key). Public data only: the wrapped private key is never
@@ -4685,6 +4998,32 @@ export interface components {
             version: number;
             /** @description A0-7 `dek-wrap` blob (the KMS-wrapped data key), standard base64 with padding. */
             wrapped_dek: string;
+        };
+        /** @description A tool as the gateway saw it in the server's `tools/list`. */
+        SeenTool: {
+            /** @description SHA-256 of the tool's description, lowercase hex. */
+            description_sha256?: string | null;
+            destructive_hint?: boolean | null;
+            name: string;
+            read_only_hint?: boolean | null;
+            title?: string | null;
+        };
+        /** @enum {string} */
+        ServerAuth: "none" | "secret_header";
+        /** @description How the gateway signs in to a server. */
+        ServerCredential: {
+            auth: components["schemas"]["ServerAuth"];
+            /** @description Defaults to the catalog entry's, or `Authorization`. */
+            header?: string | null;
+            /** @description Required for `secret_header`; a secret that no gateway binding and no other server uses. */
+            secret_id?: string | null;
+            /**
+             * Format: int32
+             * @description Defaults to 1.
+             */
+            secret_version?: number | null;
+            /** @description Defaults to the catalog entry's, or `Bearer {secret}`. */
+            template?: string | null;
         };
         /**
          * @description Why a relayed Postgres session ended (`db.session.closed`).
@@ -4841,6 +5180,8 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @enum {string} */
+        SubjectKind: "everyone" | "user_agents" | "service_agents" | "user" | "group" | "project" | "agent";
         Sync: {
             /** @description Run by itself when a value of the environment changes. */
             auto_sync: boolean;
@@ -4933,16 +5274,31 @@ export interface components {
         };
         /** @enum {string} */
         TestState: "queued" | "unavailable";
+        ToolAnswer: {
+            decision: components["schemas"]["ToolDecision"];
+            name: string;
+            /** @description Why a tool is hidden: `server_off`, `no_rule` or `denied`. */
+            reason: string | null;
+            /** @description The rule that decided; `null` when none did. */
+            rule_id: string | null;
+        };
         /**
          * @description What the gateway's tool policy does with an MCP tool (`mcp` bindings).
          * @enum {string}
          */
         ToolDecision: "allow" | "hide" | "deny" | "hold";
+        ToolReview: {
+            risk: components["schemas"]["ToolRisk"];
+        };
+        /** @enum {string} */
+        ToolRisk: "unreviewed" | "read" | "write" | "destructive";
         /** @description One per-tool rule of an `mcp` binding. The tool name is the upstream's own, never a value. */
         ToolRule: {
             decision: components["schemas"]["ToolDecision"];
             name: string;
         };
+        /** @enum {string} */
+        ToolsKind: "all" | "risk" | "named";
         /** @description How many the workspace has now, for the limits the API counts. */
         Usage: {
             /** Format: int64 */
@@ -5656,6 +6012,90 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decide_mcp_tools: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionsAnswer"];
+                };
             };
             /** @description Invalid request */
             400: {
@@ -9296,6 +9736,805 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_catalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpCatalog"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_servers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By slug */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMcpServer"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpServerPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_mcp_access: {
+        parameters: {
+            query: {
+                /** @description The agent to check. */
+                agent_id: string;
+            };
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCheck"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpRuleList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_mcp_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMcpRule"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpRule"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_mcp_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+                /** @description Rule id */
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_server_tools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpToolList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    review_mcp_tool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+                /** @description Tool name */
+                tool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolReview"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpTool"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

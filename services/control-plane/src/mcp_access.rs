@@ -200,9 +200,16 @@ impl HideReason {
 /// The answer for one tool, with the rule that decided it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    Allow { rule: Uuid },
-    Approve { rule: Uuid },
-    Hide { reason: HideReason, rule: Option<Uuid> },
+    Allow {
+        rule: Uuid,
+    },
+    Approve {
+        rule: Uuid,
+    },
+    Hide {
+        reason: HideReason,
+        rule: Option<Uuid>,
+    },
 }
 
 impl Decision {
@@ -248,7 +255,13 @@ fn from_rule(r: &Rule) -> Decision {
 }
 
 /// The decision for one tool.
-pub fn decide(caller: &Caller, enabled: bool, rules: &[Rule], tool: &Tool, now: OffsetDateTime) -> Decision {
+pub fn decide(
+    caller: &Caller,
+    enabled: bool,
+    rules: &[Rule],
+    tool: &Tool,
+    now: OffsetDateTime,
+) -> Decision {
     if !enabled {
         return Decision::Hide {
             reason: HideReason::ServerOff,

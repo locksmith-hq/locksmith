@@ -329,22 +329,24 @@ async fn require_free_secret(
             "`credential.secret_id` is not a secret of this org",
         ));
     }
-    let bound: Option<i32> =
-        sql::query_scalar("SELECT 1 FROM gateway_binding_defs WHERE spec ->> 'secret_id' = $1 LIMIT 1")
-            .bind(secret_id.to_string())
-            .fetch_optional(&mut *c)
-            .await?;
+    let bound: Option<i32> = sql::query_scalar(
+        "SELECT 1 FROM gateway_binding_defs WHERE spec ->> 'secret_id' = $1 LIMIT 1",
+    )
+    .bind(secret_id.to_string())
+    .fetch_optional(&mut *c)
+    .await?;
     if bound.is_some() {
         return Err(ApiError::conflict(
             "the secret has a gateway binding: a server's secret is used for nothing else",
         ));
     }
-    let other: Option<i32> =
-        sql::query_scalar("SELECT 1 FROM mcp_servers WHERE secret_id = $1 AND id IS DISTINCT FROM $2")
-            .bind(secret_id)
-            .bind(server_id)
-            .fetch_optional(&mut *c)
-            .await?;
+    let other: Option<i32> = sql::query_scalar(
+        "SELECT 1 FROM mcp_servers WHERE secret_id = $1 AND id IS DISTINCT FROM $2",
+    )
+    .bind(secret_id)
+    .bind(server_id)
+    .fetch_optional(&mut *c)
+    .await?;
     if other.is_some() {
         return Err(ApiError::conflict(
             "the secret is another server's credential",
@@ -412,9 +414,17 @@ pub async fn load_server(
     lock: bool,
 ) -> Result<McpServer, ApiError> {
     let sql_text = if lock {
-        concat!("SELECT ", server_columns!(), " FROM mcp_servers WHERE id = $1 FOR UPDATE")
+        concat!(
+            "SELECT ",
+            server_columns!(),
+            " FROM mcp_servers WHERE id = $1 FOR UPDATE"
+        )
     } else {
-        concat!("SELECT ", server_columns!(), " FROM mcp_servers WHERE id = $1")
+        concat!(
+            "SELECT ",
+            server_columns!(),
+            " FROM mcp_servers WHERE id = $1"
+        )
     };
     let row = sql::query(sql_text)
         .bind(server_id)
@@ -479,7 +489,9 @@ pub async fn list(
                 .bind(MAX_SERVERS)
                 .fetch_all(c)
                 .await?;
-                rows.iter().map(server_from_row).collect::<Result<Vec<_>, _>>()
+                rows.iter()
+                    .map(server_from_row)
+                    .collect::<Result<Vec<_>, _>>()
             })
         })
         .await?;
@@ -542,9 +554,10 @@ pub async fn create(
     })?;
     display_name(&input.display_name)?;
     let entry = match &input.catalog_key {
-        Some(key) => Some(mcp_catalog::find(key).ok_or_else(|| {
-            ApiError::validation("`catalog_key` is not in the catalog")
-        })?),
+        Some(key) => Some(
+            mcp_catalog::find(key)
+                .ok_or_else(|| ApiError::validation("`catalog_key` is not in the catalog"))?,
+        ),
         None => None,
     };
     let url = match (&entry, input.url) {
@@ -1127,7 +1140,9 @@ fn rule_from_row(r: &PgRow) -> Result<McpRule, ApiError> {
             Some("destructive") => Some(RuleRisk::Destructive),
             Some(_) => return Err(internal()),
         },
-        tool_names: r.try_get::<Option<Vec<String>>, _>("tool_names")?.unwrap_or_default(),
+        tool_names: r
+            .try_get::<Option<Vec<String>>, _>("tool_names")?
+            .unwrap_or_default(),
         effect: match effect.as_str() {
             "allow" => RuleEffect::Allow,
             "approve" => RuleEffect::Approve,
@@ -1135,7 +1150,10 @@ fn rule_from_row(r: &PgRow) -> Result<McpRule, ApiError> {
             _ => return Err(internal()),
         },
         expires_at: r.try_get("expires_at")?,
-        reason: r.try_get("reason")?,
+        // Stored as `''` when none was given (the column is `NOT NULL`).
+        reason: r
+            .try_get::<Option<String>, _>("reason")?
+            .filter(|s| !s.is_empty()),
         created_by: r.try_get("created_by")?,
         created_at: utc(r, "created_at")?,
     })
@@ -1144,7 +1162,10 @@ fn rule_from_row(r: &PgRow) -> Result<McpRule, ApiError> {
 /// A stored rule as the evaluator reads it.
 fn eval_rule(r: &PgRow) -> Result<mcp_access::Rule, ApiError> {
     let rule = rule_from_row(r)?;
-    let id = || rule.subject_id.ok_or_else(|| ApiError::bare(Kind::Internal));
+    let id = || {
+        rule.subject_id
+            .ok_or_else(|| ApiError::bare(Kind::Internal))
+    };
     let subject = match rule.subject_kind {
         SubjectKind::Everyone => Subject::Everyone,
         SubjectKind::UserAgents => Subject::UserAgents,
@@ -1230,10 +1251,12 @@ fn checked_shape(input: &mut NewMcpRule) -> Result<(), ApiError> {
             input.tool_names = Some(names.into_iter().collect());
         }
     }
-    if let Some(reason) = &input.reason {
-        if reason.chars().count() > 500 {
-            return Err(ApiError::validation("`reason` is at most 500 characters"));
-        }
+    if input
+        .reason
+        .as_ref()
+        .is_some_and(|r| r.chars().count() > 500)
+    {
+        return Err(ApiError::validation("`reason` is at most 500 characters"));
     }
     if input
         .expires_at
@@ -1264,13 +1287,13 @@ async fn require_subject(
     };
     // `table` is one of the fixed texts above, never input.
     let text = sqlx_core::sql_str::AssertSqlSafe(format!("SELECT 1 FROM {table}"));
-    let found: Option<i32> = sql::query_scalar(text)
-        .bind(id)
-        .fetch_optional(c)
-        .await?;
-    found
-        .map(|_| ())
-        .ok_or_else(|| ApiError::validation(format!("`subject_id` is not a {} of this org", kind.as_str())))
+    let found: Option<i32> = sql::query_scalar(text).bind(id).fetch_optional(c).await?;
+    found.map(|_| ()).ok_or_else(|| {
+        ApiError::validation(format!(
+            "`subject_id` is not a {} of this org",
+            kind.as_str()
+        ))
+    })
 }
 
 /// Whether the caller may add or remove this rule on this server.
@@ -1369,20 +1392,25 @@ pub async fn add_rule(
     let server = load_server(c, server_id, true).await?;
     require_subject(c, input.subject_kind, input.subject_id).await?;
     may_write_rule(c, access, org, &server, &input).await?;
-    let count: i64 = sql::query_scalar("SELECT count(*) FROM mcp_access_rules WHERE server_id = $1")
-        .bind(server_id)
-        .fetch_one(&mut *c)
-        .await?;
+    let count: i64 =
+        sql::query_scalar("SELECT count(*) FROM mcp_access_rules WHERE server_id = $1")
+            .bind(server_id)
+            .fetch_one(&mut *c)
+            .await?;
     if count >= MAX_RULES {
         return Err(ApiError::conflict(format!(
             "a server has at most {MAX_RULES} rules"
         )));
     }
-    let id_for = |k: SubjectKind| (input.subject_kind == k).then_some(input.subject_id).flatten();
+    let id_for = |k: SubjectKind| {
+        (input.subject_kind == k)
+            .then_some(input.subject_id)
+            .flatten()
+    };
     let row = sql::query(concat!(
         "INSERT INTO mcp_access_rules (org_id, server_id, subject_kind, user_id, group_id, project_id, agent_id, \
          tools, risk_max, tool_names, effect, expires_at, reason, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10, '{}'), $11, $12, coalesce($13, ''), $14) RETURNING ",
         rule_columns!()
     ))
     .bind(org.org_id)
@@ -1451,7 +1479,9 @@ pub async fn rules(
                 .bind(MAX_RULES)
                 .fetch_all(c)
                 .await?;
-                rows.iter().map(rule_from_row).collect::<Result<Vec<_>, _>>()
+                rows.iter()
+                    .map(rule_from_row)
+                    .collect::<Result<Vec<_>, _>>()
             })
         })
         .await?;
@@ -1616,7 +1646,9 @@ pub async fn caller_of(
         .fetch_optional(&mut *c)
         .await?;
     if found.is_none() {
-        return Err(ApiError::validation("`agent_id` is not an agent of this org"));
+        return Err(ApiError::validation(
+            "`agent_id` is not an agent of this org",
+        ));
     }
     let person: Option<Uuid> =
         sql::query_scalar("SELECT connected_by FROM agent_profiles WHERE agent_id = $1")
@@ -1652,7 +1684,10 @@ pub async fn caller_of(
     })
 }
 
-async fn eval_rules(c: &mut PgConnection, server_id: Uuid) -> Result<Vec<mcp_access::Rule>, ApiError> {
+async fn eval_rules(
+    c: &mut PgConnection,
+    server_id: Uuid,
+) -> Result<Vec<mcp_access::Rule>, ApiError> {
     let rows = sql::query(concat!(
         "SELECT ",
         rule_columns!(),
@@ -1802,9 +1837,13 @@ pub async fn decisions(
     }
     for t in &input.tools {
         let hash_ok = t.description_sha256.as_deref().is_none_or(|h| {
-            h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            h.len() == 64
+                && h.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         });
-        if !tool_name_ok(&t.name) || !hash_ok || t.title.as_ref().is_some_and(|s| s.chars().count() > 200)
+        if !tool_name_ok(&t.name)
+            || !hash_ok
+            || t.title.as_ref().is_some_and(|s| s.chars().count() > 200)
         {
             return Err(ApiError::validation(
                 "each tool needs a name of [A-Za-z0-9_.-]{1,128}, a title of at most 200 characters and a \

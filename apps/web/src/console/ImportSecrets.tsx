@@ -195,7 +195,7 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
                 </p>
                 {(counts.exists ?? 0) + (counts.replace ?? 0) > 0 && (
                   <label className="flex items-center gap-3 text-sm">
-                    <Switch checked={replace} onCheckedChange={setReplace} disabled={!!progress} />
+                    <Switch data-plain="" checked={replace} onCheckedChange={setReplace} disabled={!!progress} />
                     Replace secrets that already exist (adds a new version)
                   </label>
                 )}

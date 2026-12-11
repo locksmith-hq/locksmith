@@ -15,7 +15,7 @@ import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { parseProviders } from "./auth";
 import { selfHosted, setting } from "./runtimeSettings";
-import { FEATURES, GateBadge, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
+import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
 import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
 import { paid } from "./paid";
 import "./settings.css";
@@ -39,6 +39,8 @@ export function Paid({ feature, action }: { feature: Feature; action: string }) 
       <span className="text-muted-foreground text-sm">Coming in a later version</span>
     );
   }
+  // A self-hosted install has no plans to buy: the title's badge says Enterprise, and the control is the licence page.
+  if (selfHosted()) return <LicenceLink />;
   return f.plan !== "Enterprise" && offersUpgrade() ? (
     <Button asChild variant="outline" size="sm">
       <a href="#/upgrade">Upgrade</a>
@@ -205,7 +207,7 @@ export function Settings({
       <Card variant="panel" className="panel block" role="region" aria-labelledby="set-general">
         <h2 id="set-general">General</h2>
         <SettingRow
-          title={org ? "Organization name" : "Workspace name"}
+          title={org && !selfHosted() ? "Organization name" : "Workspace name"}
           about={
             selfHosted()
               ? "Shown in the selector at the top right."
@@ -322,7 +324,7 @@ export function Settings({
       {/* A self-hosted install is its one workspace: there is nothing to delete it from. */}
       {!selfHosted() && (
         <Card variant="panel" className="panel danger-zone block" role="region" aria-labelledby="set-danger">
-          <h2 id="set-danger">Delete {org ? "this organization" : "this workspace"}</h2>
+          <h2 id="set-danger">Delete {org && !selfHosted() ? "this organization" : "this workspace"}</h2>
           <p className="text-muted-foreground">
             {seed.live.on
               ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets, and your personal workspace cannot be deleted.`

@@ -357,7 +357,7 @@ function SyncSheet({
               </FieldDescription>
             </Field>
             <Field orientation="horizontal">
-              <Switch id="sync-keep" checked={keep} onCheckedChange={setKeep} />
+              <Switch data-plain="" id="sync-keep" checked={keep} onCheckedChange={setKeep} />
               <FieldLabel htmlFor="sync-keep">Keep keys there when they are removed here</FieldLabel>
             </Field>
             <FieldDescription>Keys already there that this sync did not write are left alone.</FieldDescription>

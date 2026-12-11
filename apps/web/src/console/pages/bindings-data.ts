@@ -517,6 +517,35 @@ export function domainOf(b: Pick<Binding, "kind" | "spec">): { key: string; labe
   return { key: `?:${target}`, label: target };
 }
 
+/**
+ * Whether a binding's host is on a private network as its name or address shows: localhost, a private or link-local
+ * address, a one-label name, or a name under a suffix kept for private networks. The gateway reaches such a host only
+ * when the install lists it in LOCKSMITH_INTERNAL_HOSTS.
+ */
+export function isInternalHost(host: string): boolean {
+  const h = host
+    .toLowerCase()
+    .replace(/:\d+$/, "")
+    .replace(/^\[|\]$/g, "");
+  if (!h) return false;
+  if (h === "localhost" || h.endsWith(".localhost")) return true;
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return (
+      a === 10 ||
+      a === 127 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  if (h.includes(":")) return h === "::1" || /^f[cd]/.test(h) || h.startsWith("fe80");
+  if (!h.includes(".")) return true;
+  return /\.(internal|local|lan|corp|home\.arpa|intranet|private)$/.test(h);
+}
+
 /** Bindings grouped by domain, domains by label. */
 export function domainsOf(list: readonly Binding[]): Domain[] {
   const by = new Map<string, Domain>();

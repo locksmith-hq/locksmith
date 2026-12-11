@@ -54,6 +54,9 @@ export async function loadSettings(
 export const selfHosted = (env: Record<string, unknown> = import.meta.env) =>
   setting("VITE_SINGLE_WORKSPACE", env) === "1";
 
+/** What the console calls a shared workspace: a self-hosted install has one workspace, never an "organization". */
+export const orgNoun = () => (selfHosted() ? "workspace" : "organization");
+
 /** A setting: the build-time value when there is one, otherwise the server's. Undefined when neither has it. */
 export function setting(name: SettingName, env: Record<string, unknown> = import.meta.env): string | undefined {
   const built = env[name];

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { current, navModel, scopeHref, type NavInput } from "./nav";
+import { current, navModel, pageRedirect, scopeHref, type NavInput } from "./nav";
 import { products, spaces } from "./data";
 
 const input = (over: Partial<NavInput> = {}): NavInput => ({
@@ -152,4 +152,11 @@ test("picking a scope keeps the open page and tab, in the new scope", () => {
   expect(go("projects/acme-api/settings", "all")).toBe("#/projects");
   expect(go("projects/acme-api/settings", "billing", { admin: false })).toBe("#/projects");
   expect(go("projects/new", "billing")).toBeUndefined();
+});
+
+test("a page's own address opens its first tab", () => {
+  const n = navModel(input());
+  expect(pageRedirect(n, ["secrets", "acme-api", "lifecycle"])).toBe("#/secrets/acme-api/rotation");
+  expect(pageRedirect(n, ["secrets", "acme-api", "rotation"])).toBeUndefined();
+  expect(pageRedirect(n, ["secrets", "acme-api", "nothing"])).toBeUndefined();
 });

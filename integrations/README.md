@@ -51,14 +51,14 @@ blocks the agent's own shell.
 | Agent | Directory | Install | Protection |
 |---|---|---|---|
 | Claude Code | `claude-code` | `/plugin marketplace add <repo>` then `/plugin install locksmith@locksmith`, or `smith init` | prevention |
-| Cursor | `cursor` | `smith init` (`.cursor/hooks.json`, `.cursor/mcp.json`) | prevention |
+| Cursor | `cursor` | `smith init` (`.cursor/hooks.json`, `.cursor/mcp.json`) | prevention (the `Grep` hook is docs-derived, not yet confirmed live) |
 | Codex | `codex` | `smith init` (`.codex/config.toml`), then trust the project and review its hooks once with `/hooks` | prevention (confirmed live with Codex CLI 0.177) |
 | Gemini CLI | `gemini-cli` | `smith init`, then trust the folder in `gemini` | prevention (needs a trusted folder; confirmed live with Gemini CLI 0.73) |
-| Copilot (VS Code agent mode, CLI) | `copilot` | `smith init` (`.github/hooks/locksmith.json`, `.vscode/mcp.json`) | prevention (the hook blocks on its own before Copilot's fail-open timeout) |
+| Copilot (VS Code agent mode, CLI) | `copilot` | `smith init` (`.github/hooks/locksmith.json`, `.vscode/mcp.json`) | prevention (the hook blocks on its own before Copilot's fail-open timeout; docs-derived, not yet confirmed live) |
 | Cline | `cline` | `smith init` (`.clinerules/hooks/PreToolUse`; add the MCP server by hand in Cline's MCP Servers panel) | prevention (confirmed live with Cline CLI 3.0.76; a block ends the whole run; VS Code extension unconfirmed) |
 | OpenCode | `opencode` | `smith init` (`.opencode/plugins/locksmith.js`, `opencode.json`) | prevention (confirmed live with OpenCode 1.19.6) |
-| Kiro | `kiro` | `smith init` (`.kiro/hooks/locksmith.json`, `.kiro/settings/mcp.json`) | unknown, not protected (docs-derived payload) |
-| Windsurf (Devin Desktop) | `windsurf` | `smith init` (`.devin/hooks.v1.json`, `.devin/mcp_config.json`) | unknown, not protected (docs-derived payload) |
+| Kiro | `kiro` | `smith init` (`.kiro/hooks/locksmith.json`, `.kiro/settings/mcp.json`) | unknown, not protected (docs-derived payload, not yet confirmed live) |
+| Windsurf (Devin Desktop) | `windsurf` | `smith init` (`.devin/hooks.v1.json`, `.devin/mcp_config.json`) | unknown, not protected (docs-derived payload, not yet confirmed live) |
 | Any other MCP client | `generic-mcp` | merge `mcp.json` by hand | none |
 
 Each directory's README states what is blocked and the known gaps. Regenerate every generated file

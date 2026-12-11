@@ -3397,6 +3397,7 @@ dependencies = [
  "ls-http",
  "ls-mcp-server",
  "ls-pg-test",
+ "ls-pki",
  "ls-providers",
  "ls-proxy",
  "ls-redact",

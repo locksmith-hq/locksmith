@@ -37,6 +37,7 @@ ipnet = "2.12"
 # S3 task 3: decrypt (envelope + OpenBao transit), redaction and the network guard, reused as
 # libraries (design decision 1).
 ls-envelope = { path = "../../crates/ls-envelope" }
+ls-pki = { path = "../../crates/ls-pki" }
 ls-redact = { path = "../../crates/ls-redact" }
 ls-proxy = { path = "../../crates/ls-proxy" }
 # TLS policy lives in ls-http.

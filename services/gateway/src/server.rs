@@ -226,6 +226,12 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
         unwrapper: shared.unwrapper.clone(),
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
     });
+    // Certificate authorities: the control plane asks this gateway to sign a certificate or a revocation list.
+    let pki = crate::pki_sign::router(crate::pki_sign::PkiState {
+        control_plane: control_plane.clone(),
+        unwrapper: shared.unwrapper.clone(),
+        fixed_org: config.bindings.as_ref().map(|b| b.org_id),
+    });
     // Syncs to other systems: the control plane asks this gateway to run one (it reads the sync back from there).
     let syncs = crate::sync_run::router(
         crate::sync_run::SyncState::new(
@@ -275,7 +281,7 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
     tracing::info!(addr = %config.bind, bindings = binding_count, "locksmith-gateway listening");
     Ok(Prepared {
         listener,
-        router: router.merge(rewrap).merge(syncs),
+        router: router.merge(rewrap).merge(pki).merge(syncs),
         pg_task,
         _fixed_app,
     })

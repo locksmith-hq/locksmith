@@ -2,8 +2,8 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-// The site: the home page and two pages of its own (products/, pricing/), built to dist/. Where it is hosted is not decided here (deploys live in the
-// private repo); VITE_WAITLIST_URL names the endpoint the waiting list form posts to.
+// The site: the home page and two pages of its own (products/, pricing/), built to dist/. Where it is hosted is not decided here (.github/workflows/
+// site-deploy.yml publishes it); VITE_WAITLIST_URL names the endpoint the waiting list form posts to.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {

@@ -17,7 +17,7 @@ export interface LoaderProps extends ComponentProps<"div"> {
    * @default 42
    */
   size?: number;
-  /** Set when the load has ended and the loader stays on screen: the loop stops and the bolts throw home once. */
+  /** Set when the load has ended and the loader stays on screen: the loop stops where it is. */
   done?: boolean;
 }
 
@@ -40,7 +40,7 @@ export function Loader({
       role="status"
       {...props}
     >
-      <Mark small animated={!done} size={size} />
+      <Mark small animated size={size} />
       {children ? <span className="ls-loader-text">{children}</span> : <span className="sr-only">{label}</span>}
     </div>
   );

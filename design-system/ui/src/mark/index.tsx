@@ -81,18 +81,21 @@ export function Mark({
       {...props}
     >
       <g fill="none" stroke="currentColor" strokeWidth={w}>
-        {[0, 1, 2, 3, 4, 5].map((i) => (
-          <g key={i} transform={`rotate(${-90 + i * 60} 60 60)`}>
-            <line
-              className="ls-vm-bolt"
-              x1={C + rIn}
-              y1={C}
-              x2={C + rOut}
-              y2={C}
-              style={{ transformOrigin: `${C + rIn}px ${C}px` }}
-            />
-          </g>
-        ))}
+        {/* The bolts ride on the inner ring: they turn with it, then throw out through the outer ring's gaps. */}
+        <g className="ls-vm-bolts" style={{ transform: `rotate(${turns.current * -60}deg)` }}>
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <g key={i} transform={`rotate(${-90 + i * 60} 60 60)`}>
+              <line
+                className="ls-vm-bolt"
+                x1={C + rIn}
+                y1={C}
+                x2={C + rOut}
+                y2={C}
+                style={{ transformOrigin: `${C + rIn}px ${C}px` }}
+              />
+            </g>
+          ))}
+        </g>
         {/* The rings are painted after the bolts, so a bolt never covers a ring. */}
         <path
           className="ls-vm-ring"

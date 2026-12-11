@@ -62,14 +62,28 @@ pub(crate) fn primary(name: &str, t: &Value, cwd: PathBuf) -> Option<Vec<Event>>
             path: field(t, "filePath").map(PathBuf::from)?,
             cwd,
         },
-        // A guessed key name denies rather than search with the wrong key dropped.
+        // `path` is optional and defaults to the cwd, so a pattern-only call searches the cwd. A
+        // guessed key name denies rather than search with the wrong key dropped.
         "grep" => {
-            let (path, glob) = search_args(t, "path", "include", &["pattern"])?;
+            let (path, glob) = match search_args(t, "path", "include", &["pattern"]) {
+                Some(found) => found,
+                None if pattern_only(t) => (None, None),
+                None => return None,
+            };
             Event::Search { path, glob, cwd }
         }
         _ => return None,
     };
     Some(vec![ev])
+}
+
+/// A `grep` call that names only its pattern (plus option flags), with no path or file filter.
+fn pattern_only(t: &Value) -> bool {
+    field(t, "pattern").is_some()
+        && t.as_object().is_some_and(|o| {
+            o.iter()
+                .all(|(k, v)| k == "pattern" || v.is_boolean() || v.is_number() || v.is_null())
+        })
 }
 
 /// OpenCode has no prompt hook: nothing but tool events reach the adapter.

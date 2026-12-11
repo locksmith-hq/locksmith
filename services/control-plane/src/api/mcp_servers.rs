@@ -11,7 +11,8 @@
 //! * the server's stewards (members of its steward group, set by the paid build): turn it on or off, review its
 //!   tools, and write its rules;
 //! * a project's admins: rules for their project, up to the server's `project_grant_max`; a deny always;
-//! * a member: deny or approve rules for an agent they connected (they can narrow their agent, never widen it).
+//! * a member: deny or approve rules for an agent they connected (they can narrow their agent, never widen it), and
+//!   remove such a rule they added themselves.
 //!
 //! Rules for a group are part of the Team plan; this build refuses them and enforces any that exist.
 
@@ -329,8 +330,10 @@ async fn require_free_secret(
             "`credential.secret_id` is not a secret of this org",
         ));
     }
+    // Any binding whose spec names the secret: its main secret, or one it combines (a username or client id kept
+    // as a secret). A uuid's text is unique, and the spec keeps it in lowercase, as `Uuid` prints it.
     let bound: Option<i32> = sql::query_scalar(
-        "SELECT 1 FROM gateway_binding_defs WHERE spec ->> 'secret_id' = $1 LIMIT 1",
+        "SELECT 1 FROM gateway_binding_defs WHERE strpos(lower(spec::text), $1) > 0 LIMIT 1",
     )
     .bind(secret_id.to_string())
     .fetch_optional(&mut *c)
@@ -1101,6 +1104,55 @@ pub struct NewMcpRule {
     pub reason: Option<String>,
 }
 
+/// A rule as a client sends it: [`NewMcpRule`] with `subject_id` as text, since a person is named by public id.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewMcpRuleBody {
+    pub subject_kind: SubjectKind,
+    /// Required for `user`, `group`, `project` and `agent`: the person, group, project or agent's id.
+    pub subject_id: Option<String>,
+    pub tools: ToolsKind,
+    /// Required for `tools: risk`.
+    pub risk_max: Option<RuleRisk>,
+    /// Required for `tools: named`: 1 to 200 tool names.
+    pub tool_names: Option<Vec<String>>,
+    pub effect: RuleEffect,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub expires_at: Option<OffsetDateTime>,
+    pub reason: Option<String>,
+}
+
+impl NewMcpRuleBody {
+    /// The rule with its subject as a uuid. A person comes by public id (`usr_…`); the other kinds arrive as uuids,
+    /// since the public-id layer swapped them on the way in.
+    pub async fn resolve(self, c: &mut PgConnection) -> Result<NewMcpRule, ApiError> {
+        const BAD: &str = "`subject_id` is not a user, group, project or agent of this org";
+        let subject_id = match self.subject_id.as_deref() {
+            None => None,
+            Some(s) => Some(match Uuid::parse_str(s) {
+                Ok(id) => id,
+                Err(_) if self.subject_kind == SubjectKind::User => {
+                    crate::public_id::Kind::User
+                        .resolve_input(c, s, BAD)
+                        .await?
+                }
+                Err(_) => return Err(ApiError::validation(BAD)),
+            }),
+        };
+        Ok(NewMcpRule {
+            subject_kind: self.subject_kind,
+            subject_id,
+            tools: self.tools,
+            risk_max: self.risk_max,
+            tool_names: self.tool_names,
+            effect: self.effect,
+            expires_at: self.expires_at,
+            reason: self.reason,
+        })
+    }
+}
+
 macro_rules! rule_columns {
     () => {
         "id, server_id, subject_kind, user_id, group_id, project_id, agent_id, tools, risk_max, tool_names, \
@@ -1498,7 +1550,7 @@ pub async fn rules(
                    their project up to the server's `project_grant_max` (and any deny); a member adds deny or \
                    approve rules for an agent they connected. A group subject is part of the Team plan.",
     params(("server_id" = String, Path, description = "Server id")),
-    request_body = NewMcpRule,
+    request_body = NewMcpRuleBody,
     responses(
         (status = 201, description = "Created", body = McpRule),
         CreateErrors,
@@ -1509,19 +1561,23 @@ pub async fn create_rule(
     State(state): State<AppState>,
     org: OrgBinding,
     ApiPath(server_id): ApiPath<Uuid>,
-    ApiJson(input): ApiJson<NewMcpRule>,
+    ApiJson(input): ApiJson<NewMcpRuleBody>,
 ) -> Result<Response, ApiError> {
     let access = state.access(org);
     let rule = state
         .db()
         .with_org(org, move |c| {
-            Box::pin(async move { add_rule(c, &access, &org, server_id, input, false).await })
+            Box::pin(async move {
+                let input = input.resolve(c).await?;
+                add_rule(c, &access, &org, server_id, input, false).await
+            })
         })
         .await?;
     Ok((StatusCode::CREATED, Json(rule)).into_response())
 }
 
-/// Removes a rule; the same people who may add it may remove it.
+/// Removes a rule. Removing an allow takes what adding a deny would; removing a deny or approve takes what adding an
+/// allow would, except that a member removes a deny or approve they added on an agent they connected.
 #[utoipa::path(
     delete,
     path = "/v1/mcp-servers/{server_id}/rules/{rule_id}",
@@ -1560,14 +1616,22 @@ pub async fn delete_rule(
                 .await?
                 .ok_or_else(ApiError::not_found)?;
                 let rule = rule_from_row(&row)?;
-                // Removing a deny or approve rule widens access: it takes what adding an allow would.
+                // Removing a deny or approve rule widens access: it takes what adding an allow would. One exception:
+                // a member takes back a deny or approve they put on an agent they connected (their own narrowing),
+                // which takes what adding it took.
+                let own_narrowing = rule.subject_kind == SubjectKind::Agent
+                    && rule.effect != RuleEffect::Allow
+                    && rule.created_by.is_some()
+                    && rule.created_by == org.user;
                 let as_new = NewMcpRule {
                     subject_kind: rule.subject_kind,
                     subject_id: rule.subject_id,
                     tools: rule.tools,
                     risk_max: rule.risk_max,
                     tool_names: (rule.tools == ToolsKind::Named).then(|| rule.tool_names.clone()),
-                    effect: if rule.effect == RuleEffect::Allow {
+                    effect: if own_narrowing {
+                        rule.effect
+                    } else if rule.effect == RuleEffect::Allow {
                         RuleEffect::Deny
                     } else {
                         RuleEffect::Allow
@@ -1602,6 +1666,7 @@ pub async fn delete_rule(
 /// What an agent gets on one tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = McpToolDecision)]
 pub enum ToolDecision {
     Allow,
     /// Listed; each call waits for a person's approval.

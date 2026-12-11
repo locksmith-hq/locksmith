@@ -194,7 +194,21 @@ async fn every_failure_fails_closed_and_is_not_cached() {
         ResponseTemplate::new(503),
         ResponseTemplate::new(404),
         ResponseTemplate::new(403),
+        ResponseTemplate::new(401),
         ResponseTemplate::new(400),
+        ResponseTemplate::new(204),
+        ResponseTemplate::new(302).insert_header("location", "https://elsewhere.example.com/"),
+        ResponseTemplate::new(200),
+        ResponseTemplate::new(200).set_body_json(json!({"reachable": "yes", "tools": []})),
+        ResponseTemplate::new(200).set_body_json(json!({"reachable": true})),
+        ResponseTemplate::new(200).set_body_json(json!({
+            "reachable": true,
+            "tools": [{"decision": "allow"}]
+        })),
+        ResponseTemplate::new(200).set_body_json(json!({
+            "reachable": true,
+            "tools": [{"name": "read", "decision": "allow", "rule_id": "not-a-uuid"}]
+        })),
         // A success that is not the answer.
         ResponseTemplate::new(201).set_body_json(json!({"reachable": true, "tools": []})),
         ResponseTemplate::new(200).set_body_string("not json"),
@@ -359,4 +373,82 @@ async fn a_config_file_upstream_keeps_its_static_table() {
             .is_err()
     );
     assert_eq!(asked(&cp).await, 0);
+}
+
+/// The answer is reused for exactly the policy's lifetime, ten seconds by default and never longer; an answer that
+/// is older is asked again (the entry is aged instead of waiting ten seconds).
+#[tokio::test]
+async fn the_default_cache_lives_ten_seconds_and_no_more() {
+    assert_eq!(super::CACHE_TTL, Duration::from_secs(10));
+    let cp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(answer(
+            true,
+            json!([{"name": "read", "decision": "allow", "rule_id": RULE}]),
+        ))
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("docs")]);
+    assert_eq!(policy.ttl, super::CACHE_TTL);
+    // A longer lifetime asked for is cut to the default.
+    let capped = policy_for(&cp, &[server("docs")])
+        .with_timings(Duration::from_secs(3600), Duration::from_secs(5));
+    assert_eq!(capped.ttl, super::CACHE_TTL);
+
+    let q = query("docs", vec![entry("read")]);
+    policy.decide_detailed(&q).await.unwrap();
+    assert_eq!(asked(&cp).await, 1);
+    let age = |by: Duration| {
+        let mut cache = policy.cache.lock().unwrap();
+        for (at, _) in cache.values_mut() {
+            *at = at.checked_sub(by).expect("an instant that far back");
+        }
+    };
+    // Nine and a half seconds old: still the cached answer.
+    age(Duration::from_millis(9_500));
+    policy.decide_detailed(&q).await.unwrap();
+    assert_eq!(asked(&cp).await, 1);
+    // Past ten seconds: asked again, and the fresh answer is cached anew.
+    age(Duration::from_millis(600));
+    policy.decide_detailed(&q).await.unwrap();
+    assert_eq!(asked(&cp).await, 2);
+    policy.decide_detailed(&q).await.unwrap();
+    assert_eq!(asked(&cp).await, 2);
+}
+
+/// A changed answer shows once the cached one expires: a tool allowed, then hidden by a new deny.
+#[tokio::test]
+async fn a_changed_answer_replaces_the_cached_one_after_the_ttl() {
+    let cp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(answer(true, json!([{"name": "read", "decision": "allow"}])))
+        .up_to_n_times(1)
+        .mount(&cp)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(answer(
+            true,
+            json!([{"name": "read", "decision": "hide", "rule_id": RULE, "reason": "denied"}]),
+        ))
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("docs")])
+        .with_timings(Duration::from_millis(100), Duration::from_secs(5));
+    let q = query("docs", vec![entry("read")]);
+    assert_eq!(
+        policy.decide_detailed(&q).await.unwrap().tools["read"].decision,
+        ToolDecision::Allow
+    );
+    assert_eq!(
+        policy.decide_detailed(&q).await.unwrap().tools["read"].decision,
+        ToolDecision::Allow,
+        "cached"
+    );
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let d = policy.decide_detailed(&q).await.unwrap();
+    assert_eq!(d.tools["read"].decision, ToolDecision::Hide);
+    assert_eq!(
+        d.tools["read"].rule_id.as_deref(),
+        Some(RULE.to_string().as_str())
+    );
 }

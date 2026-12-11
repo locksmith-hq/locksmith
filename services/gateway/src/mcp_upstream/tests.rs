@@ -167,7 +167,7 @@ impl Answer {
     }
 
     /// The error body without its per-request id, which differs on every answer.
-    fn error_without_request_id(&self) -> Value {
+    pub(super) fn error_without_request_id(&self) -> Value {
         let mut v: Value = serde_json::from_str(&self.text).expect("JSON error body");
         let id = v
             .as_object_mut()

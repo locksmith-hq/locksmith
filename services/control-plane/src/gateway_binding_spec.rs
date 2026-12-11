@@ -116,7 +116,7 @@ fn version(field: &str, v: Option<u32>) -> Result<(), ApiError> {
 }
 
 /// A public `https` URL with a host and no credentials, query or fragment.
-pub(crate) fn https_url(s: &str) -> Option<url::Url> {
+pub fn https_url(s: &str) -> Option<url::Url> {
     let u = url::Url::parse(s).ok()?;
     let plain = u.scheme() == "https"
         && u.host_str().is_some_and(|h| !h.is_empty())

@@ -327,3 +327,7 @@ pub fn reachable(caller: &Caller, enabled: bool, rules: &[Rule], now: OffsetDate
 #[cfg(test)]
 #[path = "mcp_access_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mcp_access_matrix_tests.rs"]
+mod matrix_tests;

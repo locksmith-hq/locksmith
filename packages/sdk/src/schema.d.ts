@@ -3432,6 +3432,11 @@ export interface components {
             risk: components["schemas"]["ToolRisk"];
             title: string | null;
         };
+        /**
+         * @description What an agent gets on one tool.
+         * @enum {string}
+         */
+        McpToolDecision: "allow" | "approve" | "hide";
         McpToolList: {
             items: components["schemas"]["McpTool"][];
         };
@@ -3750,13 +3755,14 @@ export interface components {
              */
             tool: string;
         };
-        NewMcpRule: {
+        /** @description A rule as a client sends it: [`NewMcpRule`] with `subject_id` as text, since a person is named by public id. */
+        NewMcpRuleBody: {
             effect: components["schemas"]["RuleEffect"];
             /** Format: date-time */
             expires_at?: string | null;
             reason?: string | null;
             risk_max?: components["schemas"]["RuleRisk"] | null;
-            /** @description Required for `user`, `group`, `project` and `agent`. */
+            /** @description Required for `user`, `group`, `project` and `agent`: the person, group, project or agent's id. */
             subject_id?: string | null;
             subject_kind: components["schemas"]["SubjectKind"];
             /** @description Required for `tools: named`: 1 to 200 tool names. */
@@ -5275,7 +5281,7 @@ export interface components {
         /** @enum {string} */
         TestState: "queued" | "unavailable";
         ToolAnswer: {
-            decision: components["schemas"]["ToolDecision"];
+            decision: components["schemas"]["McpToolDecision"];
             name: string;
             /** @description Why a tool is hidden: `server_off`, `no_rule` or `denied`. */
             reason: string | null;
@@ -10283,7 +10289,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewMcpRule"];
+                "application/json": components["schemas"]["NewMcpRuleBody"];
             };
         };
         responses: {

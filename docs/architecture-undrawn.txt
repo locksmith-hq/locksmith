@@ -4,6 +4,7 @@
 crates/a0-spikes            A0 spikes kept as evidence for the tenancy and ciphertext decisions; not shipped
 crates/ls-pg-test           test support: a throwaway Postgres container for integration tests
 crates/ls-tenant-lint       build-time lint that the tenant context is set per transaction; not a runtime part
+crates/ls-flags             release toggle library; not wired into a service yet (the control plane route follows)
 crates/locksmith-audit      operator CLI that verifies and exports the audit ledger; the ledger itself is drawn
 apps/desktop                desktop app (Tauri) that talks to the local broker over crates/ls-ipc; drawn as part of the local broker
 apps/docs                   public documentation website; no runtime role

@@ -159,6 +159,7 @@ export const Empty = ({ icon, children }: { icon: IconName; children: ReactNode 
     <EmptyState
       size="compact"
       kind={icon === "search" ? "no-results" : "first-use"}
+      icon={<Icon name={icon} />}
       title={cut < 0 ? first : (first as string).slice(0, cut + 1)}
     >
       {cut < 0 ? (rest.length ? rest : null) : [(first as string).slice(cut + 2), ...rest]}

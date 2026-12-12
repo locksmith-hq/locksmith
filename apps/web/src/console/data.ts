@@ -1,5 +1,5 @@
 // Sample data for the console. Nothing here is read from a control plane.
-import type { AgentProfile } from "@locksmith/control-plane-client";
+import type { AgentProfile, WorkspaceHold } from "@locksmith/control-plane-client";
 import type { IconName } from "./kit";
 import { NOW } from "./time";
 
@@ -7,6 +7,8 @@ import { NOW } from "./time";
 export const live = { on: false };
 /** Whether every agent of the workspace is paused (T8): read from the API when connected; sample data starts unpaused. */
 export const agentPause = { on: false };
+/** The holds on the workspace (billing, an admin, a security quarantine, a quota): read from the API; none on sample data. */
+export const holds: { items: WorkspaceHold[] } = { items: [] };
 
 /** A built-in policy the workspace enforces (owner decisions GP-1 to GP-7). Every policy ships on. */
 export interface PolicyState {

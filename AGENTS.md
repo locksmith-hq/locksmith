@@ -59,7 +59,7 @@ This repository is the free product, and it must build and run with nothing else
 - Never print, log or serialize a plaintext secret.
 - Secrets live only in `secrecy`/`zeroize` types, with no Debug, Display or Clone.
 - Agents never receive secret values. Use relay, delegation, or short-lived scoped credentials.
-- Never block unlock or export because of licensing, billing or update failures.
+- Never block unlock, export or reads because of licensing, billing or update failures. A workspace hold (`services/control-plane/src/holds.rs`) may stop changes, agents and the gateway relay, never unlock, export or reading.
 - Use Rust for anything that touches plaintext secrets, keys or proxies.
 - Any test that needs an AWS API (STS, S3, DynamoDB, SQS, Cognito, KMS...) runs against Floci (https://github.com/floci-io/floci, `floci` in compose, `localhost:4566`), never real AWS, moto or LocalStack.
 

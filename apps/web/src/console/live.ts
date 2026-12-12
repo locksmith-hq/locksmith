@@ -44,6 +44,7 @@ import { requestsFrom } from "./pages/gateway-live";
 import { toAction } from "./session-actions";
 import { live } from "./paid";
 import { PLAN_LIMIT, setLivePlan } from "./plans";
+import { setLiveFlags } from "./flags";
 import { NOW } from "./time";
 
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -1254,6 +1255,12 @@ export async function load(
       .then(() => api.entitlements())
       .catch(() => null),
   );
+  // Release toggles are not needed either: an API that cannot answer leaves every flag on its code default.
+  setLiveFlags(
+    await Promise.resolve()
+      .then(() => api.flags())
+      .catch(() => null),
+  );
   // Policies are not needed to open the console either: an API without them shows the defaults, which it enforces.
   const policyList = await Promise.resolve()
     .then(() => api.listPolicies())
@@ -1456,6 +1463,10 @@ export async function load(
   // After the secrets: a session names the secret it uses.
   put(seed.sessions, sessions.map(toSession));
   seed.agentPause.on = paused;
+  // An API older than workspace holds answers none: the console then shows no hold notice.
+  seed.holds.items = await Promise.resolve()
+    .then(() => api.listHolds())
+    .catch(() => []);
   put(
     seed.shares,
     await Promise.resolve()

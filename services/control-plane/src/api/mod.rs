@@ -20,8 +20,10 @@ pub(crate) mod default_environments;
 mod entitlements;
 pub(crate) mod environments;
 pub mod extract;
+mod flags;
 mod gateway_bindings;
 pub(crate) mod grant_batch;
+mod holds;
 pub(crate) mod integrations;
 mod internal;
 mod mcp;
@@ -106,6 +108,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             default_environments::put
         ))
         .routes(routes!(entitlements::get))
+        .routes(routes!(flags::list))
         .routes(routes!(agent_profiles::list))
         .routes(routes!(announcements::list))
         .routes(routes!(announcements::seen))
@@ -123,6 +126,9 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(agent_control::revoke_all))
         .routes(routes!(agent_control::revoke))
         .routes(routes!(agent_control::pause, agent_control::set_pause))
+        .routes(routes!(holds::list))
+        .routes(routes!(holds::place, holds::lift))
+        .routes(routes!(holds::internal))
         .routes(routes!(agent_control::block, agent_control::unblock))
         .routes(routes!(
             agent_control::block_member,

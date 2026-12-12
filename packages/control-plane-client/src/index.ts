@@ -42,6 +42,8 @@ export interface AuditFilter {
   q?: string;
 }
 export type Org = components["schemas"]["Org"];
+/** A hold on the whole workspace: what it stops and why (billing, an admin, a security quarantine, a quota). */
+export type WorkspaceHold = components["schemas"]["Hold"];
 type Items<P extends keyof paths> = paths[P] extends {
   get: { responses: { 200: { content: { "application/json": { items: (infer T)[] } } } } };
 }
@@ -102,6 +104,8 @@ export type NewSync = components["schemas"]["NewSync"];
 export type SyncUpdate = components["schemas"]["SyncUpdate"];
 /** The bound workspace's plan, its paid features, its limits (null is unlimited) and what it uses (T12). */
 export type Entitlements = Json<paths["/v1/entitlements"]["get"]["responses"][200]>;
+/** Release toggles, evaluated, by key. A `null` result means "use the default written in the code". */
+export type Flags = Json<paths["/v1/flags"]["get"]["responses"][200]>;
 export type DefaultEnvironment = Json<
   paths["/v1/orgs/current/default-environments"]["get"]["responses"][200]
 >["items"][number];
@@ -375,6 +379,8 @@ export interface Client {
   projectRoles(): Promise<ProjectRoles>;
   /** What the bound workspace's plan allows. Never gates reading or writing a secret. */
   entitlements(): Promise<Entitlements>;
+  /** Release toggles. Empty on a build with no flag store: every flag uses its code default. */
+  flags(): Promise<Flags>;
   listDefaultEnvironments(): Promise<DefaultEnvironment[]>;
   /** The workspace's built-in policies, each with whether it is on. */
   listPolicies(): Promise<Policy[]>;
@@ -511,6 +517,8 @@ export interface Client {
   getAgentPause(): Promise<boolean>;
   /** Pause or resume every agent of the org. */
   setAgentPause(paused: boolean): Promise<boolean>;
+  /** The holds on the workspace now; empty when nothing is held. */
+  listHolds(): Promise<WorkspaceHold[]>;
   /** The caller's notifications, newest first (the server brings them up to date first). */
   listNotifications(opts?: { unread?: boolean }): Promise<NotificationPage>;
   /** Mark one of the caller's notifications read, or all of them when no id is given. */
@@ -673,6 +681,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       ),
     projectRoles: () => run(c.GET("/v1/orgs/current/project-roles")),
     entitlements: () => run(c.GET("/v1/entitlements")),
+    flags: () => run(c.GET("/v1/flags")),
     listDefaultEnvironments: async () => (await run(c.GET("/v1/orgs/current/default-environments"))).items,
     listPolicies: async () => (await run(c.GET("/v1/policies"))).items,
     setPolicy: (key, enabled) => run(c.PUT("/v1/policies/{key}", { params: { path: { key } }, body: { enabled } })),
@@ -865,6 +874,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     revokeAllAgentSessions: async () => (await run(c.POST("/v1/agent-sessions/revoke-all"))).revoked,
     getAgentPause: async () => (await run(c.GET("/v1/orgs/current/agent-pause"))).paused,
     setAgentPause: async (paused) => (await run(c.PUT("/v1/orgs/current/agent-pause", { body: { paused } }))).paused,
+    listHolds: async () => (await run(c.GET("/v1/orgs/current/holds"))).items,
     listNotifications: (opts) =>
       run(c.GET("/v1/notifications", { params: { query: opts?.unread ? { unread: "true" } : {} } })),
     markNotificationsRead: async (id) => {

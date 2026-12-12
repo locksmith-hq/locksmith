@@ -184,6 +184,11 @@ pub mod kind {
     pub const AGENTS_PAUSED: Code = Code::new("agents.paused");
     /// A member resumed the org's agents (T8).
     pub const AGENTS_RESUMED: Code = Code::new("agents.resumed");
+    /// A hold was placed on the workspace (`hold`, `stops`): the parts it names refuse work until
+    /// it is lifted. Targets the org. Never the hold's reason text.
+    pub const WORKSPACE_HELD: Code = Code::new("workspace.held");
+    /// A workspace hold was lifted (`hold`).
+    pub const WORKSPACE_RELEASED: Code = Code::new("workspace.released");
     /// One agent was blocked from the console: the gateway refuses its every request until
     /// `until` (`indefinite` when it lasts until someone unblocks it).
     pub const AGENT_BLOCKED: Code = Code::new("agent.blocked");
@@ -349,6 +354,8 @@ pub mod kind {
         SESSION_REVOKED,
         AGENTS_PAUSED,
         AGENTS_RESUMED,
+        WORKSPACE_HELD,
+        WORKSPACE_RELEASED,
         AGENT_BLOCKED,
         AGENT_UNBLOCKED,
         MEMBER_AGENTS_BLOCKED,
@@ -481,6 +488,10 @@ pub mod attr {
     pub const SESSION_ID: Code = Code::new("session_id");
     /// How many live sessions a revoke-all ended (T8).
     pub const SESSIONS_REVOKED: Code = Code::new("sessions_revoked");
+    /// The key of a workspace hold, such as `billing.suspension` (a [`Text`](super::Text)).
+    pub const HOLD: Code = Code::new("hold");
+    /// What a workspace hold stops, comma separated (a [`Text`](super::Text)).
+    pub const STOPS: Code = Code::new("stops");
     /// A notification channel (`inbox`, `email`, `slack`) (N1).
     pub const CHANNEL: Code = Code::new("channel");
     /// A group of an org's members (Team).
@@ -563,6 +574,8 @@ pub mod attr {
         ROLE,
         SESSION_ID,
         SESSIONS_REVOKED,
+        HOLD,
+        STOPS,
         CHANNEL,
         GROUP_ID,
         PROJECT_ID,

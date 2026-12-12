@@ -40,6 +40,8 @@ RANK = {"none": 0, "fix": 1, "feature": 2, "breaking": 3}
 TITLE = re.compile(
     r"^(?P<type>[a-z]+)(?:\((?P<scope>[^()\s]+)\))?(?P<bang>!)?: (?P<subject>\S.*)$"
 )
+# GitHub's Revert button titles the pull request this way.
+REVERT = re.compile(r'^Revert ".+"$')
 ENTRY = re.compile(
     r"^\* (?P<title>.+?) by @(?P<author>\S+?)(?:, @\S+)*(?: and @\S+)? in (?P<url>https://\S+/pull/(?P<num>\d+))$"
 )
@@ -72,6 +74,8 @@ SECTION_OF = {
 
 def problem(title):
     """Why a title is not a Conventional Commit, or None when it is."""
+    if REVERT.match(title):
+        return None
     m = TITLE.match(title)
     if not m:
         return 'it should read "type(scope): subject" or "type: subject", e.g. "fix(console): keep the filter on reload"'
@@ -96,6 +100,8 @@ def entries(notes):
 
 def classify(title, heading):
     """(type or None, scope, subject, breaking) for one pull request."""
+    if REVERT.match(title):
+        return "revert", None, title, heading == "Breaking changes"
     m = TITLE.match(title)
     if not m or m["type"] not in TYPES:
         return None, None, title, heading == "Breaking changes"

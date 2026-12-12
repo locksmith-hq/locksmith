@@ -11,6 +11,8 @@ ok "fix: keep the filter on reload"
 ok "feat(console)!: drop the old ?env= links"
 ok "chore(deps): bump axum"
 ok "docs(IN0): import from .env"
+ok 'Revert "feat(api): sign-in codes by email"'
+bad 'Revert feat(api): no quotes'
 bad "Fix self-host trial 4 findings"
 bad "feature(api): something"
 bad "feat(api):missing space"
@@ -47,6 +49,7 @@ b feature "$(e 'feat(api): x'; e 'fix: y')"
 b fix "$(e 'fix: y'; e 'docs: z')"
 b fix "$(e 'perf(gateway): faster relay')"
 b fix "$(e 'An old-style title')"
+b fix "$(e 'Revert "feat(api): x"')"
 b none "$(e 'docs: z'; e 'ci: w'; e 'chore: v'; e 'refactor(api): u')"
 b none ""
 

@@ -21,3 +21,11 @@ const holdOwner = (key: string) => key.split(".")[0] ?? key;
 export function shownHolds<H extends { key: string }>(items: H[], explained: string[] = []): H[] {
   return items.filter((h) => h.key !== ADMIN_PAUSE && !explained.includes(holdOwner(h.key)));
 }
+
+/**
+ * The hold that stops agents and that no owner or admin can lift from the console (billing, licence), if any. While
+ * there is one, the header offers no Resume: the API would refuse it.
+ */
+export function agentStopper<H extends { key: string; stops: readonly string[] }>(items: H[]): H | undefined {
+  return items.find((h) => h.stops.includes("agents") && !adminHold(h.key));
+}

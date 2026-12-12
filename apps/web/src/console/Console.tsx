@@ -61,7 +61,7 @@ import { signOut } from "./auth";
 import { isLive, pollingAllowed, send, signInCodes, startWorkspace, switchOrg, warmSeal, write } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { paid, type AccessPick } from "./paid";
-import { adminHold, shownHolds } from "./holds";
+import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
 import { ProjectEnvironments } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
@@ -674,7 +674,7 @@ export function Console() {
   // Resume lifts the agents stop of every admin hold (the pause, a freeze). A hold that is not the admins' (billing, a
   // licence) keeps agents stopped until its owner lifts it, so the pill names it and offers no Resume. An API that
   // names no hold (an older one, or sample data) is taken to be the admin's pause.
-  const otherStop = paused ? holds.find((h) => h.stops.includes("agents") && !adminHold(h.key)) : undefined;
+  const otherStop = paused ? agentStopper(holds) : undefined;
   // A short confirmation after an action ("Saved X"): a toast in the corner, never text in the top bar.
   const say = (note: string) => {
     if (note) toast.success(note);

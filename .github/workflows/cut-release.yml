@@ -1,10 +1,14 @@
 name: Cut release
-# One button for a release. Pick how far to move the version; everything else follows:
-#   1. the next version from the newest v* tag (scripts/next-version.sh: beta, patch, minor or major);
-#   2. the changelog: GitHub's notes for the PRs merged since the last release (categories in .github/release.yml),
-#      added to the top of CHANGELOG.md;
-#   3. the version written everywhere (scripts/set-version.sh), committed with the changelog to main, and tagged;
-#   4. the tag starts release.yml (build, sign, images, GitHub release), which then asks locksmith-cloud to pin that
+# One button for a release. Everything else follows:
+#   1. the pull requests merged since the last release (GitHub's generated notes);
+#   2. the next version: by default (bump: auto) from their Conventional Commit titles (scripts/conventional.py bump,
+#      then scripts/next-version.sh): a feat bumps the minor, a fix the patch, a breaking change (a `!` or a breaking
+#      label) the major, except below 1.0, where it bumps the minor: Locksmith is in beta until 1.0, and only
+#      `major`, picked by hand, makes 1.0.0. beta, patch, minor and major can still be picked by hand;
+#   3. the changelog: those pull requests grouped by type (scripts/conventional.py changelog), added to the top of
+#      CHANGELOG.md;
+#   4. the version written everywhere (scripts/set-version.sh), committed with the changelog to main, and tagged;
+#   5. the tag starts release.yml (build, sign, images, GitHub release), which then asks locksmith-cloud to pin that
 #      commit and release the Enterprise image with the same version.
 # Pushing to main and creating a v* tag pass the rulesets only as the locksmith-release GitHub App (variable
 # RELEASE_APP_ID, secret RELEASE_APP_KEY); a tag pushed with the default token would start no workflow either.
@@ -13,10 +17,10 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: "beta: next beta (0.1.0-beta.3 -> beta.4). patch: finish the beta (-> 0.1.0) or x.y.z+1. minor / major."
+        description: "auto: from the pull request titles (feat minor, fix patch, breaking minor below 1.0). Or by hand: patch, minor, major (0.x -> 1.0.0), beta (0.1.0-beta.6 -> beta.7)."
         type: choice
-        options: [beta, patch, minor, major]
-        default: beta
+        options: [auto, patch, minor, major, beta]
+        default: auto
       dry_run:
         description: "Show the version, changelog and diff; push nothing"
         type: boolean
@@ -50,34 +54,46 @@ jobs:
           fetch-tags: true
           token: ${{ steps.app.outputs.token || github.token }}
 
+      - name: Pull requests since the last release
+        id: prs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The notes start after the newest published release (a tag whose run failed has none). The tag name is a
+          # placeholder until the version is known.
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.draft | not)][0].tag_name // empty')
+          args=(-f tag_name=NEXT -f target_commitish="$GITHUB_SHA")
+          [ -z "$prev" ] || args+=(-f previous_tag_name="$prev")
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${args[@]}" --jq .body >/tmp/notes.md
+          echo "prev=$prev" >>"$GITHUB_OUTPUT"
+
       - name: Version
         id: v
         env:
           BUMP: ${{ inputs.bump }}
-          GH_TOKEN: ${{ github.token }}
+          PREV: ${{ steps.prs.outputs.prev }}
         run: |
-          version=$(scripts/next-version.sh "$BUMP")
+          kind=$BUMP
+          if [ "$BUMP" = auto ]; then
+            kind=$(python3 -I scripts/conventional.py bump </tmp/notes.md)
+            if [ "$kind" = none ]; then
+              echo "Nothing to release: the pull requests since ${PREV:-the first commit} are docs, tests, CI or chores. Pick a bump by hand to release anyway." >&2
+              exit 1
+            fi
+          fi
+          version=$(scripts/next-version.sh "$kind")
           if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then echo "tag v$version already exists" >&2; exit 1; fi
-          # Notes start after the newest published release (a tag whose run failed has none).
-          prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.draft | not)][0].tag_name // empty')
           echo "version=$version" >>"$GITHUB_OUTPUT"
-          echo "prev=$prev" >>"$GITHUB_OUTPUT"
-          echo "Next version: **v$version** (bump: $BUMP, changes since ${prev:-the first commit})" >>"$GITHUB_STEP_SUMMARY"
+          echo "Next version: **v$version** (bump: $BUMP$([ "$BUMP" = auto ] && echo " -> $kind"), changes since ${PREV:-the first commit})" >>"$GITHUB_STEP_SUMMARY"
 
       - name: Changelog
         env:
           VERSION: ${{ steps.v.outputs.version }}
-          PREV: ${{ steps.v.outputs.prev }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          args=(-f tag_name="v$VERSION" -f target_commitish="$GITHUB_SHA")
-          [ -z "$PREV" ] || args+=(-f previous_tag_name="$PREV")
-          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${args[@]}" --jq .body >/tmp/notes.md
           {
             echo "## v$VERSION ($(date -u +%Y-%m-%d))"
             echo
-            # GitHub's notes open with "## What's Changed"; the version heading replaces it.
-            sed -E 's/^## /### /; /^### What.s Changed$/d' /tmp/notes.md
+            python3 -I scripts/conventional.py changelog </tmp/notes.md | sed "s/\.\.\.NEXT\$/...v$VERSION/"
             echo
           } >/tmp/entry.md
           # The entry goes above the newest one, below the file's heading and intro.

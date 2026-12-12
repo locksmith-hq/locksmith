@@ -39,6 +39,7 @@ The repo is public, so Actions minutes are free. A PR runs only the jobs its fil
 CI jobs call the same `just` recipes as `just ci`, so run `just quick` locally and let CI run the full suite.
 
 ## Pull requests and merging
+- Every PR title is a Conventional Commit: `type(scope): subject`, e.g. `feat(api): sign-in codes by email`, `fix(console): keep the filter on reload`. Types: feat, fix, perf, refactor, docs, test, ci, build, chore, style, revert. A breaking change adds `!` before the colon (`feat(api)!: ...`). The `pr-title` check enforces it (`scripts/conventional.py`). The title becomes the changelog line and decides the next version: feat bumps the minor, fix and perf the patch, a breaking change the major, except below 1.0 (the beta), where it bumps the minor.
 - Open a PR ready for review (not a draft), then turn on auto-merge (squash). It merges by itself once the required checks pass (ruleset `main-threads`: hygiene, rust, web, desktop, macos, windows-check, adversarial).
 - A PR that touches a path in `.github/CODEOWNERS` (design system, infra, licensing, entitlements) needs the owner: auto-merge waits, and the owner merges it.
 - Do not turn on auto-merge when the PR asks the owner a question or should not land yet; say so in the PR body.

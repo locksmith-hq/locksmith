@@ -9,6 +9,7 @@ import type {
   McpServer,
   McpServerTool,
 } from "@locksmith/control-plane-client";
+import { attrValue } from "./gateway-live";
 import { sampleCheck } from "./mcp-servers-data";
 
 type Cell = McpAccessMap["cells"][number];
@@ -124,9 +125,11 @@ export interface ToolCall {
   ruleId: string | null;
 }
 
+/** An attribute as text. The ledger tags each value with its type (`{"text": "github"}`, `{"id": "evt_…"}`,
+ * `{"code": "deny"}`); a bare string or number is read as it is. Anything else is not a value: `null`. */
 const text = (attrs: unknown, key: string): string | null => {
-  const v = (attrs as Record<string, unknown> | null)?.[key];
-  return v == null ? null : String(v);
+  const v = attrs && typeof attrs === "object" ? attrValue({ attrs: attrs as AuditEvent["attrs"] }, key) : undefined;
+  return v === undefined ? null : String(v);
 };
 
 /** Joins each call with its outcome (by `attempt_id`), newest first. An outcome whose call is not on the page is dropped. */
@@ -171,7 +174,7 @@ export function callResult(c: Pick<ToolCall, "decision" | "outcome">): {
 const REASONS: Record<string, string> = {
   hide: "No rule lets this agent see the tool.",
   deny: "A deny rule covers the tool.",
-  hold: "The tool needs a person's approval first.",
+  hold: "The tool needs approval first.",
   unknown_tool: "The server has no such tool.",
   policy_unavailable: "The rules could not be read, so the call was refused.",
   catalogue_unavailable: "The server's tool list could not be read.",
@@ -202,6 +205,12 @@ export function filterCalls(
   });
 }
 
+/** Attributes tagged with their type, the way `GET /v1/audit/events` returns them. */
+function typed(attrs: Record<string, string>): AuditEvent["attrs"] {
+  const tag = (k: string) => (k.endsWith("_id") ? "id" : k === "decision" || k === "reason" ? "code" : "text");
+  return Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, { [tag(k)]: v }])) as AuditEvent["attrs"];
+}
+
 /** A few sample calls, as the ledger lists them, for the console without a control plane. */
 export function sampleCallEvents(nowMs = Date.now()): AuditEvent[] {
   const at = (minutes: number) => new Date(nowMs - minutes * 60_000).toISOString();
@@ -225,7 +234,7 @@ export function sampleCallEvents(nowMs = Date.now()): AuditEvent[] {
       target: null,
       digest: "",
       prev_digest: "",
-      attrs: attrs as AuditEvent["attrs"],
+      attrs: typed(attrs),
     };
   };
   const ok = (min: number, agent: string, tool: string) => {

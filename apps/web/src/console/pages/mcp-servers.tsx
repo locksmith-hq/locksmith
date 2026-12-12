@@ -523,7 +523,7 @@ function ConnectSheet({
               <Field>
                 <FieldLabel>Logo</FieldLabel>
                 <AvatarUpload
-                  name={f.displayName || "Custom server"}
+                  name={f.displayName.trim()}
                   src={f.icon}
                   shape="square"
                   hint="Optional. Your company's or the tool's logo, shown beside the server's name."

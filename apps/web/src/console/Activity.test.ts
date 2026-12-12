@@ -127,6 +127,10 @@ describe("eventLabel", () => {
     expect(eventLabel("relay.outcome", "upstream_timeout")).toBe("Secret use failed");
     expect(eventLabel("relay.denied", "no_grant")).toBe("Secret use refused");
     expect(eventLabel("something.new", "ok")).toBe("something.new");
+    for (const kind of ["mcp.rule_added", "sso.connection_added", "scim.user.provisioned", "licence.uploaded"])
+      expect(eventLabel(kind, "ok")).not.toBe(kind);
+    expect(eventLabel("decoy.created", "ok")).toBe("Decoy secret made");
+    expect(eventLabel("org.domain_verified", "ok")).toBe("Domain verified");
   });
 });
 

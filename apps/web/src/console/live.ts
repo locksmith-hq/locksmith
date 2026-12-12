@@ -244,9 +244,20 @@ export function refName(ref: string): string {
   if (type === "user") return [...ids.member].find(([, v]) => v === id)?.[0] ?? ref;
   if (type === "secret") {
     const s = seed.secrets.find((x) => x.id === id);
-    return s ? `${s.project}/${s.env}/${s.name}` : ref;
+    // A decoy is kept out of the secret lists, and a deleted secret is gone from them.
+    return s ? `${s.project}/${s.env}/${s.name}` : "A hidden or removed secret";
   }
   if (type === "service") return "Locksmith";
+  if (type === "grant") {
+    // Grants are known by "<secret id>|<agent>": name the agent and the secret.
+    const key = [...ids.grant].find(([, v]) => v === id)?.[0];
+    if (!key) return "An agent's grant";
+    const [secretId, agent] = key.split("|") as [string, string];
+    const secret = refName(`secret:${secretId}`);
+    return `${agent} on ${secret}`;
+  }
+  if (type === "workload_identity") return [...ids.machine].find(([, v]) => v === id)?.[0] ?? "A machine";
+  if (type === "project") return [...ids.project].find(([, v]) => v === id)?.[0] ?? "A project";
   // Workspace events (a rename, a policy, an environment) target the workspace itself.
   if (type === "org") return id === currentOrg ? "This workspace" : "Another workspace";
   return ref;
@@ -1632,9 +1643,14 @@ export async function load(
       .map((c) => ({
         id: c.id,
         app: platform.APPS.find((a) => a === c.client_name) ?? "Other",
+        // The client's own name when it is not one the console has a logo for.
+        ...(c.client_name.trim() && !(platform.APPS as readonly string[]).includes(c.client_name)
+          ? { name: c.client_name.trim() }
+          : {}),
         host: "",
         layer: c.layer,
-        as: c.principal,
+        // On the agent layer the principal is the agent's id: show the agent's name.
+        as: c.layer === "agent" ? (agentName.get(c.principal) ?? c.principal) : c.principal,
         last: secs(c.last_seen_at),
       })),
   );

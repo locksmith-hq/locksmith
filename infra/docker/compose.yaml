@@ -51,6 +51,15 @@ services:
       SMTP_SECURE: ${SMTP_SECURE:-}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      # Single sign-on (Enterprise image only; the free image ignores these): off unless
+      # LOCKSMITH_SSO_ADMIN_CLIENT_SECRET is set in .env. The server then adds each company identity provider to the
+      # sign-in service as its `locksmith-sso` client, and shows the provider the redirect address under
+      # LOCKSMITH_SSO_PUBLIC_URL (the sign-in service's address as browsers reach it).
+      LOCKSMITH_SSO_ADMIN_URL: ${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET:+http://keycloak:8080}
+      LOCKSMITH_SSO_ADMIN_REALM: locksmith
+      LOCKSMITH_SSO_ADMIN_CLIENT_ID: locksmith-sso
+      LOCKSMITH_SSO_ADMIN_CLIENT_SECRET: ${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET:-}
+      LOCKSMITH_SSO_PUBLIC_URL: ${LOCKSMITH_AUTH_URL:-http://localhost:8180}
     ports: ["${LOCKSMITH_PORT:-127.0.0.1:8080}:8080"]
     volumes: ["data:/data", "issuer:/run/locksmith-issuer"]
     depends_on:
@@ -97,8 +106,16 @@ services:
       LOCKSMITH_URL: ${LOCKSMITH_URL:-http://localhost:8080}
       # The `locksmith-server` client's secret, made by the server (see LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE).
       LOCKSMITH_SERVER_SECRET_FILE: /run/locksmith-issuer/client-secret
+      # Single sign-on: the same secret as the server's. Set, the `locksmith-sso` client exists with it; unset, that
+      # client is turned off. At least 32 characters.
+      LOCKSMITH_SSO_ADMIN_CLIENT_SECRET: ${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET:-}
+      # The sign-in service reads each company identity provider's https address itself. If your own certificate
+      # authority issued the provider's certificate, put the authority's PEM file in a `ca` folder next to this file
+      # and uncomment this line and the volumes line below: it then trusts the public roots and that folder.
+      # KC_TRUSTSTORE_PATHS: /opt/keycloak/conf/locksmith-ca
     ports: ["${LOCKSMITH_AUTH_PORT:-127.0.0.1:8180}:8080"]
     volumes: ["issuer:/run/locksmith-issuer:ro"]
+    # volumes: ["issuer:/run/locksmith-issuer:ro", "./ca:/opt/keycloak/conf/locksmith-ca:ro"]
     depends_on:
       postgres: {condition: service_healthy}
       # Started first, so the shared volume takes the server's ownership and the server can write its secret there.

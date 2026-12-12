@@ -1,0 +1,80 @@
+---
+description: Create encryption and signing keys that agents use through the gateway and never hold.
+nav: Keys (KMS)
+plans: [free, team, enterprise]
+---
+
+# Keys (KMS)
+
+Locksmith keeps encryption, MAC and signing keys that agents and apps use without ever holding them. The server makes
+each key and keeps it only wrapped by the install's key in the `data` volume; the gateway unwraps it for one operation
+and drops it. Every key is quantum-safe by default. Nothing needs to be set up on a self-hosted install beyond the
+gateway it already runs.
+
+## Create a key
+
+Open **KMS** in the product menu and choose **Create a key**. Pick the project, the **Key type** and, if you like, a
+**Rotation** schedule.
+
+| Key type | Operations |
+|---|---|
+| `aes-256-gcm` (default) | `encrypt`, `decrypt`, `generate_data_key`, `re_encrypt` |
+| `x-wing` (ML-KEM-768 + X25519) | the same, and anyone can encrypt offline with its public key |
+| `hmac-sha-256` | `generate_mac`, `verify_mac` |
+| `ed25519+ml-dsa-65` | `sign`, `verify` (both signatures must hold) |
+| `ml-dsa-65`, `ml-dsa-87` | `sign`, `verify` |
+| `ed25519` | `sign`, `verify`, for verifiers that cannot read post-quantum signatures |
+
+Workspace owners and admins and the project's admins create, rotate, turn off and delete keys and give them to agents.
+Everyone who sees the project sees its keys and can check a signature.
+
+## Give an agent a key
+
+Open the key, then under **Agents that may use it** choose **Add an agent**. Pick the agent, the operations it may run
+(for example `encrypt` only) and, if you like, an end date. An agent without a grant, or asking for an operation its
+grant leaves out, is refused, and the refusal is in the key's **Activity**.
+
+## Use a key from an agent
+
+An agent calls the gateway with its agent token (the one `smith login --agent` keeps, or an MCP sign-in gives it) and
+the key's id as the console shows it (`kms_…`). Inputs and outputs are base64.
+
+```sh
+curl -s "$LOCKSMITH_GATEWAY_URL/v1/kms/keys/kms_8f2kq0x7m3wd/encrypt" \
+  -H "Authorization: Bearer $AGENT_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"plaintext\": \"$(printf 'hello' | base64)\"}"
+# {"ciphertext":"...","key_version":1}
+```
+
+| Operation | Request fields | Answer |
+|---|---|---|
+| `encrypt` | `plaintext`, optional `context` | `ciphertext`, `key_version` |
+| `decrypt` | `ciphertext`, optional `context` (the same as at encrypt) | `plaintext`, `key_version` |
+| `generate_data_key` | optional `context` | `plaintext` (a new data key), `ciphertext` (the same key encrypted), `key_version` |
+| `re_encrypt` | `ciphertext`, optional `context` and `new_context` | `ciphertext` under the current version |
+| `sign` / `verify` | `message` (and `signature` to verify) | `signature` / `valid` |
+| `generate_mac` / `verify_mac` | `message` (and `mac` to verify) | `mac` / `valid` |
+
+A ciphertext, signature or MAC names the key version that made it, so a key rotates without breaking what it made.
+`decrypt` and `generate_data_key` return plaintext to the agent: give them only to agents that need the data back.
+
+> [!SELF-HOSTED]
+> In 0.1.0-beta.7 the gateway takes only the key's internal id, not its `kms_…` id. Upgrade to the next release to use
+> the id the console shows.
+
+## Rotate, retire and delete
+
+- **Rotate** gives the key a new version now; a **Rotation schedule** does it every so many days. Old versions keep
+  decrypting and verifying.
+- **Retire** versions by raising the oldest version still accepted.
+- Turn a key off to stop every use at once, and on again to resume.
+- **Deletion** waits 7 to 30 days; until then you can take it back. After that the key can never be used again.
+
+Every use and every change is in the [audit log](../agent-gateway/audit-log.md), with the key, the operation and the
+outcome, never the data.
+
+## Through the API
+
+People and CI manage keys at the server (`/v1/kms/keys`, `/v1/projects/{project_id}/kms/keys`, and per key `rotate`,
+`deletion`, `versions`, `public-key`, `verify` and `grants`). The full list is in `services/control-plane/openapi.json`
+of the repository.

@@ -11,6 +11,8 @@ same volumes and `.env`. Without a licence it runs exactly like the free image.
 
 A licence never stops unlocking, reading or exporting a secret. When one ends, only the Enterprise features go.
 
+To let your company's users sign in through your identity provider, see [Single sign-on](single-sign-on.md).
+
 ## Use the Enterprise image
 
 In `compose.yaml`, change the image of the `x-locksmith` block, then pull and start again:

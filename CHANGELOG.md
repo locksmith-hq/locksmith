@@ -7,6 +7,9 @@ the pull requests merged since the previous release.
 
 <!-- Release notes generated using configuration in .github/release.yml at 34a13021560e096e00daeb514435dcbe32d281f6 -->
 
+### Before you upgrade
+* Production secrets are no longer bound on their first use (#1050). On upgrade, a production secret that an earlier version bound on its first use loses that binding, and agents get `binding_required` for it until an owner or admin binds it on the Bindings page. After upgrading, check that each production secret your agents use has a binding. See [Upgrade](https://docs.withlocksmith.com/self-hosting/upgrade/#to-010-beta7-or-later).
+
 ### Breaking changes
 * Workspace holds: one way to stop a whole workspace by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1042
 * Add the Locksmith KMS: post-quantum keys agents use but never hold by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1040

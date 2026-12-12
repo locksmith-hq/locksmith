@@ -60,7 +60,7 @@ nav: smith CLI
 |---|---|
 | `smith login --agent` | Sign in as an agent with an enrollment secret, for a short-lived gateway token. |
 | `smith login --workload github\|kubernetes` | Sign in as a CI or cluster workload with no stored secret. |
-| `smith login --user` | Sign in as a user in a browser (device grant); the token is kept in the OS keystore. |
+| `smith login --user` | Sign in as a user in a browser (device grant); the token is kept in the OS keystore. See [Sign in as a user](#sign-in-as-a-user). |
 | `smith grants` | List the secrets this agent may use (names and hosts, never values). |
 | `smith relay <url>` | Call an upstream through the gateway, which attaches the granted secret; output is redacted. |
 | `smith mcp bridge <name>` | Serve a gateway-held MCP server over stdio, so the agent's MCP file holds no credential. |
@@ -72,3 +72,37 @@ nav: smith CLI
 | `smith hook <agent> <event>` | The entry point agent hooks call (reads the hook's JSON on stdin). |
 | `smith audit ls` | List recent audit events (identifiers only, never values). |
 | `smith audit verify` | Check the audit chain; `--full` also re-derives every MAC from the recovery phrase. |
+
+## Where smith connects
+
+`smith login` reads these from the environment, or from the option of the same name:
+
+| Variable | Option | Meaning |
+|---|---|---|
+| `LOCKSMITH_CONTROL_PLANE_URL` | `--control-plane-url` | The server: the address you open the console at (`LOCKSMITH_URL` on a self-hosted install). `https`, or `http` on loopback only. |
+| `LOCKSMITH_GATEWAY_URL` | `--gateway-url` | The gateway (`LOCKSMITH_GATEWAY_URL` on a self-hosted install). For `--agent` and `--workload`. |
+| `LOCKSMITH_OIDC_ISSUER` | `--issuer` | For `--user`: the sign-in issuer. Unset, smith asks the server for it. |
+| `LOCKSMITH_OIDC_CLIENT_ID` | `--client-id` | For `--user`: the sign-in client. Default `smith-cli`, which every install's sign-in service has. |
+
+## Sign in as a user
+
+`smith login --user` signs you in as yourself, so you can connect your own agents from the command line. It prints a
+code and an address; open the address in any browser, sign in as you do to the console, and enter the code.
+
+On a self-hosted install, point smith at your server:
+
+```sh
+export LOCKSMITH_CONTROL_PLANE_URL=https://locksmith.example.com
+smith login --user
+```
+
+smith reads the sign-in issuer from the server. To give it yourself, set the issuer: on a self-hosted install it is
+`LOCKSMITH_AUTH_URL` followed by `/realms/locksmith`.
+
+```sh
+LOCKSMITH_OIDC_ISSUER=https://auth.example.com/realms/locksmith LOCKSMITH_OIDC_CLIENT_ID=smith-cli smith login --user
+```
+
+> [!SELF-HOSTED]
+> smith 0.1.0-beta.7 and earlier do not ask the server for the issuer and cannot sign in to a self-hosted sign-in
+> service, which requires PKCE. Update smith (`smith self update`) to the next release.

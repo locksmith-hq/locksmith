@@ -1,4 +1,4 @@
--- Workspace holds (0070): owners are told in their inbox when a hold stops part or all of the workspace and when it
+-- Workspace holds (0071): owners are told in their inbox when a hold stops part or all of the workspace and when it
 -- lifts (`workspace.held`, `workspace.released`), whoever placed it: billing, a security quarantine or a quota. Email
 -- starts off, since the service that placed a hold usually writes its own email (billing does); owners can turn it on.
 -- The owners' own agent pause keeps `agents.paused` and is not told twice (the fan-out skips its hold).

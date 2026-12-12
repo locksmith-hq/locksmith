@@ -836,7 +836,7 @@ pub async fn pin(
                     ls_audit::Actor::Agent(agent_id),
                     secret_id,
                     ls_audit::Code::new("pin"),
-                    true,
+                    crate::security::decoy::Touch::FollowUp { same_actor: true },
                 )
                 .await?;
                 Ok(true)

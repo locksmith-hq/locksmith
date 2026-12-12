@@ -238,11 +238,35 @@ async fn an_agent_reaching_for_a_decoy_is_refused_named_and_reported_once() {
     );
     assert!(trips[0].3.contains("relay.attempt"));
 
-    // A retry loop is one trip.
+    // Every touch is a trip: a second call in the quiet window is counted, as a repeat (`count`).
+    // Its material fetch is the same touch and adds nothing.
+    internal_post(
+        &s.w,
+        s.bob.org,
+        "/internal/v1/audit/events",
+        attempt.clone(),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let r = internal_get(&s.w, s.bob.org, &material).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
     internal_post(&s.w, s.bob.org, "/internal/v1/audit/events", attempt)
         .await
         .expect(StatusCode::CREATED);
-    assert_eq!(count(&s.w.ledger(s.bob.org).await, "honey.triggered"), 1);
+    let l = s.w.ledger(s.bob.org).await;
+    let trips: Vec<_> = l.iter().filter(|e| e.0 == "honey.triggered").collect();
+    assert_eq!(trips.len(), 3, "each touch is a trip");
+    assert!(!trips[0].3.contains("\"count\""), "{}", trips[0].3);
+    assert!(
+        trips[1].3.contains(r#""count": {"int": 2}"#),
+        "{}",
+        trips[1].3
+    );
+    assert!(
+        trips[2].3.contains(r#""count": {"int": 3}"#),
+        "{}",
+        trips[2].3
+    );
 
     // A real secret's material is still served.
     let real = format!("/internal/v1/secrets/{}/versions/1/material", s.real);
@@ -253,7 +277,7 @@ async fn an_agent_reaching_for_a_decoy_is_refused_named_and_reported_once() {
     // The owner hears about it, by the decoy's name and the agent's.
     let page = inbox(&s.w).await;
     let honey = of_kind(&page, "honey.triggered");
-    assert_eq!(honey.len(), 1);
+    assert_eq!(honey.len(), 1, "a run of touches is told once");
     assert_eq!(honey[0]["payload"]["link"], "/app/scan/decoys");
     let body = honey[0]["body"].as_str().unwrap();
     assert!(
@@ -432,6 +456,44 @@ async fn only_owners_and_admins_are_told_which_secret_is_a_decoy() {
             ("STRIPE_KEY".to_owned(), false)
         ]
     );
+}
+
+#[tokio::test]
+async fn a_relay_call_that_tries_to_pin_a_decoy_is_one_trip() {
+    let s = setup().await;
+    let decoy = plant(&s, "GITHUB_TOKEN", "github_pat").await;
+    // The gateway's order for a secret with no binding: `relay.attempt`, then the first-use pin.
+    let touch = || async {
+        internal_post(
+            &s.w,
+            s.bob.org,
+            "/internal/v1/audit/events",
+            json!({
+                "kind": "relay.attempt", "outcome": "pending",
+                "agent_id": s.agent, "secret_id": decoy, "version": 1,
+                "method": "GET", "host": "api.github.com",
+            }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+        let r = internal_post(
+            &s.w,
+            s.bob.org,
+            "/internal/v1/gateway/org-bindings/pin",
+            json!({
+                "agent_id": s.agent, "secret_id": decoy, "origin": "https://api.github.com",
+                "header": "Authorization", "template": "Bearer {secret}",
+            }),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    };
+    touch().await;
+    touch().await;
+    let l = s.w.ledger(s.bob.org).await;
+    let trips: Vec<_> = l.iter().filter(|e| e.0 == "honey.triggered").collect();
+    assert_eq!(trips.len(), 2, "two calls, two trips: {trips:?}");
+    assert!(trips.iter().all(|t| t.3.contains("relay.attempt")));
 }
 
 #[tokio::test]

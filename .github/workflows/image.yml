@@ -71,7 +71,10 @@ jobs:
             grep -A1 'name: LOCKSMITH_UPDATE_CHECK' | grep -q 'value: "1"'
           # The release packages it at the release's version (release.yml).
           helm package "$chart" --version 1.2.3-beta.4 --app-version 1.2.3-beta.4 -d "$RUNNER_TEMP" > /dev/null
-          tar -xzOf "$RUNNER_TEMP/locksmith-1.2.3-beta.4.tgz" locksmith/Chart.yaml | grep -qE '^appVersion: "?1.2.3-beta.4"?$'
+          # verify-release.sh reads these two lines: fail here, not in a release, if Helm writes them differently.
+          meta="$(tar -xzOf "$RUNNER_TEMP/locksmith-1.2.3-beta.4.tgz" locksmith/Chart.yaml)"
+          grep -qx 'version: 1.2.3-beta.4' <<<"$meta"
+          grep -qE '^appVersion: "?1.2.3-beta.4"?$' <<<"$meta"
 
   image:
     needs: changes

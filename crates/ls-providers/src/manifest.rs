@@ -221,6 +221,9 @@ pub struct WriteOp {
     pub request: Request,
     /// JSONPath to the entry's id in the answer, when the provider addresses entries by id.
     pub remote_id: Option<String>,
+    /// JSONPath to the errors a provider reports inside a successful answer (one that writes in bulk and answers
+    /// 2xx with a list of what it refused). Any match means the write did not happen.
+    pub failed: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -498,7 +501,7 @@ impl Manifest {
         ] {
             if let Some(w) = w {
                 check_request(&w.request, names, true, name)?;
-                if let Some(p) = &w.remote_id {
+                for p in [&w.remote_id, &w.failed].into_iter().flatten() {
                     jsonpath(p)?;
                 }
                 if name == "ops.delete" && w.request.body.as_ref().is_some_and(body_has_value) {

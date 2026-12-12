@@ -38,6 +38,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Fragment, useContext, useEffect, useState } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
+import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
+import { providerIcon } from "@locksmith/integrations";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
@@ -1470,6 +1472,12 @@ function Soon({
   );
 }
 
+/** The brand mark of a secrets-sync provider ("GitLab", "Vercel"), or null for a system without one. */
+function SyncProviderMark({ name, size }: { name: string; size: number }) {
+  const icon = providerIcon(name);
+  return icon ? <BrandIcon svg={icon.svg} mono={icon.mono} size={size} className="flex-none" /> : null;
+}
+
 function Integrations({ say }: { say: (note: string) => void }) {
   const [rows, setRows] = useState(seed.connections);
   const [kind, setKind] = useState<seed.Kind | "All">("All");
@@ -1528,7 +1536,12 @@ function Integrations({ say }: { say: (note: string) => void }) {
                 System
                 <Dropdown name="provider" key={newKind}>
                   {seed.providers[newKind].map((p) => (
-                    <Option key={p}>{p}</Option>
+                    <Option key={p} value={p}>
+                      <span className="flex items-center gap-2">
+                        <SyncProviderMark name={p} size={16} />
+                        {p}
+                      </span>
+                    </Option>
                   ))}
                 </Dropdown>
               </Label>
@@ -1579,7 +1592,11 @@ function Integrations({ say }: { say: (note: string) => void }) {
               className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
             >
               <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
-                {c.icon === "s_claude" ? (
+                {providerIcon(c.provider) ? (
+                  <span className="inline-flex text-foreground">
+                    <SyncProviderMark name={c.provider} size={18} />
+                  </span>
+                ) : c.icon === "s_claude" ? (
                   <span className="inline-flex self-center text-[#D97757]">
                     <Icon name="s_claude" />
                   </span>

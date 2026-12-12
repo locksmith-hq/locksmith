@@ -186,6 +186,8 @@ export interface SetupInput {
   /** An organization workspace: a personal one has nobody to invite and no sign-in rules of its own. */
   org: boolean;
   requireCode: boolean;
+  /** This Locksmith can send email, so a sign-in code can be required. */
+  canSend: boolean;
   /** The plan has single sign-on. */
   sso: boolean;
   /** The viewer signed in through the company's identity provider, so single sign-on is set up. */
@@ -234,27 +236,36 @@ export function setupOf(i: SetupInput): SetupStep[] {
     },
   ];
   if (!i.org) return steps;
-  steps.push(
-    {
-      id: "invite",
-      title: "Invite a user",
-      text: "Bring in the people you work with.",
-      href: "#/members",
-      action: "Invite",
-      // The owner is the first member; an invite not yet accepted counts.
-      done: i.members.length > 1,
-    },
-    {
-      id: "sign-in",
-      title: i.sso ? "Require a sign-in code or set up single sign-on" : "Require a sign-in code",
-      text: i.sso
+  steps.push({
+    id: "invite",
+    title: "Invite a user",
+    text: "Bring in the people you work with.",
+    href: "#/members",
+    action: "Invite",
+    // The owner is the first member; an invite not yet accepted counts.
+    done: i.members.length > 1,
+  });
+  // Without email and without single sign-on there is nothing this step could turn on, so it is left out.
+  if (!i.canSend && !i.sso) return steps;
+  const code = i.canSend;
+  steps.push({
+    id: "sign-in",
+    title:
+      code && i.sso
+        ? "Require a sign-in code or set up single sign-on"
+        : code
+          ? "Require a sign-in code"
+          : "Set up single sign-on",
+    text:
+      code && i.sso
         ? "Ask for a code by email at every sign-in, or sign in through your identity provider."
-        : "Ask for a code by email at every sign-in.",
-      href: "#/settings",
-      action: "Open settings",
-      done: i.requireCode || i.ssoLogin,
-    },
-  );
+        : code
+          ? "Ask for a code by email at every sign-in."
+          : "Users sign in through your identity provider.",
+    href: "#/settings",
+    action: "Open settings",
+    done: i.requireCode || i.ssoLogin,
+  });
   return steps;
 }
 
@@ -517,6 +528,7 @@ export function Dashboard({ setup, ...props }: DashboardProps) {
       scopeGrants: seed.agentScopeGrants.length,
       org: setup.org && !seed.signInRules.personal,
       requireCode: seed.signInRules.require_email_code,
+      canSend: seed.signInRules.canSend,
       sso: !noSso,
       ssoLogin: seed.account.login.kind === "sso",
     });

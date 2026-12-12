@@ -125,6 +125,7 @@ const fresh: SetupInput = {
   scopeGrants: 0,
   org: true,
   requireCode: false,
+  canSend: true,
   sso: false,
   ssoLogin: false,
 };
@@ -177,4 +178,10 @@ test("setup: a decoy is not a first secret, and a secret with no grant is not ac
 
 test("setup: a personal workspace has no invite or sign-in step", () => {
   expect(setupOf({ ...fresh, org: false }).map((s) => s.id)).toEqual(["secret", "connect", "access"]);
+});
+
+test("setup: without email the sign-in step is single sign-on only, or left out when the plan has none", () => {
+  const steps = setupOf({ ...fresh, canSend: false, sso: true });
+  expect(steps[4]?.title).toBe("Set up single sign-on");
+  expect(setupOf({ ...fresh, canSend: false }).map((s) => s.id)).toEqual(["secret", "connect", "access", "invite"]);
 });

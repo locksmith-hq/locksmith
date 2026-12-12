@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import type { Agent, Event, Member, Secret } from "./data";
-import { auditFilterOf, eventLabel, matchesSample, type Lookup } from "./Activity";
+import { createElement } from "react";
+import { render, screen } from "@testing-library/react";
+import * as seed from "./data";
+import { ActivityLog, auditFilterOf, eventLabel, matchesSample, type Lookup } from "./Activity";
 
 const agent = (name: string, type: "person" | "service", email?: string, product?: string): Agent => ({
   name,
@@ -169,5 +172,25 @@ describe("matchesSample", () => {
     expect(matchesSample(saved, { f: {}, q: "", area: "secrets" }, l, 1000)).toBe(true);
     expect(matchesSample(used, { f: {}, q: "", area: "gateway" }, l, 1000)).toBe(true);
     expect(matchesSample(saved, { f: {}, q: "", area: "gateway" }, l, 1000)).toBe(false);
+  });
+});
+
+describe("an empty ledger", () => {
+  test("says what will show up there, with no filters to narrow nothing", () => {
+    const kept = seed.events.splice(0);
+    try {
+      render(createElement(ActivityLog, { area: "gateway" }));
+      expect(screen.getByText("No gateway activity yet")).toBeTruthy();
+      expect(screen.queryByRole("searchbox", { name: "Search activity" })).toBeNull();
+      expect(screen.queryByRole("list", { name: "Activity" })).toBeNull();
+    } finally {
+      seed.events.push(...kept);
+    }
+  });
+
+  test("keeps the filters while some are picked", () => {
+    render(createElement(ActivityLog, { area: "gateway", start: { outcome: ["In progress"], by: ["Users"] } }));
+    expect(screen.getByText("No activity matches")).toBeTruthy();
+    expect(screen.getByRole("searchbox", { name: "Search activity" })).toBeTruthy();
   });
 });

@@ -3,8 +3,10 @@ import { renderHook } from "@testing-library/react";
 import type { Client } from "@locksmith/control-plane-client";
 import * as seed from "./data";
 import {
+  aboutOf,
   auditIds,
   refName,
+  targetName,
   chooseOrg,
   visibleOrgs,
   hasOlderEvents,
@@ -1021,4 +1023,69 @@ test("ledger refs a page does not know read as words, never raw ids", () => {
   expect(refName("workload:wid_unknown123456")).toBe("A machine");
   expect(refName("secret:sec_removed")).toBe("A hidden or removed secret");
   expect(refName("user:unknown")).toBe("Former user");
+});
+
+test("workspace events name the environment, project or user they are about, not the workspace", async () => {
+  const ev = (seq: number, kind: string, attrs: Record<string, unknown>) => ({
+    id: `evt_${seq}`,
+    seq,
+    at,
+    kind,
+    actor: "user:u91",
+    target: "org:o1",
+    outcome: "ok",
+    digest: "0123456789abcdef",
+    prev_digest: "",
+    attrs,
+  });
+  const api = {
+    getOrg: async () => ({ id: "o1", name: "Acme", region: "eu", ...stamp }),
+    listProjects: async () => [{ id: "p91", name: "depot", description: "", ...stamp }],
+    listEnvironments: async () => [
+      { id: "e91", project_id: "p91", name: "staging", description: "", production: false, ...stamp },
+    ],
+    listSecrets: async () => [],
+    listGrants: async () => [],
+    listAgents: async () => [],
+    listAuditEvents: async () => ({
+      items: [
+        ev(5, "environment.created", { project_id: { id: "p91" }, environment_id: { id: "e91" } }),
+        ev(4, "environment.deleted", { project_id: { id: "p91" }, environment_id: { id: "unknown" } }),
+        ev(3, "project.created", { project_id: { id: "p91" } }),
+        ev(2, "member.role_changed", { member_id: { id: "u92" }, role: { text: "admin" } }),
+        ev(1, "member.removed", { member_id: { id: "unknown" } }),
+        ev(0, "org.renamed", {}),
+      ],
+    }),
+    listMcpTools: async () => [],
+    listMcpClients: async () => [],
+    listMembers: async () => [
+      { user_id: "u91", email: "ida@real.example", role: "owner", created_at: at },
+      { user_id: "u92", email: "dina@real.example", role: "admin", created_at: at },
+    ],
+    listWorkloadIdentities: async () => [],
+    listDefaultEnvironments: async () => [],
+    listAgentSessions: async () => [],
+    getAgentPause: async () => false,
+    getOrgIcon: async () => null,
+    projectRoles: async () => ({ everywhere: "admin" as const, projects: [] }),
+    listBindings: async () => [],
+    listInvites: async () => [],
+  } as unknown as Client;
+  await load(api, "o1", { name: "Ada", email: "ida@real.example" });
+
+  const rows = Object.fromEntries(seed.events.map((e) => [e.seq, targetName(e.target)]));
+  expect(rows).toEqual({
+    5: "depot/staging",
+    4: "depot/a removed environment",
+    3: "depot",
+    2: "dina@real.example",
+    1: "Former user",
+    0: "This workspace",
+  });
+  // A user and the place they got access to read together; an event about no one thing keeps its target.
+  expect(targetName("user:u92 environment:p91/e91")).toBe("dina@real.example on depot/staging");
+  expect(aboutOf({ target: "secret:s1", attrs: { project_id: { id: "p91" } } })).toBeUndefined();
+  expect(refName("project:prj_gone")).toBe("A removed project");
+  expect(refName("environment:unknown/unknown")).toBe("A removed environment");
 });

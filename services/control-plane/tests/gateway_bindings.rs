@@ -620,12 +620,25 @@ async fn an_older_first_use_pin_of_a_production_secret_is_not_used() {
     let r = r.expect(StatusCode::FORBIDDEN);
     assert_eq!(r.body["type"], "urn:locksmith:problem:policy-denied");
     // The upgrade's migration removes it, and keeps its row in deleted_rows.
-    sql::query(include_str!(
-        "../migrations/0079_drop_production_first_use_pins.sql"
-    ))
-    .execute(&mut c)
-    .await
-    .unwrap();
+    // As an upgrade runs it: in a transaction, as locksmith_owner (under FORCE RLS, no org bound).
+    for stmt in ["BEGIN", "SET LOCAL ROLE locksmith_owner"] {
+        sql::query(stmt).execute(&mut c).await.unwrap();
+    }
+    for stmt in include_str!("../migrations/0079_drop_production_first_use_pins.sql")
+        .split(';')
+        .map(|s| {
+            s.lines()
+                .filter(|l| !l.trim_start().starts_with("--"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .filter(|s| !s.trim().is_empty())
+    {
+        // A test-only leak: the query API takes static SQL text.
+        let stmt: &'static str = Box::leak(stmt.into_boxed_str());
+        sql::query(stmt).execute(&mut c).await.unwrap();
+    }
+    sql::query("COMMIT").execute(&mut c).await.unwrap();
     assert!(listed(&w, x.id).await.is_empty(), "the old pin is gone");
     let kept: i64 = sql::query_scalar(
         "SELECT count(*) FROM deleted_rows WHERE table_name = 'gateway_binding_defs' AND org_id = $1",

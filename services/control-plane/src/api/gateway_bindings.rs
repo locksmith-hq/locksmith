@@ -725,12 +725,12 @@ async fn is_bound(c: &mut PgConnection, secret_id: Uuid) -> Result<bool, ApiErro
     Ok(found.is_some())
 }
 
-/// Whether the secret is in an environment tagged production.
-/// Whether the secret has a binding someone saved or the catalog made (not a first-use pin).
+/// Whether the secret has a relay (http) binding someone saved or the catalog made, not a
+/// first-use pin: the one binding `relay_of` may hand back for a production secret.
 async fn has_saved_binding(c: &mut PgConnection, secret_id: Uuid) -> Result<bool, ApiError> {
     let found: Option<i32> = sql::query_scalar(
         "SELECT 1 FROM gateway_binding_defs \
-         WHERE spec ->> 'secret_id' = $1 AND source <> 'first_use' LIMIT 1",
+         WHERE spec ->> 'secret_id' = $1 AND kind = 'http' AND source <> 'first_use' LIMIT 1",
     )
     .bind(secret_id.to_string())
     .fetch_optional(c)
@@ -775,6 +775,7 @@ pub(crate) async fn drop_production_first_use_pins(
     Ok(rows.len())
 }
 
+/// Whether the secret is in an environment tagged production.
 async fn in_production(c: &mut PgConnection, secret_id: Uuid) -> Result<bool, ApiError> {
     let production: Option<bool> = sql::query_scalar(
         "SELECT e.production FROM secrets s \

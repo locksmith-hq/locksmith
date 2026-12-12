@@ -195,6 +195,16 @@ impl Team {
 
     /// The agents the gateway refuses as blocked, sorted.
     async fn blocked_agents(&self) -> Vec<Uuid> {
+        self.access_ids("blocked_agents").await
+    }
+
+    /// The blocked agents whose person is no longer a member, sorted.
+    async fn removed_agents(&self) -> Vec<Uuid> {
+        self.access_ids("removed_agents").await
+    }
+
+    /// One id list of the gateway's agent-access answer, sorted.
+    async fn access_ids(&self, field: &str) -> Vec<Uuid> {
         let r = self
             .w
             .anonymous()
@@ -203,7 +213,7 @@ impl Team {
             .get("/internal/v1/agent-access")
             .await
             .expect(StatusCode::OK);
-        let mut ids: Vec<Uuid> = r.body["blocked_agents"]
+        let mut ids: Vec<Uuid> = r.body[field]
             .as_array()
             .unwrap()
             .iter()
@@ -651,6 +661,8 @@ async fn blocking_a_persons_agents_covers_the_ones_they_connect_again() {
     let mut both = vec![first, second];
     both.sort();
     assert_eq!(t.blocked_agents().await, both);
+    // Blocked by an owner, not removed: the gateway says an admin blocked them.
+    assert!(t.removed_agents().await.is_empty());
 
     let kinds: Vec<String> = t
         .activity("olga")
@@ -770,6 +782,8 @@ async fn removing_a_member_ends_the_agents_they_connected() {
     let mut his = vec![bobs_agent, later_agent];
     his.sort();
     assert_eq!(t.blocked_agents().await, his);
+    // The gateway tells them their person left, not that an admin blocked them.
+    assert_eq!(t.removed_agents().await, his);
     let r = refresh_once().await.expect(StatusCode::BAD_REQUEST);
     assert_eq!(r.body["error"], "invalid_grant");
     let r = exchange(&t, &later_client, &later_code, &later_verifier)
@@ -781,6 +795,7 @@ async fn removing_a_member_ends_the_agents_they_connected() {
     // Back as a member, his agents work again (a block of its own stays an owner's call).
     t.w.plant(t.org, t.bob, "member").await;
     assert!(t.blocked_agents().await.is_empty());
+    assert!(t.removed_agents().await.is_empty());
     refresh_once().await.expect(StatusCode::OK);
     exchange(&t, &later_client, &later_code, &later_verifier)
         .await

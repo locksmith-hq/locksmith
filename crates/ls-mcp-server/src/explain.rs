@@ -143,6 +143,21 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Do not retry with other values; ask the human to change the policy.",
     ),
     (
+        "agent_blocked",
+        "A workspace admin blocked this agent for now.",
+        "Stop and tell the human. Calls work again when the block ends; no need to sign in again.",
+    ),
+    (
+        "member_removed",
+        "The person who connected this agent is no longer a member of the workspace.",
+        "Stop and tell the human. This agent can no longer use the workspace's keys.",
+    ),
+    (
+        "workspace_held",
+        "This workspace is on hold: an admin or a plan limit has stopped agents for now.",
+        "Stop and tell the human. An admin can see why and lift the hold in the console.",
+    ),
+    (
         "revoked",
         "This client or session was revoked.",
         "Stop and ask the human.",
@@ -245,6 +260,9 @@ mod tests {
             "upstream_error",
             "internal",
             "unavailable",
+            "agent_blocked",
+            "member_removed",
+            "workspace_held",
         ] {
             assert_eq!(lookup(code).rule, Some(code), "{code}");
         }

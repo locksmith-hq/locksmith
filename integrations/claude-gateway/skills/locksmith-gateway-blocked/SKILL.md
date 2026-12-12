@@ -12,6 +12,8 @@ description: Use immediately when a Locksmith gateway call is refused, denied, r
 What the common codes mean:
 
 - `no_grant`: this agent may not use that secret. The person can grant it under Agent Gateway, or the secret is outside their own project role.
-- `denied`: the secret may not go to that host. Each secret is bound to one API origin.
+- `denied`: the secret may not go to that host. Each secret is bound to one API origin; the error's message names it. An owner or admin can bind it to another host on the Bindings page.
 - `agents_paused` or `unauthenticated` after it worked before: a person paused agents or revoked this session on purpose. Do nothing further with Locksmith until told.
+- `agent_blocked`: an admin blocked this agent for now. It works again when the block ends; no need to sign in again.
+- `member_removed`: the person who connected this agent is no longer a member of the workspace. Its keys are gone with them.
 - `not_found`: the secret or that version does not exist. Call `list_my_keys` again and use what it shows.

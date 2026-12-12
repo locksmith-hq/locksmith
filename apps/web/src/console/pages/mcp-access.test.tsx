@@ -184,6 +184,8 @@ test("a held call says it was not run and points to the server's tools, where a 
   expect(within(row).getByText("Held")).toBeTruthy();
   expect(within(row).getByText(/Not run: the tool changed since its review, or a rule asks for approval/)).toBeTruthy();
   expect(within(row).getByRole("link", { name: "Review its tools" }).getAttribute("href")).toMatch(/s1\/tools$/);
+  // A call held by an approve rule is released on the rules tab instead.
+  expect(within(row).getByRole("link", { name: "its rules" }).getAttribute("href")).toMatch(/s1\/rules$/);
 });
 
 test("an agent's panel lists the servers it reaches and the tools it may call there", async () => {

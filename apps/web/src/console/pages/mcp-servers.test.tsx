@@ -166,6 +166,16 @@ test("the tools tab puts changed tools first, shows the old text next to the new
   expect(screen.getByRole("combobox", { name: "Risk of get_issue" })).toBeTruthy();
 });
 
+test("an old description the console never recorded reads as not recorded, not as empty", async () => {
+  fake.listMcpServerTools.mockResolvedValueOnce([
+    tool("create_issue", "unreviewed", { changed_at: "2026-12-10T00:00:00Z", description: "Opens an issue." }),
+  ]);
+  render(<McpServers sub="s1/tools" say={vi.fn()} />);
+  const row = (await screen.findByText("create_issue")).closest("tr")!;
+  expect(within(row).getByText("Not recorded")).toBeTruthy();
+  expect(within(row).getByText("Opens an issue.")).toBeTruthy();
+});
+
 test("a member sees each tool's risk but cannot change it, and has no Settings tab", async () => {
   members[0]!.role = "Member";
   render(<McpServers sub="s1/tools" say={vi.fn()} />);

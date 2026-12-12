@@ -928,11 +928,12 @@ function ToolsTab({
 
 /** A changed tool's old description next to its new one, so a review sees what changed. Plain text only. */
 function DescriptionChange({ before, now }: { before: string | null; now: string | null }) {
-  const line = (label: string, text: string | null) => (
+  // An unknown old text (recorded before the console kept it) is not an empty one.
+  const line = (label: string, text: string | null, none: string) => (
     <span className="grid gap-0.5">
       <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</span>
       <span className="max-w-prose text-xs wrap-anywhere">
-        {text ?? <span className="text-muted-foreground">No description</span>}
+        {text ?? <span className="text-muted-foreground">{none}</span>}
       </span>
     </span>
   );
@@ -941,8 +942,8 @@ function DescriptionChange({ before, now }: { before: string | null; now: string
       className="mt-1 grid max-w-prose gap-2 rounded-md border border-border bg-background p-2"
       data-slot="description-change"
     >
-      {line("Before", before)}
-      {line("Now", now)}
+      {line("Before", before, "Not recorded")}
+      {line("Now", now, "No description")}
     </span>
   );
 }

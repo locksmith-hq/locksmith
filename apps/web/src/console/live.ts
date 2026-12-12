@@ -41,6 +41,7 @@ import {
   type SealKey,
   type Share,
   type WorkloadForm,
+  type WorkspaceHold,
   type WorkloadIdentity,
 } from "@locksmith/control-plane-client";
 import { buildAuditExport } from "./audit-export";
@@ -1055,9 +1056,28 @@ export const remote = {
   async restrict(secretId: string, project: string, env: string, restricted: boolean) {
     await api!.setSecretRestricted(id("project", project), id("env", `${project}/${env}`), secretId, restricted);
   },
-  /** Pauses or resumes every agent of the workspace. */
-  async pauseAgents(paused: boolean) {
+  /**
+   * Pauses or resumes every agent of the workspace. Answers what the server says now, with the holds read again: a
+   * resume leaves agents stopped while another hold stops them (an admin freeze, a billing suspension).
+   */
+  async pauseAgents(paused: boolean): Promise<{ paused: boolean; holds: WorkspaceHold[] }> {
     seed.agentPause.on = await api!.setAgentPause(paused);
+    // An API older than workspace holds answers none: keep what the console had.
+    seed.holds.items = await Promise.resolve()
+      .then(() => api!.listHolds())
+      .catch(() => seed.holds.items);
+    return { paused: seed.agentPause.on, holds: seed.holds.items };
+  },
+  /** Places or changes an admin hold (`admin.*`); answers the workspace's live holds. */
+  async placeHold(key: string, stops: string[], reason: string): Promise<WorkspaceHold[]> {
+    seed.holds.items = await api!.placeHold(key, { stops, reason });
+    return seed.holds.items;
+  },
+  /** Lifts an admin hold; answers the workspace's live holds. */
+  async liftHold(key: string): Promise<WorkspaceHold[]> {
+    await api!.liftHold(key);
+    seed.holds.items = await api!.listHolds();
+    return seed.holds.items;
   },
   /** Marks one notification read, or all of them; the store follows once the API agreed. */
   async readNotices(id?: string) {
@@ -1384,6 +1404,8 @@ export async function load(
           updated: secs(s.updated_at),
           lastUsed: s.last_used_at ? secs(s.last_used_at) : null,
           restricted: s.restricted || e.restricted,
+          // The API marks a decoy once it says so (`decoy`); until then every secret counts.
+          decoy: (s as { decoy?: boolean }).decoy === true || undefined,
           grants: grants
             .filter((g) => g.secret_id === s.id)
             .map((g) => ({

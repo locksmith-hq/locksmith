@@ -103,3 +103,10 @@ test("banners: red when agents are paused, amber for what needs someone soon, no
 test("a secret made this week and never used is not idle yet", () => {
   expect(dashboardOf({ ...input, secrets: [secret("api", now - 60, null)] }).idle).toBe(0);
 });
+
+test("a decoy is not counted as one of the workspace's secrets", () => {
+  const decoy = { ...secret("api", now - 200 * d, null), decoy: true };
+  const with_ = dashboardOf({ ...input, secrets: [...input.secrets, decoy] });
+  expect(with_.secrets).toBe(3);
+  expect(with_.idle).toBe(dashboardOf(input).idle);
+});

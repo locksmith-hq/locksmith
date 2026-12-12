@@ -41,6 +41,12 @@ select {
 .list a.row:first-child { border-radius: 13px 13px 0 0; }
 .list a.row:last-child { border-radius: 0 0 13px 13px; }
 .row .meta { display: flex; align-items: center; gap: 14px; color: var(--muted-foreground); font-size: 13px; }
+/* On a phone a project's counts go under its name, so the description keeps the row's width. */
+@media (max-width: 640px) {
+  .proj-row { grid-template-columns: 32px minmax(0, 1fr); row-gap: 6px; }
+  .proj-row .meta { grid-column: 2; flex-wrap: wrap; gap: 4px 12px; }
+  .proj-row .meta [data-slot="icon"], .proj-row .meta svg:last-child { display: none; }
+}
 .row b { font-weight: 600; }
 .row p { margin: 1px 0 0; color: var(--muted-foreground); font-size: 13px; }
 

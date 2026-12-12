@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ComponentProps } from "react";
 import { cn } from "cn";
-import { Upload } from "lucide-react";
+import { ImageIcon, Upload } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "../avatar";
 import { Button } from "../button";
 
@@ -76,11 +76,13 @@ export interface PictureAvatarProps extends Omit<ComponentProps<typeof Avatar>, 
 // A picture with the name's initials as its fallback: users in the sidebar and member lists, projects in the switcher.
 export function PictureAvatar({ name, src, shape = "circle", className, ...props }: PictureAvatarProps) {
   const square = shape === "square";
+  const mark = initials(name);
   return (
     <Avatar data-shape={shape} className={cn(square && "rounded-md after:rounded-md", className)} {...props}>
       {src ? <AvatarImage src={src} alt={name} className={cn(square && "rounded-md")} /> : null}
-      <AvatarFallback aria-label={src ? undefined : name} className={cn(square && "rounded-md")}>
-        {initials(name)}
+      <AvatarFallback aria-label={src || mark === "?" ? undefined : name} className={cn(square && "rounded-md")}>
+        {/* No letters to show (a form not filled in yet): an image mark, not made-up initials. */}
+        {mark === "?" ? <ImageIcon aria-hidden className="size-[45%] text-muted-foreground" /> : mark}
       </AvatarFallback>
     </Avatar>
   );
@@ -190,7 +192,7 @@ export function AvatarUpload({
             tabIndex={-1}
             accept={TYPES.join(",")}
             disabled={off}
-            aria-label={`Upload a picture for ${name}`}
+            aria-label={name.trim() ? `Upload a picture for ${name}` : "Upload a picture"}
             onChange={(e) => {
               void take(e.target.files?.[0]);
               e.target.value = "";

@@ -1,5 +1,6 @@
 // Secret Management lobby: what needs attention across projects, and how each project stands.
-// Secrets and grants come from the same store as the Agent Gateway Grants page, so a fix here shows there.
+// Secrets and grants come from the same store as the Agent Gateway Grants page, so a fix here shows there. Connected,
+// that store holds the workspace's own secrets, and each fix goes through the API first.
 import { Button } from "@locksmith-hq/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { useState } from "react";
@@ -17,8 +18,9 @@ import {
   type PageProps,
   type Pages,
 } from "../kit";
-import { write } from "../live";
+import { send, write } from "../live";
 import { useSecrets, type Secret } from "./gateway-data";
+import { counted } from "../data";
 import "./lobby.css";
 
 type Kind = "stale" | "noexpiry" | "unused";
@@ -54,10 +56,10 @@ const attentionOf = (ss: Secret[]) =>
 function Overview({ say }: PageProps) {
   const [secs, setSecs] = useSecrets();
   const [confirm, setConfirm] = useState<string | null>(null);
-  const open = attentionOf(secs);
+  const open = attentionOf(counted(secs));
   const edit = (id: string, f: (s: Secret) => Secret) => setSecs((ss) => ss.map((s) => (s.id === id ? f(s) : s)));
   const rows = projects.map((p) => {
-    const ss = secs.filter((s) => s.project === p.id);
+    const ss = counted(secs).filter((s) => s.project === p.id);
     return {
       p,
       n: ss.length,
@@ -104,9 +106,14 @@ function Overview({ say }: PageProps) {
           size="sm"
           type="button"
           aria-label={`Remove unused grants for ${where}`}
-          onClick={() => {
-            edit(s.id, (x) => ({ ...x, grants: [] }));
-            say(`Removed ${plural(s.grants.length, "grant")} from ${s.name}`);
+          onClick={async () => {
+            // Each grant the API refused stays on screen, so a second press retries only those.
+            const done = await Promise.allSettled(s.grants.map((g) => send((r) => r.revoke(s.id, g.agent))));
+            const gone = new Set(s.grants.filter((_, i) => done[i]!.status === "fulfilled").map((g) => g.agent));
+            edit(s.id, (x) => ({ ...x, grants: x.grants.filter((g) => !gone.has(g.agent)) }));
+            if (gone.size) say(`Removed ${plural(gone.size, "grant")} from ${s.name}`);
+            if (gone.size < s.grants.length)
+              warn(`${plural(s.grants.length - gone.size, "grant")} could not be removed`);
           }}
         >
           Remove unused {s.grants.length === 1 ? "grant" : "grants"}
@@ -165,11 +172,17 @@ function Overview({ say }: PageProps) {
                       variant="destructive"
                       size="sm"
                       type="button"
-                      onClick={() => {
-                        setSecs((ss) => ss.filter((x) => x.id !== a.s.id));
-                        setConfirm(null);
-                        say(`Deleted ${a.s.name}`);
-                      }}
+                      onClick={() =>
+                        write(
+                          (r) => r.deleteSecret(a.s.project, a.s.env, a.s.id),
+                          () => {
+                            setSecs((ss) => ss.filter((x) => x.id !== a.s.id));
+                            setConfirm(null);
+                            say(`Deleted ${a.s.name}`);
+                          },
+                          warn,
+                        )
+                      }
                     >
                       Delete secret
                     </Button>

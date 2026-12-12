@@ -520,8 +520,8 @@ async fn agent_revoked(
 }
 
 /// Verify the agent token on `request` and refuse a revoked agent; on success the verified
-/// [`AgentIdentity`] is inserted as a request extension and returned. The refusal is the one
-/// `401` with its challenge. Shared by `/mcp` and `/mcp/upstream/{name}` ([`crate::mcp_upstream`]).
+/// [`AgentIdentity`] is inserted as a request extension and returned. Every refusal is the `401`
+/// with its challenge, except a held workspace, which gets `403 workspace_held` ([`held`]). Shared by `/mcp` and `/mcp/upstream/{name}` ([`crate::mcp_upstream`]).
 pub(crate) async fn admit(
     endpoint: &McpEndpoint,
     relay: Option<&Arc<Relay>>,
@@ -780,8 +780,8 @@ mod tests {
     }
 
     /// A workspace hold that stops the relay refuses MCP too, with the relay's own `403
-    /// workspace_held` (no challenge: signing in again does not help). The admin pause and a
-    /// hold that stops something else leave MCP as it was.
+    /// workspace_held` (no challenge: signing in again does not help). The admin pause keeps its
+    /// own answer, the `401` with its challenge, so it is not mistaken for a hold.
     #[tokio::test]
     async fn mcp_held_workspace_is_403_workspace_held() {
         use crate::agent_access::testkit::StubAccess;
@@ -818,6 +818,15 @@ mod tests {
         src.set(AccessState::default());
         let (resp, body) = post(&app, Some(&bearer), HOST).await;
         assert_eq!(resp.status(), StatusCode::OK, "hold lifted: {body}");
+
+        src.set(AccessState {
+            paused: true,
+            ..Default::default()
+        });
+        let (resp, body) = post(&app, Some(&bearer), HOST).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "paused: {body}");
+        assert!(!body.contains("workspace_held"), "{body}");
+        assert!(resp.headers().get(header::WWW_AUTHENTICATE).is_some());
     }
 
     #[tokio::test]

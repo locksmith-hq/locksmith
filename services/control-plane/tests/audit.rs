@@ -1236,8 +1236,18 @@ async fn admin_events_are_chained_and_hold_no_canary() {
         assert_problem(&r, StatusCode::BAD_REQUEST, "validation");
     }
 
-    let rows = f.records(org).await;
-    assert_intact(&rows);
+    let all_rows = f.records(org).await;
+    assert_intact(&all_rows);
+    // The project and each of its default environments are recorded first; then the
+    // environment made by hand and the rest.
+    assert_eq!(all_rows[0].kind, "project.created");
+    let defaults = all_rows[1..]
+        .iter()
+        .take_while(|r| r.kind == "environment.created")
+        .count()
+        - 1;
+    assert!(defaults >= 1, "{defaults}");
+    let rows = &all_rows[1 + defaults..];
     let actor = "service:dev_auth";
     let summary: Vec<(&str, &str, Option<&str>, &str)> = rows
         .iter()
@@ -1276,7 +1286,7 @@ async fn admin_events_are_chained_and_hold_no_canary() {
 
     // Canary and enrollment secrets appear in no stored event, of any org.
     let text = f.ledger_text().await;
-    assert_eq!(text.lines().count(), 7, "{text}");
+    assert_eq!(text.lines().count(), all_rows.len(), "{text}");
     assert!(!text.contains(CANARY));
     for s in &enrollment {
         assert!(!text.contains(s.as_str()));
@@ -1429,7 +1439,11 @@ async fn audit_read_api_pages_newest_first_and_is_org_scoped() {
         hex::encode(recs[4].hash)
     );
     assert_eq!(r.body["latest_checkpoint"]["key_id"], "audit-checkpoint:1");
-    assert!(r.body["latest_checkpoint"].get("signature").is_none());
+    // The signature and the signed bytes, so a copy can be checked against it; no key is named
+    // here because this state signs nothing itself.
+    assert!(r.body["latest_checkpoint"]["signature"].is_string());
+    assert!(r.body["latest_checkpoint"]["signed_message"].is_string());
+    assert!(r.body.get("checkpoint_key").is_none());
     let v = &r.body["latest_verify"];
     assert_eq!(
         (v["ok"].clone(), v["mode"].clone()),

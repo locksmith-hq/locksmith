@@ -76,9 +76,23 @@ pub struct Signed {
 /// The future [`CheckpointSigner::sign`] returns.
 pub type SignFuture<'a> = Pin<Box<dyn Future<Output = Result<Signed, WrapError>> + Send + 'a>>;
 
+/// A checkpoint verifying key, as a verifier pins it: the key id the checkpoints name and the
+/// public key (Ed25519, 32 bytes, or Ed25519 then ML-DSA-65, 1984 bytes; `ls_audit::hybrid`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointPublicKey {
+    pub key_id: String,
+    pub public_key: Vec<u8>,
+}
+
 /// Signs checkpoint messages (Ed25519, or hybrid). Object-safe so the job holds `Arc<dyn ...>`.
 pub trait CheckpointSigner: Send + Sync {
     fn sign<'a>(&'a self, message: &'a [u8]) -> SignFuture<'a>;
+
+    /// The key it signs with, when it knows it without signing: a local key does; an OpenBao
+    /// transit key's id carries a version only the KMS knows, so the operator pins that one.
+    fn public_key(&self) -> Option<CheckpointPublicKey> {
+        None
+    }
 }
 
 impl CheckpointSigner for TransitSigner {
@@ -116,6 +130,16 @@ impl CheckpointSigner for HybridSigner {
             let ed = self.ed25519.sign(message).await?;
             let (key_id, signature) = self.ml_dsa.combine(&ed.key_id, &ed.signature, message);
             Ok(Signed { key_id, signature })
+        })
+    }
+
+    fn public_key(&self) -> Option<CheckpointPublicKey> {
+        let ed = self.ed25519.public_key()?;
+        let mut public_key = ed.public_key;
+        public_key.extend_from_slice(self.ml_dsa.verifying_key());
+        Some(CheckpointPublicKey {
+            key_id: ls_audit::hybrid::hybrid_key_id(&ed.key_id, self.ml_dsa.verifying_key()),
+            public_key,
         })
     }
 }
@@ -182,6 +206,13 @@ impl CheckpointSigner for LocalSigner {
             key_id: self.key_id.clone(),
             signature,
         })))
+    }
+
+    fn public_key(&self) -> Option<CheckpointPublicKey> {
+        Some(CheckpointPublicKey {
+            key_id: self.key_id.clone(),
+            public_key: self.verifying_key().to_vec(),
+        })
     }
 }
 

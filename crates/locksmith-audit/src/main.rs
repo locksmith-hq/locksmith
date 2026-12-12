@@ -1,6 +1,8 @@
 //! `locksmith-audit verify --db [--checkpoints-from <export>] | --dir <export> [--json]` (S5
 //! tasks 5.1, 5.3) and
-//! `locksmith-audit export --dir <export> [--json]` (task 5.2).
+//! `locksmith-audit export --dir <export> [--json]` (task 5.2), and
+//! `locksmith-audit pull --url <api> --dir <export> [--config <keys>] [--json]`: a workspace's
+//! own copy of its ledger from the API, checked offline (exit status as for verify).
 //!
 //! Verify exit status: 0 when every org verifies, 1 when any org fails (stderr names each org
 //! and its first broken `seq`), 2 when verify could not run (bad arguments, config, directory or
@@ -8,6 +10,7 @@
 //! extends its export (stderr names the org and `seq`; the other orgs are still exported), 2
 //! when export could not run.
 
+use secrecy::SecretString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -15,6 +18,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand};
 use locksmith_audit::export::{
     DEFAULT_BATCH_SIZE, ExportOutcome, export_db, export_json, export_text,
 };
+use locksmith_audit::pull;
 use locksmith_audit::sink::FileSink;
 use locksmith_audit::{Outcome, load_keys, to_json, to_text, verify_db, verify_dir};
 
@@ -36,6 +40,36 @@ enum Cmd {
     /// Export each org's new events and checkpoints to a file sink directory (incremental:
     /// resumes from each org's cursor and never writes an event twice).
     Export(ExportArgs),
+    /// Copy your workspace's ledger from the Locksmith API (owners and admins) into a directory
+    /// and check it against the signed checkpoints; exit 1 naming the first broken seq.
+    Pull(PullArgs),
+}
+
+#[derive(Args)]
+struct PullArgs {
+    /// The Locksmith API address, e.g. `https://locksmith.example.com`.
+    #[arg(long, value_name = "URL")]
+    url: String,
+    /// The directory to copy into (one workspace per directory); later pulls go on from it.
+    #[arg(long, value_name = "DIR")]
+    dir: PathBuf,
+    /// A sign-in token of a workspace owner or admin. Never printed. Use the env var: a flag
+    /// value shows in the process list.
+    #[arg(
+        long,
+        env = "LOCKSMITH_TOKEN",
+        hide_env_values = true,
+        value_name = "TOKEN"
+    )]
+    token: String,
+    /// The checkpoint public keys to trust, as your operator publishes them
+    /// (`{"checkpoint_keys": {"<key_id>": "<base64>"}}`). Without it, the key the server names
+    /// is used and its fingerprint printed, to compare with the operator's.
+    #[arg(long, value_name = "PATH")]
+    config: Option<PathBuf>,
+    /// Print one JSON object instead of text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -101,6 +135,11 @@ fn main() -> ExitCode {
     let args = match Cli::parse().cmd {
         Cmd::Verify(args) => args,
         Cmd::Export(args) => return export(&args),
+        Cmd::Pull(mut args) => {
+            // Out of the parsed flags into a secret type at once: no copy stays behind.
+            let token = SecretString::from(std::mem::take(&mut args.token));
+            return pull(&args, token);
+        }
     };
     if args.checkpoints_from.is_some() && !args.db {
         eprintln!("locksmith-audit: --checkpoints-from needs --db");
@@ -155,6 +194,61 @@ fn report(o: &Outcome, json: bool) -> ExitCode {
         }
     }
     ExitCode::from(1)
+}
+
+fn pull(args: &PullArgs, token: SecretString) -> ExitCode {
+    let pinned = match args.config.as_deref().map(load_keys).transpose() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("locksmith-audit: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let pinned_given = pinned.is_some();
+    let run =
+        move || -> Result<(pull::Pulled, locksmith_audit::Outcome), locksmith_audit::Error> {
+            let api = pull::Api::new(&args.url, token)?;
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| locksmith_audit::Error::Api(format!("runtime: {e}")))?;
+            let pulled = rt.block_on(pull::pull(&api, &args.dir))?;
+            let keys = pull::keys_for(pinned, &pulled)?;
+            Ok((pulled, verify_dir(&args.dir, &keys)?))
+        };
+    match run() {
+        Ok((pulled, outcome)) => {
+            if !args.json {
+                println!(
+                    "pulled {} events and {} checkpoints",
+                    pulled.events, pulled.checkpoints
+                );
+                match (&pulled.server_key, pinned_given) {
+                    (_, true) => println!("checked against the keys in --config"),
+                    (Some(k), false) => println!(
+                        "checked against the key the server names: {} (SHA-256 {}); compare it with the one your operator publishes, or pin it with --config",
+                        k.key_id, k.fingerprint
+                    ),
+                    (None, false) => println!(
+                        "the server names no checkpoint key: pass --config with the one your operator publishes"
+                    ),
+                }
+            }
+            if let Some(p) = pulled.refused {
+                eprintln!(
+                    "locksmith-audit: the server's ledger does not extend this copy at seq {} ({})",
+                    p.seq(),
+                    p.as_str()
+                );
+                return ExitCode::from(1);
+            }
+            report(&outcome, args.json)
+        }
+        Err(e) => {
+            eprintln!("locksmith-audit: {e}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 fn export(args: &ExportArgs) -> ExitCode {

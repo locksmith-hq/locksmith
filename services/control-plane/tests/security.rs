@@ -403,3 +403,30 @@ async fn only_owners_and_admins_are_told_which_secret_is_a_decoy() {
         ]
     );
 }
+
+#[tokio::test]
+async fn a_decoy_is_never_pinned_on_first_use_and_the_try_trips_it() {
+    let s = setup().await;
+    let decoy = plant(&s, "GITHUB_TOKEN", "github_pat").await;
+    let pin = json!({
+        "agent_id": s.agent, "secret_id": decoy, "origin": "https://api.github.com",
+        "header": "Authorization", "template": "Bearer {secret}",
+    });
+    let r = internal_post(
+        &s.w,
+        s.bob.org,
+        "/internal/v1/gateway/org-bindings/pin",
+        pin,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert_eq!(
+        s.w.count("gateway_binding_defs", s.bob.org, "true").await,
+        0
+    );
+    let l = s.w.ledger(s.bob.org).await;
+    assert_eq!(count(&l, "binding.pinned"), 0);
+    let trips: Vec<_> = l.iter().filter(|e| e.0 == "honey.triggered").collect();
+    assert_eq!(trips.len(), 1);
+    assert_eq!(trips[0].1, format!("agent:{}", s.agent));
+}

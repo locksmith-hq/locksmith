@@ -167,6 +167,7 @@ pub struct AppState {
     update_check: Option<crate::update_check::UpdateCheck>,
     holds: crate::holds::HoldGate,
     flags: Arc<dyn ls_flags::FlagReader>,
+    checkpoint_key: Option<Arc<crate::checkpoint::CheckpointPublicKey>>,
 }
 
 impl AppState {
@@ -199,7 +200,20 @@ impl AppState {
             update_check: None,
             holds: crate::holds::HoldGate::default(),
             flags: Arc::new(ls_flags::Flags::code_defaults()),
+            checkpoint_key: None,
         }
+    }
+
+    /// The key audit checkpoints are signed with, shown in `GET /v1/audit/status` so a copy of
+    /// the ledger can be checked against it.
+    pub fn with_checkpoint_key(mut self, key: crate::checkpoint::CheckpointPublicKey) -> Self {
+        self.checkpoint_key = Some(Arc::new(key));
+        self
+    }
+
+    /// The checkpoint signing key, when this install knows it.
+    pub fn checkpoint_key(&self) -> Option<&crate::checkpoint::CheckpointPublicKey> {
+        self.checkpoint_key.as_deref()
     }
 
     /// Revoke the person's consent at the issuer after a hub MCP client revoke (M1 task 4.2).

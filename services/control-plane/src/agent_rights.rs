@@ -140,6 +140,43 @@ pub async fn require_own_agent(
     }
 }
 
+/// `403` unless the caller manages the workspace: only owners and admins enroll a service agent
+/// (the Roles page: "Enroll and remove agents", members no).
+pub fn require_enroller(org: &OrgBinding) -> Result<(), ApiError> {
+    if manages_workspace(org) {
+        Ok(())
+    } else {
+        Err(not_an_enroller())
+    }
+}
+
+fn not_an_enroller() -> ApiError {
+    ApiError::new(
+        crate::problem::Kind::Forbidden,
+        "Only workspace owners and admins enroll and remove service agents.",
+    )
+}
+
+/// `404` for an unknown agent, `403` unless the caller manages the workspace or the agent is the
+/// one the caller connected from their own client. Removing an agent and resetting its enrollment
+/// secret are enrolling: a member who registered a service agent before this rule does not keep
+/// them. Returns the agent's people.
+pub async fn require_agent_remover(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    agent_id: Uuid,
+) -> Result<AgentPeople, ApiError> {
+    let people = agent_people(c, agent_id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let own_client = people.person.is_some() && people.person == org.user;
+    if manages_workspace(org) || own_client {
+        Ok(people)
+    } else {
+        Err(not_an_enroller())
+    }
+}
+
 /// A grant may go to this agent: a workspace manager gives to any agent; anyone else to their
 /// own agent or to a service agent (one no person connected). A person's agent never gets
 /// another person's access.

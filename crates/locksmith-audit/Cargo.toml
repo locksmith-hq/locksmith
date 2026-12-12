@@ -26,9 +26,16 @@ sqlx-core = { version = "0.9.0", default-features = false, features = ["_rt-toki
 sqlx-postgres = { version = "0.9.0", default-features = false, features = ["uuid"] }
 # Atomic writes in the file sink: temp file in the target directory, fsync, rename (task 5.2).
 tempfile = "3.27"
+# `pull`: the API over the workspace's one outbound TLS policy.
+ls-http = { path = "../ls-http" }
+reqwest = { version = "0.13.5", default-features = false }
+secrecy = "0.10"
+# The checkpoint key's fingerprint, computed from the key `pull` verifies with.
+hex = "0.4"
+sha2 = "0.10"
 
 [dev-dependencies]
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["alloc", "fast", "zeroize"] }
-hex = "0.4"
 ls-pg-test = { path = "../ls-pg-test" }
+wiremock = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

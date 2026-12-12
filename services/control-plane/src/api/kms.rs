@@ -335,9 +335,10 @@ async fn require_manager(
 ) -> Result<(), ApiError> {
     let reach = access.require_open(c, project_id).await?;
     if !policy::manages_production(&access.caller(), &reach.scope, project_id) {
-        return Err(ApiError::new(
-            Kind::PolicyDenied,
-            "Only the workspace owner or admins, or the project's admins, manage its keys.",
+        return Err(policy::not_a_project_manager(
+            &reach.scope,
+            project_id,
+            "manage this project's keys",
         ));
     }
     Ok(())

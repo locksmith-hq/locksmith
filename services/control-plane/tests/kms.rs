@@ -711,13 +711,19 @@ async fn who_sees_and_who_manages() {
         .post(&format!("/v1/kms/keys/{key}/rotate"), json!({}))
         .await
         .expect(StatusCode::FORBIDDEN);
-    as_mia()
+    let refused = as_mia()
         .post(
             "/v1/kms/keys",
             json!({ "project_id": t.project, "name": "mine" }),
         )
         .await
         .expect(StatusCode::FORBIDDEN);
+    // In the open build every member is an admin of every project, which does not let her manage
+    // keys: the refusal names who does, not "the project's admins".
+    assert_eq!(
+        refused.body["detail"],
+        "Only workspace owners and admins manage this project's keys."
+    );
     as_mia()
         .post(
             &format!("/v1/kms/keys/{key}/grants"),

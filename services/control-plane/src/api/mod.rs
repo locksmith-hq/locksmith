@@ -229,6 +229,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(password_reset::reset))
         .routes(routes!(audit::list_events))
         .routes(routes!(audit::status))
+        .routes(routes!(audit::ledger))
         .routes(routes!(bindings::list))
         .routes(routes!(bindings::put_snapshot))
         .routes(routes!(mcp::list_tools))

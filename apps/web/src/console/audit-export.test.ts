@@ -26,7 +26,14 @@ test("a chain links when each event names the digest before it, from the genesis
 });
 
 test("the export is a header line then every event oldest first, with the signed checkpoint", () => {
-  const checkpoint = { seq: 3, digest: d(3), at: "2026-12-01T00:00:00Z", key_id: "audit-checkpoint:1" };
+  const checkpoint = {
+    seq: 3,
+    digest: d(3),
+    at: "2026-12-01T00:00:00Z",
+    key_id: "audit-checkpoint:1",
+    signature: "ab",
+    signed_message: "AA==",
+  };
   const out = buildAuditExport(
     "o1",
     [...chain].reverse(),

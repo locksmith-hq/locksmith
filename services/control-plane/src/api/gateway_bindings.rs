@@ -821,6 +821,33 @@ pub async fn pin(
     let secret_id =
         spec::uuid_text(&relay.secret_id).ok_or_else(|| ApiError::bare(Kind::Internal))?;
     let org_id = org.org_id;
+    // Security watch: a decoy is never bound anywhere, so a tripped decoy leaves no first-use pin
+    // behind. The trip commits before the refusal.
+    let decoy = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                if !crate::security::decoy::is_decoy(c, secret_id).await? {
+                    return Ok::<_, sql::Error>(false);
+                }
+                crate::security::decoy::trip(
+                    c,
+                    org_id,
+                    ls_audit::Actor::Agent(agent_id),
+                    secret_id,
+                    ls_audit::Code::new("pin"),
+                    true,
+                )
+                .await?;
+                Ok(true)
+            })
+        })
+        .await?;
+    if decoy {
+        tracing::warn!(secret.id = %secret_id, "decoy pin refused");
+        // `409`, which the gateway answers as a plain refusal, like any secret it cannot bind.
+        return Err(ApiError::conflict("this secret cannot be bound"));
+    }
     let pinned = state
         .db()
         .with_org(org_id, move |c| {

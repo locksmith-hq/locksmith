@@ -248,7 +248,7 @@ async fn check_give_scope(
         (status = 201, description = "Given", body = GivenGrants, headers(("Location" = String, description = "The Grants list"))),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn give(
     State(state): State<AppState>,
@@ -533,7 +533,7 @@ async fn give_agent_scope(
         (status = 200, description = "OK", body = AgentScopeGrantList),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_scopes(
     State(state): State<AppState>,
@@ -577,7 +577,7 @@ pub async fn list_scopes(
         (status = 204, description = "Revoked"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn revoke_scope(
     State(state): State<AppState>,

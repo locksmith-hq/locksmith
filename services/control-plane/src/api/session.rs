@@ -25,6 +25,7 @@ use crate::problem::ApiError;
     tag = "auth",
     summary = "Record a sign-in in the audit ledger",
     responses((status = 204, description = "Recorded"), ReadErrors),
+    security(("bearer" = [])),
 )]
 pub async fn sign_in(
     State(state): State<AppState>,
@@ -43,6 +44,7 @@ pub async fn sign_in(
     tag = "auth",
     summary = "Record a sign-out in the audit ledger",
     responses((status = 204, description = "Recorded"), ReadErrors),
+    security(("bearer" = [])),
 )]
 pub async fn sign_out(
     State(state): State<AppState>,

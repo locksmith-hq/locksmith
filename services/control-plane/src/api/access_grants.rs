@@ -218,7 +218,7 @@ async fn my_groups(c: &mut PgConnection, user: Option<Uuid>) -> Result<Vec<Uuid>
         (status = 200, description = "OK", body = AccessGrantList),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -282,7 +282,7 @@ pub async fn list(
         (status = 201, description = "Given", body = AccessGrant, headers(("Location" = String, description = "URL of the new resource"))),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn give(
     State(state): State<AppState>,
@@ -434,7 +434,7 @@ pub(crate) async fn give_member(
         (status = 200, description = "OK", body = AccessGrant),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn change(
     State(state): State<AppState>,
@@ -498,7 +498,7 @@ pub async fn change(
         (status = 204, description = "Removed"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn remove(
     State(state): State<AppState>,
@@ -564,7 +564,7 @@ pub async fn remove(
         (status = 200, description = "OK", body = Restriction),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn restrict_secret(
     State(state): State<AppState>,
@@ -598,7 +598,7 @@ pub async fn restrict_secret(
         (status = 200, description = "OK", body = Restriction),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn restrict_environment(
     State(state): State<AppState>,

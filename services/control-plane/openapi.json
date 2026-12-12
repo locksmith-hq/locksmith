@@ -9769,6 +9769,12 @@
       }
     },
     "securitySchemes": {
+      "bearer": {
+        "bearerFormat": "JWT",
+        "description": "A person's access token from the install's OIDC issuer. A person acts in their personal org, or in the org named by the optional X-Locksmith-Org header (its public id, org_...) when they are a member of it.",
+        "scheme": "bearer",
+        "type": "http"
+      },
       "dev_org": {
         "description": "Dev-only org binding, honoured only with LOCKSMITH_DEV_AUTH=1.",
         "in": "header",
@@ -12569,6 +12575,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -12672,6 +12681,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -12762,6 +12774,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -12878,6 +12893,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -12943,6 +12961,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -13031,6 +13052,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -13123,6 +13147,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -13189,6 +13216,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -13254,6 +13284,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -13332,6 +13365,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -13401,6 +13437,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -13600,6 +13639,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -13708,6 +13750,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -13799,6 +13844,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -13873,6 +13921,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -13950,6 +14001,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -14066,6 +14120,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -14151,6 +14208,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -14258,6 +14318,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -14382,6 +14445,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -14482,6 +14548,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -14546,6 +14615,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "The announcements the signed-in user sees, and which are new to them",
         "tags": [
           "announcements"
@@ -14637,6 +14711,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Mark every announcement published until now as seen by the signed-in user",
         "tags": [
           "announcements"
@@ -14840,6 +14919,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -14906,6 +14988,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -14963,6 +15048,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Record a sign-in in the audit ledger",
         "tags": [
           "auth"
@@ -15017,6 +15107,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Record a sign-out in the audit ledger",
         "tags": [
           "auth"
@@ -15079,6 +15174,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -15176,6 +15274,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -15265,6 +15366,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -15381,6 +15485,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -15446,6 +15553,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -15513,6 +15623,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -15578,6 +15691,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -15673,6 +15789,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -15762,6 +15881,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -15878,6 +16000,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -15983,6 +16108,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -16058,6 +16186,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -16164,6 +16295,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -16334,6 +16468,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -16410,6 +16547,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -16526,6 +16666,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -16633,6 +16776,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -16750,6 +16896,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -16826,6 +16975,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -16933,6 +17085,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -17031,6 +17186,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -17156,6 +17314,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -17244,6 +17405,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -17352,6 +17516,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -17471,6 +17638,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -17548,6 +17718,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -17624,6 +17797,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -17711,6 +17887,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -17776,6 +17955,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -17873,6 +18055,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -17948,6 +18133,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -18043,6 +18231,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -18133,6 +18324,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -18207,6 +18401,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -18323,6 +18520,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -18408,6 +18608,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -18526,6 +18729,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -18602,6 +18808,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -18709,6 +18918,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -18808,6 +19020,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -18884,6 +19099,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -19011,6 +19229,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -19109,6 +19330,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -19187,6 +19411,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -19262,6 +19489,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -19390,6 +19620,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -19454,6 +19687,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Get the signed-in user's profile",
         "tags": [
           "me"
@@ -19553,6 +19791,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Change the signed-in user's display name or time zone",
         "tags": [
           "me"
@@ -19644,6 +19887,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Remove the signed-in user's picture",
         "tags": [
           "me"
@@ -19743,6 +19991,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Set the signed-in user's picture",
         "tags": [
           "me"
@@ -19804,6 +20057,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Get where this sign-in's email code stands",
         "tags": [
           "me"
@@ -19904,6 +20162,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Email a code to finish signing in",
         "tags": [
           "me"
@@ -20006,6 +20269,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Ask for an email code at every sign-in",
         "tags": [
           "me"
@@ -20108,6 +20376,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Enter the code sent by email",
         "tags": [
           "me"
@@ -20170,6 +20443,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -20275,6 +20551,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -20341,6 +20620,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -20406,6 +20688,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -20511,6 +20796,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -20588,6 +20876,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -20646,6 +20937,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -20716,6 +21010,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -20888,6 +21185,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -21137,6 +21437,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -21217,6 +21520,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Create an org",
         "tags": [
           "orgs"
@@ -21279,6 +21587,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -21345,6 +21656,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -21450,6 +21764,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -21515,6 +21832,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -21620,6 +21940,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -21686,6 +22009,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -21787,6 +22113,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -21904,6 +22233,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -21969,6 +22301,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -22074,6 +22409,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -22171,6 +22509,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -22276,6 +22617,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -22365,6 +22709,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -22464,6 +22811,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -22554,6 +22904,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -22628,6 +22981,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -22744,6 +23100,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -22820,6 +23179,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -22936,6 +23298,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -23042,6 +23407,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Make a password reset link for a member",
         "tags": [
           "members"
@@ -23145,6 +23515,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Let a member sign in without a code for 24 hours",
         "tags": [
           "members"
@@ -23207,6 +23582,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -23272,6 +23650,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Get the workspace's sign-in rules",
         "tags": [
           "orgs"
@@ -23372,6 +23755,11 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Change the workspace's sign-in rules",
         "tags": [
           "orgs"
@@ -23460,6 +23848,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -23534,6 +23925,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -23649,6 +24043,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -23916,6 +24313,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -24010,6 +24410,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -24086,6 +24489,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -24194,6 +24600,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -24270,6 +24679,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -24352,6 +24764,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -24469,6 +24884,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -24567,6 +24985,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -24643,6 +25064,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -24761,6 +25185,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -24826,6 +25253,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -24944,6 +25374,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -25041,6 +25474,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -25144,6 +25580,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -25234,6 +25673,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -25308,6 +25750,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -25423,6 +25868,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -25541,6 +25989,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -25627,6 +26078,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -25734,6 +26188,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -25858,6 +26315,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -25957,6 +26417,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -26040,6 +26503,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -26164,6 +26630,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -26291,6 +26760,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -26376,6 +26848,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -26492,6 +26967,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -26625,6 +27103,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -26733,6 +27214,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -26825,6 +27309,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -26958,6 +27445,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -27094,6 +27584,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -27258,6 +27751,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -27352,6 +27848,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -27504,6 +28003,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -27591,6 +28093,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -27677,6 +28182,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -27792,6 +28300,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -27892,6 +28403,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -27978,6 +28492,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -28167,6 +28684,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -28260,6 +28780,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -28385,6 +28908,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -28481,6 +29007,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -28570,6 +29099,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -28686,6 +29218,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -28765,6 +29300,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -28863,6 +29401,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }
@@ -28977,6 +29518,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -29068,6 +29612,9 @@
         },
         "security": [
           {
+            "bearer": []
+          },
+          {
             "dev_org": []
           }
         ],
@@ -29142,6 +29689,9 @@
           }
         },
         "security": [
+          {
+            "bearer": []
+          },
           {
             "dev_org": []
           }

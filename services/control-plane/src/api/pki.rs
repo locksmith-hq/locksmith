@@ -554,7 +554,7 @@ async fn insert_issuance(
     tag = "certificates",
     summary = "The workspace's certificate authorities",
     responses((status = 200, description = "Oldest first", body = AuthorityList), ListErrors),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_authorities(
     State(state): State<AppState>,
@@ -587,7 +587,7 @@ pub async fn list_authorities(
     summary = "One certificate authority, with its certificate",
     params(("ca_id" = String, Path, description = "Authority id (`ca_...`)")),
     responses((status = 200, description = "The authority", body = Authority), ReadErrors),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn get_authority(
     State(state): State<AppState>,
@@ -616,7 +616,7 @@ pub async fn get_authority(
         (status = 503, description = "The core or the gateway is not reachable; nothing was made"),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create_authority(
     State(state): State<AppState>,
@@ -1011,7 +1011,7 @@ pub struct DisableQuery {
     summary = "Turn an authority off: it issues nothing more. An intermediate is also revoked: it goes on its parent's revocation list, signed again at once. Owners and admins.",
     params(("ca_id" = String, Path, description = "Authority id (`ca_...`)"), DisableQuery),
     responses((status = 200, description = "Turned off", body = Authority), WriteErrors),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn disable_authority(
     State(state): State<AppState>,
@@ -1107,7 +1107,7 @@ fn pem_response(content_type: &'static str, body: String) -> Response {
         (status = 200, description = "PEM, the authority first and the root last", content_type = "application/pem-certificate-chain", body = String),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn authority_chain(
     State(state): State<AppState>,
@@ -1374,7 +1374,7 @@ async fn read_certificate(c: &mut PgConnection, id: Uuid) -> Result<IssuedCertif
     summary = "Certificates the workspace's authorities issued",
     params(CertificateFilter),
     responses((status = 200, description = "Newest first (soonest to expire first with `expires_within_days`)", body = CertificateList), ListErrors),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_certificates(
     State(state): State<AppState>,
@@ -1423,7 +1423,7 @@ pub async fn list_certificates(
     summary = "One issued certificate, with its chain",
     params(("certificate_id" = String, Path, description = "Certificate id (`crt_...`)")),
     responses((status = 200, description = "The certificate", body = IssuedCertificate), ReadErrors),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn get_certificate(
     State(state): State<AppState>,
@@ -1472,7 +1472,7 @@ fn profile_key(p: Profile) -> &'static str {
         (status = 503, description = "The gateway is not reachable; nothing was issued"),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn issue(
     State(state): State<AppState>,
@@ -1610,7 +1610,7 @@ pub async fn issue(
     params(("certificate_id" = String, Path, description = "Certificate id (`crt_...`)")),
     request_body = Revocation,
     responses((status = 200, description = "Revoked", body = IssuedCertificate), WriteErrors),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn revoke(
     State(state): State<AppState>,
@@ -1790,7 +1790,7 @@ pub async fn sign_crl(state: &AppState, org_id: Uuid, ca_id: Uuid) -> Result<Vec
         (status = 503, description = "No list is stored and the gateway is not reachable"),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn crl(
     State(state): State<AppState>,

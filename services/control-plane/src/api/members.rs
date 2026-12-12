@@ -361,7 +361,7 @@ fn last_owner() -> ApiError {
         (status = 200, description = "OK", body = Paged<Member>),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -408,7 +408,7 @@ pub async fn list(
         (status = 200, description = "OK", body = MemberDetail),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn read(
     State(state): State<AppState>,
@@ -481,7 +481,7 @@ pub async fn read(
         (status = 200, description = "OK", body = Member),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn set_role(
     State(state): State<AppState>,
@@ -552,7 +552,7 @@ pub async fn set_role(
         (status = 204, description = "Removed"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn remove(
     State(state): State<AppState>,
@@ -625,7 +625,7 @@ pub async fn remove(
         (status = 201, description = "Created. The only response that carries the invite token.", body = InviteCreated),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn invite(
     State(state): State<AppState>,
@@ -736,7 +736,7 @@ pub async fn invite(
         (status = 200, description = "OK", body = Paged<Invite>),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn invites(
     State(state): State<AppState>,
@@ -783,7 +783,7 @@ pub async fn invites(
         (status = 204, description = "Revoked"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn revoke(
     State(state): State<AppState>,
@@ -881,7 +881,7 @@ pub async fn preview(
         (status = 200, description = "Joined", body = AcceptedInvite),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn accept(
     State(state): State<AppState>,

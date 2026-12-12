@@ -306,7 +306,7 @@ fn profile(
         (status = 200, description = "OK", body = AgentProfileList),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,

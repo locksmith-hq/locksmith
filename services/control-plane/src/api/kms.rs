@@ -557,7 +557,7 @@ fn wrapper(state: &AppState) -> Result<std::sync::Arc<dyn DekWrapper>, ApiError>
         (status = 201, description = "Created", body = KmsKey),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create_key(
     State(state): State<AppState>,
@@ -640,7 +640,7 @@ fn name_conflict(e: sql::Error) -> ApiError {
         (status = 200, description = "By name", body = KmsKeyList),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_keys(
     State(state): State<AppState>,
@@ -681,7 +681,7 @@ pub async fn list_keys(
         (status = 200, description = "The key", body = KmsKey),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn get_key(
     State(state): State<AppState>,
@@ -714,7 +714,7 @@ pub async fn get_key(
         (status = 200, description = "Changed", body = KmsKey),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn update_key(
     State(state): State<AppState>,
@@ -814,7 +814,7 @@ pub async fn update_key(
         (status = 200, description = "Rotated", body = KmsKey),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn rotate_key(
     State(state): State<AppState>,
@@ -863,7 +863,7 @@ pub async fn rotate_key(
         (status = 200, description = "Scheduled", body = KmsKey),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn schedule_deletion(
     State(state): State<AppState>,
@@ -924,7 +924,7 @@ pub async fn schedule_deletion(
         (status = 200, description = "Cancelled", body = KmsKey),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn cancel_deletion(
     State(state): State<AppState>,
@@ -986,7 +986,7 @@ pub async fn cancel_deletion(
         (status = 200, description = "Newest first", body = KmsKeyVersionList),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_versions(
     State(state): State<AppState>,
@@ -1066,7 +1066,7 @@ pub struct PublicKeyParams {
         (status = 200, description = "The public key", body = KmsPublicKey),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn public_key(
     State(state): State<AppState>,
@@ -1104,7 +1104,7 @@ pub async fn public_key(
         (status = 200, description = "Whether it holds", body = KmsVerifyResult),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn verify(
     State(state): State<AppState>,
@@ -1164,7 +1164,7 @@ pub async fn verify(
         (status = 200, description = "Oldest first", body = KmsGrantList),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_grants(
     State(state): State<AppState>,
@@ -1207,7 +1207,7 @@ pub async fn list_grants(
         (status = 201, description = "Given", body = KmsGrant),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create_grant(
     State(state): State<AppState>,
@@ -1291,7 +1291,7 @@ pub async fn create_grant(
         (status = 200, description = "Changed", body = KmsGrant),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn update_grant(
     State(state): State<AppState>,
@@ -1374,7 +1374,7 @@ pub async fn update_grant(
         (status = 204, description = "Removed"),
         super::responses::DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn delete_grant(
     State(state): State<AppState>,

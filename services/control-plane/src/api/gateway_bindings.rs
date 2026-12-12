@@ -339,7 +339,7 @@ pub(super) async fn follow_instance(
         (status = 200, description = "By name", body = GatewayBindingList),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -376,7 +376,7 @@ pub async fn list(
         (status = 201, description = "Created", body = GatewayBinding),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create(
     State(state): State<AppState>,
@@ -450,7 +450,7 @@ pub async fn create(
         (status = 200, description = "OK", body = GatewayBinding),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn replace(
     State(state): State<AppState>,
@@ -512,7 +512,7 @@ pub async fn replace(
         (status = 204, description = "Deleted"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn delete(
     State(state): State<AppState>,

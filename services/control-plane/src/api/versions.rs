@@ -188,7 +188,7 @@ pub(crate) fn kms_error(e: WrapError) -> ApiError {
         (status = 201, description = "Created; version metadata only", body = SecretVersion, headers(("Location" = String, description = "URL of the secret's versions"))),
         VersionWriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create(
     State(state): State<AppState>,
@@ -269,7 +269,7 @@ pub async fn create(
         (status = 200, description = "Every version, oldest first", body = SecretVersionList),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,

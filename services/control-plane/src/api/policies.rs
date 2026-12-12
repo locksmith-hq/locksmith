@@ -59,7 +59,7 @@ pub struct PolicyChange {
         (status = 200, description = "OK", body = Policies),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -93,7 +93,7 @@ pub async fn list(
         (status = 200, description = "OK", body = Policy),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn set(
     State(state): State<AppState>,
@@ -216,7 +216,7 @@ fn access_from_row(r: &sql::PgRow) -> sql::Result<ProductionAccess> {
         (status = 200, description = "OK", body = ProductionAccessList),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_access(
     State(state): State<AppState>,
@@ -260,7 +260,7 @@ pub async fn list_access(
         (status = 201, description = "Given", body = ProductionAccess, headers(("Location" = String, description = "URL of the new resource"))),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn give(
     State(state): State<AppState>,
@@ -354,7 +354,7 @@ pub async fn give(
         (status = 204, description = "Removed"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn remove(
     State(state): State<AppState>,

@@ -155,7 +155,7 @@ fn owner_only(org: &OrgBinding) -> Result<(), ApiError> {
         (status = 200, description = "OK", body = NotificationPage),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -241,7 +241,7 @@ pub async fn list(
         (status = 204, description = "Read"),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn read(
     State(state): State<AppState>,
@@ -288,7 +288,7 @@ pub async fn read(
         (status = 204, description = "Read"),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn read_all(
     State(state): State<AppState>,
@@ -351,7 +351,7 @@ async fn rules_of(c: &mut PgConnection) -> Result<Vec<NotificationRule>, sql::Er
         (status = 200, description = "OK", body = NotificationRules),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn rules(
     State(state): State<AppState>,
@@ -380,7 +380,7 @@ pub async fn rules(
         (status = 200, description = "OK", body = NotificationRules),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn set_rules(
     State(state): State<AppState>,
@@ -465,7 +465,7 @@ async fn channels_of(
         (status = 200, description = "OK", body = NotificationChannels),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn channels(
     State(state): State<AppState>,
@@ -495,7 +495,7 @@ pub async fn channels(
         (status = 200, description = "OK", body = NotificationChannels),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn set_channels(
     State(state): State<AppState>,
@@ -544,7 +544,7 @@ pub async fn set_channels(
         (status = 200, description = "OK", body = NotificationTestResult),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn test(
     State(state): State<AppState>,

@@ -60,7 +60,7 @@ async fn read(
         (status = 200, description = "OK", body = WorkspaceHolds),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -90,7 +90,7 @@ fn admin_key(key: &str) -> Result<(), ApiError> {
         (status = 200, description = "The workspace's live holds", body = WorkspaceHolds),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn place(
     State(state): State<AppState>,
@@ -127,7 +127,7 @@ pub async fn place(
         (status = 204, description = "Lifted"),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn lift(
     State(state): State<AppState>,

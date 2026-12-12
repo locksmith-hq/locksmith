@@ -166,7 +166,7 @@ fn setting(
         (status = 200, description = "Every tool of the hub and agent servers", body = McpToolSettingList),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_tools(
     State(state): State<AppState>,
@@ -212,7 +212,7 @@ pub async fn list_tools(
         (status = 200, description = "The tool with its new switch", body = McpToolSetting),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn update_tool(
     State(state): State<AppState>,
@@ -268,7 +268,7 @@ pub async fn update_tool(
         (status = 200, description = "A page of clients", body = Paged<McpClient>),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_clients(
     State(state): State<AppState>,
@@ -307,7 +307,7 @@ pub async fn list_clients(
         (status = 200, description = "The revoked client", body = McpClient),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn revoke_client(
     State(state): State<AppState>,

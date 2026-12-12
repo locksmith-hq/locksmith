@@ -67,12 +67,25 @@ pub const REQUEST_ID_HEADER: &str = "x-request-id";
 )]
 struct ApiDoc;
 
-/// Registers the dev-only org binding header as a security scheme (replaced by JWT in T1).
+/// Registers the security schemes: `bearer` (a person's access token, what every client and SDK
+/// sends), the dev-only org binding header, and the gateway's service token for `/internal`.
 struct DevOrgSecurity;
 
 impl Modify for DevOrgSecurity {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
         let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "bearer",
+            SecurityScheme::Http(
+                Http::builder()
+                    .scheme(HttpAuthScheme::Bearer)
+                    .bearer_format("JWT")
+                    .description(Some(
+                        "A person's access token from the install's OIDC issuer. A person acts in their personal org, or in the org named by the optional X-Locksmith-Org header (its public id, org_...) when they are a member of it.",
+                    ))
+                    .build(),
+            ),
+        );
         components.add_security_scheme(
             "dev_org",
             SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(

@@ -485,7 +485,7 @@ pub async fn record_server(
         (status = 200, description = "By name", body = mcp_catalog::McpCatalog),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn catalog(_org: OrgBinding) -> Json<mcp_catalog::McpCatalog> {
     Json(mcp_catalog::catalog())
@@ -501,7 +501,7 @@ pub async fn catalog(_org: OrgBinding) -> Json<mcp_catalog::McpCatalog> {
         (status = 200, description = "By slug", body = McpServerList),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -539,7 +539,7 @@ pub async fn list(
         (status = 200, description = "OK", body = McpServer),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn get_one(
     State(state): State<AppState>,
@@ -567,7 +567,7 @@ pub async fn get_one(
         (status = 201, description = "Created", body = McpServer),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create(
     State(state): State<AppState>,
@@ -673,7 +673,7 @@ pub async fn create(
         (status = 200, description = "OK", body = McpServer),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn update(
     State(state): State<AppState>,
@@ -769,7 +769,7 @@ pub async fn update(
         (status = 204, description = "Removed"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn delete(
     State(state): State<AppState>,
@@ -901,7 +901,7 @@ fn tool_from_row(r: &PgRow) -> Result<McpTool, ApiError> {
         (status = 200, description = "By name", body = McpToolList),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn tools(
     State(state): State<AppState>,
@@ -945,7 +945,7 @@ pub async fn tools(
         (status = 200, description = "OK", body = McpTool),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn review(
     State(state): State<AppState>,
@@ -1560,7 +1560,7 @@ pub async fn add_rule(
         (status = 200, description = "Oldest first", body = McpRuleList),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn rules(
     State(state): State<AppState>,
@@ -1605,7 +1605,7 @@ pub async fn rules(
         (status = 201, description = "Created", body = McpRule),
         CreateErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create_rule(
     State(state): State<AppState>,
@@ -1642,7 +1642,7 @@ pub async fn create_rule(
         (status = 204, description = "Removed"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn delete_rule(
     State(state): State<AppState>,
@@ -1848,7 +1848,7 @@ fn answer(name: String, d: mcp_access::Decision) -> ToolAnswer {
         (status = 200, description = "OK", body = AccessCheck),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn check(
     State(state): State<AppState>,
@@ -2267,7 +2267,7 @@ async fn may_see_agent(
         (status = 200, description = "OK", body = McpServer),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn set_icon(
     State(state): State<AppState>,
@@ -2365,7 +2365,7 @@ pub struct AgentMcpAccess {
         (status = 200, description = "By server slug", body = AgentMcpAccess),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn agent_access(
     State(state): State<AppState>,
@@ -2528,7 +2528,7 @@ async fn map_agents(
         (status = 200, description = "Agents by name, servers by slug", body = McpAccessMap),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn access_map(
     State(state): State<AppState>,
@@ -2608,7 +2608,7 @@ pub struct RulesQuery {
         (status = 200, description = "Oldest first", body = McpRuleList),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn rules_across(
     State(state): State<AppState>,

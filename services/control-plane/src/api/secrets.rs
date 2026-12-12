@@ -98,7 +98,7 @@ fn from_row(r: &sql::PgRow) -> sql::Result<Secret> {
         (status = 201, description = "Created", body = Secret, headers(("Location" = String, description = "URL of the new resource"))),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn create(
     State(state): State<AppState>,
@@ -153,7 +153,7 @@ pub async fn create(
         (status = 200, description = "OK", body = Secret),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn get_one(
     State(state): State<AppState>,
@@ -203,7 +203,7 @@ pub async fn get_one(
         (status = 200, description = "A page of secrets", body = Paged<Secret>),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
@@ -286,7 +286,7 @@ pub async fn list(
         (status = 200, description = "OK", body = Secret),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn patch(
     State(state): State<AppState>,
@@ -336,7 +336,7 @@ pub async fn patch(
         (status = 204, description = "Deleted"),
         DeleteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn delete(
     State(state): State<AppState>,

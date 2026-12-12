@@ -243,7 +243,7 @@ pub struct BindingList {
         (status = 200, description = "The org's bindings", body = BindingList),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,

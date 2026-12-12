@@ -49,7 +49,7 @@ pub struct FlagsResponse {
         (status = 200, description = "OK", body = FlagsResponse),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,

@@ -92,7 +92,7 @@ pub(super) async fn current(c: &mut PgConnection) -> Result<Vec<DefaultEnvironme
         (status = 200, description = "OK", body = DefaultEnvironments),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn get(
     State(state): State<AppState>,
@@ -118,7 +118,7 @@ pub async fn get(
         (status = 200, description = "OK", body = DefaultEnvironments),
         WriteErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn put(
     State(state): State<AppState>,

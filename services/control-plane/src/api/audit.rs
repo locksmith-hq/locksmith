@@ -460,7 +460,7 @@ fn attr_uuid(v: &serde_json::Value) -> Option<Uuid> {
         (status = 200, description = "A page of audit events", body = AuditEventPage),
         ListErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list_events(
     State(state): State<AppState>,
@@ -603,7 +603,7 @@ pub struct AuditStatus {
         (status = 200, description = "OK", body = AuditStatus),
         ReadErrors,
     ),
-    security(("dev_org" = []))
+    security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn status(
     State(state): State<AppState>,

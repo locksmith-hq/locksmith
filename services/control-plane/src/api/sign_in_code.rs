@@ -71,6 +71,7 @@ fn view(state: &AppState, s: &HumanSession, code: CodeState, ask: bool) -> SignI
     tag = "me",
     summary = "Get where this sign-in's email code stands",
     responses((status = 200, description = "OK", body = SignInCode), ReadErrors),
+    security(("bearer" = [])),
 )]
 pub async fn get(
     State(state): State<AppState>,
@@ -93,6 +94,7 @@ pub async fn get(
         (status = 429, description = "Too soon after the last code", body = crate::problem::Problem),
         WriteErrors,
     ),
+    security(("bearer" = [])),
 )]
 pub async fn send(
     State(state): State<AppState>,
@@ -158,6 +160,7 @@ pub struct EnteredCode {
     description = "`400` for a wrong code, with the tries left; after 5 wrong tries, or once it expires, the code stops working and a new one must be sent.",
     request_body = EnteredCode,
     responses((status = 200, description = "Proven", body = SignInCode), WriteErrors),
+    security(("bearer" = [])),
 )]
 pub async fn verify(
     State(state): State<AppState>,
@@ -219,6 +222,7 @@ pub struct AskEverySignIn {
     description = "Turning it on or off needs this sign-in to have entered a code first (`403` second-step-required), so a stolen password alone cannot turn it off, and a user cannot turn it on with an address that gets no mail.",
     request_body = AskEverySignIn,
     responses((status = 200, description = "Saved", body = SignInCode), WriteErrors),
+    security(("bearer" = [])),
 )]
 pub async fn set(
     State(state): State<AppState>,
@@ -292,6 +296,7 @@ impl From<SignInRulesBody> for SignInRules {
     tag = "orgs",
     summary = "Get the workspace's sign-in rules",
     responses((status = 200, description = "OK", body = SignInRulesView), ReadErrors),
+    security(("bearer" = [])),
 )]
 pub async fn get_rules(
     State(state): State<AppState>,
@@ -317,6 +322,7 @@ pub async fn get_rules(
     description = "Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required). Not for a personal workspace (`409`).",
     request_body = SignInRulesBody,
     responses((status = 200, description = "Saved", body = SignInRulesView), WriteErrors),
+    security(("bearer" = [])),
 )]
 pub async fn set_rules(
     State(state): State<AppState>,
@@ -416,6 +422,7 @@ pub struct SignInPass {
     description = "For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.",
     params(("user_id" = String, Path, description = "The member's user public id")),
     responses((status = 201, description = "Given", body = SignInPass), WriteErrors),
+    security(("bearer" = [])),
 )]
 pub async fn give_pass(
     State(state): State<AppState>,

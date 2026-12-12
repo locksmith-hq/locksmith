@@ -355,7 +355,9 @@ pub mod kind {
     pub const AUDIT_STREAM_CHANGED: Code = Code::new("audit_stream.changed");
     pub const AUDIT_STREAM_REMOVED: Code = Code::new("audit_stream.removed");
     /// Audit streaming: one batch of ledger lines reached a destination, sent with its credential. Targets the
-    /// credential's secret and records `stream_id`, `host`, `from_seq`, `to_seq` and `status`.
+    /// credential's secret and records `stream_id`, `host`, `from_seq`, `to_seq` and `status`. It is streamed like any
+    /// other line, but never starts a batch: a sender stays idle while every new line is `audit_stream.sent`, so an
+    /// idle workspace sends nothing and destinations never feed each other.
     pub const AUDIT_STREAM_SENT: Code = Code::new("audit_stream.sent");
     /// Audit streaming: a destination has refused or missed every batch for an hour (`stream_id`, `host`,
     /// `status` when it answered); it is retried until it is paused.

@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Certificates: post-quantum authorities whose keys only the gateway can use</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code> (0070). Every row carries <code>org_id</code> under forced row-level security. No private key is stored in the clear: the core wraps each authority's 32-byte seed with the KMS, and only the gateway unwraps it to sign. People who ask for a certificate send a certificate request and keep their own key.</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code> (0077). Every row carries <code>org_id</code> under forced row-level security. No private key is stored in the clear: the core wraps each authority's 32-byte seed with the KMS, and only the gateway unwraps it to sign. People who ask for a certificate send a certificate request and keep their own key.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

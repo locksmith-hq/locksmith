@@ -3,6 +3,7 @@
 // value is ever typed here; the gateway opens them when a sync runs. Only those who manage the project see this page.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
+import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
@@ -19,6 +20,7 @@ import {
 import { Switch } from "@locksmith-hq/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import type { Connection, IntegrationProvider, Sync } from "@locksmith/control-plane-client";
+import { providerIcon } from "@locksmith/integrations";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { send } from "../live";
@@ -49,9 +51,40 @@ const ERRORS: Record<string, string> = {
   decrypt: "A value could not be opened. Save it again, then run the sync.",
   some_keys_failed: "Some keys could not be written; the others were.",
   gateway_unavailable: "The gateway did not answer. Run it again.",
+  gateway_malformed: "The gateway gave an answer Locksmith could not read. Run it again.",
+  gateway_setup: "Locksmith is not set up to reach the gateway. Ask whoever runs it to set the gateway address.",
 };
 
 const errorText = (code: string | null | undefined) => (code ? (ERRORS[code] ?? `It failed (${code}).`) : "");
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/**
+ * What happens next on its own: a sync with automatic runs on runs a few seconds after a secret changes, and after a
+ * failure that may pass it tries again with a growing wait. Empty when nothing is due.
+ */
+export function autoLine(y: Pick<Sync, "auto_sync" | "stale" | "state" | "attempts" | "next_run_at">): string {
+  if (!y.auto_sync) return y.stale ? "Automatic runs are off. Press Run now to send the changes." : "";
+  if (y.state === "running") return "";
+  if (y.stale) return "Syncs by itself in a few seconds.";
+  if (y.state === "failed" && y.next_run_at)
+    return `Tries again at ${clock(y.next_run_at)} (failed ${plural(y.attempts, "time")}).`;
+  if (y.state === "failed") return "Stopped trying. It runs again after the next change, or when you press Run now.";
+  return "";
+}
+
+/**
+ * A provider's brand mark, or a neutral glyph for a provider without one. Decorative: its name is always beside it.
+ * One-colour marks are drawn in the text colour, so they read in light and dark themes.
+ */
+export function ProviderMark({ id }: { id: string }) {
+  const icon = providerIcon(id);
+  return icon ? (
+    <BrandIcon svg={icon.svg} mono={icon.mono} size={16} className="flex-none" data-provider={id} />
+  ) : (
+    <Icon name="relay" />
+  );
+}
 
 /** A run's counts as a short phrase: "3 added, 1 changed, 5 unchanged", or "nothing to change". */
 export function runSummary(r: { created?: number; updated?: number; deleted?: number; unchanged?: number }): string {
@@ -173,7 +206,10 @@ function ConnectSheet({
               >
                 {usable.map((p) => (
                   <Option key={p.id} value={p.id}>
-                    {p.name}
+                    <span className="flex items-center gap-2">
+                      <ProviderMark id={p.id} />
+                      {p.name}
+                    </span>
                   </Option>
                 ))}
               </Dropdown>
@@ -273,6 +309,7 @@ function SyncSheet({
   const conn = connections.find((c) => c.id === connId);
   const provider = providers.find((p) => p.id === conn?.provider);
   const [keep, setKeep] = useState(false);
+  const [auto, setAuto] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submit = (e: FormEvent<HTMLFormElement>) => {
@@ -293,6 +330,7 @@ function SyncSheet({
           existing: "skip",
           deletion: keep ? "keep" : "delete-managed",
         },
+        auto_sync: auto,
       }),
     ).then(
       (y) => y && onMade(y),
@@ -361,6 +399,11 @@ function SyncSheet({
               <FieldLabel htmlFor="sync-keep">Keep keys there when they are removed here</FieldLabel>
             </Field>
             <FieldDescription>Keys already there that this sync did not write are left alone.</FieldDescription>
+            <Field orientation="horizontal">
+              <Switch id="sync-auto" checked={auto} onCheckedChange={setAuto} />
+              <FieldLabel htmlFor="sync-auto">Sync by itself when a secret changes</FieldLabel>
+            </Field>
+            <FieldDescription>Off: nothing is sent until someone presses Run now.</FieldDescription>
             {error && (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>
@@ -419,6 +462,26 @@ export function LiveSyncs({ project, say }: PageProps) {
   const providerName = (id: string) => providers.find((x) => x.id === id)?.name ?? id;
   const count = (env: string) => secrets.filter((x) => x.project === p && x.env === env).length;
   const place = (y: LiveSync) => Object.values(y.scope).join(" / ");
+
+  const setAuto = (y: LiveSync, on: boolean) => {
+    send((r) => r.setAutoSync(p, y.id, on)).then(
+      (done) => done && setSyncs((all) => all.map((x) => (x.id === done.id ? done : x))),
+      (e: Error) => say(e.message),
+    );
+  };
+
+  // While a sync waits for its automatic run, look again now and then so its result shows without a reload.
+  const due = syncs.some((y) => y.auto_sync && (y.stale || y.state === "running" || y.next_run_at));
+  useEffect(() => {
+    if (!due) return;
+    const t = setInterval(() => {
+      send((r) => r.listSyncs(p)).then(
+        (ys) => ys && setSyncs(ys),
+        () => {},
+      );
+    }, 10_000);
+    return () => clearInterval(t);
+  }, [due, p]);
 
   const run = (y: LiveSync) => {
     setRunning(y.id);
@@ -502,7 +565,7 @@ export function LiveSyncs({ project, say }: PageProps) {
                   <TableCell>
                     <div className="grid gap-0.5">
                       <span className="flex items-center gap-1.5 font-medium">
-                        {y.env} <Icon name="arrow" /> {providerName(y.provider)}
+                        {y.env} <Icon name="arrow" /> <ProviderMark id={y.provider} /> {providerName(y.provider)}
                         <span className="mono text-muted-foreground">{place(y)}</span>
                       </span>
                       <span className="text-xs text-muted-foreground">
@@ -519,6 +582,7 @@ export function LiveSyncs({ project, say }: PageProps) {
                       {y.state === "failed" && (
                         <span className="text-xs text-(--destructive-text)">{errorText(y.last_error)}</span>
                       )}
+                      {autoLine(y) && <span className="text-xs text-muted-foreground">{autoLine(y)}</span>}
                     </div>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
@@ -526,7 +590,13 @@ export function LiveSyncs({ project, say }: PageProps) {
                     {report ? ` · ${runSummary(report)}` : ""}
                   </TableCell>
                   <TableCell className="text-right">
-                    <span className="inline-flex gap-1">
+                    <span className="inline-flex items-center gap-1">
+                      <Switch
+                        checked={y.auto_sync}
+                        aria-label={`Sync ${y.name} by itself when a secret changes`}
+                        title="Sync by itself when a secret changes"
+                        onCheckedChange={(on) => setAuto(y, on)}
+                      />
                       <Button
                         variant="outline"
                         size="sm"
@@ -575,7 +645,8 @@ export function LiveSyncs({ project, say }: PageProps) {
                 <TableRow key={c.id}>
                   <TableCell>
                     <div className="grid gap-0.5">
-                      <span>
+                      <span className="flex items-center gap-2">
+                        <ProviderMark id={c.provider} />
                         <span className="font-medium">{c.name}</span>{" "}
                         <span className="text-muted-foreground">{providerName(c.provider)}</span>
                       </span>

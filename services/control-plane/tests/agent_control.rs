@@ -666,8 +666,15 @@ async fn only_owners_and_admins_pause_or_resume_and_a_member_hears_403_first() {
     }
 }
 
+/// The org's agent count toward its plan limit.
+async fn agents_used(w: &World, org: Uuid) -> Value {
+    let r = w.anonymous().dev(org).get("/v1/entitlements").await;
+    r.expect(StatusCode::OK).body["usage"]["agents"].clone()
+}
+
 /// Trial 7 (L2): once a member is removed, the agents they connected leave every list: the
-/// Agents page, the sessions (so the Home page's live counts) and the MCP clients. A service agent
+/// Agents page, the sessions (so the Home page's live counts) and the MCP clients, and they stop
+/// counting toward the plan's agent limit. A service agent
 /// and the agents of people still in the workspace stay. The session page still opens by id.
 #[tokio::test]
 async fn a_removed_members_agents_leave_the_agent_session_and_client_lists() {
@@ -760,6 +767,8 @@ async fn a_removed_members_agents_leave_the_agent_session_and_client_lists() {
         }
     };
 
+    assert_eq!(agents_used(&w, org).await, 4);
+
     // While Noah is a member, his agents are listed with everyone else's.
     let (agents, live, clients) = lists("bob").await;
     let all = ["Mia's Claude", "Noah's Claude", "Noah's Cursor", "ci"];
@@ -781,6 +790,12 @@ async fn a_removed_members_agents_leave_the_agent_session_and_client_lists() {
         assert_eq!(live, ["Mia's Claude", "ci"], "{who}");
         assert_eq!(clients, ["ci-client", "mia-client"], "{who}");
     }
+
+    assert_eq!(
+        agents_used(&w, org).await,
+        2,
+        "his agents no longer use up the limit"
+    );
 
     // The session page still opens a session of his by its id.
     let public = w.public_id("agent_sessions", noahs_session).await;

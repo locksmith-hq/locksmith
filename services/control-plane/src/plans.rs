@@ -272,10 +272,15 @@ pub async fn used(c: &mut PgConnection, what: Counted) -> Result<i64, ApiError> 
                 .fetch_one(c)
                 .await?
         }
+        // A removed member's agents are refused and left out of every list, so they do not use
+        // up the limit either.
         Counted::Agents => {
-            sql::query_scalar("SELECT count(*) FROM agents")
-                .fetch_one(c)
-                .await?
+            sql::query_scalar(concat!(
+                "SELECT count(*) FROM agents a WHERE NOT ",
+                crate::agent_rights::agent_person_left!()
+            ))
+            .fetch_one(c)
+            .await?
         }
         Counted::WorkloadIdentities => {
             sql::query_scalar("SELECT count(*) FROM workload_identities")

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { SignIn } from "./SignIn";
+import { refusedSignInPage, SignIn } from "./SignIn";
 import { createAuth, safeReturnTo, type AuthService } from "./auth";
 
 const ISS = "http://localhost:8180/realms/locksmith";
@@ -521,4 +521,19 @@ test("single sign-on says when Locksmith can't be reached, rather than that it i
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByText("Locksmith couldn't be reached. Try again.")).toBeInTheDocument();
   expect(nav).toHaveLength(0);
+});
+
+test("a workspace that refuses the sign-in's method shows how to sign in, with Sign out", () => {
+  const refused = Object.assign(
+    new Error("This workspace requires single sign-on. Sign out, then sign in with your company account."),
+    { problem: { type: "urn:locksmith:problem:sign-in-method-not-allowed" } },
+  );
+  const signOut = vi.fn();
+  render(refusedSignInPage(refused, signOut)!);
+  expect(screen.getByText("Sign in another way")).toBeInTheDocument();
+  expect(screen.getByText(/requires single sign-on/)).toBeInTheDocument();
+  expect(screen.queryByText("The console could not open")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(signOut).toHaveBeenCalledOnce();
+  expect(refusedSignInPage(new Error("boom"), signOut)).toBeUndefined();
 });

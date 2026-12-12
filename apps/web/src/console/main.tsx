@@ -12,18 +12,10 @@ import "./kit-compat.css";
 import "./console.css";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { createAuth, parseProviders } from "./auth";
-import { SignIn, type InviteInfo } from "./SignIn";
+import { refusedSignInPage, SignIn, type InviteInfo } from "./SignIn";
 import { chooseOrg, load, rememberOrg, visibleOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
-import {
-  codeApi,
-  EmailCodePage,
-  InviteRefusedPage,
-  METHOD_NOT_ALLOWED,
-  NotAllowedPage,
-  problemType,
-  SECOND_STEP,
-} from "./EmailCode";
+import { codeApi, EmailCodePage, InviteRefusedPage, METHOD_NOT_ALLOWED, problemType, SECOND_STEP } from "./EmailCode";
 import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
 
@@ -155,9 +147,7 @@ async function open(): Promise<boolean> {
   };
   // A workspace that refuses this sign-in's method (such as one that requires single sign-on) says how to sign in.
   const notAllowed = (e: unknown, openPersonal?: () => void) =>
-    root.render(
-      <NotAllowedPage detail={(e as Error).message} signOut={() => void auth.signOut()} openPersonal={openPersonal} />,
-    );
+    root.render(refusedSignInPage(e, () => void auth.signOut(), openPersonal));
   let listed;
   try {
     // The user's own setting gates their personal workspace, which the list is read through.

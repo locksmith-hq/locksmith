@@ -229,13 +229,12 @@ fn only_org(dir: &Path) -> Result<Option<Uuid>, Error> {
             .to_str()
             .and_then(|n| Uuid::parse_str(n).ok())
             .filter(|_| entry.path().is_dir())
+            && found.replace(org).is_some()
         {
-            if found.replace(org).is_some() {
-                return Err(Error::Io(format!(
-                    "{} holds more than one workspace; pull into a directory of its own",
-                    dir.display()
-                )));
-            }
+            return Err(Error::Io(format!(
+                "{} holds more than one workspace; pull into a directory of its own",
+                dir.display()
+            )));
         }
     }
     Ok(found)

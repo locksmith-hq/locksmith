@@ -285,9 +285,9 @@ pub async fn resume_agents(
             .filter(|s| *s != stop::AGENTS)
             .collect();
         changed |= if rest.is_empty() {
-            lift(c, org_id, &hold.key, actor.clone()).await?
+            lift(c, org_id, &hold.key, actor).await?
         } else {
-            place(c, org_id, &hold.key, &rest, &hold.reason, actor.clone()).await?
+            place(c, org_id, &hold.key, &rest, &hold.reason, actor).await?
         };
     }
     Ok(changed)

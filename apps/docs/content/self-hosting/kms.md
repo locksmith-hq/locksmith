@@ -59,8 +59,8 @@ A ciphertext, signature or MAC names the key version that made it, so a key rota
 `decrypt` and `generate_data_key` return plaintext to the agent: give them only to agents that need the data back.
 
 > [!SELF-HOSTED]
-> In 0.1.0-beta.7 the gateway takes only the key's internal id, not its `kms_…` id. Upgrade to the next release to use
-> the id the console shows.
+> Up to 0.1.0-beta.7, the gateway takes only the key's internal id, which the console doesn't show, so the call above
+> is refused. It works from the release after 0.1.0-beta.7.
 
 ## Rotate, retire and delete
 

@@ -46,7 +46,8 @@ The compose file sets the rest for you:
 | `LOCKSMITH_SSO_ADMIN_CLIENT_ID` | `locksmith` | `locksmith-sso` |
 | `LOCKSMITH_SSO_PUBLIC_URL` | `locksmith` | `LOCKSMITH_AUTH_URL`: the sign-in service as browsers reach it. The redirect address you give your provider starts with it. |
 
-Instead of the secret itself, either container can read it from a file with `LOCKSMITH_SSO_ADMIN_CLIENT_SECRET_FILE`.
+Outside compose, either container can read the secret from a file with `LOCKSMITH_SSO_ADMIN_CLIENT_SECRET_FILE`
+instead. With compose, use the `.env` setting: the compose file turns the server's side on only when it is set.
 
 On Kubernetes, set the same variables on the sign-in service and the server.
 

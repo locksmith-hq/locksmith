@@ -13,7 +13,7 @@ const sync = {
   options: { prefix: "", suffix: "", existing: "keep", deletion: "keep" },
   auto_sync: false,
   attempts: 0,
-  next_run_at: null,
+  next_run_at: null as string | null,
   state: "ok",
   stale: true,
   managed: 0,
@@ -56,9 +56,11 @@ const fake = {
   setAutoSync: vi.fn(async (_p: string, _id: string, on: boolean) => ({ ...sync, auto_sync: on })),
 };
 
+const polling = { allowed: true };
 vi.mock("../live", () => ({
   send: (call: (r: typeof fake) => Promise<unknown>) => call(fake),
   isLive: () => true,
+  pollingAllowed: () => polling.allowed,
 }));
 
 const { LiveSyncs, autoLine } = await import("./syncs");
@@ -110,4 +112,27 @@ test("a run's counts say what was unchanged", async () => {
   expect(runSummary({ created: 0, updated: 0, deleted: 0, unchanged: 5 })).toBe("5 unchanged");
   expect(runSummary({ created: 2, updated: 1 })).toBe("2 added, 1 changed");
   expect(runSummary({})).toBe("nothing to change");
+});
+
+test("a sync waiting for its automatic run is read again only while the page is in use", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    fake.listSyncs.mockImplementation(async () => [{ ...sync, auto_sync: true, next_run_at: "2026-12-10T08:05:00Z" }]);
+    render(<LiveSyncs project="billing" say={vi.fn()} />);
+    expect(await screen.findByText(/staging to web/)).toBeTruthy();
+    const before = fake.listSyncs.mock.calls.length;
+
+    // Left open in a background tab or on a screen nobody is at: no reads, so the database can pause.
+    polling.allowed = false;
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(fake.listSyncs.mock.calls.length).toBe(before);
+
+    polling.allowed = true;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fake.listSyncs.mock.calls.length).toBeGreaterThan(before);
+  } finally {
+    polling.allowed = true;
+    fake.listSyncs.mockImplementation(async () => [sync]);
+    vi.useRealTimers();
+  }
 });

@@ -928,7 +928,7 @@ async fn an_org_server_is_reached_and_decided_by_its_rules_alone() {
         assert_eq!(ev.rule_id, Some(RULE_ID));
         assert_eq!(ev.upstream, "docs");
     }
-    // The control plane saw the catalogue (name and digest), never the description text.
+    // The control plane saw the catalogue: name, digest and the description, for an admin's review.
     let sent: Vec<Value> = cp
         .received_requests()
         .await
@@ -947,7 +947,7 @@ async fn an_org_server_is_reached_and_decided_by_its_rules_alone() {
             .map(str::len),
         Some(64)
     );
-    assert!(!with_tools.to_string().contains("echoes"));
+    assert_eq!(with_tools["tools"][0]["description"], "echoes");
 
     // Needs approval (after the 10 s cache, so on a fresh app): listed, the call held.
     let audit = Arc::new(MemoryAudit::default());

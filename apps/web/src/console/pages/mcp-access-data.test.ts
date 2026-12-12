@@ -121,6 +121,50 @@ test("each call is joined with its outcome by attempt, newest first", () => {
   expect(callReason(null)).toBe("");
 });
 
+test("typed ledger attributes read as text and an allowed call takes its outcome", () => {
+  // As `GET /v1/audit/events` returns them: every value tagged with its type, ids as public ids.
+  const typed = (attrs: Record<string, Record<string, string>>) => attrs as unknown as Record<string, string>;
+  const calls = toCalls([
+    ev(
+      "evt_out",
+      "mcp.upstream_outcome",
+      "2026-12-12T09:00:02Z",
+      "ok",
+      typed({
+        upstream: { text: "tools" },
+        tool: { text: "search" },
+        decision: { code: "allow" },
+        attempt_id: { id: "evt_call" },
+      }),
+    ),
+    ev(
+      "evt_call",
+      "mcp.upstream_call",
+      "2026-12-12T09:00:00Z",
+      "pending",
+      typed({ upstream: { text: "tools" }, tool: { text: "search" }, decision: { code: "allow" } }),
+    ),
+    ev(
+      "evt_hide",
+      "mcp.upstream_call",
+      "2026-12-12T09:01:00Z",
+      "denied",
+      typed({
+        upstream: { text: "tools" },
+        tool: { text: "drop_table" },
+        decision: { code: "hide" },
+        reason: { code: "hide" },
+        rule_id: { id: "unknown" },
+      }),
+    ),
+  ]);
+  expect(calls.map((c) => [c.id, c.server, c.tool, callResult(c).label, c.reason])).toEqual([
+    ["evt_hide", "tools", "drop_table", "Refused", "hide"],
+    ["evt_call", "tools", "search", "Done", null],
+  ]);
+  expect(JSON.stringify(calls)).not.toContain("[object Object]");
+});
+
 test("calls filter by agent, server and what became of them", () => {
   const calls = toCalls(sampleCallEvents(NOW));
   expect(calls).toHaveLength(6);

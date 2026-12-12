@@ -4,6 +4,7 @@ import type { Client } from "@locksmith/control-plane-client";
 import * as seed from "./data";
 import {
   auditIds,
+  refName,
   chooseOrg,
   visibleOrgs,
   hasOlderEvents,
@@ -289,6 +290,7 @@ test("load replaces the sample rows with the control plane's and drops what it c
 
 test("write calls the API with the API's ids and changes the page only when the call succeeded", async () => {
   const calls: unknown[][] = [];
+  let freeze = false;
   const said: string[] = [];
   const api = {
     getOrg: async () => ({ id: "o1", name: "Org", region: "eu", ...stamp }),
@@ -372,7 +374,24 @@ test("write calls the API with the API's ids and changes the page only when the 
     createGrant: async (...a: unknown[]) => (calls.push(["createGrant", ...a]), { id: "g2" }),
     revokeAgentSession: async (...a: unknown[]) => void calls.push(["revokeAgentSession", ...a]),
     revokeAllAgentSessions: async (...a: unknown[]) => (calls.push(["revokeAllAgentSessions", ...a]), 2),
-    setAgentPause: async (...a: unknown[]) => (calls.push(["setAgentPause", ...a]), a[0]),
+    // An admin freeze stops agents too, so a resume of the pause leaves them stopped: the API answers paused.
+    setAgentPause: async (...a: unknown[]) => (calls.push(["setAgentPause", ...a]), freeze || a[0]),
+    listHolds: async () =>
+      freeze
+        ? [
+            {
+              key: "admin.hold",
+              stops: ["changes", "agents"],
+              reason: "Incident drill",
+              placed_at: at,
+              placed_by: "user",
+            },
+          ]
+        : [],
+    liftHold: async (...a: unknown[]) => {
+      calls.push(["liftHold", ...a]);
+      freeze = false;
+    },
     deleteAgent: async () => {
       throw new Error("agent is in use");
     },
@@ -464,6 +483,29 @@ test("write calls the API with the API's ids and changes the page only when the 
   ]);
   expect(after).toEqual([[], []]);
   expect(seed.agentPause.on).toBe(true);
+
+  // Resume follows the server, not the click: while the freeze stands, agents stay stopped and the hold is named.
+  freeze = true;
+  let resumed: { paused: boolean; holds: { reason: string }[] } | undefined;
+  write(
+    (r) => r.pauseAgents(false),
+    (now) => (resumed = now),
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(resumed?.paused).toBe(true);
+  expect(resumed?.holds.map((h) => h.reason)).toEqual(["Incident drill"]);
+  expect(seed.agentPause.on).toBe(true);
+  // Lifting the admin's hold reads the holds again.
+  let left: unknown[] | undefined;
+  write(
+    (r) => r.liftHold("admin.hold"),
+    (now) => (left = now),
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(left).toEqual([]);
+  expect(seed.holds.items).toEqual([]);
 
   // The API gives a new project its environments; the console learns them, so a secret can go in at once.
   calls.length = 0;
@@ -949,4 +991,11 @@ test("a one-workspace install shows only its workspace once the person is in it"
   expect(visibleOrgs([personal, workspace], true)).toEqual([workspace]);
   expect(visibleOrgs([personal], true)).toEqual([personal]);
   expect(visibleOrgs([personal, workspace], false)).toEqual([personal, workspace]);
+});
+
+test("ledger refs a page does not know read as words, never raw ids", () => {
+  expect(refName("grant:grt_removed")).toBe("An agent's grant");
+  expect(refName("workload:wid_unknown123456")).toBe("A machine");
+  expect(refName("secret:sec_removed")).toBe("A hidden or removed secret");
+  expect(refName("user:unknown")).toBe("Former user");
 });

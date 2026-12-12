@@ -1,5 +1,18 @@
 import { afterEach, describe, expect, it, test } from "vitest";
-import { DAY, HOUR, MIN, NOW, inTime, localDateTime, localDay, localDayStart, localZone, monthlyReset } from "./time";
+import {
+  DAY,
+  HOUR,
+  MIN,
+  NOW,
+  ago,
+  days,
+  inTime,
+  localDateTime,
+  localDay,
+  localDayStart,
+  localZone,
+  monthlyReset,
+} from "./time";
 
 describe("inTime", () => {
   it("rounds to the nearest unit instead of up", () => {
@@ -15,6 +28,20 @@ describe("inTime", () => {
     expect(inTime(NOW + 1)).toBe("in 1m");
     expect(inTime(NOW)).toBe("now");
     expect(inTime(null)).toBe("never");
+  });
+});
+
+describe("long spans", () => {
+  it("say months and years instead of hundreds of days", () => {
+    expect(days(59)).toBe("59d");
+    expect(days(90)).toBe("3 months");
+    expect(days(400)).toBe("13 months");
+    expect(days(3650)).toBe("10 years");
+    expect(days(365 * 2 + 1)).toBe("2 years");
+    expect(inTime(NOW + 3650 * DAY)).toBe("in 10 years");
+    expect(inTime(NOW + 12 * DAY)).toBe("in 12d");
+    expect(ago(NOW - 400 * DAY)).toBe("13 months ago");
+    expect(ago(NOW - 3 * DAY)).toBe("3d ago");
   });
 });
 

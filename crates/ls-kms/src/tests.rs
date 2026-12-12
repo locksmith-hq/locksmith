@@ -268,19 +268,19 @@ fn signatures_verify_with_the_public_key_alone() {
     for spec in SIGNING {
         let r = ring(spec, 3, 1);
         let sig = r.sign(b"doc").unwrap();
-        let ok = verify_token(KEY, spec, |v| r.public_key(v).ok(), b"doc", &sig).unwrap();
+        let ok = verify_token(&[KEY], spec, |v| r.public_key(v).ok(), b"doc", &sig).unwrap();
         assert!(ok);
         // Wrong version's public key: false, not an error.
-        let wrong = verify_token(KEY, spec, |_| r.public_key(1).ok(), b"doc", &sig).unwrap();
+        let wrong = verify_token(&[KEY], spec, |_| r.public_key(1).ok(), b"doc", &sig).unwrap();
         assert!(!wrong);
         // Unknown version.
         assert!(matches!(
-            verify_token(KEY, spec, |_| None, b"doc", &sig),
+            verify_token(&[KEY], spec, |_| None, b"doc", &sig),
             Err(KmsError::VersionUnavailable)
         ));
         // Another key.
         assert!(matches!(
-            verify_token([0; 16], spec, |v| r.public_key(v).ok(), b"doc", &sig),
+            verify_token(&[[0; 16]], spec, |v| r.public_key(v).ok(), b"doc", &sig),
             Err(KmsError::WrongKey)
         ));
     }
@@ -434,5 +434,52 @@ proptest! {
         let r = ring(KeySpec::Ed25519MlDsa65, 1, 1);
         let sig = r.sign(&msg).unwrap();
         prop_assert!(r.verify(&msg, &sig).unwrap());
+    }
+}
+
+#[test]
+fn token_key_id_is_fixed_per_public_id() {
+    let a = token_key_id("kms_AbCdEfGhIjKlMn");
+    assert_eq!(a, token_key_id("kms_AbCdEfGhIjKlMn"));
+    assert_ne!(a, token_key_id("kms_AbCdEfGhIjKlMo"));
+}
+
+#[test]
+fn a_ring_reads_tokens_under_its_earlier_id_and_writes_the_new_one() {
+    let new_id = token_key_id("kms_AbCdEfGhIjKlMn");
+    for spec in ENCRYPTING {
+        // A token made while the key's tokens named its old id.
+        let old = ring(spec, 1, 1);
+        let ct_old = old.encrypt(b"x", b"ctx").unwrap();
+        let mut r = KeyRing::new(new_id, spec, 1, 1).also_reading(KEY);
+        r.insert(1, KeyMaterial::from_seed(spec, seed(1))).unwrap();
+        assert_eq!(r.decrypt(&ct_old, b"ctx").unwrap().plaintext.expose(), b"x");
+        // New tokens name the new id only.
+        let ct_new = r.encrypt(b"y", b"").unwrap();
+        assert_eq!(TokenHeader::parse(&ct_new).unwrap().key_id, new_id);
+        assert!(!ct_new.windows(16).any(|w| w == KEY), "{spec:?}");
+        // A ring that does not also read the old id refuses the old token.
+        let mut strict = KeyRing::new(new_id, spec, 1, 1);
+        strict
+            .insert(1, KeyMaterial::from_seed(spec, seed(1)))
+            .unwrap();
+        assert!(matches!(
+            strict.decrypt(&ct_old, b"ctx"),
+            Err(KmsError::WrongKey)
+        ));
+    }
+    for spec in SIGNING {
+        let old = ring(spec, 1, 1);
+        let sig = old.sign(b"doc").unwrap();
+        assert!(
+            verify_token(
+                &[new_id, KEY],
+                spec,
+                |v| old.public_key(v).ok(),
+                b"doc",
+                &sig
+            )
+            .unwrap()
+        );
     }
 }

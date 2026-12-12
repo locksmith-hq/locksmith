@@ -34,10 +34,10 @@ import { TagsInput } from "@locksmith-hq/ui/tags-input";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Dropdown, Option } from "../../Dropdown";
-import { Crumbs, Head, NOW, inTime, plural, type PageProps, type Pages } from "../kit";
+import { Crumbs, Head, Icon, NOW, days, inTime, plural, type PageProps, type Pages } from "../kit";
 import {
   ALGORITHMS,
   PROFILES,
@@ -101,7 +101,7 @@ const when = (iso: string | null | undefined) =>
 const until = (iso: string | null | undefined) => {
   const t = secs(iso);
   if (t === null) return "";
-  return t > NOW ? inTime(t) : `ended ${Math.max(0, Math.floor((NOW - t) / 86400))}d ago`;
+  return t > NOW ? inTime(t) : `ended ${days(Math.max(0, Math.floor((NOW - t) / 86400)))} ago`;
 };
 /** "A1:B2:C3:…", the first bytes of a fingerprint, as people compare them. */
 const short = (hex: string, bytes = 8) =>
@@ -140,6 +140,37 @@ function Failed({ error }: { error?: string }) {
         Certificates could not be read: {error ?? "the API did not answer"}. Reload to try again.
       </AlertDescription>
     </Alert>
+  );
+}
+
+/**
+ * "Issue certificate", or, while no authority can sign, the button turned off with the reason beside it: with none
+ * yet, a link to make one.
+ */
+function IssueButton({ pki, onIssue }: { pki: ReturnType<typeof useLoaded>; onIssue: () => void }) {
+  const why = useId();
+  const ready = pki.state === "ready";
+  if (!ready || pki.authorities.some((a) => canIssue(pki.authorities, a.id)))
+    return (
+      <Button onClick={onIssue} disabled={!ready}>
+        Issue certificate
+      </Button>
+    );
+  return (
+    <span className="ct-issue-off">
+      <span id={why} className="text-muted-foreground small">
+        {pki.authorities.length === 0 ? (
+          <a className="ct-link" href={href("authorities")}>
+            Make an authority first
+          </a>
+        ) : (
+          "No authority is active to sign it"
+        )}
+      </span>
+      <Button disabled aria-describedby={why}>
+        Issue certificate
+      </Button>
+    </span>
   );
 }
 
@@ -187,7 +218,8 @@ const one = (label: string): ChartConfig => ({
 });
 const axis = { tickLine: false, axisLine: false, fontSize: 12 } as const;
 
-function HBars({ rows, label }: { rows: { name: string; count: number }[]; label: string }) {
+function HBars({ rows, label, empty }: { rows: { name: string; count: number }[]; label: string; empty: string }) {
+  if (rows.length === 0) return <p className="text-muted-foreground small m-0">{empty}</p>;
   return (
     <ChartContainer config={one(label)} className="w-full" style={{ height: Math.max(120, rows.length * 34 + 24) }}>
       <BarChart data={rows} layout="vertical" margin={{ left: 0, right: 12 }}>
@@ -214,9 +246,7 @@ function Overview({ say }: PageProps) {
   return (
     <section>
       <Head title="Overview" sub="Your own certificate authorities and the certificates they issued.">
-        <Button onClick={() => setIssuing(true)} disabled={busy || pki.authorities.length === 0}>
-          Issue certificate
-        </Button>
+        <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
       </Head>
       <div className="ct-stats">
         <Stat
@@ -238,7 +268,7 @@ function Overview({ say }: PageProps) {
           title="No certificates yet"
           action={
             pki.authorities.length ? (
-              <Button onClick={() => setIssuing(true)}>Issue certificate</Button>
+              <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
             ) : (
               <Button asChild>
                 <a href={href("authorities")}>Make an authority</a>
@@ -260,7 +290,8 @@ function Overview({ say }: PageProps) {
             <ChartContainer config={one("Certificates")} className="h-52 w-full">
               <BarChart data={s.weeks} margin={{ left: 0, right: 8, top: 8 }}>
                 <CartesianGrid vertical={false} />
-                <XAxis dataKey="week" {...axis} interval={0} />
+                {/* On a narrow screen not every week fits: recharts keeps the first and last and skips what would touch. */}
+                <XAxis dataKey="week" {...axis} interval="preserveStartEnd" minTickGap={12} />
                 <YAxis allowDecimals={false} width={28} {...axis} />
                 <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
                 <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={40} />
@@ -271,13 +302,13 @@ function Overview({ say }: PageProps) {
             <h2 id="ov-keys" className="ct-card-h">
               Keys in use
             </h2>
-            <HBars rows={s.keys} label="Certificates" />
+            <HBars rows={s.keys} label="Certificates" empty="No certificate is in use." />
           </Card>
           <Card variant="panel" className="panel block" role="region" aria-labelledby="ov-by">
             <h2 id="ov-by" className="ct-card-h">
               Issued by
             </h2>
-            <HBars rows={s.issuedBy} label="Certificates" />
+            <HBars rows={s.issuedBy} label="Certificates" empty="No authority has a certificate in use." />
           </Card>
           <Card variant="panel" className="panel block ct-wide" role="region" aria-labelledby="ov-need">
             <h2 id="ov-need" className="ct-card-h">
@@ -390,9 +421,7 @@ function CertList({ say }: { say: Say }) {
   return (
     <section>
       <Head title="Certificates" sub="Every certificate your authorities issued, the soonest to end first.">
-        <Button onClick={() => setIssuing(true)} disabled={pki.state !== "ready" || pki.authorities.length === 0}>
-          Issue certificate
-        </Button>
+        <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
       </Head>
       <FilterBar
         className="mb-4"
@@ -435,7 +464,7 @@ function CertList({ say }: { say: Say }) {
               Clear the filters or the search to see every certificate.
             </EmptyState>
           ) : (
-            <EmptyState size="compact" title="No certificates yet">
+            <EmptyState size="compact" icon={<Icon name="doc" />} title="No certificates yet">
               Issue one from a certificate request, made where its key lives.
             </EmptyState>
           )
@@ -901,7 +930,7 @@ function AuthList({ say }: { say: Say }) {
         ]}
         rows={rows}
         empty={
-          <EmptyState size="compact" title="No authorities yet">
+          <EmptyState size="compact" icon={<Icon name="shield" />} title="No authorities yet">
             Make a root first. It signs the intermediates that issue your certificates.
           </EmptyState>
         }

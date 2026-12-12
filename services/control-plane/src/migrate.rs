@@ -408,9 +408,14 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0080_upgrade_bindings_and_connection_targets.sql"),
     ),
     (
-        81,
+        82,
+        "mcp_tool_descriptions",
+        include_str!("../migrations/0082_mcp_tool_descriptions.sql"),
+    ),
+    (
+        83,
         "audit_stream_failing_notification",
-        include_str!("../migrations/0081_audit_stream_failing_notification.sql"),
+        include_str!("../migrations/0083_audit_stream_failing_notification.sql"),
     ),
 ];
 

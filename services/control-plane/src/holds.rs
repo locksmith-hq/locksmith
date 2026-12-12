@@ -251,6 +251,48 @@ pub async fn lift(
     Ok(true)
 }
 
+/// Whether `key` is an admin hold (`admin.*`), which owners and admins place and lift.
+pub fn is_admin_key(key: &str) -> bool {
+    key.split_once('.')
+        .is_some_and(|(owner, _)| owner == "admin")
+}
+
+/// Let agents work again, for an owner or admin: take [`stop::AGENTS`] out of every admin hold
+/// that stops them. A hold that stopped only agents is lifted; one that stops more keeps the rest
+/// (its reason stays). Refuses with the hold's reason, changing nothing, while a hold that is not
+/// an admin's stops agents: only the service that placed it lifts it. Returns whether anything
+/// changed.
+pub async fn resume_agents(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    actor: ls_audit::Actor,
+) -> Result<bool, ApiError> {
+    let holds = active(c, org_id).await?;
+    let stopping: Vec<&Hold> = holds
+        .0
+        .iter()
+        .filter(|h| h.stops.iter().any(|s| s == stop::AGENTS))
+        .collect();
+    if let Some(theirs) = stopping.iter().find(|h| !is_admin_key(&h.key)) {
+        return Err(refused(theirs));
+    }
+    let mut changed = false;
+    for hold in stopping {
+        let rest: Vec<&str> = hold
+            .stops
+            .iter()
+            .map(String::as_str)
+            .filter(|s| *s != stop::AGENTS)
+            .collect();
+        changed |= if rest.is_empty() {
+            lift(c, org_id, &hold.key, actor).await?
+        } else {
+            place(c, org_id, &hold.key, &rest, &hold.reason, actor).await?
+        };
+    }
+    Ok(changed)
+}
+
 fn text(s: &str) -> Result<ls_audit::Text, ApiError> {
     ls_audit::Text::parse(s).map_err(|_| ApiError::validation("not printable text"))
 }

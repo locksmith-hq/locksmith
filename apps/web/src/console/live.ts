@@ -41,6 +41,7 @@ import {
   type SealKey,
   type Share,
   type WorkloadForm,
+  type WorkspaceHold,
   type WorkloadIdentity,
 } from "@locksmith/control-plane-client";
 import { buildAuditExport } from "./audit-export";
@@ -244,9 +245,19 @@ export function refName(ref: string): string {
   if (type === "user") return [...ids.member].find(([, v]) => v === id)?.[0] ?? ref;
   if (type === "secret") {
     const s = seed.secrets.find((x) => x.id === id);
-    return s ? `${s.project}/${s.env}/${s.name}` : ref;
+    // A decoy is kept out of the secret lists, and a deleted secret is gone from them.
+    return s ? `${s.project}/${s.env}/${s.name}` : "A hidden or removed secret";
   }
   if (type === "service") return "Locksmith";
+  if (type === "grant") {
+    // Grants are known by "<secret id>|<agent>": name the agent and the secret.
+    const key = [...ids.grant].find(([, v]) => v === id)?.[0];
+    if (!key) return "An agent's grant";
+    const [secretId, agent] = key.split("|") as [string, string];
+    const secret = refName(`secret:${secretId}`);
+    return `${agent} on ${secret}`;
+  }
+  if (type === "workload") return [...ids.machine].find(([, v]) => v === id)?.[0] ?? "A machine";
   // Workspace events (a rename, a policy, an environment) target the workspace itself.
   if (type === "org") return id === currentOrg ? "This workspace" : "Another workspace";
   return ref;
@@ -1055,9 +1066,28 @@ export const remote = {
   async restrict(secretId: string, project: string, env: string, restricted: boolean) {
     await api!.setSecretRestricted(id("project", project), id("env", `${project}/${env}`), secretId, restricted);
   },
-  /** Pauses or resumes every agent of the workspace. */
-  async pauseAgents(paused: boolean) {
+  /**
+   * Pauses or resumes every agent of the workspace. Answers what the server says now, with the holds read again: a
+   * resume leaves agents stopped while another hold stops them (an admin freeze, a billing suspension).
+   */
+  async pauseAgents(paused: boolean): Promise<{ paused: boolean; holds: WorkspaceHold[] }> {
     seed.agentPause.on = await api!.setAgentPause(paused);
+    // An API older than workspace holds answers none: keep what the console had.
+    seed.holds.items = await Promise.resolve()
+      .then(() => api!.listHolds())
+      .catch(() => seed.holds.items);
+    return { paused: seed.agentPause.on, holds: seed.holds.items };
+  },
+  /** Places or changes an admin hold (`admin.*`); answers the workspace's live holds. */
+  async placeHold(key: string, stops: string[], reason: string): Promise<WorkspaceHold[]> {
+    seed.holds.items = await api!.placeHold(key, { stops, reason });
+    return seed.holds.items;
+  },
+  /** Lifts an admin hold; answers the workspace's live holds. */
+  async liftHold(key: string): Promise<WorkspaceHold[]> {
+    await api!.liftHold(key);
+    seed.holds.items = await api!.listHolds();
+    return seed.holds.items;
   },
   /** Marks one notification read, or all of them; the store follows once the API agreed. */
   async readNotices(id?: string) {
@@ -1384,6 +1414,8 @@ export async function load(
           updated: secs(s.updated_at),
           lastUsed: s.last_used_at ? secs(s.last_used_at) : null,
           restricted: s.restricted || e.restricted,
+          // The API marks a decoy once it says so (`decoy`); until then every secret counts.
+          decoy: (s as { decoy?: boolean }).decoy === true || undefined,
           grants: grants
             .filter((g) => g.secret_id === s.id)
             .map((g) => ({
@@ -1632,9 +1664,14 @@ export async function load(
       .map((c) => ({
         id: c.id,
         app: platform.APPS.find((a) => a === c.client_name) ?? "Other",
+        // The client's own name when it is not one the console has a logo for.
+        ...(c.client_name.trim() && !(platform.APPS as readonly string[]).includes(c.client_name)
+          ? { name: c.client_name.trim() }
+          : {}),
         host: "",
         layer: c.layer,
-        as: c.principal,
+        // On the agent layer the principal is the agent's id: show the agent's name.
+        as: c.layer === "agent" ? (agentName.get(c.principal) ?? c.principal) : c.principal,
         last: secs(c.last_seen_at),
       })),
   );

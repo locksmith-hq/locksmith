@@ -61,7 +61,7 @@ import { signOut } from "./auth";
 import { isLive, pollingAllowed, send, signInCodes, startWorkspace, switchOrg, warmSeal, write } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { paid, type AccessPick } from "./paid";
-import { shownHolds } from "./holds";
+import { ADMIN_PAUSE, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
 import { ProjectEnvironments } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
@@ -114,7 +114,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@locksmith-hq/ui/dropdown-menu";
-import type { AgentProfile } from "@locksmith/control-plane-client";
+import type { AgentProfile, WorkspaceHold } from "@locksmith/control-plane-client";
 import { liveReady, pageFor, withoutSampleOnly } from "./pages";
 import { LiveIntegrations } from "./pages/integrations";
 import { AgentMcpAccessSection } from "./pages/mcp-access";
@@ -138,28 +138,17 @@ import {
 } from "./plans";
 import { PRODUCT_ICON } from "./pages/platformNotify";
 import "./settings.css";
-import { NOW } from "./kit";
+import { NOW, ago, days } from "./kit";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { type Agent, type Secret, type Session } from "./data";
 
 const plural = (n: number, w: string) => `${n} ${n === 1 ? w : `${w}s`}`;
-const ago = (ts: number | null) => {
-  if (ts === null) return "never";
-  const s = NOW - ts;
-  return s < 60
-    ? "just now"
-    : s < 3600
-      ? `${Math.floor(s / 60)}m ago`
-      : s < 86400
-        ? `${Math.floor(s / 3600)}h ago`
-        : `${Math.floor(s / 86400)}d ago`;
-};
 const until = (ts: number | null) =>
   ts === null
     ? "no expiry"
     : ts - NOW < 86400
       ? `expires in ${Math.ceil((ts - NOW) / 3600)}h`
-      : `expires in ${Math.ceil((ts - NOW) / 86400)}d`;
+      : `expires in ${days(Math.ceil((ts - NOW) / 86400))}`;
 
 function useRoute() {
   const read = () => location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
@@ -202,8 +191,8 @@ const LEVEL = {
 } as const;
 
 /** The bell in the top bar: the newest notifications at a glance. The full text is one click away, in the center. */
-function HoldNotice() {
-  const shown = shownHolds(seed.holds.items, paid.holdOwners);
+function HoldNotice({ holds }: { holds: WorkspaceHold[] }) {
+  const shown = shownHolds(holds, paid.holdOwners);
   if (!shown.length) return null;
   return (
     <Alert className="mb-6 *:[svg]:text-(--warning-text)" role="status">
@@ -675,6 +664,17 @@ export function Console() {
   const [secrets, setSecrets] = useSecrets();
   const [agents, setAgents] = useState(seed.agents);
   const [paused, setPaused] = useState(seed.agentPause.on);
+  // The workspace's live holds: the notice under the top bar, the agents pill and Settings > Holds read them.
+  const [holds, setHolds] = useState(seed.holds.items);
+  const heldAgents = (items: WorkspaceHold[]) => items.some((h) => h.stops.includes("agents"));
+  const changeHolds = (items: WorkspaceHold[]) => {
+    setHolds(items);
+    setPaused(heldAgents(items));
+  };
+  // Agents are stopped by the admin's own pause (Resume lifts it), or only by another hold, which Resume cannot lift.
+  // An API that names no hold that stops agents (an older one, or sample data) is taken to be the admin's pause.
+  const otherStop =
+    paused && !holds.some((h) => h.key === ADMIN_PAUSE) ? holds.find((h) => h.stops.includes("agents")) : undefined;
   // A short confirmation after an action ("Saved X"): a toast in the corner, never text in the top bar.
   const say = (note: string) => {
     if (note) toast.success(note);
@@ -881,8 +881,9 @@ export function Console() {
     product === "access" && pg === "sessions"
       ? live.filter((x) => inProjectScope(x, inScope)).length
       : product === "secrets" && pg === "secrets"
-        ? secrets.filter((x) => (scope === "all" ? visible.some((p) => p.id === x.project) : x.project === scope))
-            .length
+        ? seed
+            .counted(secrets)
+            .filter((x) => (scope === "all" ? visible.some((p) => p.id === x.project) : x.project === scope)).length
         : product === "workspace" && pg === "members"
           ? (memberCount ?? seed.members.length)
           : undefined;
@@ -941,19 +942,28 @@ export function Console() {
   const pause = () =>
     write(
       (r) => r.pauseAgents(true),
-      () => {
+      (now) => {
         setSessions((ss) => ss.map(ended(live.map((s) => s.id))));
+        if (now) setHolds(now.holds);
         setPaused(true);
         say("Agents paused. Every agent is refused within 10 seconds.");
       },
       warn,
     );
+  // The pill follows what the server says after the resume, never the click: another hold can still stop agents.
   const resume = () =>
     write(
       (r) => r.pauseAgents(false),
-      () => {
-        setPaused(false);
-        say("Agents resumed");
+      (now) => {
+        if (!now) {
+          setPaused(false);
+          return say("Agents resumed");
+        }
+        setHolds(now.holds);
+        setPaused(now.paused);
+        if (!now.paused) return say("Agents resumed");
+        const by = now.holds.find((h) => h.stops.includes("agents"));
+        warn(by ? `Agents are still stopped by a hold: ${by.reason}` : "Agents are still stopped.");
       },
       warn,
     );
@@ -1192,12 +1202,14 @@ export function Console() {
                     className="size-2 -translate-y-px rounded-full border-[1.5px] border-[var(--destructive)] bg-[var(--destructive)]"
                     aria-hidden="true"
                   />
-                  Agents paused
+                  {otherStop ? "Agents stopped" : "Agents paused"}
                 </b>
               )}
               {paused && (
                 <span className="text-[13px] text-muted-foreground">
-                  <span>No token is issued until you resume</span>
+                  <span>
+                    {otherStop ? "No token is issued until the hold is lifted" : "No token is issued until you resume"}
+                  </span>
                 </span>
               )}
               {viewerAt !== 0 && (
@@ -1212,10 +1224,15 @@ export function Console() {
                   Stop preview
                 </Button>
               )}
-              {paused && (
+              {paused && !otherStop && isAdmin && (
                 <Button type="button" onClick={resume}>
                   <Icon name="unlock" />
                   Resume agents
+                </Button>
+              )}
+              {otherStop && isAdmin && otherStop.key.startsWith("admin.") && (
+                <Button asChild variant="outline">
+                  <a href="#/settings">See holds</a>
                 </Button>
               )}
               <AnnouncementMenu />
@@ -1228,7 +1245,7 @@ export function Console() {
               {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
               {paid.Banner && <paid.Banner isAdmin={isAdmin} owner={viewer.role === "Owner"} />}
               {/* Why changes are stopped, when a hold stops them (a quarantine, a quota, an admin). */}
-              <HoldNotice />
+              <HoldNotice holds={holds} />
               {/* A self-hosted install's owners and admins: a newer release is out. */}
               <UpdateNotice isAdmin={isAdmin} />
               {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
@@ -1332,7 +1349,15 @@ export function Console() {
                 ) : page === "environments" ? (
                   <Environments env={route[1]} secrets={db.secrets} />
                 ) : page === "settings" ? (
-                  <Settings key={ws.name} ws={ws} say={say} canManage={isAdmin} canLoosen={viewer.role === "Owner"} />
+                  <Settings
+                    key={ws.name}
+                    ws={ws}
+                    say={say}
+                    canManage={isAdmin}
+                    canLoosen={viewer.role === "Owner"}
+                    holds={holds}
+                    setHolds={changeHolds}
+                  />
                 ) : page === "integrations" ? (
                   seed.live.on ? (
                     <LiveIntegrations />
@@ -2937,12 +2962,12 @@ function Projects({
       {mine.length > 0 && (
         <div className="list m-0 list-none rounded-[14px] border border-border bg-card p-0 shadow-xs">
           {mine.map((p) => {
-            const own = db.secrets.filter((s) => s.project === p.id);
+            const own = seed.counted(db.secrets).filter((s) => s.project === p.id);
             const withAccess = new Set(own.flatMap((s) => s.grants.map((g) => g.agent))).size;
             return (
               <a
                 key={p.id}
-                className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
+                className="row proj-row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
                 // Administration's Projects list opens a project's settings; Secret Management opens its secrets.
                 href={all ? `#/projects/${p.id}/settings` : `#/secrets/${p.id}`}
               >

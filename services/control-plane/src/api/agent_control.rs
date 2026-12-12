@@ -332,10 +332,35 @@ pub async fn revoke_all(
     Ok(Json(RevokedSessions { revoked }))
 }
 
-/// The org-wide pause of every agent.
+/// Whether every agent of the org is stopped, and by what.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AgentPause {
+    /// True while any hold stops agents.
     pub paused: bool,
+    /// The holds that stop agents now, oldest first: an admin's pause (`admin.*`), a billing
+    /// suspension, a security quarantine.
+    pub held_by: Vec<crate::holds::Hold>,
+    /// Whether an owner or admin can resume the agents: true when every hold that stops them is an
+    /// admin hold. False when nothing stops them, or when a hold of a service (billing, security)
+    /// does, which only that service lifts.
+    pub can_resume: bool,
+}
+
+impl AgentPause {
+    fn of(holds: &crate::holds::Holds) -> Self {
+        let held_by: Vec<crate::holds::Hold> = holds
+            .0
+            .iter()
+            .filter(|h| h.stops.iter().any(|s| s == crate::holds::stop::AGENTS))
+            .cloned()
+            .collect();
+        Self {
+            paused: !held_by.is_empty(),
+            can_resume: !held_by.is_empty()
+                && held_by.iter().all(|h| crate::holds::is_admin_key(&h.key)),
+            held_by,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -360,25 +385,31 @@ pub async fn pause(
     State(state): State<AppState>,
     org: OrgBinding,
 ) -> Result<Json<AgentPause>, ApiError> {
-    let paused = state
+    let pause = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 let holds = crate::holds::active(c, org.org_id).await?;
-                Ok::<_, ApiError>(holds.stopping(crate::holds::stop::AGENTS).is_some())
+                Ok::<_, ApiError>(AgentPause::of(&holds))
             })
         })
         .await?;
-    Ok(Json(AgentPause { paused }))
+    Ok(Json(pause))
 }
 
 /// Pauses or resumes every agent. Setting the current value records nothing.
+///
+/// Resuming takes `agents` out of every admin hold (`admin.*`) that stops them: a hold that
+/// stopped only agents is lifted, one that also stops changes or relays keeps those. While a
+/// service's hold (a billing suspension, a security quarantine) stops agents, resuming changes
+/// nothing and answers `423 workspace-held` with that hold's reason.
 #[utoipa::path(
     put,
     path = "/v1/orgs/current/agent-pause",
     operation_id = "set_agent_pause",
     tag = "agents",
-    summary = "Pause or resume every agent of the org",
+    summary = "Pause or resume every agent of the org. Workspace owners and admins.",
+    description = "Resuming takes `agents` out of every admin hold (`admin.*`) that stops them: a hold that stopped only agents is lifted, one that also stops changes or relays keeps those. While a service's hold (billing, security) stops agents, resuming changes nothing and answers `423` with that hold's reason. The answer is the state after the change.",
     request_body = NewAgentPause,
     responses(
         (status = 200, description = "OK", body = AgentPause),
@@ -389,9 +420,10 @@ pub async fn pause(
 pub async fn set_pause(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiJson(input): ApiJson<NewAgentPause>,
+    input: Result<ApiJson<NewAgentPause>, ApiError>,
 ) -> Result<Json<AgentPause>, ApiError> {
     agent_rights::require_manager(&org)?;
+    let ApiJson(input) = input?;
     let paused = input.paused;
     state
         .db()
@@ -409,8 +441,7 @@ pub async fn set_pause(
                     )
                     .await?
                 } else {
-                    crate::holds::lift(c, org.org_id, crate::holds::key::ADMIN_AGENTS, org.actor())
-                        .await?
+                    crate::holds::resume_agents(c, org.org_id, org.actor()).await?
                 };
                 if changed {
                     let event = audit::agents_paused(org.actor(), org.org_id, paused);
@@ -421,8 +452,20 @@ pub async fn set_pause(
         })
         .await?;
     state.forget_holds(org.org_id);
-    // Paused stays true while any other hold stops agents (a billing suspension).
     pause(State(state), org).await
+}
+
+/// The block's end from its body: a time, an interval from now, or never.
+fn block_end(
+    input: Result<ApiJson<NewAgentBlock>, ApiError>,
+    now: OffsetDateTime,
+) -> Result<(Option<OffsetDateTime>, Option<&'static str>), ApiError> {
+    let ApiJson(input) = input?;
+    Ok(match input.end(now)? {
+        BlockEnd::At(at) => (Some(at), None),
+        BlockEnd::In(interval) => (None, Some(interval)),
+        BlockEnd::Never => (None, None),
+    })
 }
 
 /// How long a block lasts: an hour, a day, or until someone unblocks the agent.
@@ -510,19 +553,16 @@ pub async fn block(
     State(state): State<AppState>,
     org: OrgBinding,
     ApiPath(agent_id): ApiPath<Uuid>,
-    ApiJson(input): ApiJson<NewAgentBlock>,
+    input: Result<ApiJson<NewAgentBlock>, ApiError>,
 ) -> Result<Json<AgentBlock>, ApiError> {
-    let end = input.end(OffsetDateTime::now_utc())?;
-    let (at, interval) = match end {
-        BlockEnd::At(at) => (Some(at), None),
-        BlockEnd::In(interval) => (None, Some(interval)),
-        BlockEnd::Never => (None, None),
-    };
+    // The body is checked after who may block: a member who may not gets 403, never 400.
+    let now = OffsetDateTime::now_utc();
     let until = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 agent_rights::require_own_agent(c, &org, agent_id).await?;
+                let (at, interval) = block_end(input, now)?;
                 let row = sql::query(
                     "UPDATE agents SET blocked_until = CASE \
                        WHEN $2::timestamptz IS NOT NULL THEN $2 \
@@ -683,20 +723,17 @@ pub async fn block_member(
     State(state): State<AppState>,
     org: OrgBinding,
     ApiPath(member): ApiPath<String>,
-    ApiJson(input): ApiJson<NewAgentBlock>,
+    input: Result<ApiJson<NewAgentBlock>, ApiError>,
 ) -> Result<Json<AgentBlock>, ApiError> {
-    let end = input.end(OffsetDateTime::now_utc())?;
-    let (at, interval) = match end {
-        BlockEnd::At(at) => (Some(at), None),
-        BlockEnd::In(interval) => (None, Some(interval)),
-        BlockEnd::Never => (None, None),
-    };
+    // The body is checked after who may block: a member who may not gets 403, never 400.
+    let now = OffsetDateTime::now_utc();
     let until = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 let member = PublicKind::User.resolve(c, &member).await?;
                 require_manages_member(c, &org, member).await?;
+                let (at, interval) = block_end(input, now)?;
                 let row = sql::query(
                     "UPDATE memberships SET agents_blocked_until = CASE \
                        WHEN $3::timestamptz IS NOT NULL THEN $3 \

@@ -115,18 +115,29 @@ pub async fn create(
                     .limits
                     .environments_per_project
                     .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
+                let event = audit::project_created(org.actor(), org.org_id, project.id);
+                audit::append(c, org.org_id, &event).await?;
                 let defaults = default_environments::current(c).await?;
                 for env in defaults.into_iter().take(most) {
-                    sql::query(
+                    let environment_id: Uuid = sql::query_scalar(
                         "INSERT INTO environments (org_id, project_id, name, production) \
-                         VALUES ($1, $2, $3, $4)",
+                         VALUES ($1, $2, $3, $4) RETURNING id",
                     )
                     .bind(org.org_id)
                     .bind(project.id)
                     .bind(env.name)
                     .bind(env.production)
-                    .execute(&mut *c)
+                    .fetch_one(&mut *c)
                     .await?;
+                    let event = audit::environment_event(
+                        ls_audit::kind::ENVIRONMENT_CREATED,
+                        org.actor(),
+                        org.org_id,
+                        project.id,
+                        environment_id,
+                        Some(env.production),
+                    );
+                    audit::append(c, org.org_id, &event).await?;
                 }
                 access.created(c, project.id).await?;
                 Ok::<_, ApiError>(project)

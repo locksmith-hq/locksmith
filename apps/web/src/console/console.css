@@ -41,6 +41,12 @@ select {
 .list a.row:first-child { border-radius: 13px 13px 0 0; }
 .list a.row:last-child { border-radius: 0 0 13px 13px; }
 .row .meta { display: flex; align-items: center; gap: 14px; color: var(--muted-foreground); font-size: 13px; }
+/* On a phone a project's counts go under its name, so the description keeps the row's width. */
+@media (max-width: 640px) {
+  .proj-row { grid-template-columns: 32px minmax(0, 1fr); row-gap: 6px; }
+  .proj-row .meta { grid-column: 2; flex-wrap: wrap; gap: 4px 12px; }
+  .proj-row .meta [data-slot="icon"], .proj-row .meta svg:last-child { display: none; }
+}
 .row b { font-weight: 600; }
 .row p { margin: 1px 0 0; color: var(--muted-foreground); font-size: 13px; }
 
@@ -305,6 +311,16 @@ main select[aria-hidden="true"] { min-width: 0; }
 .nav [data-slot="sidebar-menu-sub"] { gap: 2px; margin: 2px 0 4px 17px; padding: 0 0 0 8px; }
 .nav [data-slot="sidebar-menu-sub"] a { height: 30px; font-size: 13.5px; }
 .page-tabs { display: flex; overflow-x: auto; scrollbar-width: none; }
+/* Tabs that do not fit scroll sideways (phone). A soft shade at an edge says more tabs are there: the page-coloured
+   covers scroll with the tabs and hide the shade once that edge is reached. */
+.page-tabs {
+  --tabs-shade: color-mix(in oklab, var(--foreground) 35%, transparent);
+  background:
+    linear-gradient(to right, var(--background) 40%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--background) 40%, transparent) right / 32px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--tabs-shade), transparent) left / 16px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--tabs-shade), transparent) right / 16px 100% no-repeat scroll;
+}
 .page-tabs [data-slot="tabs"] { flex: none; }
 .page-tabs [data-slot="tabs-list"] { flex-wrap: nowrap; }
 .page-tabs [data-slot="tabs-trigger"] { flex: none; white-space: nowrap; }

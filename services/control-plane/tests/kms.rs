@@ -142,7 +142,11 @@ async fn ring(t: &T, m: &Value) -> KeyRing {
     let spec = KeySpec::parse(m["spec"].as_str().unwrap()).unwrap();
     let primary = m["primary_version"].as_u64().unwrap() as u32;
     let min = m["min_version"].as_u64().unwrap() as u32;
-    let mut ring = KeyRing::new(*key.as_bytes(), spec, primary, min);
+    // As the gateway builds it: new tokens name the id made from the public id.
+    let public_id = m["public_id"].as_str().unwrap();
+    assert!(public_id.starts_with("kms_"), "{public_id}");
+    let mut ring = KeyRing::new(ls_kms::token_key_id(public_id), spec, primary, min)
+        .also_reading(*key.as_bytes());
     let w = wrapper();
     for v in m["versions"].as_array().unwrap() {
         let version = v["version"].as_u64().unwrap() as u32;
@@ -273,6 +277,62 @@ async fn a_key_lives_through_versions_and_its_material_works() {
 
 /// Signing keys: the API's public key matches the seed the gateway unwraps, and a person can verify what an
 /// agent signed without any secret. Every post-quantum spec works on the free build.
+/// Version `version`'s material from a material answer, unwrapped as the gateway does.
+async fn uuid_material(t: &T, m: &Value, version: u32) -> KeyMaterial {
+    let key = Uuid::parse_str(m["key_id"].as_str().unwrap()).unwrap();
+    let spec = KeySpec::parse(m["spec"].as_str().unwrap()).unwrap();
+    let v = m["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["version"].as_u64() == Some(u64::from(version)))
+        .unwrap();
+    let blob = B64.decode(v["wrapped_key"].as_str().unwrap()).unwrap();
+    let wrapped = WrappedDek::from_bytes(blob).unwrap();
+    let binding = Binding {
+        org_id: *t.org.as_bytes(),
+        secret_id: *key.as_bytes(),
+        version,
+        purpose: Purpose::DekWrap,
+    };
+    let seed = KeyWrapper::unwrap(&wrapper(), &wrapped, &binding)
+        .await
+        .unwrap();
+    KeyMaterial::from_seed(spec, seed)
+}
+
+async fn material_by(t: &T, key: &str, status: StatusCode) -> Value {
+    t.w.anonymous()
+        .header("authorization", &format!("Bearer {TOKEN}"))
+        .header("x-locksmith-org", &t.org.to_string())
+        .get(&format!(
+            "/internal/v1/kms/keys/{key}/material?agent_id={}",
+            t.agent
+        ))
+        .await
+        .expect(status)
+        .body
+}
+
+/// The gateway asks for a key by the public id agents are given (`kms_...`); the uuid still works, and another
+/// org's or an unknown public id is a plain 404.
+#[tokio::test]
+async fn material_is_found_by_the_public_id() {
+    let t = start().await;
+    let (key, _) = create(&t, "by-public-id", "aes-256-gcm").await;
+    grant(&t, key, &["encrypt"]).await;
+    let by_uuid = material_by(&t, &key.to_string(), StatusCode::OK).await;
+    let public = by_uuid["public_id"].as_str().unwrap().to_owned();
+    assert!(public.starts_with("kms_"), "{public}");
+    assert_eq!(t.w.internal_id(&public).await, key);
+    let by_public = material_by(&t, &public, StatusCode::OK).await;
+    assert_eq!(by_public["key_id"], key.to_string());
+    assert_eq!(by_public["public_id"], public);
+    assert_eq!(by_public["versions"].as_array().unwrap().len(), 1);
+    material_by(&t, "kms_ZzZzZzZzZzZzZz", StatusCode::NOT_FOUND).await;
+    material_by(&t, "sec_ZzZzZzZzZzZzZz", StatusCode::NOT_FOUND).await;
+}
+
 #[tokio::test]
 async fn signatures_verify_with_the_public_key() {
     let t = start().await;
@@ -316,6 +376,17 @@ async fn signatures_verify_with_the_public_key() {
                 .await
                 .expect(StatusCode::OK);
         assert_eq!(bad.body["valid"], false, "{spec}");
+        // A signature made while tokens named the key's uuid still verifies.
+        let mut legacy = KeyRing::new(*key.as_bytes(), r.spec(), 1, 1);
+        legacy.insert(1, uuid_material(&t, &m, 1).await).unwrap();
+        let old = legacy.sign(msg).unwrap();
+        let ok =
+            t.w.anonymous()
+                .dev(t.org)
+                .post(&format!("/v1/kms/keys/{key}/verify"), check(msg, &old))
+                .await
+                .expect(StatusCode::OK);
+        assert_eq!(ok.body["valid"], true, "{spec}");
     }
     // An encryption key has a public key too (X-Wing) but does not verify.
     let (xw, _) = create(&t, "inbox", "x-wing").await;
@@ -640,13 +711,19 @@ async fn who_sees_and_who_manages() {
         .post(&format!("/v1/kms/keys/{key}/rotate"), json!({}))
         .await
         .expect(StatusCode::FORBIDDEN);
-    as_mia()
+    let refused = as_mia()
         .post(
             "/v1/kms/keys",
             json!({ "project_id": t.project, "name": "mine" }),
         )
         .await
         .expect(StatusCode::FORBIDDEN);
+    // In the open build every member is an admin of every project, which does not let her manage
+    // keys: the refusal names who does, not "the project's admins".
+    assert_eq!(
+        refused.body["detail"],
+        "Only workspace owners and admins manage this project's keys."
+    );
     as_mia()
         .post(
             &format!("/v1/kms/keys/{key}/grants"),

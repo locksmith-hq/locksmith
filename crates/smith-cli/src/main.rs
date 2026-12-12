@@ -174,6 +174,9 @@ enum Cmd {
     },
     /// Call an upstream through the gateway, which injects the granted secret; output is redacted.
     Relay(connector::RelayArgs),
+    /// Use a KMS key through the gateway (encrypt, decrypt, sign, verify, MAC); the key never
+    /// leaves it. Inputs and outputs are base64; the answer is JSON.
+    Kms(connector::KmsArgs),
     /// Print a shell completion script.
     Completions { shell: clap_complete::Shell },
     /// Manage the Locksmith installation itself.
@@ -266,6 +269,7 @@ fn run(cli: Cli) -> Result<ExitCode, Fail> {
         Some(Cmd::Login(a)) => connector::login(cli.json, a),
         Some(Cmd::Grants) => connector::grants(cli.json),
         Some(Cmd::Relay(a)) => connector::relay(cli.json, a),
+        Some(Cmd::Kms(a)) => connector::kms(a),
         Some(Cmd::Mcp {
             cmd: McpCmd::Bridge { name },
         }) => mcp_bridge::run(&name),

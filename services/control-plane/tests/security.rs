@@ -382,3 +382,81 @@ async fn a_failing_audit_stream_reaches_the_owner_with_its_host() {
     assert_eq!(items[0]["payload"]["link"], "/settings");
     assert_eq!(items[0]["level"], "action");
 }
+
+/// `(name, decoy)` of each secret in the setup's environment, listed by `who` in Bob's workspace.
+async fn decoy_flags(s: &Setup, who: &str) -> Vec<(String, bool)> {
+    let page =
+        s.w.as_(who)
+            .org(s.bob.org)
+            .get(&format!(
+                "/v1/projects/{}/environments/{}/secrets",
+                s.project, s.env
+            ))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    let mut seen: Vec<(String, bool)> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["name"].as_str().unwrap().to_owned(),
+                i["decoy"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    seen.sort();
+    seen
+}
+
+#[tokio::test]
+async fn only_owners_and_admins_are_told_which_secret_is_a_decoy() {
+    let s = setup().await;
+    plant(&s, "GITHUB_TOKEN", "github_pat").await;
+    let flagged = [
+        ("GITHUB_TOKEN".to_owned(), true),
+        ("STRIPE_KEY".to_owned(), false),
+    ];
+    assert_eq!(decoy_flags(&s, "bob").await, flagged);
+    let admin = s.w.person("ada").await;
+    s.w.plant(s.bob.org, admin.id, "admin").await;
+    assert_eq!(decoy_flags(&s, "ada").await, flagged);
+    // To a member a decoy reads like any real secret, so it cannot be stepped around.
+    let member = s.w.person("mia").await;
+    s.w.plant(s.bob.org, member.id, "member").await;
+    assert_eq!(
+        decoy_flags(&s, "mia").await,
+        [
+            ("GITHUB_TOKEN".to_owned(), false),
+            ("STRIPE_KEY".to_owned(), false)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_decoy_is_never_pinned_on_first_use_and_the_try_trips_it() {
+    let s = setup().await;
+    let decoy = plant(&s, "GITHUB_TOKEN", "github_pat").await;
+    let pin = json!({
+        "agent_id": s.agent, "secret_id": decoy, "origin": "https://api.github.com",
+        "header": "Authorization", "template": "Bearer {secret}",
+    });
+    let r = internal_post(
+        &s.w,
+        s.bob.org,
+        "/internal/v1/gateway/org-bindings/pin",
+        pin,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert_eq!(
+        s.w.count("gateway_binding_defs", s.bob.org, "true").await,
+        0
+    );
+    let l = s.w.ledger(s.bob.org).await;
+    assert_eq!(count(&l, "binding.pinned"), 0);
+    let trips: Vec<_> = l.iter().filter(|e| e.0 == "honey.triggered").collect();
+    assert_eq!(trips.len(), 1);
+    assert_eq!(trips[0].1, format!("agent:{}", s.agent));
+}

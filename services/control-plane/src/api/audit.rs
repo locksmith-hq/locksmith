@@ -1,6 +1,8 @@
 //! The audit ledger, read side (S5 task 6.1): `GET /v1/audit/events` pages the bound org's
-//! events newest first, and `GET /v1/audit/status` reports its latest checkpoint and latest
-//! verify run.
+//! events newest first, `GET /v1/audit/status` reports its latest signed checkpoint (with the
+//! signature, the signed message and the key that signs) and latest verify run, and
+//! `GET /v1/audit/ledger` gives owners and admins a copy of the chain in the export format, which
+//! `locksmith-audit pull` checks against the signed checkpoints on the reader's own machine.
 //!
 //! Reads only, through [`crate::db::Database::with_org`], so row-level security shows an org
 //! nothing but its own ledger. Responses carry the identifier-only columns the ledger stores
@@ -10,8 +12,9 @@
 use axum::Json;
 use axum::extract::State;
 use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
+use sha2::Digest as _;
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -540,6 +543,12 @@ pub async fn list_events(
 /// The newest signed checkpoint of the org's chain.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AuditCheckpoint {
+    /// The signature over `signed_message`, lowercase hex: Ed25519 (64 bytes), or Ed25519 then
+    /// ML-DSA-65 (3373 bytes) for a post-quantum key.
+    pub signature: String,
+    /// The bytes that were signed, standard base64 (`locksmith-checkpoint-v1`: the workspace, `seq`,
+    /// `digest` and the time, as `ls_audit::CheckpointBody::message` encodes them).
+    pub signed_message: String,
     /// Chain position the checkpoint covers.
     pub seq: i64,
     /// The chain digest at `seq`, lowercase hex.
@@ -579,9 +588,24 @@ pub struct AuditVerifyRun {
     pub truncated_at: Option<i64>,
 }
 
+/// The key this install signs checkpoints with.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AuditCheckpointKey {
+    /// The id checkpoints signed with it carry in `key_id`.
+    pub key_id: String,
+    /// Standard base64: Ed25519 (32 bytes), or Ed25519 then ML-DSA-65 (1984 bytes).
+    pub public_key: String,
+    /// SHA-256 of the public key, lowercase hex: compare it with the one your operator publishes.
+    pub fingerprint: String,
+}
+
 /// Chain status of the bound org.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AuditStatus {
+    /// The key checkpoints are signed with now. Absent when the install signs through a key
+    /// service that does not give it out (the operator publishes it instead), or signs none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkpoint_key: Option<AuditCheckpointKey>,
     /// Seq of the newest event (0 when the org has none).
     pub head_seq: i64,
     /// Absent until the first checkpoint is signed.
@@ -609,6 +633,11 @@ pub async fn status(
     State(state): State<AppState>,
     org: OrgBinding,
 ) -> Result<Json<AuditStatus>, ApiError> {
+    let checkpoint_key = state.checkpoint_key().map(|k| AuditCheckpointKey {
+        key_id: k.key_id.clone(),
+        public_key: STANDARD.encode(&k.public_key),
+        fingerprint: hex::encode(sha2::Sha256::digest(&k.public_key)),
+    });
     let status = state
         .db()
         .with_org(org, move |c| {
@@ -617,15 +646,26 @@ pub async fn status(
                     .fetch_optional(&mut *c)
                     .await?;
                 let checkpoint = sql::query(
-                    "SELECT seq, hash, at, key_id FROM audit_checkpoints \
+                    "SELECT org_id, seq, hash, at, (extract(epoch FROM at) * 1000000)::bigint \
+                     AS at_micros, key_id, signature FROM audit_checkpoints \
                      ORDER BY seq DESC LIMIT 1",
                 )
                 .fetch_optional(&mut *c)
                 .await?
                 .map(|r| -> sql::Result<AuditCheckpoint> {
+                    let hash: Vec<u8> = r.try_get("hash")?;
+                    let seq: i64 = r.try_get("seq")?;
+                    let body = ls_audit::CheckpointBody {
+                        org_id: r.try_get("org_id")?,
+                        seq: u64::try_from(seq).unwrap_or_default(),
+                        hash: ls_audit::Hash::try_from(hash.as_slice()).unwrap_or_default(),
+                        at_micros: r.try_get("at_micros")?,
+                    };
                     Ok(AuditCheckpoint {
-                        seq: r.try_get("seq")?,
-                        digest: hex::encode(r.try_get::<Vec<u8>, _>("hash")?),
+                        signature: hex::encode(r.try_get::<Vec<u8>, _>("signature")?),
+                        signed_message: STANDARD.encode(body.message()),
+                        seq,
+                        digest: hex::encode(hash),
                         at: utc(&r, "at")?,
                         key_id: r.try_get("key_id")?,
                     })
@@ -654,6 +694,7 @@ pub async fn status(
                 })
                 .transpose()?;
                 Ok::<_, ApiError>(AuditStatus {
+                    checkpoint_key,
                     head_seq: head_seq.unwrap_or(0),
                     latest_checkpoint: checkpoint,
                     latest_verify: verify,
@@ -662,6 +703,92 @@ pub async fn status(
         })
         .await?;
     Ok(Json(status))
+}
+
+/// Most events in one page of the ledger copy.
+pub const MAX_LEDGER_PAGE: u32 = 1000;
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct AuditLedgerParams {
+    /// Events after this `seq` (default 0: from the first). Pass the previous page's `next_after`.
+    after: Option<u64>,
+    /// Events per page, 1 to 1000 (default 1000).
+    limit: Option<u32>,
+}
+
+/// One page of the ledger in the export format (`ls_audit::export`): each event line holds every
+/// column the chain digest covers, so the copy is checked offline, and the checkpoints are those
+/// signed within the page. The lines name rows by the ledger's own ids, which the digests cover.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AuditLedgerPage {
+    /// Event lines, in `seq` order.
+    #[schema(value_type = Vec<Object>)]
+    pub events: Vec<serde_json::Value>,
+    /// Signed checkpoint lines with `after < seq <=` the page's last event, in `seq` order.
+    #[schema(value_type = Vec<Object>)]
+    pub checkpoints: Vec<serde_json::Value>,
+    /// The `after` of the next page; absent on the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_after: Option<u64>,
+}
+
+/// `GET /v1/audit/ledger`: the whole chain, oldest first, for an offline check.
+#[utoipa::path(
+    get,
+    path = "/v1/audit/ledger",
+    operation_id = "get_audit_ledger",
+    tag = "audit",
+    summary = "Copy the audit ledger to check it against its signed checkpoints. Workspace owners and admins.",
+    description = "Oldest first, in the export format `locksmith-audit verify --dir` reads; `locksmith-audit pull` pages through it and checks the copy. The lines keep the ids the chain digests cover.",
+    params(AuditLedgerParams),
+    responses(
+        (status = 200, description = "A page of the ledger", body = AuditLedgerPage),
+        ListErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn ledger(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    params: Result<ApiQuery<AuditLedgerParams>, ApiError>,
+) -> Result<Json<AuditLedgerPage>, ApiError> {
+    agent_rights::require_manager(&org)?;
+    let ApiQuery(params) = params?;
+    let limit = params.limit.unwrap_or(MAX_LEDGER_PAGE);
+    if limit == 0 || limit > MAX_LEDGER_PAGE {
+        return Err(ApiError::validation(format!(
+            "`limit` must be between 1 and {MAX_LEDGER_PAGE}"
+        )));
+    }
+    let after = params.after.unwrap_or(0);
+    let page = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let internal = |_| ApiError::bare(crate::problem::Kind::Internal);
+                let events =
+                    ls_audit::pg::records_after_in_tx(c, org.org_id, after, Some(u64::from(limit)))
+                        .await
+                        .map_err(internal)?;
+                let up_to = events.last().map_or(after, |r| r.seq);
+                let checkpoints =
+                    ls_audit::pg::signed_checkpoints_between_in_tx(c, org.org_id, after, up_to)
+                        .await
+                        .map_err(internal)?;
+                Ok::<_, ApiError>(AuditLedgerPage {
+                    next_after: (events.len() == limit as usize).then_some(up_to),
+                    events: events.iter().map(ls_audit::export::event_line).collect(),
+                    checkpoints: checkpoints
+                        .iter()
+                        .map(ls_audit::export::checkpoint_line)
+                        .collect(),
+                })
+            })
+        })
+        .await?;
+    Ok(Json(page))
 }
 
 #[cfg(test)]

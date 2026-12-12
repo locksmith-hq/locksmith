@@ -109,15 +109,26 @@ impl Team {
         }
     }
 
+    /// A service agent `who` registered. Only owners and admins enroll one now, so for bob it is
+    /// one he registered before that rule: the owner enrolls it and it is recorded as his.
     async fn register(&self, who: &str, name: &str) -> Uuid {
-        id(&self
+        let agent = id(&self
             .w
-            .as_(who)
+            .as_("olga")
             .org(self.org)
             .post("/v1/agents", json!({ "name": name }))
             .await
             .expect(StatusCode::CREATED)
-            .body["agent"])
+            .body["agent"]);
+        if who == "bob" {
+            self.w
+                .exec(
+                    "UPDATE agents SET created_by = $2 WHERE id = $1",
+                    &[agent, self.bob],
+                )
+                .await;
+        }
+        agent
     }
 
     async fn grant(&self, who: &str, agent: Uuid, secret: Uuid) -> common::people::Reply {
@@ -283,18 +294,54 @@ async fn members_act_on_their_own_agents_and_owners_on_every_agent() {
         .expect(StatusCode::FORBIDDEN);
     t.unblock("olga", bob_bot).await.expect(StatusCode::OK);
 
-    // The owner resets any agent; bob deletes his own.
-    t.w.as_("olga")
-        .org(t.org)
-        .post(
-            &format!("/v1/agents/{bob_bot}/enrollment-secret"),
-            json!({}),
-        )
-        .await
-        .expect(StatusCode::OK);
+    // Enrolling and removing service agents is for owners and admins (the Roles page): bob
+    // neither resets nor deletes the one he registered, and enrolls no new one, even with a body
+    // that would not do.
+    let bobs = format!("/v1/agents/{bob_bot}");
     t.w.as_("bob")
         .org(t.org)
-        .delete(&format!("/v1/agents/{bob_bot}"))
+        .post(&format!("{bobs}/enrollment-secret"), json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    t.w.as_("bob")
+        .org(t.org)
+        .delete(&bobs)
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    for body in [json!({ "name": "bob-bot-2" }), json!({ "name": 7 })] {
+        let r = t.w.as_("bob").org(t.org).post("/v1/agents", body).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+        assert_eq!(
+            r.body["detail"],
+            "Only workspace owners and admins enroll and remove service agents."
+        );
+    }
+    // A block with a bad body on someone else's agent is refused for who asks first.
+    let r =
+        t.w.as_("bob")
+            .org(t.org)
+            .put(
+                &format!("/v1/agents/{olga_bot}/block"),
+                json!({ "duration": "forever" }),
+            )
+            .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    // The owner resets and deletes any agent.
+    t.w.as_("olga")
+        .org(t.org)
+        .post(&format!("{bobs}/enrollment-secret"), json!({}))
+        .await
+        .expect(StatusCode::OK);
+    t.w.as_("olga")
+        .org(t.org)
+        .delete(&bobs)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    // The agent bob connected from his own client is his to remove.
+    let connected = t.connect("bob").await;
+    t.w.as_("bob")
+        .org(t.org)
+        .delete(&format!("/v1/agents/{connected}"))
         .await
         .expect(StatusCode::NO_CONTENT);
 }

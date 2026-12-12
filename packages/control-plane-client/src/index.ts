@@ -557,6 +557,10 @@ export interface Client {
   setAgentPause(paused: boolean): Promise<boolean>;
   /** The holds on the workspace now; empty when nothing is held. */
   listHolds(): Promise<WorkspaceHold[]>;
+  /** Place or change an admin hold (`admin.*` keys only, owners and admins); returns the live holds. */
+  placeHold(key: string, hold: { stops: string[]; reason: string }): Promise<WorkspaceHold[]>;
+  /** Lift an admin hold (`admin.*` keys only, owners and admins). */
+  liftHold(key: string): Promise<void>;
   /** Whether a newer Locksmith release is out, as a self-hosted server last read it (owners and admins). */
   getInstallUpdate(): Promise<InstallUpdate>;
   /** The caller's notifications, newest first (the server brings them up to date first). */
@@ -942,6 +946,11 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     getAgentPause: async () => (await run(c.GET("/v1/orgs/current/agent-pause"))).paused,
     setAgentPause: async (paused) => (await run(c.PUT("/v1/orgs/current/agent-pause", { body: { paused } }))).paused,
     listHolds: async () => (await run(c.GET("/v1/orgs/current/holds"))).items,
+    placeHold: async (key, hold) =>
+      (await run(c.PUT("/v1/orgs/current/holds/{key}", { params: { path: { key } }, body: hold }))).items,
+    liftHold: async (key) => {
+      await run(c.DELETE("/v1/orgs/current/holds/{key}", { params: { path: { key } } }));
+    },
     getInstallUpdate: () => run(c.GET("/v1/install/update")),
     listNotifications: (opts) =>
       run(c.GET("/v1/notifications", { params: { query: opts?.unread ? { unread: "true" } : {} } })),

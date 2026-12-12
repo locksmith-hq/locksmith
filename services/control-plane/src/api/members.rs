@@ -827,6 +827,10 @@ pub async fn revoke(
 pub struct InvitePreview {
     /// The address the invite was sent to: the sign-in page fills it in.
     pub email: String,
+    /// The name of the workspace the invite is to, as the invite email names it.
+    pub workspace: String,
+    /// The role the invite gives.
+    pub role: OrgRole,
 }
 
 /// `POST /v1/invites/preview`: the address an open invite is for, so the sign-in page can fill it
@@ -837,7 +841,7 @@ pub struct InvitePreview {
     path = "/v1/invites/preview",
     operation_id = "preview_invite",
     tag = "members",
-    summary = "Read the address an invite link is for",
+    summary = "Read who an invite link is for, and to which workspace and role",
     description = "No sign-in needed. The token travels in the body. `404` for a token that is malformed, unknown, expired, revoked or used.",
     request_body = AcceptInvite,
     responses((status = 200, description = "The invite", body = InvitePreview), ReadErrors),
@@ -847,7 +851,7 @@ pub async fn preview(
     ApiJson(input): ApiJson<AcceptInvite>,
 ) -> Result<Response, ApiError> {
     let token_hash = input.token.hash().ok_or_else(ApiError::not_found)?;
-    let email: Option<String> = state
+    let preview = state
         .db()
         .without_org(move |c| {
             Box::pin(async move {
@@ -855,18 +859,37 @@ pub async fn preview(
                     .bind(hex::encode(token_hash))
                     .execute(&mut *c)
                     .await?;
-                sql::query_scalar(
-                    "SELECT email FROM invites WHERE token_hash = $1 \
+                let Some(invite) = sql::query(
+                    "SELECT org_id, email, role FROM invites WHERE token_hash = $1 \
                      AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()",
                 )
                 .bind(token_hash.as_slice())
                 .fetch_optional(&mut *c)
-                .await
+                .await?
+                else {
+                    return Ok::<_, ApiError>(None);
+                };
+                // The workspace's name, which the invite email already told the link's holder: read bound to it.
+                let org: Uuid = invite.try_get("org_id")?;
+                bind_org(c, org).await?;
+                let workspace: Option<String> =
+                    sql::query_scalar("SELECT name FROM orgs WHERE id = $1 AND deleted_at IS NULL")
+                        .bind(org)
+                        .fetch_optional(&mut *c)
+                        .await?;
+                let Some(workspace) = workspace else {
+                    return Ok(None);
+                };
+                Ok(Some(InvitePreview {
+                    email: invite.try_get("email")?,
+                    workspace,
+                    role: role_col(&invite, "role")?,
+                }))
             })
         })
         .await?;
-    let email = email.ok_or_else(ApiError::not_found)?;
-    Ok(no_store(Json(InvitePreview { email }).into_response()))
+    let preview = preview.ok_or_else(ApiError::not_found)?;
+    Ok(no_store(Json(preview).into_response()))
 }
 
 /// `POST /v1/invites/accept`. The invite belongs to another org than the one bound, so it is
@@ -896,8 +919,15 @@ pub async fn accept(
 ) -> Result<Json<AcceptedInvite>, ApiError> {
     let token_hash = input.token.hash().ok_or_else(ApiError::not_found)?;
     let single_workspace = state.single_workspace().is_some();
-    let org = match org {
-        Ok(org) => org,
+    let (org, identity) = match org {
+        // The identity, for a policy that vouches for an address its connection signed in (`SignInPolicy::admits`).
+        Ok(org) => {
+            let identity = match headers.get(axum::http::header::AUTHORIZATION) {
+                Some(a) => crate::auth::human_identity(&state, a.as_bytes()).await.ok(),
+                None => None,
+            };
+            (org, identity)
+        }
         // A self-hosted install: a person with no user yet (or whose issuer did not verify their
         // email) gets in through the link itself, which accepts the invite as they become a user.
         Err(refused) if single_workspace => {
@@ -911,12 +941,13 @@ pub async fn accept(
                 crate::users::Admission::InviteLink(token_hash),
             )
             .await?;
-            OrgBinding {
+            let org = OrgBinding {
                 org_id: user.org_id,
                 role: Some(OrgRole::Owner),
                 member: None,
                 user: Some(user.user_id),
-            }
+            };
+            (org, Some(identity))
         }
         Err(refused) => return Err(refused),
     };
@@ -928,11 +959,17 @@ pub async fn accept(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let user = sql::query(
-                    "SELECT email, email_verified AND links_by_email AS email_verified FROM users WHERE id = $1",
+                    "SELECT email, email_verified, links_by_email FROM users WHERE id = $1",
                 )
-                    .bind(me)
-                    .fetch_optional(&mut *c)
-                    .await?;
+                .bind(me)
+                .fetch_optional(&mut *c)
+                .await?;
+                // A user the sign-in policy kept from linking by email (a workspace's connection vouched for it) is
+                // trusted with an invite to its address only in a workspace the policy vouches for it in.
+                let linkable = match &user {
+                    Some(u) => u.try_get::<bool, _>("links_by_email")?,
+                    None => false,
+                };
                 sql::query(
                     "SELECT set_config('app.login_user', $1, true), \
                             set_config('app.invite_hash', $2, true)",
@@ -951,8 +988,8 @@ pub async fn accept(
                 .bind(token_hash.as_slice())
                 .fetch_optional(&mut *c)
                 .await?;
-                let matches = |invited: &str| -> sql::Result<bool> {
-                    Ok(match &user {
+                let matches = |invited: &str, vouched: bool| -> sql::Result<bool> {
+                    Ok(vouched && match &user {
                         Some(u) => {
                             u.try_get::<bool, _>("email_verified")?
                                 && u.try_get::<Option<String>, _>("email")?
@@ -979,7 +1016,16 @@ pub async fn accept(
                     .fetch_optional(&mut *c)
                     .await?
                     .ok_or_else(ApiError::not_found)?;
-                    if !matches(&accepted.try_get::<String, _>("email")?)?
+                    let vouched = vouched_in(
+                        c,
+                        &policy,
+                        identity.as_ref(),
+                        linkable,
+                        accepted.try_get("org_id")?,
+                        bound,
+                    )
+                    .await?;
+                    if !matches(&accepted.try_get::<String, _>("email")?, vouched)?
                         || crate::install::workspace_in(c).await?
                             != Some(accepted.try_get("org_id")?)
                     {
@@ -993,11 +1039,13 @@ pub async fn accept(
                     return Ok(AcceptedInvite { org_id, role });
                 };
                 let invited: String = invite.try_get("email")?;
-                if !matches(&invited)? {
-                    return Err(ApiError::not_found());
-                }
                 let invite_id: Uuid = invite.try_get("id")?;
                 let invite_org: Uuid = invite.try_get("org_id")?;
+                let vouched =
+                    vouched_in(c, &policy, identity.as_ref(), linkable, invite_org, bound).await?;
+                if !matches(&invited, vouched)? {
+                    return Err(ApiError::not_found());
+                }
                 // A self-hosted install: only an invite to its workspace means anything.
                 if single_workspace && crate::install::workspace_in(c).await? != Some(invite_org) {
                     return Err(ApiError::not_found());
@@ -1043,6 +1091,30 @@ pub async fn accept(
         })
         .await?;
     Ok(Json(accepted))
+}
+
+/// Whether the user accepting an invite in `org` is trusted with an invite to their address: a user who links by email
+/// always is, and one the sign-in policy kept from it (a workspace's connection vouched for it) only when the policy
+/// vouches for this sign-in in `org` ([`crate::sign_in_policy::SignInPolicy::admits`]). Leaves the transaction bound to
+/// `bound`.
+async fn vouched_in(
+    c: &mut sql::PgConnection,
+    policy: &std::sync::Arc<dyn crate::sign_in_policy::SignInPolicy>,
+    identity: Option<&crate::auth::human::HumanIdentity>,
+    linkable: bool,
+    org: Uuid,
+    bound: Uuid,
+) -> Result<bool, ApiError> {
+    if linkable {
+        return Ok(true);
+    }
+    let Some(identity) = identity else {
+        return Ok(false);
+    };
+    bind_org(c, org).await?;
+    let admit = policy.admits(c, identity, org).await?;
+    bind_org(c, bound).await?;
+    Ok(admit.invite)
 }
 
 const INVITE_FOOTER: &str = "Locksmith sent this because an owner or admin of a Locksmith workspace invited this \

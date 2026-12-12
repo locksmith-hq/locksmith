@@ -23,6 +23,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use ls_audit::{Code, Text, kind};
+use ls_mcp_server::upstream::MAX_DESCRIPTION;
 use serde::{Deserialize, Serialize};
 use sqlx_postgres::PgConnection;
 use time::OffsetDateTime;
@@ -836,6 +837,11 @@ pub struct McpTool {
     pub name: String,
     #[schema(required = true)]
     pub title: Option<String>,
+    /// The tool's description as the server last gave it (at most 2000 characters), refreshed each time the gateway
+    /// lists the tools. The server's own words: untrusted, shown as plain text. `null` when it gave none, or before
+    /// the gateway first sent it.
+    #[schema(required = true)]
+    pub description: Option<String>,
     /// What the server says about the tool; a hint, not a review.
     #[schema(required = true)]
     pub read_only_hint: Option<bool>,
@@ -879,6 +885,7 @@ fn tool_from_row(r: &PgRow) -> Result<McpTool, ApiError> {
     Ok(McpTool {
         name: r.try_get("name")?,
         title: r.try_get("title")?,
+        description: r.try_get("description")?,
         read_only_hint: r.try_get("read_only_hint")?,
         destructive_hint: r.try_get("destructive_hint")?,
         risk: risk_of(r, "risk")?.into(),
@@ -914,7 +921,7 @@ pub async fn tools(
             Box::pin(async move {
                 load_server(c, server_id, false).await?;
                 let rows = sql::query(
-                    "SELECT name, title, read_only_hint, destructive_hint, risk, reviewed_by, reviewed_at, \
+                    "SELECT name, title, description, read_only_hint, destructive_hint, risk, reviewed_by, reviewed_at, \
                      first_seen, last_seen, changed_at FROM mcp_server_tools WHERE server_id = $1 \
                      ORDER BY name LIMIT $2",
                 )
@@ -969,7 +976,7 @@ pub async fn review(
                     "UPDATE mcp_server_tools SET risk = $3, \
                      reviewed_by = CASE WHEN $4 THEN $5 END, reviewed_at = CASE WHEN $4 THEN now() END \
                      WHERE server_id = $1 AND name = $2 \
-                     RETURNING name, title, read_only_hint, destructive_hint, risk, reviewed_by, reviewed_at, \
+                     RETURNING name, title, description, read_only_hint, destructive_hint, risk, reviewed_by, reviewed_at, \
                      first_seen, last_seen, changed_at",
                 )
                 .bind(server_id)
@@ -1308,8 +1315,15 @@ fn plan_groups() -> ApiError {
 fn not_yours() -> ApiError {
     ApiError::new(
         Kind::PolicyDenied,
-        "Only the workspace's owners and admins, the server's stewards, a project's admins for their project, \
-         or the person who connected an agent (to narrow it) change this server's rules.",
+        "Only workspace owners and admins, or this server's stewards, change this rule.",
+    )
+}
+
+fn not_your_agent() -> ApiError {
+    ApiError::new(
+        Kind::PolicyDenied,
+        "Only workspace owners and admins, this server's stewards, or the user who connected the agent \
+         (to narrow what it may do) change its rules.",
     )
 }
 
@@ -1411,7 +1425,11 @@ async fn may_write_rule(
         (SubjectKind::Project, Some(project_id)) => {
             let reach = access.require_open(c, project_id).await?;
             if !policy::manages_production(&access.caller(), &reach.scope, project_id) {
-                return Err(not_yours());
+                return Err(policy::not_a_project_manager(
+                    &reach.scope,
+                    project_id,
+                    "set this project's rules on this server (or ask one of its stewards)",
+                ));
             }
             if rule.effect == RuleEffect::Deny {
                 return Ok(true);
@@ -1460,7 +1478,7 @@ async fn may_write_rule(
                     .await?;
             match (connected_by.flatten(), org.user) {
                 (Some(by), Some(me)) if by == me => Ok(false),
-                _ => Err(not_yours()),
+                _ => Err(not_your_agent()),
             }
         }
         _ => Err(not_yours()),
@@ -1918,17 +1936,21 @@ async fn record_tools(
         .iter()
         .map(|t| t.description_sha256.as_deref())
         .collect();
+    let descriptions: Vec<Option<&str>> = seen.iter().map(|t| t.description.as_deref()).collect();
     let read_only: Vec<Option<bool>> = seen.iter().map(|t| t.read_only_hint).collect();
     let destructive: Vec<Option<bool>> = seen.iter().map(|t| t.destructive_hint).collect();
     sql::query(
         "INSERT INTO mcp_server_tools AS t (org_id, server_id, name, title, description_sha256, read_only_hint, \
-           destructive_hint) \
-         SELECT $1, $2, u.name, u.title, u.hash, u.ro, u.de \
-           FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[], $7::boolean[]) AS u(name, title, hash, ro, de) \
+           destructive_hint, description) \
+         SELECT $1, $2, u.name, u.title, u.hash, u.ro, u.de, u.descr \
+           FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[], $7::boolean[], $8::text[]) \
+             AS u(name, title, hash, ro, de, descr) \
          ON CONFLICT (org_id, server_id, name) DO UPDATE SET \
            title = excluded.title, read_only_hint = excluded.read_only_hint, \
            destructive_hint = excluded.destructive_hint, last_seen = now(), \
            description_sha256 = excluded.description_sha256, \
+           description = CASE WHEN excluded.description IS NOT NULL THEN excluded.description \
+                  WHEN t.description_sha256 IS NOT DISTINCT FROM excluded.description_sha256 THEN t.description END, \
            risk = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
                   THEN 'unreviewed' ELSE t.risk END, \
            reviewed_by = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
@@ -1941,6 +1963,7 @@ async fn record_tools(
             OR t.title IS DISTINCT FROM excluded.title \
             OR t.read_only_hint IS DISTINCT FROM excluded.read_only_hint \
             OR t.destructive_hint IS DISTINCT FROM excluded.destructive_hint \
+            OR (excluded.description IS NOT NULL AND t.description IS DISTINCT FROM excluded.description) \
             OR t.last_seen < now() - interval '1 minute'",
     )
     .bind(org_id)
@@ -1950,6 +1973,7 @@ async fn record_tools(
     .bind(&hashes)
     .bind(&read_only)
     .bind(&destructive)
+    .bind(&descriptions)
     .execute(&mut *c)
     .await?;
     let rows = sql::query(concat!(
@@ -1998,6 +2022,11 @@ pub struct SeenTool {
     pub title: Option<String>,
     /// SHA-256 of the tool's description, lowercase hex.
     pub description_sha256: Option<String>,
+    /// The description itself, at most 2000 characters with no control characters; stored for an admin's review
+    /// and replaced each time the gateway lists the tools again.
+    #[serde(default)]
+    #[schema(max_length = 2000)]
+    pub description: Option<String>,
     pub read_only_hint: Option<bool>,
     pub destructive_hint: Option<bool>,
 }
@@ -2055,10 +2084,13 @@ pub async fn decisions(
         if !tool_name_ok(&t.name)
             || !hash_ok
             || t.title.as_ref().is_some_and(|s| s.chars().count() > 200)
+            || t.description.as_ref().is_some_and(|s| {
+                s.chars().count() > MAX_DESCRIPTION || s.chars().any(char::is_control)
+            })
         {
             return Err(ApiError::validation(
-                "each tool needs a name of [A-Za-z0-9_.-]{1,128}, a title of at most 200 characters and a \
-                 lowercase hex SHA-256",
+                "each tool needs a name of [A-Za-z0-9_.-]{1,128}, a title of at most 200 characters, a \
+                 lowercase hex SHA-256 and a description of at most 2000 characters with no control characters",
             ));
         }
     }

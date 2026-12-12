@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AuditEvent } from "@locksmith/control-plane-client";
-import { actionFilterOf, foldAttempts, resultOf, titleOf, toAction, toneOf } from "./session-actions";
+import { actionFilterOf, extraOf, foldAttempts, resultOf, titleOf, toAction, toneOf } from "./session-actions";
 
 type Ev = Omit<Partial<AuditEvent>, "attrs"> &
   Pick<AuditEvent, "kind" | "outcome"> & { attrs?: Record<string, unknown> };
@@ -71,6 +71,29 @@ describe("session actions", () => {
       }),
     );
     expect(titleOf(tool)).toBe("linear MCP tool delete_issue");
+    expect(resultOf(tool)).toBe("Refused: a deny rule covers the tool");
+    expect(extraOf(tool)).toEqual([]);
+    const hidden = toAction(
+      event({
+        kind: "mcp.upstream_call",
+        outcome: "denied",
+        attrs: { tool: { text: "drop_table" }, decision: { code: "hide" }, reason: { code: "hide" } },
+      }),
+    );
+    expect(resultOf(hidden)).toBe("Refused: no rule lets this agent see the tool");
+    const held = toAction(
+      event({
+        kind: "mcp.upstream_call",
+        outcome: "denied",
+        attrs: { tool: { text: "merge" }, decision: { code: "hold" }, reason: { code: "hold" } },
+      }),
+    );
+    expect(resultOf(held)).toBe("Held for approval");
+    expect(toneOf(held)).toBe("warning");
+    const failed = toAction(
+      event({ kind: "mcp.upstream_outcome", outcome: "error", attrs: { reason: { code: "upstream_unreachable" } } }),
+    );
+    expect(resultOf(failed)).toBe("Failed: the server could not be reached");
   });
 
   it("turns the picked types and results into a server filter", () => {

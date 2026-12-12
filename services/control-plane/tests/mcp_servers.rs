@@ -753,6 +753,8 @@ async fn a_tool_whose_description_changes_goes_back_to_unreviewed_and_a_risk_rul
         json!([{ "name": "bad name" }]),
         json!([{ "name": "t", "description_sha256": "ABC" }]),
         json!([{ "name": "t", "extra": 1 }]),
+        json!([{ "name": "t", "description": "two\nlines" }]),
+        json!([{ "name": "t", "description": "x".repeat(2001) }]),
     ] {
         let r = gateway(&w, x.id)
             .post(
@@ -762,6 +764,64 @@ async fn a_tool_whose_description_changes_goes_back_to_unreviewed_and_a_risk_rul
             .await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
     }
+}
+
+#[tokio::test]
+async fn a_tool_keeps_the_description_the_gateway_last_saw() {
+    let w = world().await;
+    let x = workspace(&w, "descr").await;
+    let service = agent(&w, x.id, "ci", None).await;
+    let server = connect(&w, x.id, open_server("tools")).await;
+    let described = |hash: char, text: Option<&str>| {
+        let mut t = seen("t1", hash);
+        if let Some(text) = text {
+            t["description"] = json!(text);
+        }
+        json!([t])
+    };
+    let read = || async {
+        as_in(&w, "olga", x.id)
+            .get(&format!("{SERVERS}/{server}/tools"))
+            .await
+            .expect(StatusCode::OK)
+            .body["items"][0]["description"]
+            .clone()
+    };
+    decisions(
+        &w,
+        x.id,
+        server,
+        service,
+        described('a', Some("Reads an issue.")),
+    )
+    .await;
+    assert_eq!(read().await, "Reads an issue.");
+    // A gateway that predates descriptions sends none: the same digest keeps the stored text.
+    decisions(&w, x.id, server, service, described('a', None)).await;
+    assert_eq!(read().await, "Reads an issue.");
+    // A refresh with a new description replaces it.
+    decisions(
+        &w,
+        x.id,
+        server,
+        service,
+        described('b', Some("Reads and edits an issue.")),
+    )
+    .await;
+    assert_eq!(read().await, "Reads and edits an issue.");
+    // A line separator is not a control character here or in the database: one such tool never fails the report.
+    decisions(
+        &w,
+        x.id,
+        server,
+        service,
+        described('d', Some("One.\u{2028}Two.")),
+    )
+    .await;
+    assert_eq!(read().await, "One.\u{2028}Two.");
+    // A new digest with no text: the old text no longer describes the tool.
+    decisions(&w, x.id, server, service, described('c', None)).await;
+    assert_eq!(read().await, Value::Null);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

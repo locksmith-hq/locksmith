@@ -86,6 +86,16 @@ pub fn org_deleted(user: Uuid, org_id: Uuid) -> Event {
     org(kind::ORG_DELETED, user, org_id)
 }
 
+/// `project.created`: the project's id, never its name.
+pub fn project_created(actor: Actor, org_id: Uuid, project_id: Uuid) -> Event {
+    admin(
+        kind::PROJECT_CREATED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().id(attr::PROJECT_ID, project_id),
+    )
+}
+
 /// `project.renamed`: the project's id, never its name.
 pub fn project_renamed(actor: Actor, org_id: Uuid, project_id: Uuid) -> Event {
     admin(

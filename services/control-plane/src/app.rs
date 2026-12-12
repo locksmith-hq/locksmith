@@ -160,12 +160,14 @@ pub struct AppState {
     ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
     ca_signer: Option<Arc<dyn crate::pki::CaSigner>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
+    deliverer: Option<Arc<dyn crate::delivery::Deliverer>>,
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
     update_check: Option<crate::update_check::UpdateCheck>,
     holds: crate::holds::HoldGate,
     flags: Arc<dyn ls_flags::FlagReader>,
+    checkpoint_key: Option<Arc<crate::checkpoint::CheckpointPublicKey>>,
 }
 
 impl AppState {
@@ -191,13 +193,27 @@ impl AppState {
             ca_keys: None,
             ca_signer: None,
             sync_runner: None,
+            deliverer: None,
             agent_oauth: None,
             mailer: None,
             single: None,
             update_check: None,
             holds: crate::holds::HoldGate::default(),
             flags: Arc::new(ls_flags::Flags::code_defaults()),
+            checkpoint_key: None,
         }
+    }
+
+    /// The key audit checkpoints are signed with, shown in `GET /v1/audit/status` so a copy of
+    /// the ledger can be checked against it.
+    pub fn with_checkpoint_key(mut self, key: crate::checkpoint::CheckpointPublicKey) -> Self {
+        self.checkpoint_key = Some(Arc::new(key));
+        self
+    }
+
+    /// The checkpoint signing key, when this install knows it.
+    pub fn checkpoint_key(&self) -> Option<&crate::checkpoint::CheckpointPublicKey> {
+        self.checkpoint_key.as_deref()
     }
 
     /// Revoke the person's consent at the issuer after a hub MCP client revoke (M1 task 4.2).
@@ -405,6 +421,16 @@ impl AppState {
 
     pub fn sync_runner(&self) -> Option<&Arc<dyn SyncRunner>> {
         self.sync_runner.as_ref()
+    }
+
+    /// Where deliveries with a saved credential are sent from (the gateway, [`crate::delivery`]).
+    pub fn with_deliverer(mut self, deliverer: Arc<dyn crate::delivery::Deliverer>) -> Self {
+        self.deliverer = Some(deliverer);
+        self
+    }
+
+    pub fn deliverer(&self) -> Option<&Arc<dyn crate::delivery::Deliverer>> {
+        self.deliverer.as_ref()
     }
 
     pub fn seal_keys(&self) -> Option<&Arc<dyn SealKeySource>> {

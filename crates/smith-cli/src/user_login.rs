@@ -2,7 +2,12 @@
 //!
 //! The OAuth device authorization grant (RFC 8628) against the OIDC issuer: the CLI prints a
 //! verification URL and a short user code, the person approves in any browser, and the CLI polls
-//! the token endpoint. The protocol is the `oauth2` crate; the tokens go straight into the OS
+//! the token endpoint. Every request carries PKCE (S256, RFC 7636): the bundled sign-in service's
+//! `smith-cli` client requires it, and it binds the polling to this process.
+//!
+//! The issuer is `--issuer` (`SMITH_OIDC_ISSUER`) when given; otherwise the one the server
+//! at `--control-plane-url` (`LOCKSMITH_CONTROL_PLANE_URL`) publishes for its console in
+//! `/config.json`, so a self-hosted install needs nothing but its own address. The protocol is the `oauth2` crate; the tokens go straight into the OS
 //! keystore (`keyring`) and are held only in `secrecy` types. Nothing here prints, logs or
 //! serializes a token; errors are fixed slugs (no issuer body is echoed). The user code and the
 //! verification URL are not secrets and are shown on stderr so `--json` stdout stays clean.
@@ -13,8 +18,8 @@ use std::time::Duration;
 use ls_core::ExitCode;
 use oauth2::basic::BasicClient;
 use oauth2::{
-    AuthUrl, ClientId, DeviceAuthorizationUrl, EndpointNotSet, EndpointSet, Scope,
-    StandardDeviceAuthorizationResponse, TokenResponse, TokenUrl,
+    AuthUrl, ClientId, DeviceAuthorizationUrl, EndpointNotSet, EndpointSet, PkceCodeChallenge,
+    Scope, StandardDeviceAuthorizationResponse, TokenResponse, TokenUrl,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -24,13 +29,19 @@ use crate::Fail;
 const KEYSTORE_SERVICE: &str = "locksmith-cli";
 const ACCESS_KEY: &str = "user-access-token";
 const REFRESH_KEY: &str = "user-refresh-token";
-const DEFAULT_ISSUER: &str = "http://localhost:5173/realms/locksmith";
-const DEFAULT_CLIENT_ID: &str = "locksmith-cli";
+/// The device-grant client of the bundled sign-in service's realm.
+const DEFAULT_CLIENT_ID: &str = "smith-cli";
+/// Largest `/config.json` read from the server.
+const MAX_SETTINGS: u64 = 64 * 1024;
 /// Upper bound on the whole sign-in even if the issuer allows longer.
 const MAX_WAIT: Duration = Duration::from_secs(600);
 
 fn fail(msg: &str) -> Fail {
     Fail(ExitCode::Failure, msg.to_owned())
+}
+
+fn usage(msg: &str) -> Fail {
+    Fail(ExitCode::Usage, msg.to_owned())
 }
 
 /// Access and refresh token. No Debug, Display, Clone or Serialize: only `secrecy` types.
@@ -98,7 +109,7 @@ type DeviceClient =
     BasicClient<EndpointSet, EndpointSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
 
 fn build_client(cfg: &Config) -> Result<DeviceClient, Fail> {
-    let bad = |_| fail("invalid issuer configuration");
+    let bad = |_| fail(&format!("the issuer address {} is not usable", cfg.issuer));
     let c = BasicClient::new(ClientId::new(cfg.client_id.clone()))
         .set_auth_uri(AuthUrl::new(cfg.endpoint("auth")).map_err(bad)?)
         .set_token_uri(TokenUrl::new(cfg.endpoint("token")).map_err(bad)?);
@@ -165,18 +176,31 @@ pub fn sign_in(
 ) -> Result<(), Fail> {
     let client = build_client(cfg)?;
     let http = Http::new()?;
+    let issuer = cfg.issuer.as_str();
+    let unreachable = || fail(&format!("could not reach the sign-in service at {issuer}"));
+    let unusable = || {
+        fail(&format!(
+            "the sign-in service at {issuer} gave an answer smith could not read; check that it is the issuer address"
+        ))
+    };
+    let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let details: StandardDeviceAuthorizationResponse = client
         .exchange_device_code()
         .add_scope(Scope::new("openid".into()))
         .add_scope(Scope::new("email".into()))
         .add_scope(Scope::new("profile".into()))
+        .add_extra_param("code_challenge", challenge.as_str().to_owned())
+        .add_extra_param("code_challenge_method", challenge.method().as_str().to_owned())
         .request(&http)
         .map_err(|e| {
             use oauth2::RequestTokenError as E;
             match e {
-                E::ServerResponse(_) => fail("the issuer refused the device sign-in request"),
-                E::Request(_) => fail("the issuer is unreachable"),
-                _ => fail("the issuer returned an unusable response"),
+                E::ServerResponse(_) => fail(&format!(
+                    "the sign-in service at {issuer} refused a device sign-in for client `{}`; check --client-id",
+                    cfg.client_id
+                )),
+                E::Request(_) => unreachable(),
+                _ => unusable(),
             }
         })?;
     show(&Prompt {
@@ -188,6 +212,7 @@ pub fn sign_in(
     });
     let resp = client
         .exchange_device_access_token(&details)
+        .add_extra_param("code_verifier", verifier.secret().to_owned())
         .request(&http, sleep, Some(MAX_WAIT))
         .map_err(|e| {
             use oauth2::RequestTokenError as E;
@@ -200,12 +225,17 @@ pub fn sign_in(
                     }
                     oauth2::DeviceCodeErrorResponseType::Basic(T::InvalidClient)
                     | oauth2::DeviceCodeErrorResponseType::Basic(T::UnauthorizedClient) => {
-                        fail("the issuer client does not allow the device grant")
+                        fail(&format!(
+                            "client `{}` at {issuer} does not allow the device sign-in",
+                            cfg.client_id
+                        ))
                     }
-                    _ => fail("the issuer refused the sign-in"),
+                    _ => fail(&format!(
+                        "the sign-in service at {issuer} refused the sign-in"
+                    )),
                 },
-                E::Request(_) => fail("the issuer is unreachable"),
-                _ => fail("the issuer returned an unusable response"),
+                E::Request(_) => unreachable(),
+                _ => unusable(),
             }
         })?;
     store.save(&TokenSet {
@@ -216,8 +246,68 @@ pub fn sign_in(
     })
 }
 
-fn config(issuer: Option<String>, client_id: Option<String>) -> Result<Config, Fail> {
-    let issuer = ls_connector::parse_endpoint(issuer.as_deref().unwrap_or(DEFAULT_ISSUER))?;
+/// The issuer the server at `control_plane` publishes for its console (`/config.json`,
+/// `oidcIssuer`). Public settings only; nothing is sent but the request.
+fn issuer_from_server(control_plane: &str) -> Result<String, Fail> {
+    use std::io::Read;
+    let url = format!("{control_plane}/config.json");
+    let unreachable = || {
+        fail(&format!(
+            "could not reach the Locksmith server at {control_plane}"
+        ))
+    };
+    let client = ls_http::blocking_builder()
+        .map_err(|_| fail("could not set up a secure connection"))?
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| fail("could not set up a secure connection"))?;
+    let resp = client
+        .get(&url)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .map_err(|_| unreachable())?;
+    let no_issuer = || {
+        fail(&format!(
+            "the server at {control_plane} does not publish its sign-in service (no oidcIssuer in {url}); give it with --issuer or SMITH_OIDC_ISSUER"
+        ))
+    };
+    if !resp.status().is_success() {
+        return Err(no_issuer());
+    }
+    let mut body = Vec::new();
+    resp.take(MAX_SETTINGS)
+        .read_to_end(&mut body)
+        .map_err(|_| unreachable())?;
+    let v: serde_json::Value = serde_json::from_slice(&body).map_err(|_| no_issuer())?;
+    v.get("oidcIssuer")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(no_issuer)
+}
+
+/// Where to sign in: `--issuer` when given, else the server's own issuer. One of the two is
+/// required: smith never guesses an address.
+fn config(
+    issuer: Option<String>,
+    client_id: Option<String>,
+    control_plane: Option<String>,
+) -> Result<Config, Fail> {
+    let issuer = match (issuer.filter(|s| !s.trim().is_empty()), control_plane) {
+        (Some(i), _) => i,
+        (None, Some(cp)) => issuer_from_server(&ls_connector::parse_endpoint(&cp)?)?,
+        (None, None) => {
+            return Err(usage(
+                "give the Locksmith server's address with --control-plane-url (or LOCKSMITH_CONTROL_PLANE_URL), or the sign-in service with --issuer (or SMITH_OIDC_ISSUER)",
+            ));
+        }
+    };
+    let issuer = ls_connector::parse_endpoint(&issuer).map_err(|_| {
+        fail(&format!(
+            "the issuer address {issuer} must be an https URL (http only on localhost)"
+        ))
+    })?;
     let client_id = client_id.unwrap_or_else(|| DEFAULT_CLIENT_ID.to_owned());
     if client_id.trim().is_empty() {
         return Err(fail("client id must not be empty"));
@@ -229,8 +319,9 @@ pub fn run(
     json: bool,
     issuer: Option<String>,
     client_id: Option<String>,
+    control_plane: Option<String>,
 ) -> Result<ExitCode, Fail> {
-    let cfg = config(issuer, client_id)?;
+    let cfg = config(issuer, client_id, control_plane)?;
     let show = |p: &Prompt| {
         let mut e = std::io::stderr();
         let _ = writeln!(
@@ -277,14 +368,16 @@ mod tests {
     fn cfg(server: &MockServer) -> Config {
         Config {
             issuer: format!("{}/realms/locksmith", server.uri()),
-            client_id: "locksmith-cli".into(),
+            client_id: "smith-cli".into(),
         }
     }
 
     async fn device_ok(s: &MockServer) {
         Mock::given(method("POST"))
             .and(path(format!("{BASE}/auth/device")))
-            .and(body_string_contains("client_id=locksmith-cli"))
+            .and(body_string_contains("client_id=smith-cli"))
+            .and(body_string_contains("code_challenge_method=S256"))
+            .and(body_string_contains("code_challenge="))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "device_code": "DEVICE_CODE_CANARY",
                 "user_code": "WDJB-MJHT",
@@ -329,6 +422,7 @@ mod tests {
             .and(path(format!("{BASE}/token")))
             .and(body_string_contains("device_code=DEVICE_CODE_CANARY"))
             .and(body_string_contains("grant_type=urn"))
+            .and(body_string_contains("code_verifier="))
             .respond_with(
                 ResponseTemplate::new(400).set_body_json(json!({"error": "authorization_pending"})),
             )
@@ -412,10 +506,87 @@ mod tests {
 
     #[test]
     fn issuer_must_be_https_or_loopback() {
-        assert!(config(Some("http://issuer.example.com/realms/x".into()), None).is_err());
-        assert!(config(Some("https://issuer.example.com/realms/x/".into()), None).is_ok());
-        let Ok(c) = config(None, None) else { panic!() };
-        assert_eq!(c.issuer, DEFAULT_ISSUER);
-        assert_eq!(c.client_id, DEFAULT_CLIENT_ID);
+        let Err(Fail(_, msg)) = config(
+            Some("http://issuer.example.com/realms/x".into()),
+            None,
+            None,
+        ) else {
+            panic!()
+        };
+        assert!(msg.contains("http://issuer.example.com/realms/x"), "{msg}");
+        let Ok(c) = config(
+            Some("https://issuer.example.com/realms/x/".into()),
+            None,
+            None,
+        ) else {
+            panic!()
+        };
+        assert_eq!(c.issuer, "https://issuer.example.com/realms/x");
+        assert_eq!(c.client_id, "smith-cli");
+    }
+
+    #[test]
+    fn no_issuer_and_no_server_is_a_usage_error() {
+        let Err(Fail(code, msg)) = config(None, None, None) else {
+            panic!()
+        };
+        assert_eq!(code, ExitCode::Usage);
+        assert!(msg.contains("--control-plane-url"), "{msg}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn issuer_comes_from_the_server() {
+        let s = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/config.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "apiUrl": "/", "oidcIssuer": "https://auth.example.com/realms/locksmith"
+            })))
+            .mount(&s)
+            .await;
+        let uri = s.uri();
+        let c = tokio::task::spawn_blocking(move || config(None, None, Some(uri)))
+            .await
+            .unwrap();
+        let Ok(c) = c else { panic!() };
+        assert_eq!(c.issuer, "https://auth.example.com/realms/locksmith");
+        assert_eq!(c.client_id, "smith-cli");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_server_without_an_issuer_is_named() {
+        let s = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/config.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"apiUrl": "/"})))
+            .mount(&s)
+            .await;
+        let uri = s.uri();
+        let u2 = uri.clone();
+        let r = tokio::task::spawn_blocking(move || config(None, None, Some(u2)))
+            .await
+            .unwrap();
+        let Err(Fail(_, msg)) = r else { panic!() };
+        assert!(msg.contains(&uri) && msg.contains("--issuer"), "{msg}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unreachable_issuer_is_named() {
+        // A port nothing listens on.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        let cfg = Config {
+            issuer: format!("http://127.0.0.1:{port}/realms/locksmith"),
+            client_id: "smith-cli".into(),
+        };
+        let issuer = cfg.issuer.clone();
+        let store = std::sync::Arc::new(Mem::default());
+        let (r, _) = run_sign_in(cfg, store).await;
+        let Err(Fail(_, msg)) = r else { panic!() };
+        assert_eq!(
+            msg,
+            format!("could not reach the sign-in service at {issuer}")
+        );
     }
 }

@@ -225,6 +225,9 @@ pub mod kind {
     /// `group_id`, and `role` (`admin`, `developer`, `viewer`).
     pub const PROJECT_ROLE_SET: Code = Code::new("project_role.set");
     pub const PROJECT_ROLE_REMOVED: Code = Code::new("project_role.removed");
+    /// A project was created (its default environments each get `environment.created`). Targets
+    /// the org and records `project_id`; never its name.
+    pub const PROJECT_CREATED: Code = Code::new("project.created");
     /// A project admin renamed a project. Targets the org and records `project_id`; never the
     /// old or the new name.
     pub const PROJECT_RENAMED: Code = Code::new("project.renamed");
@@ -438,6 +441,7 @@ pub mod kind {
         GROUP_MEMBER_REMOVED,
         PROJECT_ROLE_SET,
         PROJECT_ROLE_REMOVED,
+        PROJECT_CREATED,
         PROJECT_RENAMED,
         PROJECT_DELETED,
         ENVIRONMENT_CREATED,

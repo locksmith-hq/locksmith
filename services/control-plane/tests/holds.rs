@@ -133,7 +133,11 @@ async fn a_hold_on_changes_stops_every_write_but_keeps_the_workspace_readable() 
         .dev(x)
         .get("/v1/orgs/current/agent-pause")
         .await;
-    assert_eq!(pause.expect(StatusCode::OK).body, json!({ "paused": true }));
+    let pause = pause.expect(StatusCode::OK).body;
+    assert_eq!(pause["paused"], true);
+    // A service's hold: only that service lifts it, so it cannot be resumed from here.
+    assert_eq!(pause["can_resume"], false);
+    assert_eq!(pause["held_by"][0]["key"], "billing.suspension");
 
     lift(&w, x, "billing.suspension").await;
     after_cache().await;

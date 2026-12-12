@@ -59,7 +59,7 @@ import { PageHeader } from "@locksmith-hq/ui/page-header";
 import { Switch as KitSwitch } from "@locksmith-hq/ui/switch";
 
 export { agents, members, projects, secrets } from "./data";
-export { DAY, HOUR, MIN, NOW, ago, inTime, localDateTime, localDay, monthlyReset, plural } from "./time";
+export { DAY, HOUR, MIN, NOW, ago, days, inTime, localDateTime, localDay, monthlyReset, plural } from "./time";
 
 // The console names its icons by what they stand for; each maps to one lucide icon.
 const ICONS = {
@@ -159,6 +159,7 @@ export const Empty = ({ icon, children }: { icon: IconName; children: ReactNode 
     <EmptyState
       size="compact"
       kind={icon === "search" ? "no-results" : "first-use"}
+      icon={<Icon name={icon} />}
       title={cut < 0 ? first : (first as string).slice(0, cut + 1)}
     >
       {cut < 0 ? (rest.length ? rest : null) : [(first as string).slice(cut + 2), ...rest]}

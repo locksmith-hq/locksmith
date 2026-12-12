@@ -293,7 +293,7 @@ pub(super) async fn new_enrollment(
     path = "/v1/agents",
     operation_id = "create_agent",
     tag = "agents",
-    summary = "Register an agent; returns its enrollment secret once",
+    summary = "Register a service agent; returns its enrollment secret once. Workspace owners and admins.",
     request_body = NewAgent,
     responses(
         (status = 201, description = "Created. `enrollment_secret` is shown only here.", body = AgentEnrollment,
@@ -306,8 +306,10 @@ pub(super) async fn new_enrollment(
 pub async fn create(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiJson(input): ApiJson<NewAgent>,
+    input: Result<ApiJson<NewAgent>, ApiError>,
 ) -> Result<Response, ApiError> {
+    agent_rights::require_enroller(&org)?;
+    let ApiJson(input) = input?;
     validate_name(&input.name)?;
     validate_description(&input.description)?;
     let agent_id = Uuid::now_v7();
@@ -432,7 +434,7 @@ pub async fn get_one(
     path = "/v1/agents/{agent_id}",
     operation_id = "delete_agent",
     tag = "agents",
-    summary = "Delete an agent and revoke all its grants",
+    summary = "Delete an agent and revoke all its grants. Workspace owners and admins, or the user who connected it.",
     description = "Tokens already minted stay valid until they expire (at most 15 minutes), but every relay is refused because the agent has no grants.",
     params(("agent_id" = Uuid, Path, description = "Agent id")),
     responses(
@@ -450,7 +452,7 @@ pub async fn delete(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_own_agent(c, &org, agent_id).await?;
+                agent_rights::require_agent_remover(c, &org, agent_id).await?;
                 // The grants go with the agent (ON DELETE CASCADE); count them for the event.
                 let grants: i64 =
                     sql::query_scalar("SELECT count(*) FROM agent_grants WHERE agent_id = $1")
@@ -488,7 +490,7 @@ pub async fn delete(
     path = "/v1/agents/{agent_id}/enrollment-secret",
     operation_id = "rotate_agent_enrollment_secret",
     tag = "agents",
-    summary = "Replace an agent's enrollment secret; returns the new one once",
+    summary = "Replace an agent's enrollment secret; returns the new one once. Workspace owners and admins, or the user who connected it.",
     description = "The previous enrollment secret stops working immediately. Tokens already minted stay valid until they expire.",
     params(("agent_id" = Uuid, Path, description = "Agent id")),
     responses(
@@ -508,7 +510,7 @@ pub async fn rotate_enrollment(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_own_agent(c, &org, agent_id).await?;
+                agent_rights::require_agent_remover(c, &org, agent_id).await?;
                 let row = sql::query(concat!(
                     "UPDATE agents SET enrollment_hash = $2, updated_at = now() \
                      WHERE id = $1 RETURNING ",

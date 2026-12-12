@@ -768,7 +768,7 @@ export interface paths {
         /** List agents */
         get: operations["list_agents"];
         put?: never;
-        /** Register an agent; returns its enrollment secret once */
+        /** Register a service agent; returns its enrollment secret once. Workspace owners and admins. */
         post: operations["create_agent"];
         delete?: never;
         options?: never;
@@ -788,7 +788,7 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Delete an agent and revoke all its grants
+         * Delete an agent and revoke all its grants. Workspace owners and admins, or the user who connected it.
          * @description Tokens already minted stay valid until they expire (at most 15 minutes), but every relay is refused because the agent has no grants.
          */
         delete: operations["delete_agent"];
@@ -825,7 +825,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Replace an agent's enrollment secret; returns the new one once
+         * Replace an agent's enrollment secret; returns the new one once. Workspace owners and admins, or the user who connected it.
          * @description The previous enrollment secret stops working immediately. Tokens already minted stay valid until they expire.
          */
         post: operations["rotate_agent_enrollment_secret"];
@@ -916,6 +916,26 @@ export interface paths {
         };
         /** List audit events, newest first */
         get: operations["list_audit_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Copy the audit ledger to check it against its signed checkpoints. Workspace owners and admins.
+         * @description Oldest first, in the export format `locksmith-audit verify --dir` reads; `locksmith-audit pull` pages through it and checks the copy. The lines keep the ids the chain digests cover.
+         */
+        get: operations["get_audit_ledger"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1181,7 +1201,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Read the address an invite link is for
+         * Read who an invite link is for, and to which workspace and role
          * @description No sign-in needed. The token travels in the body. `404` for a token that is malformed, unknown, expired, revoked or used.
          */
         post: operations["preview_invite"];
@@ -2004,7 +2024,10 @@ export interface paths {
         };
         /** Whether every agent of the org is paused */
         get: operations["get_agent_pause"];
-        /** Pause or resume every agent of the org */
+        /**
+         * Pause or resume every agent of the org. Workspace owners and admins.
+         * @description Resuming takes `agents` out of every admin hold (`admin.*`) that stops them: a hold that stopped only agents is lifted, one that also stops changes or relays keeps those. While a service's hold (billing, security) stops agents, resuming changes nothing and answers `423` with that hold's reason. The answer is the state after the change.
+         */
         put: operations["set_agent_pause"];
         post?: never;
         delete?: never;
@@ -3189,8 +3212,20 @@ export interface components {
             /** @description Whether an admin has revoked this agent's MCP access. */
             revoked: boolean;
         };
-        /** @description The org-wide pause of every agent. */
+        /** @description Whether every agent of the org is stopped, and by what. */
         AgentPause: {
+            /**
+             * @description Whether an owner or admin can resume the agents: true when every hold that stops them is an
+             *     admin hold. False when nothing stops them, or when a hold of a service (billing, security)
+             *     does, which only that service lifts.
+             */
+            can_resume: boolean;
+            /**
+             * @description The holds that stop agents now, oldest first: an admin's pause (`admin.*`), a billing
+             *     suspension, a security quarantine.
+             */
+            held_by: components["schemas"]["Hold"][];
+            /** @description True while any hold stops agents. */
             paused: boolean;
         };
         AgentProfile: {
@@ -3389,6 +3424,25 @@ export interface components {
              * @description Chain position the checkpoint covers.
              */
             seq: number;
+            /**
+             * @description The signature over `signed_message`, lowercase hex: Ed25519 (64 bytes), or Ed25519 then
+             *     ML-DSA-65 (3373 bytes) for a post-quantum key.
+             */
+            signature: string;
+            /**
+             * @description The bytes that were signed, standard base64 (`locksmith-checkpoint-v1`: the workspace, `seq`,
+             *     `digest` and the time, as `ls_audit::CheckpointBody::message` encodes them).
+             */
+            signed_message: string;
+        };
+        /** @description The key this install signs checkpoints with. */
+        AuditCheckpointKey: {
+            /** @description SHA-256 of the public key, lowercase hex: compare it with the one your operator publishes. */
+            fingerprint: string;
+            /** @description The id checkpoints signed with it carry in `key_id`. */
+            key_id: string;
+            /** @description Standard base64: Ed25519 (32 bytes), or Ed25519 then ML-DSA-65 (1984 bytes). */
+            public_key: string;
         };
         /** @description One audit event. */
         AuditEvent: {
@@ -3428,8 +3482,25 @@ export interface components {
             items: components["schemas"]["AuditEvent"][];
             next?: string | null;
         };
+        /**
+         * @description One page of the ledger in the export format (`ls_audit::export`): each event line holds every
+         *     column the chain digest covers, so the copy is checked offline, and the checkpoints are those
+         *     signed within the page. The lines name rows by the ledger's own ids, which the digests cover.
+         */
+        AuditLedgerPage: {
+            /** @description Signed checkpoint lines with `after < seq <=` the page's last event, in `seq` order. */
+            checkpoints: Record<string, never>[];
+            /** @description Event lines, in `seq` order. */
+            events: Record<string, never>[];
+            /**
+             * Format: int64
+             * @description The `after` of the next page; absent on the last one.
+             */
+            next_after?: number | null;
+        };
         /** @description Chain status of the bound org. */
         AuditStatus: {
+            checkpoint_key?: components["schemas"]["AuditCheckpointKey"] | null;
             /**
              * Format: int64
              * @description Seq of the newest event (0 when the org has none).
@@ -3952,6 +4023,10 @@ export interface components {
         InvitePreview: {
             /** @description The address the invite was sent to: the sign-in page fills it in. */
             email: string;
+            /** @description The role the invite gives. */
+            role: components["schemas"]["OrgRole"];
+            /** @description The name of the workspace the invite is to, as the invite email names it. */
+            workspace: string;
         };
         /** @description A certificate an authority issued. */
         IssuedCertificate: {
@@ -4117,6 +4192,11 @@ export interface components {
             primary_version: number;
             /** Format: uuid */
             project_id: string;
+            /**
+             * @description The key's public id (`kms_...`), the id agents are given. New tokens name
+             *     `ls_kms::token_key_id` of it, never `key_id`.
+             */
+            public_id: string;
             spec: string;
             /** @description `enabled`, `disabled` or `pending_deletion`. Only `enabled` carries versions. */
             state: string;
@@ -4432,6 +4512,12 @@ export interface components {
              * @description When the server last changed the tool's description: its review was cleared then.
              */
             changed_at: string | null;
+            /**
+             * @description The tool's description as the server last gave it (at most 2000 characters), refreshed each time the gateway
+             *     lists the tools. The server's own words: untrusted, shown as plain text. `null` when it gave none, or before
+             *     the gateway first sent it.
+             */
+            description: string | null;
             destructive_hint: boolean | null;
             /** Format: date-time */
             first_seen: string;
@@ -5497,6 +5583,13 @@ export interface components {
             items: {
                 /** Format: date-time */
                 created_at: string;
+                /**
+                 * @description A decoy planted by Security watch: every use is refused and raises an alert. Not one of the
+                 *     workspace's own secrets, so the console's counts leave it out. Only workspace owners and
+                 *     admins are told: to everyone else a decoy reads `false`, like any real secret, so nobody
+                 *     who can list secrets can step around it.
+                 */
+                decoy: boolean;
                 description: string;
                 environment_id: string;
                 id: string;
@@ -6071,6 +6164,13 @@ export interface components {
         Secret: {
             /** Format: date-time */
             created_at: string;
+            /**
+             * @description A decoy planted by Security watch: every use is refused and raises an alert. Not one of the
+             *     workspace's own secrets, so the console's counts leave it out. Only workspace owners and
+             *     admins are told: to everyone else a decoy reads `false`, like any real secret, so nobody
+             *     who can list secrets can step around it.
+             */
+            decoy: boolean;
             description: string;
             environment_id: string;
             id: string;
@@ -6135,6 +6235,11 @@ export interface components {
         };
         /** @description A tool as the gateway saw it in the server's `tools/list`. */
         SeenTool: {
+            /**
+             * @description The description itself, at most 2000 characters with no control characters; stored for an admin's review
+             *     and replaced each time the gateway lists the tools again.
+             */
+            description?: string | null;
             /** @description SHA-256 of the tool's description, lowercase hex. */
             description_sha256?: string | null;
             destructive_hint?: boolean | null;
@@ -7680,7 +7785,7 @@ export interface operations {
                 "X-Locksmith-Org": string;
             };
             path: {
-                /** @description Key id */
+                /** @description The key's public id (`kms_...`), or its uuid */
                 key_id: string;
             };
             cookie?: never;
@@ -10293,6 +10398,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditEventPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_audit_ledger: {
+        parameters: {
+            query?: {
+                /** @description Events after this `seq` (default 0: from the first). Pass the previous page's `next_after`. */
+                after?: number;
+                /** @description Events per page, 1 to 1000 (default 1000). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the ledger */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLedgerPage"];
                 };
             };
             /** @description Invalid request */

@@ -11,7 +11,7 @@ import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { NotificationChannels, NotificationRule, NotifyKind } from "@locksmith/control-plane-client";
-import { live } from "../data";
+import { live, members } from "../data";
 import { remote, write } from "../live";
 import { Crumbs, Empty, Head, Icon, NOW, ago, plural, type IconName, type PageProps, TabLoader } from "../kit";
 import {
@@ -48,6 +48,10 @@ const TABS: [string, string][] = [
   ["rules", "Rules"],
 ];
 
+/** Channels and rules are set by owners and admins; a member's notification center is the inbox alone. */
+const sets = () => !live.on || members[0]?.role === "Owner" || members[0]?.role === "Admin";
+const tabsFor = () => (sets() ? TABS : TABS.filter(([k]) => k === ""));
+
 const FALLBACK: NoticeMeta = {
   action: "Open",
   sent: [{ channel: "inapp", to: "Everyone signed in", ok: true, note: "Delivered" }],
@@ -63,7 +67,7 @@ export function Tabs({ at, unread }: { at: string; unread: number }) {
     <>
       <KitTabs value={at || "index"} className="mb-5">
         <TabsList variant="line" aria-label="Notification center">
-          {TABS.map(([k, label]) => (
+          {tabsFor().map(([k, label]) => (
             <TabsTrigger key={k} value={k || "index"} asChild>
               <a href={k ? `#/notifications/${k}` : "#/notifications"}>
                 {label}
@@ -84,7 +88,8 @@ export function Notifications({ sub, say }: PageProps) {
   const Channels = paid.pages["notifications/channels"];
   const [notices] = useNotices();
   const unread = notices.filter((x) => !x.read).length;
-  const at = !sub ? "" : TABS.some(([k]) => k === sub) ? sub : "detail";
+  // A member who opens Channels or Rules by address gets the inbox: those tabs are not theirs.
+  const at = !sub ? "" : TABS.some(([k]) => k === sub) ? (tabsFor().some(([k]) => k === sub) ? sub : "") : "detail";
   return (
     <section>
       {at === "detail" ? (
@@ -275,9 +280,12 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
           </div>
         ))
       )}
-      <p className="hint">
-        Rules decide what reaches this inbox and where else it goes: <a href="#/notifications/rules">open the rules</a>.
-      </p>
+      {sets() && (
+        <p className="hint">
+          Rules decide what reaches this inbox and where else it goes:{" "}
+          <a href="#/notifications/rules">open the rules</a>.
+        </p>
+      )}
     </>
   );
 }
@@ -339,9 +347,11 @@ function Detail({ id }: { id: string }) {
             </TableBody>
           </Table>
         </div>
-        <p className="hint">
-          Who is told, and where, is set by <a href="#/notifications/rules">the rules</a>.
-        </p>
+        {sets() && (
+          <p className="hint">
+            Who is told, and where, is set by <a href="#/notifications/rules">the rules</a>.
+          </p>
+        )}
       </Card>
     </>
   );

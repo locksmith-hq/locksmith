@@ -280,15 +280,19 @@ fn transport(e: &reqwest::Error) -> Error {
     })
 }
 
-/// Fixed slug from a gateway/control-plane error body (`{"error": "slug"}`); never other text.
+/// Fixed slug from a gateway/control-plane error body (`{"error": "slug"}`, or a problem's
+/// `type`, `urn:locksmith:problem:<slug>`); never other text.
 pub fn error_slug(body: &[u8]) -> String {
-    let slug = serde_json::from_slice::<Value>(body)
-        .ok()
-        .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_owned))
+    let v = serde_json::from_slice::<Value>(body).ok();
+    let field = |name: &str| {
+        v.as_ref()
+            .and_then(|v| v.get(name))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let slug = field("error")
         .or_else(|| {
-            serde_json::from_slice::<Value>(body)
-                .ok()
-                .and_then(|v| v.get("type").and_then(|e| e.as_str()).map(str::to_owned))
+            field("type").map(|t| t.strip_prefix(PROBLEM_URN).map(str::to_owned).unwrap_or(t))
         })
         .unwrap_or_default();
     let ok = !slug.is_empty()
@@ -299,14 +303,24 @@ pub fn error_slug(body: &[u8]) -> String {
     if ok { slug } else { "unknown".to_owned() }
 }
 
+/// The prefix of a control plane problem's `type`.
+const PROBLEM_URN: &str = "urn:locksmith:problem:";
+
 /// The gateway's answer while an admin has paused every agent of the org (T8).
 pub const AGENTS_PAUSED: &str = "agents_paused";
 
 fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
     let hint = match status.as_u16() {
         401 => " (token or enrollment secret not accepted)",
+        423 => {
+            " (this workspace is on hold: an admin or a plan limit has stopped agents for now; \
+             an admin can see why and lift it in the console)"
+        }
+        403 if error_slug(body) == "agent_blocked" => {
+            " (an admin blocked this agent; an admin can unblock it on the Agents page)"
+        }
         403 if error_slug(body) == AGENTS_PAUSED => {
-            " (an admin paused this organization's agents; ask them to resume agents)"
+            " (an admin paused this workspace's agents; ask them to resume agents)"
         }
         403 if error_slug(body) == "no_grant" => " (not granted)",
         403 if error_slug(body) == "denied_address" => {
@@ -321,6 +335,13 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
         // host is not the one bound to the key.
         403 if what == "relay" => {
             " (refused: check that this key is granted and that the URL's host is the one bound to it)"
+        }
+        403 if what == "kms" => {
+            " (refused: check that this agent has a grant on the key for this operation, and that \
+             the key is enabled)"
+        }
+        404 if what == "kms" && error_slug(body) == "key_not_found" => {
+            " (no such key in this workspace: use the key's id from the console)"
         }
         403 => " (refused)",
         _ => "",
@@ -428,6 +449,71 @@ pub fn grants(st: &State) -> Result<Value> {
     let red = st.redactor();
     serde_json::from_str(&redact_str(&red, &out.to_string()))
         .map_err(|_| fail("grants failed: unexpected response from the gateway"))
+}
+
+/// A KMS key id as the console shows it (`kms_` and 14 to 32 letters and digits, as the gateway
+/// takes it), or its older uuid.
+pub fn kms_key_id(s: &str) -> bool {
+    s.strip_prefix("kms_").map_or_else(
+        || uuid_like(s).is_ok(),
+        |rest| (14..=32).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric()),
+    )
+}
+
+/// The KMS operations the gateway runs.
+pub const KMS_OPERATIONS: [&str; 8] = [
+    "encrypt",
+    "decrypt",
+    "re_encrypt",
+    "generate_data_key",
+    "sign",
+    "verify",
+    "generate_mac",
+    "verify_mac",
+];
+
+/// `POST /v1/kms/keys/{key}/{operation}` with `body`, a JSON object of base64 fields as the
+/// gateway takes them. Returns the gateway's JSON answer, which may hold a plaintext the agent
+/// asked to decrypt: so only in a zeroizing buffer, with the agent's own token redacted from it.
+pub fn kms_call(
+    st: &State,
+    key: &str,
+    operation: &str,
+    body: Zeroizing<Vec<u8>>,
+) -> Result<Zeroizing<String>> {
+    if !kms_key_id(key) {
+        return Err(usage(
+            "the key id must be the key's id from the console (kms_...)",
+        ));
+    }
+    if !KMS_OPERATIONS.contains(&operation) {
+        return Err(usage(
+            "unknown operation: use encrypt, decrypt, re_encrypt, generate_data_key, sign, verify, generate_mac or verify_mac",
+        ));
+    }
+    let mut req = body;
+    let resp = client()?
+        .post(format!("{}/v1/kms/keys/{key}/{operation}", st.gateway_url))
+        .bearer_auth(st.token.expose_secret())
+        .header("content-type", "application/json")
+        .body(std::mem::take(&mut *req))
+        .send()
+        .map_err(|e| transport(&e))?;
+    let status = resp.status();
+    let body = read_body(resp)?;
+    if !status.is_success() {
+        return Err(http_fail(status, &body, "kms"));
+    }
+    let unexpected = || fail("kms failed: unexpected response from the gateway");
+    let text = std::str::from_utf8(&body).map_err(|_| unexpected())?;
+    if serde_json::from_str::<serde::de::IgnoredAny>(text).is_err() {
+        return Err(unexpected());
+    }
+    // The answer moves into the returned buffer without another copy.
+    let mut redacted = Zeroizing::new(st.redactor().redact_all(text.as_bytes()));
+    String::from_utf8(std::mem::take(&mut *redacted))
+        .map(Zeroizing::new)
+        .map_err(|_| unexpected())
 }
 
 /// What the gateway says to this agent's token, for `smith doctor`: the HTTP status of
@@ -683,6 +769,24 @@ mod tests {
             "{}",
             prod.message
         );
+        let blocked = super::http_fail(forbidden, br#"{"error":"agent_blocked"}"#, "grants");
+        assert!(
+            blocked.message.contains("an admin blocked this agent"),
+            "{}",
+            blocked.message
+        );
+        let held = super::http_fail(
+            reqwest::StatusCode::LOCKED,
+            br#"{"type":"urn:locksmith:problem:workspace-held","title":"Workspace on hold","detail":"DETAIL_CANARY"}"#,
+            "login",
+        );
+        assert!(
+            held.message
+                .starts_with("login failed: 423 workspace-held (this workspace is on hold"),
+            "{}",
+            held.message
+        );
+        assert!(!held.message.contains("DETAIL_CANARY"), "{}", held.message);
         let grants = super::http_fail(forbidden, br#"{"type":"forbidden"}"#, "grants");
         assert!(grants.message.ends_with("(refused)"), "{}", grants.message);
         assert!(!grants.message.contains("host"), "{}", grants.message);

@@ -11,12 +11,14 @@
 //!
 //! Only public identity claims are stored or logged here; a token never reaches this module.
 
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::audit;
 use crate::auth::human::HumanIdentity;
 use crate::db::{Database, bind_org, sql};
 use crate::problem::ApiError;
+use crate::sign_in_policy::{Admit, OpenSignIn, SignInPolicy};
 
 /// Name of an auto-created personal org. Renaming is a later change (T6).
 pub const PERSONAL_ORG_NAME: &str = "Personal";
@@ -76,22 +78,30 @@ pub async fn resolve_with(
     identity: &HumanIdentity,
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
-    resolve_linking(db, identity, admission, true).await
+    let open: Arc<dyn SignInPolicy> = Arc::new(OpenSignIn);
+    resolve_linking(db, identity, admission, open).await
 }
 
-/// [`resolve_with`], where `link_by_email` false keeps a new identity out of an existing user's personal org even when
-/// their verified emails match: it gets a personal org of its own. A paid sign-in policy asks for that when a
-/// workspace's own connection vouched for the identity ([`crate::sign_in_policy`]).
+/// [`resolve_with`] under a sign-in `policy` ([`crate::sign_in_policy`]). When the policy answers
+/// [`SignInPolicy::links_by_email`] false (a workspace's own connection vouched for the identity), a new identity stays
+/// out of an existing user's personal org even when their verified emails match: it gets a personal org of its own.
+/// Such an identity takes an invite sent to its address, or gets into an install that admits invited users only
+/// without one, only as far as [`SignInPolicy::admits`] vouches for it.
 pub async fn resolve_linking(
     db: &Database,
     identity: &HumanIdentity,
     admission: Admission,
-    link_by_email: bool,
+    policy: Arc<dyn SignInPolicy>,
 ) -> Result<ResolvedUser, ApiError> {
     if !identity.email_verified && !admission.links_prove_email() {
         record_unverified(db, identity).await;
         return Err(ApiError::email_verification_required());
     }
+    let link_by_email = policy.links_by_email(db, identity).await?;
+    let vouching = Vouching {
+        policy,
+        identity: identity.clone(),
+    };
     let verified = identity.email_verified;
     let email = identity
         .email
@@ -112,7 +122,7 @@ pub async fn resolve_linking(
                 verified,
                 link_by_email,
             };
-            resolve_in_tx(c, login, admission).await
+            resolve_in_tx(c, login, admission, &vouching).await
         })
     })
     .await
@@ -287,10 +297,29 @@ struct Login<'a> {
     link_by_email: bool,
 }
 
+/// The installed policy and the identity it is asked about, for an identity it kept from linking by email.
+struct Vouching {
+    policy: Arc<dyn SignInPolicy>,
+    identity: HumanIdentity,
+}
+
+impl Vouching {
+    /// What the policy vouches for in the install's workspace, leaving the transaction bound to it. Nothing when the
+    /// install has no workspace yet.
+    async fn in_workspace(&self, c: &mut sql::PgConnection) -> Result<Admit, ApiError> {
+        let Some(workspace) = crate::install::workspace_in(c).await? else {
+            return Ok(Admit::default());
+        };
+        bind_org(c, workspace).await?;
+        self.policy.admits(c, &self.identity, workspace).await
+    }
+}
+
 async fn resolve_in_tx(
     c: &mut sql::PgConnection,
     login: Login<'_>,
     admission: Admission,
+    vouching: &Vouching,
 ) -> Result<ResolvedUser, ApiError> {
     let Login {
         issuer,
@@ -370,16 +399,28 @@ async fn resolve_in_tx(
     // Invite-only: the first sign-in accepts the open invite for this address, or nothing above
     // is kept (the error rolls the transaction back). A linked identity joins an existing user,
     // who was admitted already.
-    // An identity whose email the policy would not link by is not trusted with an invite sent to that address either.
+    // An identity whose email the policy would not link by is trusted with an invite sent to that address only when
+    // the policy vouches for it in the workspace (its own connection); and it gets in without one when the policy
+    // makes it a member itself (just-in-time, or a person the company's directory added).
     if linked.is_none() {
-        let accepted = match (admission, email) {
-            (Admission::Invited | Admission::InviteLink(_), Some(_)) if !link_by_email => false,
+        let admit = match (admission, email) {
+            (Admission::Invited | Admission::InviteLink(_), Some(_)) if !link_by_email => {
+                vouching.in_workspace(c).await?
+            }
+            _ => Admit {
+                invite: true,
+                member: false,
+            },
+        };
+        let invited = match (admission, email) {
+            _ if !admit.invite => false,
             (Admission::Invited, Some(email)) => accept_install_invite(c, user_id, email).await?,
             (Admission::InviteLink(hash), Some(email)) => {
                 accept_invite_link(c, user_id, email, hash).await?
             }
             _ => true,
         };
+        let accepted = invited || admit.member;
         if !accepted {
             return Err(match admission {
                 Admission::InviteLink(_) => ApiError::not_found(),

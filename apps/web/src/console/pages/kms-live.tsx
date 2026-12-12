@@ -1,19 +1,27 @@
 // KMS on real data: keys, agents' access to them, the KMS activity log and the plan's KMS usage, from the control
 // plane (see ../live.ts). The sample pages in ./kms.tsx keep running on example data; these replace them when the
-// console is connected. Clients here are the workspace's agents: the KMS gives keys to agents only.
-import { Checkbox } from "@locksmith-hq/ui/checkbox";
+// console is connected, with the same layout (./kms-parts.tsx). Clients here are the workspace's agents: the KMS gives
+// keys to agents only.
+//
+// Lists filter and page in the browser (./kms-view.ts). The activity log reads the ledger 100 events at a time: the
+// pages and filters cover what has been read, and "Show older activity" reads the next 100 from the API's cursor.
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Label } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
+import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
+import { Facts } from "@locksmith-hq/ui/facts";
+import { Meter } from "@locksmith-hq/ui/meter";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
+import { Timeline, TimelineItem } from "@locksmith-hq/ui/timeline";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import type { KmsGrant, KmsKey, KmsKeyVersion } from "@locksmith/control-plane-client";
+import type { AuditEvent, KmsGrant, KmsKey, KmsKeyVersion } from "@locksmith/control-plane-client";
 import { Dropdown, Option } from "../../Dropdown";
-import { Crumbs, Empty, Head, Icon, Switch, ago, inTime, plural, type PageProps } from "../kit";
+import { Crumbs, Empty, Head, Icon, NOW, Switch, ago, inTime, plural, type PageProps } from "../kit";
 import { agentNames, refName, send } from "../live";
 import { projects } from "../data";
 import { useScope } from "../scope";
@@ -32,6 +40,34 @@ import {
   type LogRow,
   type Usage,
 } from "./kms-live-data";
+import {
+  AccessGrid,
+  HazardPanel,
+  KeyType,
+  KmsStats,
+  ListFilters,
+  LogView,
+  NoMatch,
+  QuantumBadge,
+  RotationCell,
+  Spark,
+  StatusPill,
+  UsageChart,
+  useListFilter,
+  usePaging,
+  type GridRow,
+  type LogLinks,
+} from "./kms-parts";
+import {
+  clientFilters,
+  dailyOps,
+  filterClients,
+  filterKeys,
+  keyFilters,
+  keySummary,
+  type KeyStatus,
+  type KeyView,
+} from "./kms-view";
 import "../settings.css";
 import "./kms.css";
 
@@ -58,31 +94,18 @@ const clientHref = (n: string) => `#/app/keys/clients/${encodeURIComponent(n)}`;
 const KEYS = "#/app/keys/keys";
 const CLIENTS = "#/app/keys/clients";
 
-/** A key type's standing against a quantum computer, as a badge; the reason is its title. */
-export function QuantumBadge({ safety }: { safety: string }) {
-  const s = safetyOf(safety);
-  return (
-    <Badge variant={s.safe ? "secondary" : "outline"} title={s.about}>
-      {s.label}
-    </Badge>
-  );
-}
-
-/** `enabled`, `disabled` or `pending_deletion`, in words and with the sample pages' colours. */
-const stateOf = (k: KmsKey) =>
-  k.state === "pending_deletion"
-    ? { s: "del", t: `Scheduled for deletion ${k.deletion_at ? inTime(secs(k.deletion_at)) : ""}`.trim() }
-    : k.state === "enabled"
-      ? { s: "on", t: "Enabled" }
-      : { s: "off", t: "Disabled" };
-const KeyState = ({ k }: { k: KmsKey }) => {
-  const s = stateOf(k);
-  return (
-    <span className="kms-st" data-s={s.s}>
-      {s.t}
-    </span>
-  );
-};
+const statusOf = (k: KmsKey): KeyStatus =>
+  k.state === "enabled" || k.state === "pending_deletion" ? k.state : "disabled";
+/** What the shared lists and summary read of a key. */
+const viewOf = (k: LiveKey): KeyView & { k: LiveKey } => ({
+  name: k.name,
+  spec: k.spec,
+  status: statusOf(k),
+  project: k.project,
+  due: k.next_rotation_at ? secs(k.next_rotation_at) : null,
+  k,
+});
+const deleteAtOf = (k: KmsKey) => (k.deletion_at ? secs(k.deletion_at) : null);
 
 function Sel({
   label,
@@ -148,19 +171,94 @@ function useUsage() {
   return usage;
 }
 
-/** The newest uses of each key; a viewer who may not read the ledger sees "never" nowhere, only a dash. */
-function useLastUsed() {
-  const [used, setUsed] = useState<Map<string, number> | null>(null);
+/**
+ * Agents' recent uses of every key (the newest 100), for the last-used times and the per-day counts. A viewer who may
+ * not read the ledger gets null: "never" would be a guess, so the pages show a dash.
+ */
+function useUses() {
+  const [rows, setRows] = useState<LogRow[] | null>(null);
   useEffect(() => {
     send((r) => r.kmsEvents(null, ["kms.used"])).then(
-      (p) => setUsed(lastUsedByKey(kmsLogFrom(p?.events ?? [], { key: () => "", ref: refName }))),
-      () => setUsed(null),
+      (p) => setRows(kmsLogFrom(p?.events ?? [], { key: () => "", ref: refName })),
+      () => setRows(null),
     );
   }, []);
-  return (keyId: string) => (used === null ? "—" : ago(used.get(keyId) ?? null));
+  const used = rows === null ? null : lastUsedByKey(rows);
+  return {
+    rows: rows ?? [],
+    /** When `who` last used a key successfully, as "3h ago"; a dash when the ledger could not be read. */
+    lastBy: (who: string) =>
+      rows === null ? "—" : ago(rows.find((r) => r.who === who && r.result === "ok")?.at ?? null),
+    lastUsed: (keyId: string) => (used === null ? "—" : ago(used.get(keyId) ?? null)),
+  };
 }
 
-/** Every key the viewer can read, in the project in scope or in every project. */
+/** The ledger's KMS events, newest first, read 100 at a time from the API's cursor. */
+function useKmsLog() {
+  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const [failed, setFailed] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    send((r) => r.kmsEvents(null)).then(
+      (p) => {
+        setEvents(p?.events ?? []);
+        setNext(p?.next ?? null);
+        setLoaded(true);
+      },
+      (e: unknown) => {
+        if (isForbidden(e)) setDenied(true);
+        else setFailed((e as Error).message);
+        setLoaded(true);
+      },
+    );
+  }, []);
+  const more = () => {
+    setBusy(true);
+    send((r) => r.kmsEvents(next)).then(
+      (p) => {
+        setBusy(false);
+        setEvents((all) => [...all, ...(p?.events ?? [])]);
+        setNext(p?.next ?? null);
+      },
+      (e: Error) => {
+        setBusy(false);
+        setFailed(e.message);
+      },
+    );
+  };
+  return { events, next, loaded, denied, failed, busy, more };
+}
+
+/** The log's rows with key names, and where names open. A key the viewer cannot read shows by its id, unlinked. */
+function logOf(events: readonly AuditEvent[], keys: readonly { id: string; name: string }[]) {
+  const names = new Map(keys.map((k) => [k.id, k.name]));
+  const rows = kmsLogFrom(events, { key: (id) => names.get(id) ?? "", ref: refName });
+  const links: LogLinks = {
+    key: (r) => (r.key ? keyHref(r.keyId) : null),
+    client: (who) => clientHref(who),
+  };
+  return { rows, links };
+}
+
+/** "Show older activity" while the ledger has more. */
+const Older = ({ log }: { log: ReturnType<typeof useKmsLog> }) =>
+  log.next ? (
+    <div className="mt-4 flex flex-wrap items-center gap-3">
+      <Button variant="outline" size="sm" type="button" disabled={log.busy} onClick={log.more}>
+        Show older activity
+      </Button>
+      <span className="kms-sub">
+        Filters and pages cover the {log.events.length.toLocaleString()} newest events read.
+      </span>
+    </div>
+  ) : null;
+
+const KEYS_SUB = "Encryption, signing and MAC keys held inside Locksmith. Agents use them without ever seeing one.";
+
+/** Every key the viewer can read, in the project in scope or in every project: a summary, filters and pages. */
 export function LiveKeys({ say, sub }: PageProps) {
   const scope = useScope().project;
   const [keys, setKeys] = useState<LiveKey[]>([]);
@@ -171,9 +269,12 @@ export function LiveKeys({ say, sub }: PageProps) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [spec, setSpec] = useState<string>(DEFAULT_SPEC);
-  const [q, setQ] = useState("");
   const usage = useUsage();
-  const lastUsed = useLastUsed();
+  const uses = useUses();
+  const f = useListFilter();
+  const all = keys.map(viewOf);
+  const shown = filterKeys(all, f.q, f.picks);
+  const { view, pager } = usePaging(shown, JSON.stringify([f.q, f.picks, scope]), "key");
 
   useEffect(() => {
     if (sub) return;
@@ -191,23 +292,21 @@ export function LiveKeys({ say, sub }: PageProps) {
   }, [scope, sub]);
 
   if (sub) return <LiveKeyDetail id={decodeURIComponent(sub)} say={say} />;
-  const sub_ = "Encryption, signing and MAC keys held inside Locksmith. Agents use them without ever seeing one.";
   if (denied)
     return (
-      <Refused title="Keys" sub={sub_}>
+      <Refused title="Keys" sub={KEYS_SUB}>
         <b>You cannot see this project&apos;s keys.</b> Ask a project admin for access.
       </Refused>
     );
 
   const projectNames = scope ? [scope] : projects.map((p) => p.id);
   const picked = specInfo(spec);
-  const rows = keys.filter((k) => k.name.toLowerCase().includes(q.trim().toLowerCase()));
   const create = (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
-    const f = new FormData(ev.currentTarget);
-    const name = String(f.get("name") ?? "").trim();
-    const project = String(f.get("project") ?? projectNames[0] ?? "");
-    const rotation = Number(f.get("rotation")) || null;
+    const fd = new FormData(ev.currentTarget);
+    const name = String(fd.get("name") ?? "").trim();
+    const project = String(fd.get("project") ?? projectNames[0] ?? "");
+    const rotation = Number(fd.get("rotation")) || null;
     if (!NAME.test(name))
       return setErr("Use 1 to 100 letters, numbers, dots, dashes or underscores, starting with a letter or number.");
     if (!project) return setErr("Create a project first: every key belongs to one.");
@@ -217,7 +316,7 @@ export function LiveKeys({ say, sub }: PageProps) {
       (k) => {
         setBusy(false);
         if (!k) return;
-        setKeys((all) => [...all, k].sort((a, b) => a.name.localeCompare(b.name)));
+        setKeys((list) => [...list, k].sort((x, y) => x.name.localeCompare(y.name)));
         setAdding(false);
         say(`Created ${k.name}`);
         location.hash = keyHref(k.id);
@@ -228,9 +327,31 @@ export function LiveKeys({ say, sub }: PageProps) {
       },
     );
   };
+  const rows: DataTableRow[] = view.rows.map((x) => {
+    const k = x.k;
+    return {
+      id: k.id,
+      name: (
+        <a className="mono kms-name" href={keyHref(k.id)}>
+          {k.name}
+        </a>
+      ),
+      project: k.project,
+      type: <KeyType spec={k.spec} safety={k.quantum_safety} />,
+      rotation: <RotationCell version={k.primary_version} every={k.rotation_days} k={x} now={NOW} />,
+      use: (
+        <Spark
+          values={dailyOps(uses.rows, NOW, 14, k.id).map((d) => d.ok + d.refused)}
+          label={`Operations on ${k.name} per day, last 14 days`}
+        />
+      ),
+      used: <span className="text-muted-foreground">{uses.lastUsed(k.id)}</span>,
+      status: <StatusPill status={x.status} deleteAt={deleteAtOf(k)} />,
+    };
+  });
   return (
     <section>
-      <Head title="Keys" sub={sub_}>
+      <Head title="Keys" sub={KEYS_SUB}>
         <Button type="button" disabled={adding || projectNames.length === 0} onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Create key
@@ -245,6 +366,15 @@ export function LiveKeys({ say, sub }: PageProps) {
       </p>
       <UsageNote usage={usage} />
       <Failed message={failed} />
+      {loaded && (
+        <KmsStats
+          summary={keySummary(all, NOW)}
+          keysLimit={usage?.keysLimit ?? null}
+          operations={usage ? usage.operations : null}
+          operationsLimit={usage?.operationsLimit ?? null}
+          perDay={dailyOps(uses.rows, NOW, 14).map((d) => d.ok + d.refused)}
+        />
+      )}
       {adding && (
         <Card variant="panel" className="panel form mb-4">
           <form className="contents" onSubmit={create} aria-label="Create key">
@@ -316,71 +446,31 @@ export function LiveKeys({ say, sub }: PageProps) {
           </form>
         </Card>
       )}
-      <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
-        <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-80 [&_[data-slot=input]]:pl-9 max-[860px]:[&_[data-slot=input]]:w-full">
-          <span className="sr-only">Find a key by name</span>
-          <Icon name="search" />
-          <Input type="search" placeholder="Find a key" value={q} onChange={(x) => setQ(x.target.value)} />
-        </label>
-      </div>
+      {loaded && keys.length > 0 && (
+        <ListFilters state={f} filters={keyFilters(all)} label="Search keys" placeholder="Key name, type or project" />
+      )}
       {!loaded ? null : keys.length === 0 ? (
         <Empty icon="lock">No keys yet. Create one, then give an agent access to it.</Empty>
-      ) : rows.length === 0 ? (
-        <Empty icon="search">
-          No key matches.{" "}
-          <Button variant="ghost" size="sm" type="button" onClick={() => setQ("")}>
-            Clear search
-          </Button>
-        </Empty>
+      ) : shown.length === 0 ? (
+        <NoMatch what="key" onClear={f.clear} />
       ) : (
-        <div className="table-wrap">
-          <Table aria-label="Keys">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Project</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Version</TableHead>
-                <TableHead>Rotation</TableHead>
-                <TableHead>Last used</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((k) => (
-                <TableRow key={k.id}>
-                  <TableCell>
-                    <a className="mono" href={keyHref(k.id)}>
-                      {k.name}
-                    </a>
-                  </TableCell>
-                  <TableCell>{k.project}</TableCell>
-                  <TableCell>
-                    <div className="grid gap-1">
-                      <span>
-                        {specInfo(k.spec).name} <QuantumBadge safety={k.quantum_safety} />
-                      </span>
-                      <span className="text-xs text-muted-foreground">{USAGE_LABEL[k.usage as Usage] ?? k.usage}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="mono">v{k.primary_version}</TableCell>
-                  <TableCell>
-                    {every(k.rotation_days)}
-                    {k.next_rotation_at && k.state === "enabled" && (
-                      <span className="block text-xs text-muted-foreground">
-                        Next {inTime(secs(k.next_rotation_at))}
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">{lastUsed(k.id)}</TableCell>
-                  <TableCell>
-                    <KeyState k={k} />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <>
+          <div className="table-wrap">
+            <DataTable
+              columns={[
+                { key: "name", label: "Name" },
+                ...(scope ? [] : [{ key: "project", label: "Project" }]),
+                { key: "type", label: "Type" },
+                { key: "rotation", label: "Version and rotation" },
+                { key: "use", label: "Use, 14 days" },
+                { key: "used", label: "Last used" },
+                { key: "status", label: "Status" },
+              ]}
+              rows={rows}
+            />
+          </div>
+          {pager}
+        </>
       )}
     </section>
   );
@@ -398,7 +488,7 @@ function setGrant(
   return send((r) => r.changeKmsGrant(keyId, grant.id, ops));
 }
 
-/** One key: facts, rotation, versions, deletion and which agents may use it. */
+/** One key, in tabs: an overview (facts, use, rotation, turning off and deletion), its versions, its agents, its log. */
 function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
   const [k, setK] = useState<KmsKey | null>(null);
   const [versions, setVersions] = useState<KmsKeyVersion[]>([]);
@@ -410,7 +500,9 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
   const [busy, setBusy] = useState("");
   const [asking, setAsking] = useState<"delete" | number | null>(null);
   const [wait, setWait] = useState("30");
-  const lastUsed = useLastUsed();
+  const [tab, setTab] = useState("overview");
+  const uses = useUses();
+  const log = useKmsLog();
 
   const load = useCallback(() => {
     Promise.all([send((r) => r.getKmsKey(id)), send((r) => r.listKmsKeyVersions(id))]).then(
@@ -464,11 +556,14 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
   const ops = orderOps(k.operations);
   const pending = k.state === "pending_deletion";
   const primary = versions.find((x) => x.version === k.primary_version);
-  const sorted = [...versions].sort((a, b) => b.version - a.version);
+  const sorted = [...versions].sort((x, y) => y.version - x.version);
   const rotations = ROTATIONS.some(([n]) => n === (k.rotation_days ?? 0))
     ? ROTATIONS
     : [...ROTATIONS, [k.rotation_days!, every(k.rotation_days)] as [number, string]];
   const agents = [...new Set([...agentNames(), ...grants.map((g) => g.agent)])].sort();
+  const users = grants.filter((g) => g.operations.length).length;
+  const { rows: logRows, links } = logOf(log.events, [k]);
+  const mine = logRows.filter((r) => r.keyId === k.id).length;
 
   /** Runs a change to the key; the answer is the key as it stands now. */
   const change = (what: string, call: Parameters<typeof send<KmsKey>>[0], note: (k: KmsKey) => string) => {
@@ -496,7 +591,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
       (made) => {
         setBusy("");
         if (made === undefined) return;
-        setGrants((all) => [...all.filter((x) => x.agent !== agent), ...(made ? [made] : [])]);
+        setGrants((list) => [...list.filter((x) => x.agent !== agent), ...(made ? [made] : [])]);
         say(
           made
             ? `${on ? "Allowed" : "Stopped"} ${opLabel(op).toLowerCase()} on ${k.name} for ${agent}`
@@ -509,6 +604,31 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
       },
     );
   };
+  const cancel = () =>
+    change(
+      "cancel",
+      (r) => r.cancelKmsKeyDeletion(k.id),
+      (x) => `Cancelled deletion of ${x.name}. It stays disabled until you enable it.`,
+    );
+  const grid: GridRow[] = agents.map((agent) => {
+    const g = grants.find((x) => x.agent === agent);
+    return {
+      id: agent,
+      label: (
+        <>
+          <a className="mono" href={clientHref(agent)}>
+            {agent}
+          </a>
+          {g?.expires_at && <span className="text-muted-foreground"> until {inTime(secs(g.expires_at))}</span>}
+        </>
+      ),
+      search: agent,
+      supports: ops,
+      granted: g?.operations ?? [],
+      busy: busy === `grant:${agent}`,
+      aria: (o) => `${agent} may ${opLabel(o).toLowerCase()} with ${k.name}`,
+    };
+  });
 
   return (
     <section className="kms-stack">
@@ -539,19 +659,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
             <AlertDescription>
               This key is gone {k.deletion_at ? inTime(secs(k.deletion_at)) : "soon"}. Data it protects cannot be read
               after that.{" "}
-              <Button
-                variant="outline"
-                size="sm"
-                type="button"
-                disabled={!!busy}
-                onClick={() =>
-                  change(
-                    "cancel",
-                    (r) => r.cancelKmsKeyDeletion(k.id),
-                    (x) => `Cancelled deletion of ${x.name}. It stays disabled until you enable it.`,
-                  )
-                }
-              >
+              <Button variant="outline" size="sm" type="button" disabled={!!busy} onClick={cancel}>
                 Cancel deletion
               </Button>
             </AlertDescription>
@@ -559,261 +667,263 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
         )}
       </div>
 
-      <Card variant="panel" className="panel block">
-        <h2>Details</h2>
-        <dl className="kms-facts">
-          <div>
-            <dt>Status</dt>
-            <dd>
-              <KeyState k={k} />
-            </dd>
-          </div>
-          <div>
-            <dt>Type</dt>
-            <dd>
-              {info.name} <QuantumBadge safety={k.quantum_safety} />
-            </dd>
-          </div>
-          <div>
-            <dt>Key id</dt>
-            <dd className="mono">{k.id}</dd>
-          </div>
-          <div>
-            <dt>Current version</dt>
-            <dd className="mono">v{k.primary_version}</dd>
-          </div>
-          <div>
-            <dt>Last rotated</dt>
-            <dd>{primary ? ago(secs(primary.created_at)) : "—"}</dd>
-          </div>
-          <div>
-            <dt>Last used</dt>
-            <dd>{lastUsed(k.id)}</dd>
-          </div>
-          <div>
-            <dt>Next rotation</dt>
-            <dd>{k.next_rotation_at ? inTime(secs(k.next_rotation_at)) : "Manual only"}</dd>
-          </div>
-        </dl>
-        {k.description && <p className="text-muted-foreground">{k.description}</p>}
-        <SettingRow
-          title="Enabled"
-          about={
-            pending
-              ? "A key scheduled for deletion stays off. Cancel the deletion first."
-              : "When off, every operation on this key is refused. Nothing is lost."
-          }
-        >
-          <Switch
-            label={`Enable ${k.name}`}
-            checked={k.state === "enabled"}
-            disabled={pending || !!busy}
-            onChange={(on) =>
-              change(
-                "enabled",
-                (r) => r.updateKmsKey(k.id, { enabled: on }),
-                (x) => `${on ? "Enabled" : "Disabled"} ${x.name}`,
-              )
-            }
-          />
-        </SettingRow>
-        <SettingRow
-          title="Rotation"
-          about="Rotating adds a new version. Older versions still open what they protected."
-        >
-          <Sel
-            label="Rotation schedule"
-            value={String(k.rotation_days ?? 0)}
-            disabled={pending || !!busy}
-            onChange={(x) =>
-              change(
-                "rotation",
-                (r) => r.updateKmsKey(k.id, { rotation_days: Number(x) }),
-                (y) => `Changed rotation of ${y.name} to ${every(y.rotation_days).toLowerCase()}`,
-              )
-            }
-            options={rotations.map(([n, t]) => [String(n), t])}
-          />
-        </SettingRow>
-        <SettingRow
-          title="Deletion"
-          about={
-            pending
-              ? `Scheduled ${k.deletion_at ? inTime(secs(k.deletion_at)) : ""}. You can still cancel.`
-              : "The key is disabled while it waits, and you can cancel until then."
-          }
-        >
-          {pending ? (
-            <Button
-              variant="outline"
-              size="sm"
-              type="button"
-              disabled={!!busy}
-              onClick={() =>
-                change(
-                  "cancel",
-                  (r) => r.cancelKmsKeyDeletion(k.id),
-                  (x) => `Cancelled deletion of ${x.name}. It stays disabled until you enable it.`,
-                )
-              }
-            >
-              Cancel deletion
-            </Button>
-          ) : asking === "delete" ? (
-            <span className="kms-acts">
-              <Sel
-                label="Wait before deletion"
-                value={wait}
-                onChange={setWait}
-                options={WAITS.map((n): [string, string] => [String(n), `In ${days(n)}`])}
-              />
-              <Button
-                variant="destructive"
-                size="sm"
-                type="button"
-                disabled={!!busy}
-                onClick={() =>
-                  change(
-                    "delete",
-                    (r) => r.scheduleKmsKeyDeletion(k.id, Number(wait)),
-                    (x) => `Scheduled ${x.name} for deletion in ${days(Number(wait))}`,
-                  )
-                }
-              >
-                Schedule deletion
-              </Button>
-              <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(null)}>
-                Keep it
-              </Button>
-            </span>
-          ) : (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-(--destructive-text)"
-              type="button"
-              onClick={() => setAsking("delete")}
-            >
-              Schedule deletion
-            </Button>
-          )}
-        </SettingRow>
-      </Card>
+      <Tabs value={tab} onValueChange={setTab} className="kms-tabs">
+        <TabsList variant="line" aria-label={`About ${k.name}`}>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="versions">
+            Versions <span className="n">{versions.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="access">Access {!grantsDenied && <span className="n">{users}</span>}</TabsTrigger>
+          <TabsTrigger value="activity">
+            Activity {log.loaded && !log.denied && <span className="n">{mine}</span>}
+          </TabsTrigger>
+        </TabsList>
 
-      <Card variant="panel" className="panel block">
-        <h2>Versions</h2>
-        <p className="text-muted-foreground">
-          New data always uses the current version. Older versions are kept only to{" "}
-          {usage === "encrypt_decrypt" ? "decrypt" : "check"} what they already protected, until you retire them.
-        </p>
-        <ul className="m-0 mb-2.5 p-0 list-none">
-          {sorted.map((x) => (
-            <li
-              key={x.version}
-              className="flex min-h-[34px] flex-wrap items-center gap-2.5 border-t border-border first:border-t-0"
-            >
-              <span className="mono">v{x.version}</span>
-              <span className="text-muted-foreground">created {ago(secs(x.created_at))}</span>
-              {x.version === k.primary_version ? (
-                <span className="kms-cur">Current</span>
-              ) : x.retired ? (
-                <span className="text-muted-foreground kms-old">Retired</span>
-              ) : asking === x.version ? (
-                <span className="kms-old flex flex-wrap items-center gap-2">
-                  <span className="kms-warn">
-                    Data made with v{x.version}
-                    {x.version > k.min_version ? ` or older` : ""} can never be read again.
-                  </span>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    type="button"
-                    disabled={!!busy}
-                    onClick={() =>
+        <TabsContent value="overview">
+          <div className="kms-cols">
+            <div>
+              <Card variant="panel" className="panel block">
+                <h2>Details</h2>
+                <Facts
+                  items={[
+                    { label: "Status", value: <StatusPill status={statusOf(k)} deleteAt={deleteAtOf(k)} /> },
+                    {
+                      label: "Type",
+                      value: (
+                        <>
+                          {info.name} <QuantumBadge safety={k.quantum_safety} />
+                        </>
+                      ),
+                    },
+                    { label: "Key id", value: <span className="mono">{k.id}</span> },
+                    { label: "Current version", value: <span className="mono">v{k.primary_version}</span> },
+                    { label: "Last used", value: uses.lastUsed(k.id) },
+                    ...(grantsDenied ? [] : [{ label: "Agents", value: users ? plural(users, "agent") : "None yet" }]),
+                  ]}
+                />
+                {k.description && <p className="text-muted-foreground">{k.description}</p>}
+              </Card>
+              <Card variant="panel" className="panel block">
+                <UsageChart rows={uses.rows} now={NOW} keyId={k.id} />
+              </Card>
+            </div>
+            <div>
+              <Card variant="panel" className="panel block">
+                <h2>Rotation</h2>
+                <Facts
+                  items={[
+                    { label: "Last rotated", value: primary ? ago(secs(primary.created_at)) : "—" },
+                    {
+                      label: "Next rotation",
+                      value: k.next_rotation_at ? inTime(secs(k.next_rotation_at)) : "Manual only",
+                    },
+                  ]}
+                />
+                <SettingRow
+                  title="Schedule"
+                  about="Rotating adds a new version. Older versions still open what they protected."
+                >
+                  <Sel
+                    label="Rotation schedule"
+                    value={String(k.rotation_days ?? 0)}
+                    disabled={pending || !!busy}
+                    onChange={(x) =>
                       change(
-                        "retire",
-                        (r) => r.updateKmsKey(k.id, { min_version: x.version + 1 }),
-                        (y) => `Retired versions of ${y.name} below v${y.min_version}`,
+                        "rotation",
+                        (r) => r.updateKmsKey(k.id, { rotation_days: Number(x) }),
+                        (y) => `Changed rotation of ${y.name} to ${every(y.rotation_days).toLowerCase()}`,
                       )
                     }
-                  >
-                    Retire
-                  </Button>
-                  <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(null)}>
-                    Keep
-                  </Button>
-                </span>
-              ) : (
-                <span className="kms-old flex items-center gap-2 text-muted-foreground">
-                  {OLD_VERSION[usage]}
-                  {!pending && (
-                    <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(x.version)}>
-                      Retire{x.version > k.min_version ? " this and older" : ""}
+                    options={rotations.map(([n, t]) => [String(n), t])}
+                  />
+                </SettingRow>
+              </Card>
+              <HazardPanel title="Turn off or delete">
+                <SettingRow
+                  title="Enabled"
+                  about={
+                    pending
+                      ? "A key scheduled for deletion stays off. Cancel the deletion first."
+                      : "When off, every operation on this key is refused. Nothing is lost."
+                  }
+                >
+                  <Switch
+                    label={`Enable ${k.name}`}
+                    checked={k.state === "enabled"}
+                    disabled={pending || !!busy}
+                    onChange={(on) =>
+                      change(
+                        "enabled",
+                        (r) => r.updateKmsKey(k.id, { enabled: on }),
+                        (x) => `${on ? "Enabled" : "Disabled"} ${x.name}`,
+                      )
+                    }
+                  />
+                </SettingRow>
+                <SettingRow
+                  title="Deletion"
+                  about={
+                    pending
+                      ? `Scheduled ${k.deletion_at ? inTime(secs(k.deletion_at)) : ""}. You can still cancel.`
+                      : "The key is disabled while it waits, and you can cancel until then."
+                  }
+                >
+                  {pending ? (
+                    <Button variant="outline" size="sm" type="button" disabled={!!busy} onClick={cancel}>
+                      Cancel deletion
+                    </Button>
+                  ) : asking === "delete" ? (
+                    <span className="kms-acts">
+                      <Sel
+                        label="Wait before deletion"
+                        value={wait}
+                        onChange={setWait}
+                        options={WAITS.map((n): [string, string] => [String(n), `In ${days(n)}`])}
+                      />
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        type="button"
+                        disabled={!!busy}
+                        onClick={() =>
+                          change(
+                            "delete",
+                            (r) => r.scheduleKmsKeyDeletion(k.id, Number(wait)),
+                            (x) => `Scheduled ${x.name} for deletion in ${days(Number(wait))}`,
+                          )
+                        }
+                      >
+                        Schedule deletion
+                      </Button>
+                      <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(null)}>
+                        Keep it
+                      </Button>
+                    </span>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-(--destructive-text)"
+                      type="button"
+                      onClick={() => setAsking("delete")}
+                    >
+                      Schedule deletion
                     </Button>
                   )}
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      </Card>
+                </SettingRow>
+              </HazardPanel>
+            </div>
+          </div>
+        </TabsContent>
 
-      <Card variant="panel" className="panel kms-detail block">
-        <h2>Agents that may use it</h2>
-        <p className="text-muted-foreground">
-          Tick what each agent may do. This is the same setting as on the Clients page.
-        </p>
-        {grantsDenied ? (
-          <Empty icon="lock">
-            <b>Only the project&apos;s admins manage who may use a key.</b> Workspace owners and admins can too.
-          </Empty>
-        ) : agents.length === 0 ? (
-          <Empty icon="s_terminal">
-            No agents yet. <a href="#/access/agents">Add an agent</a> first.
-          </Empty>
-        ) : (
-          <Table className="matrix">
-            <caption className="sr-only">Agents and what each may do with {k.name}</caption>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Agent</TableHead>
-                {ops.map((o) => (
-                  <TableHead key={o} className="c">
-                    {opLabel(o)}
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {agents.map((agent) => {
-                const g = grants.find((x) => x.agent === agent);
+        <TabsContent value="versions">
+          <Card variant="panel" className="panel block">
+            <h2>Versions</h2>
+            <p className="text-muted-foreground">
+              New data always uses the current version. Older versions are kept only to{" "}
+              {usage === "encrypt_decrypt" ? "decrypt" : "check"} what they already protected, until you retire them.
+            </p>
+            <Timeline>
+              {sorted.map((x) => {
+                const current = x.version === k.primary_version;
                 return (
-                  <TableRow key={agent}>
-                    <TableHead scope="row">
-                      <a className="mono" href={clientHref(agent)}>
-                        {agent}
-                      </a>
-                      {g?.expires_at && (
-                        <span className="text-muted-foreground"> until {inTime(secs(g.expires_at))}</span>
-                      )}
-                    </TableHead>
-                    {ops.map((o) => (
-                      <TableCell key={o} className="c">
-                        <Checkbox
-                          aria-label={`${agent} may ${opLabel(o).toLowerCase()} with ${k.name}`}
-                          checked={!!g?.operations.includes(o)}
-                          disabled={busy === `grant:${agent}`}
-                          onCheckedChange={(on) => toggle(agent, o, on === true)}
-                        />
-                      </TableCell>
-                    ))}
-                  </TableRow>
+                  <TimelineItem
+                    key={x.version}
+                    title={<span className="mono">v{x.version}</span>}
+                    when={`created ${ago(secs(x.created_at))}`}
+                    {...(current ? { tone: "live" as const } : {})}
+                  >
+                    {current ? (
+                      "Current: new data uses this version."
+                    ) : x.retired ? (
+                      "Retired: data it protected can no longer be read."
+                    ) : asking === x.version ? (
+                      <span className="kms-acts">
+                        <span className="kms-warn">
+                          Data made with v{x.version}
+                          {x.version > k.min_version ? ` or older` : ""} can never be read again.
+                        </span>
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          type="button"
+                          disabled={!!busy}
+                          onClick={() =>
+                            change(
+                              "retire",
+                              (r) => r.updateKmsKey(k.id, { min_version: x.version + 1 }),
+                              (y) => `Retired versions of ${y.name} below v${y.min_version}`,
+                            )
+                          }
+                        >
+                          Retire
+                        </Button>
+                        <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(null)}>
+                          Keep
+                        </Button>
+                      </span>
+                    ) : (
+                      <span className="kms-acts">
+                        {OLD_VERSION[usage]}
+                        {!pending && (
+                          <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(x.version)}>
+                            Retire{x.version > k.min_version ? " this and older" : ""}
+                          </Button>
+                        )}
+                      </span>
+                    )}
+                  </TimelineItem>
                 );
               })}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
+            </Timeline>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="access">
+          <Card variant="panel" className="panel block">
+            <h2>Agents that may use it</h2>
+            <p className="text-muted-foreground">
+              Tick what each agent may do. This is the same setting as on the Clients page.
+            </p>
+            {grantsDenied ? (
+              <Empty icon="lock">
+                <b>Only the project&apos;s admins manage who may use a key.</b> Workspace owners and admins can too.
+              </Empty>
+            ) : agents.length === 0 ? (
+              <Empty icon="s_terminal">
+                No agents yet. <a href="#/access/agents">Add an agent</a> first.
+              </Empty>
+            ) : (
+              <AccessGrid
+                rows={grid}
+                cols={ops}
+                head="Agent"
+                caption={`Agents and what each may do with ${k.name}`}
+                noun="agent"
+                onToggle={(r, o, on) => toggle(r.id, o, on)}
+              />
+            )}
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="activity">
+          {log.denied ? (
+            <Empty icon="lock">
+              <b>You cannot read the audit log.</b> Workspace owners and admins can.
+            </Empty>
+          ) : (
+            <LogView
+              rows={logRows}
+              now={NOW}
+              links={links}
+              keyId={k.id}
+              client="Agent"
+              empty={<Empty icon="doc">{log.loaded ? "No activity on this key yet." : "Reading activity…"}</Empty>}
+              footer={<Older log={log} />}
+            />
+          )}
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }
@@ -853,9 +963,16 @@ function useAccess() {
 
 const CLIENTS_SUB = "The agents that may use keys, and what each one may do with them.";
 
-/** The workspace's agents and how many keys each may use. Names open the agent. */
+/** The workspace's agents, how many keys each may use and when each last used one. Names open the agent. */
 export function LiveClients({ say, sub }: PageProps) {
   const access = useAccess();
+  const uses = useUses();
+  const f = useListFilter();
+  const names = [...new Set([...agentNames(), ...access.grants.map((g) => g.agent)])].sort();
+  const count = (a: string) => access.grants.filter((g) => g.agent === a && g.operations.length).length;
+  const all = names.map((name) => ({ name, kind: "Agent", keys: count(name) }));
+  const shown = filterClients(all, f.q, f.picks);
+  const { view, pager } = usePaging(shown, JSON.stringify([f.q, f.picks]), "agent");
   if (sub) return <LiveClientDetail name={decodeURIComponent(sub)} say={say} access={access} />;
   if (access.denied)
     return (
@@ -863,8 +980,27 @@ export function LiveClients({ say, sub }: PageProps) {
         <b>Only the project&apos;s admins manage who may use a key.</b> Workspace owners and admins can too.
       </Refused>
     );
-  const agents = [...new Set([...agentNames(), ...access.grants.map((g) => g.agent)])].sort();
-  const count = (a: string) => access.grants.filter((g) => g.agent === a && g.operations.length).length;
+  const rows: DataTableRow[] = view.rows.map((c) => ({
+    id: c.name,
+    name: (
+      <div className="kms-client-cell">
+        <span className="pic">
+          <Icon name="s_spark" />
+        </span>
+        <a className="mono kms-name" href={clientHref(c.name)}>
+          {c.name}
+        </a>
+      </div>
+    ),
+    kind: <Badge variant="secondary">Agent</Badge>,
+    keys: c.keys ? plural(c.keys, "key") : <span className="text-muted-foreground">No keys</span>,
+    used: <span className="text-muted-foreground">{uses.lastBy(c.name)}</span>,
+    edit: (
+      <Button asChild variant="outline" size="sm">
+        <a href={clientHref(c.name)}>Edit access</a>
+      </Button>
+    ),
+  }));
   return (
     <section>
       <Head title="Clients" sub={CLIENTS_SUB}>
@@ -876,35 +1012,29 @@ export function LiveClients({ say, sub }: PageProps) {
         </Button>
       </Head>
       <Failed message={access.failed} />
-      {!access.loaded ? null : agents.length === 0 ? (
+      {access.loaded && names.length > 0 && (
+        <ListFilters state={f} filters={clientFilters(all)} label="Search agents" placeholder="Agent name" />
+      )}
+      {!access.loaded ? null : names.length === 0 ? (
         <Empty icon="s_terminal">No agents yet. Add one in Agents, then choose which keys it may use.</Empty>
+      ) : shown.length === 0 ? (
+        <NoMatch what="agent" onClear={f.clear} />
       ) : (
-        <ul className="list m-0 list-none rounded-[14px] border border-border bg-card p-0 shadow-xs">
-          {agents.map((a) => (
-            <li
-              key={a}
-              className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border kms-client"
-            >
-              <div className="row-head">
-                <span className="pic">
-                  <Icon name="s_spark" />
-                </span>
-                <div>
-                  <a className="mono kms-name" href={clientHref(a)}>
-                    {a}
-                  </a>{" "}
-                  <Badge variant="secondary">Agent</Badge>
-                </div>
-                <span className="meta">
-                  <span>{count(a) ? plural(count(a), "key") : "No keys"}</span>
-                </span>
-                <Button asChild variant="outline" size="sm">
-                  <a href={clientHref(a)}>Edit access</a>
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <>
+          <div className="table-wrap">
+            <DataTable
+              columns={[
+                { key: "name", label: "Agent" },
+                { key: "kind", label: "Kind" },
+                { key: "keys", label: "Keys" },
+                { key: "used", label: "Last used" },
+                { key: "edit", label: "", num: true },
+              ]}
+              rows={rows}
+            />
+          </div>
+          {pager}
+        </>
       )}
     </section>
   );
@@ -962,7 +1092,10 @@ function LiveClientDetail({
       (made) => {
         setBusy("");
         if (made === undefined) return;
-        setGrants((all) => [...all.filter((x) => !(x.agent === name && x.key_id === key.id)), ...(made ? [made] : [])]);
+        setGrants((list) => [
+          ...list.filter((x) => !(x.agent === name && x.key_id === key.id)),
+          ...(made ? [made] : []),
+        ]);
         say(note);
       },
       (e: Error) => {
@@ -977,7 +1110,7 @@ function LiveClientDetail({
       () => {
         setBusy("");
         setRemoving(false);
-        setGrants((all) => all.filter((x) => x.agent !== name));
+        setGrants((list) => list.filter((x) => x.agent !== name));
         say(`Removed ${name}'s access to every key`);
       },
       (e: Error) => {
@@ -986,14 +1119,44 @@ function LiveClientDetail({
       },
     );
   };
-  const keyName = (id: string) => keys.find((k) => k.id === id);
+  const keyOf = (id: string) => keys.find((k) => k.id === id);
+  const grid: GridRow[] = live.map((k) => {
+    const g = mine.find((x) => x.key_id === k.id);
+    return {
+      id: k.id,
+      label: (
+        <>
+          <a className="mono" href={keyHref(k.id)}>
+            {k.name}
+          </a>
+          {k.state !== "enabled" && <span className="text-muted-foreground"> (disabled)</span>}
+        </>
+      ),
+      search: `${k.name} ${k.project} ${specInfo(k.spec).name}`,
+      supports: k.operations,
+      granted: g?.operations ?? [],
+      naTitle: `${k.name} is for ${USAGE_LABEL[k.usage as Usage]?.toLowerCase() ?? k.usage}`,
+      busy: busy === k.id || busy === "all",
+      aria: (o) => `${name} may ${opLabel(o).toLowerCase()} with ${k.name}`,
+    };
+  });
   return (
     <section className="kms-stack">
       <div>
         <Crumbs trail={[["Clients", CLIENTS], [name]]} />
         <Head title={name} sub="An agent of this workspace. It uses keys through the gateway and never holds one." />
       </div>
-      <Card variant="panel" className="panel kms-detail block">
+      <Card variant="panel" className="panel block">
+        <h2>About</h2>
+        <Facts
+          items={[
+            { label: "Kind", value: <Badge variant="secondary">Agent</Badge> },
+            { label: "Keys it may use", value: mine.length ? plural(mine.length, "key") : "None" },
+            { label: "Refused lately", value: String(refused.length) },
+          ]}
+        />
+      </Card>
+      <Card variant="panel" className="panel block">
         <h2>What it may do</h2>
         <p className="text-muted-foreground">Tick an operation to allow it. This is the same setting as on each key.</p>
         {live.length === 0 ? (
@@ -1001,62 +1164,21 @@ function LiveClientDetail({
             No keys yet. <a href={KEYS}>Create a key</a> first.
           </Empty>
         ) : (
-          <Table className="matrix">
-            <caption className="sr-only">Operations {name} may do, per key</caption>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Key</TableHead>
-                {cols.map((o) => (
-                  <TableHead key={o} className="c">
-                    {opLabel(o)}
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {live.map((k) => {
-                const g = mine.find((x) => x.key_id === k.id);
-                return (
-                  <TableRow key={k.id}>
-                    <TableHead scope="row">
-                      <a className="mono" href={keyHref(k.id)}>
-                        {k.name}
-                      </a>
-                      {k.state !== "enabled" && <span className="text-muted-foreground"> (disabled)</span>}
-                    </TableHead>
-                    {cols.map((o) => (
-                      <TableCell key={o} className="c">
-                        {k.operations.includes(o) ? (
-                          <Checkbox
-                            aria-label={`${name} may ${opLabel(o).toLowerCase()} with ${k.name}`}
-                            checked={!!g?.operations.includes(o)}
-                            disabled={busy === k.id || busy === "all"}
-                            onCheckedChange={(on) =>
-                              update(
-                                k,
-                                orderOps(
-                                  on ? [...(g?.operations ?? []), o] : (g?.operations ?? []).filter((x) => x !== o),
-                                  k.operations,
-                                ),
-                                `${on ? "Allowed" : "Stopped"} ${opLabel(o).toLowerCase()} on ${k.name} for ${name}`,
-                              )
-                            }
-                          />
-                        ) : (
-                          <span
-                            className="na"
-                            title={`${k.name} is for ${USAGE_LABEL[k.usage as Usage]?.toLowerCase() ?? k.usage}`}
-                          >
-                            n/a
-                          </span>
-                        )}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+          <AccessGrid
+            rows={grid}
+            cols={cols}
+            head="Key"
+            caption={`Operations ${name} may do, per key`}
+            noun="key"
+            onToggle={(r, o, on) => {
+              const k = keyOf(r.id)!;
+              update(
+                k,
+                orderOps(on ? [...r.granted, o] : r.granted.filter((x) => x !== o), k.operations),
+                `${on ? "Allowed" : "Stopped"} ${opLabel(o).toLowerCase()} on ${k.name} for ${name}`,
+              );
+            }}
+          />
         )}
       </Card>
       <div>
@@ -1076,7 +1198,7 @@ function LiveClientDetail({
               </TableHeader>
               <TableBody>
                 {refused.map((x) => {
-                  const k = keyName(x.keyId);
+                  const k = keyOf(x.keyId);
                   const g = mine.find((y) => y.key_id === x.keyId);
                   const fixable =
                     k &&
@@ -1098,10 +1220,8 @@ function LiveClientDetail({
                         )}
                       </TableCell>
                       <TableCell>
-                        <span className="outcome" data-o="denied">
-                          <b>{x.result === "error" ? "Failed" : "Denied"}</b>
-                        </span>
-                        <span className="kms-reason">{x.why}</span>
+                        {x.result === "error" ? "Failed: " : ""}
+                        {x.why}
                       </TableCell>
                       <TableCell>
                         {fixable ? (
@@ -1133,39 +1253,37 @@ function LiveClientDetail({
         )}
       </div>
       {mine.length > 0 && (
-        <Card variant="panel" className="panel block">
-          <h2>Remove key access</h2>
-          <div className="kms-acts">
+        <HazardPanel title="Remove">
+          <SettingRow
+            title="Remove key access"
+            about={
+              removing
+                ? `${name} loses access to ${plural(mine.length, "key")} right away. The agent itself stays.`
+                : "Takes away every key this agent may use. Past activity stays in the log."
+            }
+          >
             {removing ? (
-              <>
-                <Alert variant="destructive" style={{ margin: 0 }}>
-                  <AlertDescription>
-                    {name} loses access to {plural(mine.length, "key")} right away. The agent itself stays.
-                  </AlertDescription>
-                </Alert>
+              <span className="kms-acts">
                 <Button variant="destructive" size="sm" type="button" disabled={!!busy} onClick={removeAll}>
                   Remove access
                 </Button>
                 <Button variant="ghost" size="sm" type="button" onClick={() => setRemoving(false)}>
                   Keep it
                 </Button>
-              </>
+              </span>
             ) : (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-(--destructive-text)"
-                  type="button"
-                  onClick={() => setRemoving(true)}
-                >
-                  Remove access to every key
-                </Button>
-                <span className="text-muted-foreground">Past activity stays in the log.</span>
-              </>
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-(--destructive-text)"
+                type="button"
+                onClick={() => setRemoving(true)}
+              >
+                Remove access to every key
+              </Button>
             )}
-          </div>
-        </Card>
+          </SettingRow>
+        </HazardPanel>
       )}
     </section>
   );
@@ -1173,170 +1291,50 @@ function LiveClientDetail({
 
 const ACTIVITY_SUB = "Every operation agents ran on a key, and every change to keys and who may use them.";
 
-/** The ledger's KMS events, newest first, a page at a time. */
+/** The ledger's KMS events, newest first, filtered and a page at a time over what has been read. */
 export function LiveActivity(_: PageProps) {
-  const [events, setEvents] = useState<Parameters<typeof kmsLogFrom>[0]>([]);
+  const log = useKmsLog();
   const [keys, setKeys] = useState<LiveKey[]>([]);
-  const [next, setNext] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [denied, setDenied] = useState(false);
-  const [failed, setFailed] = useState("");
-  const [res, setRes] = useState("any");
-  const [q, setQ] = useState("");
   const scope = useScope().project;
   useEffect(() => {
-    send((r) => r.kmsEvents(null)).then(
-      (p) => {
-        setEvents(p?.events ?? []);
-        setNext(p?.next ?? null);
-        setLoaded(true);
-      },
-      (e: unknown) => {
-        if (isForbidden(e)) setDenied(true);
-        else setFailed((e as Error).message);
-        setLoaded(true);
-      },
-    );
     // Names only: a key the viewer cannot read shows by its id.
     send((r) => r.listKmsKeys(scope)).then(
       (ks) => setKeys(ks ?? []),
       () => setKeys([]),
     );
   }, [scope]);
-  if (denied)
+  if (log.denied)
     return (
       <Refused title="Activity" sub={ACTIVITY_SUB}>
         <b>You cannot read the audit log.</b> Workspace owners and admins can.
       </Refused>
     );
-  const more = () =>
-    send((r) => r.kmsEvents(next)).then(
-      (p) => {
-        setEvents((all) => [...all, ...(p?.events ?? [])]);
-        setNext(p?.next ?? null);
-      },
-      (e: Error) => setFailed(e.message),
-    );
-  const names = new Map(keys.map((k) => [k.id, k.name]));
-  const needle = q.trim().toLowerCase();
-  const rows = kmsLogFrom(events, { key: (id) => names.get(id) ?? "", ref: refName }).filter(
-    (r) =>
-      (res === "any" || (res === "ok" ? r.result === "ok" : r.result !== "ok")) &&
-      `${r.key || r.keyId} ${r.who} ${r.about ?? ""}`.toLowerCase().includes(needle),
-  );
+  const { rows, links } = logOf(log.events, keys);
   return (
     <section>
       <Head title="Activity" sub={ACTIVITY_SUB} />
-      <Failed message={failed} />
-      <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
-        <Sel
-          label="Filter by result"
-          value={res}
-          onChange={setRes}
-          options={[
-            ["any", "Any result"],
-            ["ok", "OK"],
-            ["denied", "Refused or failed"],
-          ]}
+      <Failed message={log.failed} />
+      {log.loaded && (
+        <LogView
+          rows={rows}
+          now={NOW}
+          links={links}
+          client="Agent"
+          empty={<Empty icon="doc">No key activity yet.</Empty>}
+          footer={<Older log={log} />}
         />
-        <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-80 [&_[data-slot=input]]:pl-9 max-[860px]:[&_[data-slot=input]]:w-full max-[860px]:flex-1 max-[860px]:basis-full">
-          <span className="sr-only">Find by key or agent</span>
-          <Icon name="search" />
-          <Input type="search" placeholder="Find a key or agent" value={q} onChange={(x) => setQ(x.target.value)} />
-        </label>
-      </div>
-      {!loaded ? null : rows.length === 0 ? (
-        <Empty icon="doc">
-          {events.length === 0 ? "No key activity yet." : "No activity matches."}
-          {events.length > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              type="button"
-              onClick={() => {
-                setRes("any");
-                setQ("");
-              }}
-            >
-              Clear filters
-            </Button>
-          )}
-        </Empty>
-      ) : (
-        <div className="table-wrap">
-          <Table className="kms-log" aria-label="Key activity">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Time</TableHead>
-                <TableHead>Who</TableHead>
-                <TableHead>Action</TableHead>
-                <TableHead>Key</TableHead>
-                <TableHead>Result</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell className="text-muted-foreground">{ago(r.at)}</TableCell>
-                  <TableCell>
-                    {r.by === "agent" ? (
-                      <a className="mono" href={clientHref(r.who)}>
-                        {r.who}
-                      </a>
-                    ) : (
-                      r.who
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {r.action}
-                    {r.about && <span className="text-muted-foreground"> for {r.about}</span>}
-                  </TableCell>
-                  <TableCell>
-                    {r.key ? (
-                      <a className="mono" href={keyHref(r.keyId)}>
-                        {r.key}
-                      </a>
-                    ) : (
-                      <span className="mono text-muted-foreground">{r.keyId || "—"}</span>
-                    )}
-                    {r.version !== undefined && r.by === "agent" && (
-                      <span className="mono text-muted-foreground"> v{r.version}</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {r.result === "ok" ? (
-                      <span className="kms-st" data-s="on">
-                        {r.by === "agent" ? "OK" : "Done"}
-                      </span>
-                    ) : (
-                      <>
-                        <span className="outcome" data-o="denied">
-                          <b>{r.result === "error" ? "Failed" : "Denied"}</b>
-                        </span>
-                        <span className="kms-reason">{r.why}</span>
-                      </>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-      {next && (
-        <div className="mt-4">
-          <Button variant="outline" type="button" onClick={() => void more()}>
-            Show older activity
-          </Button>
-        </div>
       )}
     </section>
   );
 }
 
-/** How many of what the plan allows: "3 of 10", or "3 (no limit)". */
-const ofLimit = (used: number, limit: number | null) =>
-  limit === null ? `${used.toLocaleString()} (no limit)` : `${used.toLocaleString()} of ${limit.toLocaleString()}`;
+/** Used against a plan limit as a meter, or the count alone when the plan has no limit. */
+const PlanLine = ({ label, used, limit }: { label: string; used: number; limit: number | null }) =>
+  limit === null ? (
+    <Facts items={[{ label, value: `${used.toLocaleString()} (no limit)` }]} />
+  ) : (
+    <Meter label={label} value={used} max={limit} />
+  );
 
 /**
  * The KMS has no workspace-wide settings in the API: rotation and the deletion wait are chosen per key. This page
@@ -1351,27 +1349,21 @@ export function LiveSettings(_: PageProps) {
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-plan">
         <h2 id="kms-plan">Plan usage</h2>
         {usage ? (
-          <dl className="kms-facts">
-            <div>
-              <dt>Keys</dt>
-              <dd>{ofLimit(usage.keys, usage.keysLimit)}</dd>
-            </div>
-            <div>
-              <dt>Operations this month (UTC)</dt>
-              <dd>{ofLimit(usage.operations, usage.operationsLimit)}</dd>
-            </div>
-          </dl>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <PlanLine label="Keys" used={usage.keys} limit={usage.keysLimit} />
+            <PlanLine label="Operations this month (UTC)" used={usage.operations} limit={usage.operationsLimit} />
+          </div>
         ) : (
           <p className="text-muted-foreground">
             Your plan&apos;s limits could not be read. The API still enforces them.
           </p>
         )}
-        <p className="text-muted-foreground">
+        <p className="text-muted-foreground mt-3">
           Every key type is available on every plan, the post-quantum ones included. Only successful operations count.
         </p>
       </Card>
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-rules">
-        <h2 id="kms-rules">How keys are kept</h2>
+        <h2 id="kms-rules">Rotation and deletion</h2>
         <SettingRow
           title="Rotation"
           about="Set on each key: a schedule of days, or manual only. Locksmith rotates on schedule."
@@ -1384,8 +1376,11 @@ export function LiveSettings(_: PageProps) {
         >
           <span className="set-fixed">7 to 30 days</span>
         </SettingRow>
+      </Card>
+      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-material">
+        <h2 id="kms-material">Key material</h2>
         <SettingRow
-          title="Key material"
+          title="Where keys are held"
           about="Each version is wrapped by this deployment's key-encryption key. It is never shown or exported."
         >
           <span className="set-fixed">Held by Locksmith</span>

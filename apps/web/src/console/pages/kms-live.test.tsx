@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 
 const key = {
@@ -89,9 +89,34 @@ test("the keys list shows each key's real type and whether it is quantum-safe", 
   render(<LiveKeys say={vi.fn()} />);
   expect(await screen.findByText("orders")).toBeTruthy();
   expect(screen.getByText("AES-256-GCM")).toBeTruthy();
-  expect(screen.getByText("Quantum-safe")).toBeTruthy();
-  expect(screen.getByText("Not quantum-safe")).toBeTruthy();
-  expect(screen.getAllByText("acme-api").length).toBe(2);
+  const table = screen.getByRole("table");
+  expect(within(table).getByText("Quantum-safe")).toBeTruthy();
+  expect(within(table).getByText("Not quantum-safe")).toBeTruthy();
+  expect(within(table).getAllByText("acme-api").length).toBe(2);
+  // The summary: two keys of a plan's three, half of them quantum-safe, and the month's operations on a meter.
+  const summary = screen.getByRole("group", { name: "Key summary" });
+  expect(within(summary).getAllByRole("meter", { name: "Plan limit" }).length).toBe(2);
+  expect(within(summary).getByText("50")).toBeTruthy();
+});
+
+test("the keys list filters by search and pages ten keys at a time", async () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({
+    ...key,
+    id: `m${i}`,
+    name: `key-${String(i).padStart(2, "0")}`,
+  }));
+  fake.listKmsKeys.mockResolvedValueOnce([...many, signing]);
+  render(<LiveKeys say={vi.fn()} />);
+  expect(await screen.findByText("key-00")).toBeTruthy();
+  expect(screen.queryByText("releases")).toBeNull();
+  expect(screen.getByText("1–10 of 13 keys")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
+  expect(screen.getByText("releases")).toBeTruthy();
+  expect(screen.getByText("11–13 of 13 keys")).toBeTruthy();
+  // A search starts again on the first page.
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search keys" }), { target: { value: "ed25519" } });
+  expect(screen.getByText("releases")).toBeTruthy();
+  expect(screen.queryByText("key-00")).toBeNull();
 });
 
 test("a new key is AES-256-GCM unless another type is picked, and opens on its page", async () => {
@@ -144,6 +169,7 @@ test("someone who may not read the keys gets one note instead of an error", asyn
 test("a key's page offers only its own operations, and a tick changes the agent's grant", async () => {
   const say = vi.fn();
   render(<LiveKeys sub="k1" say={say} />);
+  fireEvent.mouseDown(await screen.findByRole("tab", { name: /Access/ }));
   const decrypt = await screen.findByRole("checkbox", { name: "ci may decrypt with orders" });
   expect(screen.queryByRole("checkbox", { name: /may sign with orders/ })).toBeNull();
   expect(screen.getByRole("checkbox", { name: "reviewer may data key with orders" })).toBeTruthy();
@@ -161,6 +187,7 @@ test("rotating and turning off automatic rotation go to the API", async () => {
   fireEvent.click(await screen.findByRole("button", { name: /Rotate now/ }));
   await waitFor(() => expect(say).toHaveBeenCalledWith("Rotated orders to version 3"));
   expect(fake.rotateKmsKey).toHaveBeenCalledWith("k1");
+  fireEvent.mouseDown(screen.getByRole("tab", { name: /Versions/ }));
   // Retiring v1 sets the oldest accepted version to 2, after a second click.
   fireEvent.click(screen.getByRole("button", { name: "Retire" }));
   fireEvent.click(await screen.findByRole("button", { name: "Retire" }));
@@ -190,6 +217,14 @@ test("activity reads the ledger's KMS events, refusals with their reason", async
 
 test("settings show the plan's KMS usage", async () => {
   render(<LiveSettings say={vi.fn()} />);
-  expect(await screen.findByText("2 of 3")).toBeTruthy();
-  expect(screen.getByText("10 of 1,000")).toBeTruthy();
+  const keys = await screen.findByRole("meter", { name: "Keys" });
+  expect([keys.getAttribute("aria-valuenow"), keys.getAttribute("aria-valuemax")]).toEqual(["2", "3"]);
+  const ops = screen.getByRole("meter", { name: "Operations this month (UTC)" });
+  expect([ops.getAttribute("aria-valuenow"), ops.getAttribute("aria-valuemax")]).toEqual(["10", "1000"]);
+});
+
+test("a key's activity tab lists only that key's events", async () => {
+  render(<LiveKeys sub="k1" say={vi.fn()} />);
+  fireEvent.mouseDown(await screen.findByRole("tab", { name: /Activity/ }));
+  expect(await screen.findByText("The agent's access does not include this operation")).toBeTruthy();
 });

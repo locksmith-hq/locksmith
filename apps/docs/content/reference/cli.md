@@ -63,6 +63,7 @@ nav: smith CLI
 | `smith login --user` | Sign in as a user in a browser (device grant); the token is kept in the OS keystore. See [Sign in as a user](#sign-in-as-a-user). |
 | `smith grants` | List the secrets this agent may use (names and hosts, never values). |
 | `smith relay <url>` | Call an upstream through the gateway, which attaches the granted secret; output is redacted. |
+| `smith kms <operation> <key>` | Encrypt, decrypt, sign, verify or MAC with a Locksmith key (`kms_…`) the agent was given; the key never leaves Locksmith. See [Keys (KMS)](../self-hosting/kms.md#use-a-key-from-an-agent). |
 | `smith mcp bridge <name>` | Serve a gateway-held MCP server over stdio, so the agent's MCP file holds no credential. |
 
 ## Agents and audit

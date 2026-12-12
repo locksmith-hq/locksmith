@@ -10,6 +10,7 @@
 //! extends its export (stderr names the org and `seq`; the other orgs are still exported), 2
 //! when export could not run.
 
+use secrecy::SecretString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -134,7 +135,11 @@ fn main() -> ExitCode {
     let args = match Cli::parse().cmd {
         Cmd::Verify(args) => args,
         Cmd::Export(args) => return export(&args),
-        Cmd::Pull(args) => return pull(&args),
+        Cmd::Pull(mut args) => {
+            // Out of the parsed flags into a secret type at once: no copy stays behind.
+            let token = SecretString::from(std::mem::take(&mut args.token));
+            return pull(&args, token);
+        }
     };
     if args.checkpoints_from.is_some() && !args.db {
         eprintln!("locksmith-audit: --checkpoints-from needs --db");
@@ -191,7 +196,7 @@ fn report(o: &Outcome, json: bool) -> ExitCode {
     ExitCode::from(1)
 }
 
-fn pull(args: &PullArgs) -> ExitCode {
+fn pull(args: &PullArgs, token: SecretString) -> ExitCode {
     let pinned = match args.config.as_deref().map(load_keys).transpose() {
         Ok(p) => p,
         Err(e) => {
@@ -200,16 +205,17 @@ fn pull(args: &PullArgs) -> ExitCode {
         }
     };
     let pinned_given = pinned.is_some();
-    let run = || -> Result<(pull::Pulled, locksmith_audit::Outcome), locksmith_audit::Error> {
-        let api = pull::Api::new(&args.url, args.token.clone())?;
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| locksmith_audit::Error::Api(format!("runtime: {e}")))?;
-        let pulled = rt.block_on(pull::pull(&api, &args.dir))?;
-        let keys = pull::keys_for(pinned, &pulled)?;
-        Ok((pulled, verify_dir(&args.dir, &keys)?))
-    };
+    let run =
+        move || -> Result<(pull::Pulled, locksmith_audit::Outcome), locksmith_audit::Error> {
+            let api = pull::Api::new(&args.url, token)?;
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| locksmith_audit::Error::Api(format!("runtime: {e}")))?;
+            let pulled = rt.block_on(pull::pull(&api, &args.dir))?;
+            let keys = pull::keys_for(pinned, &pulled)?;
+            Ok((pulled, verify_dir(&args.dir, &keys)?))
+        };
     match run() {
         Ok((pulled, outcome)) => {
             if !args.json {

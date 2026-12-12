@@ -21,6 +21,7 @@ use ls_audit::export::{
     BatchProblem, Cursor, check_batch, parse_checkpoint_line, parse_event_line,
 };
 use ls_audit::verifier::KeyRing;
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -55,17 +56,18 @@ pub struct Pulled {
 /// A client of the Locksmith API with a bearer token.
 pub struct Api {
     base: String,
-    token: String,
+    token: SecretString,
     client: reqwest::Client,
 }
 
 impl Api {
-    pub fn new(base: &str, token: String) -> Result<Self, Error> {
+    pub fn new(base: &str, token: SecretString) -> Result<Self, Error> {
         let base = base.trim_end_matches('/').to_owned();
-        if !(base.starts_with("https://")
-            || base.starts_with("http://localhost")
-            || base.starts_with("http://127.0.0.1"))
-        {
+        // Compare the parsed host, not a prefix: `http://localhost.example` is another host.
+        let url = reqwest::Url::parse(&base)
+            .map_err(|_| Error::Config("--url is not an address".into()))?;
+        let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+        if !(url.scheme() == "https" || (url.scheme() == "http" && local)) {
             return Err(Error::Config(
                 "--url must be https (http only for localhost)".into(),
             ));
@@ -85,7 +87,7 @@ impl Api {
         let response = self
             .client
             .get(&url)
-            .bearer_auth(&self.token)
+            .bearer_auth(self.token.expose_secret())
             .send()
             .await
             .map_err(|e| Error::Api(format!("{}: {}", self.base, e.without_url())))?;

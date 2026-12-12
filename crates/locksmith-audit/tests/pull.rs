@@ -135,18 +135,18 @@ async fn a_rewritten_event_or_a_checkpoint_by_an_untrusted_key_fails() {
 
 #[test]
 fn a_plain_http_address_other_than_localhost_is_refused() {
-    let r = run(
-        &[
-            "pull",
-            "--url",
-            "http://locksmith.example",
-            "--dir",
-            "/tmp/x",
-        ],
-        &[("LOCKSMITH_TOKEN", TOKEN)],
-    );
-    assert_eq!(r.code, 2, "{}", r.stderr);
-    assert!(r.stderr.contains("https"), "{}", r.stderr);
+    for url in [
+        "http://locksmith.example",
+        "http://localhost.attacker.example",
+        "http://127.0.0.1.nip.io",
+    ] {
+        let r = run(
+            &["pull", "--url", url, "--dir", "/tmp/x"],
+            &[("LOCKSMITH_TOKEN", TOKEN)],
+        );
+        assert_eq!(r.code, 2, "{url}: {}", r.stderr);
+        assert!(r.stderr.contains("https"), "{url}: {}", r.stderr);
+    }
 }
 
 #[tokio::test]
@@ -166,7 +166,7 @@ async fn a_server_that_pairs_another_key_with_the_real_fingerprint_is_refused() 
         })))
         .mount(&server)
         .await;
-    let api = locksmith_audit::pull::Api::new(&server.uri(), TOKEN.to_owned()).unwrap();
+    let api = locksmith_audit::pull::Api::new(&server.uri(), TOKEN.to_owned().into()).unwrap();
     let Err(err) = api.server_key().await else {
         panic!("a key whose fingerprint does not match was taken");
     };

@@ -29,6 +29,7 @@ tempfile = "3.27"
 # `pull`: the API over the workspace's one outbound TLS policy.
 ls-http = { path = "../ls-http" }
 reqwest = { version = "0.13.5", default-features = false }
+secrecy = "0.10"
 # The checkpoint key's fingerprint, computed from the key `pull` verifies with.
 hex = "0.4"
 sha2 = "0.10"

@@ -3084,6 +3084,7 @@ dependencies = [
  "ls-http",
  "ls-pg-test",
  "reqwest",
+ "secrecy",
  "serde_json",
  "sha2 0.10.9",
  "sqlx-core",

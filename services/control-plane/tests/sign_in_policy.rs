@@ -78,6 +78,16 @@ impl SignInPolicy for Connection {
         };
         Box::pin(async move { Ok(verdict) })
     }
+
+    fn invite_refusal<'a>(
+        &'a self,
+        _c: &'a mut ls_control_plane::db::sql::PgConnection,
+        _org_id: Uuid,
+        email: &'a str,
+    ) -> PolicyFuture<'a, Option<String>> {
+        let managed = email.ends_with("@managed.test");
+        Box::pin(async move { Ok(managed.then(|| "Added by your directory".to_owned())) })
+    }
 }
 
 async fn world() -> (World, Arc<Connection>) {
@@ -305,4 +315,65 @@ async fn a_connection_identity_cannot_take_an_invite_sent_to_its_address() {
         .post("/v1/invites/accept", json!({ "token": token }))
         .await;
     assert!(r.status.is_success(), "{:?}", r.body);
+}
+
+#[tokio::test]
+async fn the_policy_can_refuse_an_invite_to_an_address_a_directory_manages() {
+    let (w, _policy) = world().await;
+    let (_, org) = acme(&w).await;
+    let refused = w
+        .as_("alice")
+        .org(org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "Dana@Managed.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert_eq!(refused.body["detail"], "Added by your directory");
+    assert_eq!(w.count("invites", org, "true").await, 0);
+    // Other addresses (a contractor, say) are still invited.
+    w.as_("alice")
+        .org(org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "erin@elsewhere.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn an_invite_made_before_the_address_was_managed_is_refused_when_taken() {
+    let (w, _policy) = world().await;
+    let (_, org) = acme(&w).await;
+    // Made while the address was not managed (the test policy manages only @managed.test), then the address moved.
+    let invite = w
+        .as_("alice")
+        .org(org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "frank@later.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let token = invite.body["token"].as_str().unwrap().to_owned();
+    w.exec("UPDATE invites SET email = 'frank@managed.test'", &[])
+        .await;
+    let frank = json!({ "email": "frank@managed.test", "identity_provider": "google" });
+    let r = w
+        .as_with("frank", frank)
+        .post("/v1/invites/accept", json!({ "token": token }))
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert_eq!(r.body["detail"], "Added by your directory");
+    let frank_id: Uuid = w
+        .row("SELECT id FROM users WHERE subject = $1", "frank")
+        .await
+        .get("id");
+    assert_eq!(
+        w.count("memberships", org, &format!("user_id = '{frank_id}'"))
+            .await,
+        0
+    );
 }

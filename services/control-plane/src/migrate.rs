@@ -357,6 +357,16 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "integration sync auto run",
         include_str!("../migrations/0070_integration_sync_auto_run.sql"),
     ),
+    (
+        71,
+        "workspace_holds",
+        include_str!("../migrations/0071_workspace_holds.sql"),
+    ),
+    (
+        72,
+        "workspace_hold_notifications",
+        include_str!("../migrations/0072_workspace_hold_notifications.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

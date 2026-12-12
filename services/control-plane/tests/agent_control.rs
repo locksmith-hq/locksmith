@@ -324,22 +324,41 @@ async fn pausing_and_resuming_every_agent_is_recorded_once_per_change() {
     assert_eq!(get(y.0).await, json!({ "paused": false }));
     assert_eq!(
         w.count(
-            "agents",
+            "workspace_holds",
             x.0,
-            "(SELECT agents_paused FROM orgs WHERE id = $1)"
+            "key = 'admin.agents' AND lifted_at IS NULL AND org_id = $1"
         )
         .await,
         1
     );
     put(json!({ "paused": false })).await.expect(StatusCode::OK);
+    // The pause is the workspace's `admin.agents` hold: each change is recorded as the hold and as
+    // the pause people know.
+    let org = Some(format!("org:{}", x.0));
+    let by = "service:dev_auth".to_owned();
     assert_eq!(
         events(&w, x.0).await,
-        ["agents.paused", "agents.resumed"].map(|kind| (
-            kind.to_owned(),
-            "service:dev_auth".to_owned(),
-            Some(format!("org:{}", x.0)),
-            json!({}),
-        ))
+        [
+            (
+                "workspace.held".to_owned(),
+                by.clone(),
+                org.clone(),
+                json!({ "hold": "admin.agents", "stops": "agents" }),
+            ),
+            (
+                "agents.paused".to_owned(),
+                by.clone(),
+                org.clone(),
+                json!({})
+            ),
+            (
+                "workspace.released".to_owned(),
+                by.clone(),
+                org.clone(),
+                json!({ "hold": "admin.agents" }),
+            ),
+            ("agents.resumed".to_owned(), by, org, json!({})),
+        ]
     );
 
     for bad in [

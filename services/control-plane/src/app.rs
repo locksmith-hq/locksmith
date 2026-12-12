@@ -148,6 +148,7 @@ pub struct AppState {
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
+    holds: crate::holds::HoldGate,
     flags: Arc<dyn ls_flags::FlagReader>,
 }
 
@@ -175,12 +176,33 @@ impl AppState {
             agent_oauth: None,
             mailer: None,
             single: None,
+            holds: crate::holds::HoldGate::default(),
             flags: Arc::new(ls_flags::Flags::code_defaults()),
         }
     }
 
     /// Revoke the person's consent at the issuer after a hub MCP client revoke (M1 task 4.2).
     /// Without one that step is skipped.
+    /// Keep `routes` open while a workspace hold stops `changes` ([`crate::holds`]): a paid
+    /// build's own routes that lift a hold, such as paying an overdue bill.
+    pub fn with_hold_exempt(
+        mut self,
+        routes: impl IntoIterator<Item = crate::holds::Exempt>,
+    ) -> Self {
+        self.holds = self.holds.exempting(routes);
+        self
+    }
+
+    /// The workspace-hold check and its cache.
+    pub fn hold_gate(&self) -> &crate::holds::HoldGate {
+        &self.holds
+    }
+
+    /// Read `org_id`'s holds again on the next request, after placing or lifting one.
+    pub fn forget_holds(&self, org_id: uuid::Uuid) {
+        self.holds.forget(org_id);
+    }
+
     /// The web console's origins (already validated by the configuration) that CORS allows.
     pub fn with_web_origins(mut self, origins: &[String]) -> Self {
         self.web_origins = origins

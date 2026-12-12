@@ -897,6 +897,8 @@ pub(super) enum Outcome {
     Malformed,
     UnknownAgent,
     WrongSecret,
+    /// A workspace hold stops agents ([`crate::holds`]).
+    Held,
     Database(Kind),
     Internal,
 }
@@ -908,6 +910,7 @@ impl Outcome {
             Outcome::Malformed => "malformed",
             Outcome::UnknownAgent => "unknown_agent",
             Outcome::WrongSecret => "wrong_secret",
+            Outcome::Held => "workspace_held",
             Outcome::Database(_) => "database_error",
             Outcome::Internal => "internal_error",
         }
@@ -930,6 +933,7 @@ impl Outcome {
             Outcome::Malformed | Outcome::UnknownAgent | Outcome::WrongSecret => {
                 ApiError::unauthenticated()
             }
+            Outcome::Held => held_error(),
             Outcome::Database(kind) => ApiError::bare(kind),
             Outcome::Internal => ApiError::bare(Kind::Internal),
         }
@@ -940,6 +944,14 @@ impl Outcome {
 /// (an unknown agent costs the same Argon2id work), then sign.
 async fn mint(state: &AppState, input: AgentTokenRequest) -> Result<MintedToken, Outcome> {
     mint_for(state, input.enrollment_secret).await
+}
+
+/// `423 workspace-held` for a token refused because a workspace hold stops agents.
+pub(super) fn held_error() -> ApiError {
+    ApiError::new(
+        Kind::WorkspaceHeld,
+        "This workspace is on hold, so its agents cannot sign in until it is lifted.",
+    )
 }
 
 /// [`mint`] for an enrollment secret presented any other way (the OAuth refresh grant).
@@ -977,6 +989,17 @@ pub(super) async fn mint_for(
     })
     .await
     .map_err(|_| Outcome::Internal)?;
+    if verified {
+        // No token for an agent of a workspace whose holds stop agents.
+        let holds = state
+            .hold_gate()
+            .holds(state, org_id)
+            .await
+            .map_err(|e| Outcome::Database(e.kind))?;
+        if holds.stopping(crate::holds::stop::AGENTS).is_some() {
+            return Err(Outcome::Held);
+        }
+    }
     match (found, verified) {
         (_, true) => signer
             .mint(agent_id, org_id, OffsetDateTime::now_utc())

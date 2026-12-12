@@ -364,12 +364,8 @@ pub async fn pause(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let paused: Option<bool> =
-                    sql::query_scalar("SELECT agents_paused FROM orgs WHERE id = $1")
-                        .bind(org.org_id)
-                        .fetch_optional(c)
-                        .await?;
-                Ok::<_, ApiError>(paused.unwrap_or(false))
+                let holds = crate::holds::active(c, org.org_id).await?;
+                Ok::<_, ApiError>(holds.stopping(crate::holds::stop::AGENTS).is_some())
             })
         })
         .await?;
@@ -401,16 +397,22 @@ pub async fn set_pause(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let changed = sql::query(
-                    "UPDATE orgs SET agents_paused = $2, updated_at = now() \
-                     WHERE id = $1 AND agents_paused <> $2",
-                )
-                .bind(org.org_id)
-                .bind(paused)
-                .execute(&mut *c)
-                .await?
-                .rows_affected();
-                if changed > 0 {
+                // The pause is the workspace's `admin.agents` hold (crate::holds).
+                let changed = if paused {
+                    crate::holds::place(
+                        c,
+                        org.org_id,
+                        crate::holds::key::ADMIN_AGENTS,
+                        &[crate::holds::stop::AGENTS],
+                        "An admin paused every agent of this workspace.",
+                        org.actor(),
+                    )
+                    .await?
+                } else {
+                    crate::holds::lift(c, org.org_id, crate::holds::key::ADMIN_AGENTS, org.actor())
+                        .await?
+                };
+                if changed {
                     let event = audit::agents_paused(org.actor(), org.org_id, paused);
                     audit::append(c, org.org_id, &event).await?;
                 }
@@ -418,7 +420,9 @@ pub async fn set_pause(
             })
         })
         .await?;
-    Ok(Json(AgentPause { paused }))
+    state.forget_holds(org.org_id);
+    // Paused stays true while any other hold stops agents (a billing suspension).
+    pause(State(state), org).await
 }
 
 /// How long a block lasts: an hour, a day, or until someone unblocks the agent.

@@ -806,8 +806,16 @@ mod tests {
         let (resp, body) = post(&app, Some(&bearer), HOST).await;
         assert_eq!(resp.status(), StatusCode::OK, "no hold: {body}");
 
+        // A reached quota stops only the relay: MCP itself keeps answering.
         src.set(AccessState {
             relay_held: true,
+            ..Default::default()
+        });
+        let (resp, body) = post(&app, Some(&bearer), HOST).await;
+        assert_eq!(resp.status(), StatusCode::OK, "relay-only hold: {body}");
+
+        src.set(AccessState {
+            agents_held: true,
             ..Default::default()
         });
         let (resp, body) = post(&app, Some(&bearer), HOST).await;

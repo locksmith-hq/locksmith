@@ -334,6 +334,26 @@ async fn mcp_relay_to_another_host_says_how_to_bind_it() {
     assert!(text.contains(&h.origin()), "{text}");
     assert!(text.contains("Bindings page"), "{text}");
     assert!(text.contains("LOCKSMITH_INTERNAL_HOSTS"), "{text}");
+    // A key with no binding at all is refused for another reason: no binding text then.
+    h.grants.set(
+        AGENT,
+        vec![
+            grant(SECRET, "STRIPE_KEY", None),
+            grant(UNBOUND, "OTHER", None),
+        ],
+    );
+    let msg = call_tool(
+        &h,
+        &sid,
+        "relay_http_request",
+        json!({"secret_id": UNBOUND, "version": 1, "method": "GET",
+               "url": format!("{}/x", h.origin())}),
+    )
+    .await;
+    assert_eq!(msg["result"]["isError"], true, "{msg}");
+    let err = structured(&msg)["error"].clone();
+    assert_eq!(err["code"], "denied", "{msg}");
+    assert!(err["message"].is_null(), "{msg}");
     assert_eq!(h.kms_calls().await, 0);
 }
 

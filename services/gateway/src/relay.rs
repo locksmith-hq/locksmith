@@ -203,7 +203,7 @@ impl Relay {
     }
 
     /// The relay binding of `secret_id`: configured, or pinned by this app.
-    fn binding_for(&self, secret_id: Uuid) -> Option<Binding> {
+    pub(crate) fn binding_for(&self, secret_id: Uuid) -> Option<Binding> {
         if let Some(b) = self.bindings.relay_for(secret_id) {
             return Some(b.clone());
         }

@@ -85,16 +85,12 @@ fn no_grant_for_id() -> CallToolResult {
 }
 
 /// The refusal for a URL whose host is not the one the key is bound to, saying how to bind it.
-fn not_bound_here(origin: Option<&str>) -> CallToolResult {
-    let bound = origin.map_or_else(
-        || "This key is not bound to that host.".to_owned(),
-        |o| format!("This key can be sent only to {o}, the host it is bound to."),
-    );
+fn not_bound_here(origin: &str) -> CallToolResult {
     tool_error_message(
         "denied",
         403,
         &format!(
-            "{bound} To use it with another host, such as a self-hosted GitLab, a workspace \
+            "This key can be sent only to {origin}, the host it is bound to. To use it with another host, such as a self-hosted GitLab, a workspace \
              owner or admin binds the key to that host on the Bindings page of the Locksmith \
              console. On a self-hosted install, an internal host must also be listed in \
              LOCKSMITH_INTERNAL_HOSTS. Do not retry with another URL."
@@ -266,12 +262,14 @@ async fn relay_http_request(
             }
         }
     }
-    // The origin the key is bound to here, for a refusal of another host.
+    // The origin the key is bound to here (saved or pinned by a first use), for a refusal of
+    // another host. A key with no binding is refused for other reasons: no binding text then.
     let bound_origin = args
         .get("secret_id")
         .and_then(Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok())
-        .map(|id| relay.bindings().relay_for(id).map(|b| b.origin.clone()));
+        .and_then(|id| relay.binding_for(id))
+        .map(|b| b.origin);
     let body = serde_json::to_vec(&Value::Object(args))
         .map_err(|_| McpError::invalid_params("invalid arguments", None))?;
     let limit = relay.options().max_response_body.saturating_mul(2) + 64 * 1024;
@@ -298,7 +296,7 @@ async fn relay_http_request(
         && status == StatusCode::FORBIDDEN
         && let Some(origin) = bound_origin
     {
-        return Ok(not_bound_here(origin.as_deref()));
+        return Ok(not_bound_here(&origin));
     }
     Ok(match slug(parsed.get("reason")) {
         Some(reason) => tool_error_reason(code, reason, status.as_u16()),

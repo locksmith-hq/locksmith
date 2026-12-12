@@ -3,8 +3,11 @@
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
+import { Field, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
+import { Input } from "@locksmith-hq/ui/input";
 import { Mark } from "@locksmith-hq/ui/mark";
-import { useState } from "react";
+import { Building2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
 import type { AuthService, Provider } from "./auth";
@@ -57,6 +60,27 @@ const MailIcon = () => (
 );
 const ICONS: Record<Provider, React.ReactNode> = { github: <GitHubMark />, google: <GoogleG />, email: <MailIcon /> };
 
+/** What an invite link's page may know before sign-in (`POST /v1/invites/preview`). */
+export interface InviteInfo {
+  email: string;
+  /** The workspace's name. */
+  workspace?: string;
+  /** The role the invite gives: owner, admin or member. */
+  role?: string;
+}
+
+const ROLE_NAMES: Record<string, string> = { owner: "an owner", admin: "an admin", member: "a member" };
+
+/** The invite page's title: the workspace by name when the API told it. */
+export function inviteTitle(invite?: InviteInfo): string | undefined {
+  return invite?.workspace ? `Join ${invite.workspace}` : undefined;
+}
+
+/** The invited role in words ("an admin"), when the API told it. */
+export function inviteRole(invite: InviteInfo): string | undefined {
+  return invite.role ? ROLE_NAMES[invite.role] : undefined;
+}
+
 /** What a setup or invite link in the address bar asks of the person signing in, if it holds one. */
 export function linkPurpose(hash: string): { title: string; text: string } | undefined {
   if (/^#\/setup\/[\w-]+$/.test(hash))
@@ -72,17 +96,74 @@ export function linkPurpose(hash: string): { title: string; text: string } | und
   return undefined;
 }
 
+/**
+ * Single sign-on: a work email, then the company's own sign-in page. Opened from "Continue with single sign-on".
+ * `onCancel` goes back to the other ways to sign in.
+ */
+function SingleSignOn({
+  start,
+  initialEmail,
+  onCancel,
+}: {
+  start: (email: string) => Promise<boolean>;
+  initialEmail?: string;
+  onCancel: () => void;
+}) {
+  const [email, setEmail] = useState(initialEmail ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(undefined);
+    const started = await start(email.trim()).catch(() => false);
+    // Started: the browser is on its way to the company's sign-in page.
+    if (!started) {
+      setBusy(false);
+      setError("Single sign-on isn't set up for this address. Sign in another way, or ask your admin.");
+    }
+  };
+  return (
+    <form className="flex w-full flex-col gap-3 text-left" onSubmit={(e) => void submit(e)} noValidate>
+      <Field data-invalid={error ? true : undefined}>
+        <FieldLabel htmlFor="sso-email">Work email</FieldLabel>
+        <Input
+          id="sso-email"
+          type="email"
+          autoComplete="email"
+          autoFocus
+          required
+          placeholder="you@company.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "sso-email-error" : undefined}
+        />
+        {error && <FieldError id="sso-email-error">{error}</FieldError>}
+      </Field>
+      <Button type="submit" size="lg" className="w-full" disabled={busy || !email.includes("@")}>
+        {busy ? "Opening your company's sign-in…" : "Continue"}
+      </Button>
+      <Button type="button" variant="ghost" className="w-full" onClick={onCancel}>
+        Other ways to sign in
+      </Button>
+    </form>
+  );
+}
+
 export function SignIn({
   auth,
   notice,
-  invitedEmail,
+  invite,
 }: {
   auth: AuthService;
   notice?: string;
-  /** The address an invite link in the address bar is for, when the API told it: the issuer's page fills it in. */
-  invitedEmail?: string;
+  /** What an invite link in the address bar is for, when the API told it: the issuer's page fills the address in. */
+  invite?: InviteInfo;
 }) {
+  const invitedEmail = invite?.email;
   const providers = auth.providers ?? ["github", "google", "email"];
+  const [sso, setSso] = useState(false);
   const purpose = linkPurpose(location.hash);
   const linkFirst = !!purpose && !!auth.signUp;
   // Hovering the mark unlocks it, as on the console sidebar and the design-system site.
@@ -99,12 +180,13 @@ export function SignIn({
         </h1>
         {purpose ? (
           <>
-            <h2 className="m-0 text-lg font-semibold">{purpose.title}</h2>
+            <h2 className="m-0 text-lg font-semibold">{inviteTitle(invite) ?? purpose.title}</h2>
             <p className="m-0 mb-1.5 text-[15px] leading-[22px] text-muted-foreground">
-              {invitedEmail ? (
+              {invite ? (
                 <>
-                  You were invited as <strong className="text-foreground">{invitedEmail}</strong>. Sign in or create an
-                  account with that address.
+                  You were invited{inviteRole(invite) ? <> as {inviteRole(invite)}</> : null}, with{" "}
+                  <strong className="text-foreground">{invite.email}</strong>. Sign in or create an account with that
+                  address.
                 </>
               ) : (
                 purpose.text
@@ -121,27 +203,37 @@ export function SignIn({
             <AlertDescription>{notice}</AlertDescription>
           </Alert>
         )}
-        <section aria-label="Sign in" className="flex w-full flex-col gap-2.5">
-          {/* A setup or invite link is mostly opened by someone with no account yet: that comes first. */}
-          {linkFirst && (
-            <Button size="lg" className="w-full" onClick={() => void auth.signUp?.(invitedEmail)}>
-              Create an account
-            </Button>
-          )}
-          {providers.map((p, i) => (
-            <Button
-              key={p}
-              variant={i === 0 && !linkFirst ? "default" : "outline"}
-              size="lg"
-              className="w-full"
-              onClick={() => void auth.signIn(p, invitedEmail)}
-            >
-              {ICONS[p]}
-              {CHOICES[p]}
-            </Button>
-          ))}
-        </section>
-        {linkFirst ? (
+        {sso && auth.singleSignOn ? (
+          <SingleSignOn start={auth.singleSignOn} initialEmail={invitedEmail} onCancel={() => setSso(false)} />
+        ) : (
+          <section aria-label="Sign in" className="flex w-full flex-col gap-2.5">
+            {/* A setup or invite link is mostly opened by someone with no account yet: that comes first. */}
+            {linkFirst && (
+              <Button size="lg" className="w-full" onClick={() => void auth.signUp?.(invitedEmail)}>
+                Create an account
+              </Button>
+            )}
+            {providers.map((p, i) => (
+              <Button
+                key={p}
+                variant={i === 0 && !linkFirst ? "default" : "outline"}
+                size="lg"
+                className="w-full"
+                onClick={() => void auth.signIn(p, invitedEmail)}
+              >
+                {ICONS[p]}
+                {CHOICES[p]}
+              </Button>
+            ))}
+            {auth.singleSignOn && (
+              <Button variant="outline" size="lg" className="w-full" onClick={() => setSso(true)}>
+                <Building2 aria-hidden="true" />
+                Continue with single sign-on
+              </Button>
+            )}
+          </section>
+        )}
+        {sso && auth.singleSignOn ? null : linkFirst ? (
           <p className="m-0 mt-1.5 text-sm text-muted-foreground">Already have an account? Sign in with it above.</p>
         ) : auth.signUp ? (
           <p className="m-0 mt-1.5 text-sm text-muted-foreground">

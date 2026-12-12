@@ -2580,10 +2580,20 @@
           "email": {
             "description": "The address the invite was sent to: the sign-in page fills it in.",
             "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/OrgRole",
+            "description": "The role the invite gives."
+          },
+          "workspace": {
+            "description": "The name of the workspace the invite is to, as the invite email names it.",
+            "type": "string"
           }
         },
         "required": [
-          "email"
+          "email",
+          "workspace",
+          "role"
         ],
         "type": "object"
       },
@@ -16484,7 +16494,7 @@
             "description": "Service unavailable"
           }
         },
-        "summary": "Read the address an invite link is for",
+        "summary": "Read who an invite link is for, and to which workspace and role",
         "tags": [
           "members"
         ]

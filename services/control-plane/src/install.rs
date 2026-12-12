@@ -6,7 +6,9 @@
 //!   workspace (`POST /v1/setup`). The token lives only in this process, as its SHA-256: a restart before anyone
 //!   used it prints a new one, and once used it is gone.
 //! * After that, sign-up is invite-only: a new identity gets in only with an open invite for its verified email in
-//!   the workspace, which its first sign-in accepts ([`crate::users::resolve_with`]). Anyone else is refused with
+//!   the workspace, which its first sign-in accepts ([`crate::users::resolve_with`]). A paid sign-in policy also lets
+//!   in someone it adds itself through the workspace's single sign-on connection (just-in-time, or a person the
+//!   company's directory created: [`crate::sign_in_policy::SignInPolicy::admits`]). Anyone else is refused with
 //!   `not-invited` before any row is written.
 //! * No other org can be created (`POST /v1/orgs` answers `409`). Every user still has a personal org under the
 //!   hood, as everywhere, but no request can act in it: every request is bound to the workspace and needs a

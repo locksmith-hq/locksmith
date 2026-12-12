@@ -387,7 +387,7 @@ async fn install_someone_let_in_through_a_personal_org_is_refused_everywhere() {
 }
 
 #[tokio::test]
-async fn install_an_invite_link_shows_its_address_until_it_is_used() {
+async fn install_an_invite_link_shows_its_address_workspace_and_role_until_it_is_used() {
     let (w, token) = install().await;
     let done = w
         .as_("ada")
@@ -412,7 +412,10 @@ async fn install_an_invite_link_shows_its_address_until_it_is_used() {
         .post("/v1/invites/preview", json!({ "token": link }))
         .await
         .expect(StatusCode::OK);
-    assert_eq!(seen.body, json!({ "email": "bob@acme.test" }));
+    assert_eq!(
+        seen.body,
+        json!({ "email": "bob@acme.test", "workspace": "Acme vault", "role": "member" })
+    );
     for wrong in ["A".repeat(43), "short".into()] {
         w.anonymous()
             .post("/v1/invites/preview", json!({ "token": wrong }))

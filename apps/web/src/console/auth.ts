@@ -66,6 +66,12 @@ export interface AuthService {
    * has no self sign-up: the Cognito pool is invite-only (admin-created users).
    */
   signUp?: (loginHint?: string) => Promise<void>;
+  /**
+   * Single sign-on by work email: asks the API which company connection serves the address (`POST /v1/sso/discover`)
+   * and goes to the issuer through it. Resolves `false` when no connection serves the address (nothing happens then).
+   * Absent when this build has no single sign-on.
+   */
+  singleSignOn?: (email: string) => Promise<boolean>;
   signOut(): Promise<void>;
   /** Current access token, or undefined when signed out or expired. */
   token(): string | undefined;
@@ -95,8 +101,12 @@ interface AuthConfig {
    * has only email). Unset: every way the issuer kind can have.
    */
   providers?: Provider[];
+  /** The build has single sign-on (a paid build: its API answers `POST /v1/sso/discover`). */
+  singleSignOn?: boolean;
   /** Page navigation; injectable for tests. */
   navigate?: (url: string) => void;
+  /** The API's fetch; injectable for tests. */
+  fetch?: typeof fetch;
 }
 
 /** The providers named in a comma-separated setting, in its order; undefined when it names none. */
@@ -143,6 +153,9 @@ const RESUMING_KEY = "locksmith.console.resuming";
  * purpose: a reload within this window of a real sign-in records one more sign-in, which beats missing one. */
 const RESUME_SKEW_MS = 5 * 60 * 1000;
 const PROVIDERS: readonly Provider[] = ["github", "google", "email"];
+/** What a reload goes back through: a provider, or single sign-on, whose issuer session answers without a hint. */
+type Resume = Provider | "sso";
+const RESUMES: readonly Resume[] = [...PROVIDERS, "sso"];
 const stored = (s: Storage, k: string): string | null => {
   try {
     return s.getItem(k);
@@ -238,15 +251,17 @@ export function createAuth(cfg: AuthConfig): AuthService {
   mgr.events.addAccessTokenExpired(() => expire("Your session expired. Sign in again."));
   mgr.events.addSilentRenewError(() => expire("Your session expired. Sign in again."));
 
+  const call = cfg.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const api = (path: string, token: string) =>
-    fetch(`${cfg.apiBase ?? ""}${path}`, {
+    call(`${cfg.apiBase ?? ""}${path}`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
       cache: "no-store",
     });
 
-  const go = async (provider: Provider, loginHint?: string) => {
-    const hint = host ? COGNITO_IDPS[provider] : IDP_HINTS[provider];
+  /** To the issuer, through `idp` when given (a company connection), else through the provider's own hint. */
+  const go = async (provider: Resume, loginHint?: string, idp?: string) => {
+    const hint = idp ?? (provider === "sso" ? undefined : host ? COGNITO_IDPS[provider] : IDP_HINTS[provider]);
     await mgr.redirectToSignin({
       state: { returnTo: here(), provider },
       extraQueryParams: {
@@ -265,8 +280,8 @@ export function createAuth(cfg: AuthConfig): AuthService {
       const q = new URLSearchParams(window.location.search);
       if (!(q.has("code") || q.has("error")) || !q.has("state")) {
         // A reload or a new tab of someone who signed in here: back through the same provider, once.
-        const last = stored(localStorage, RESUME_KEY) as Provider | null;
-        if (last && PROVIDERS.includes(last) && !stored(sessionStorage, RESUMING_KEY)) {
+        const last = stored(localStorage, RESUME_KEY) as Resume | null;
+        if (last && RESUMES.includes(last) && !stored(sessionStorage, RESUMING_KEY)) {
           store(sessionStorage, RESUMING_KEY, String(Date.now()));
           await go(last);
           return;
@@ -277,7 +292,7 @@ export function createAuth(cfg: AuthConfig): AuthService {
       }
       try {
         const u = await mgr.signinCallback(window.location.href);
-        const back = u?.state as { returnTo?: string; provider?: Provider } | undefined;
+        const back = u?.state as { returnTo?: string; provider?: Resume } | undefined;
         const returnTo = safeReturnTo(back?.returnTo);
         window.history.replaceState(null, "", returnTo); // drop code and state from the URL
         if (!u) {
@@ -304,7 +319,7 @@ export function createAuth(cfg: AuthConfig): AuthService {
           return;
         }
         store(sessionStorage, RESUMING_KEY, null);
-        if (back?.provider && PROVIDERS.includes(back.provider)) store(localStorage, RESUME_KEY, back.provider);
+        if (back?.provider && RESUMES.includes(back.provider)) store(localStorage, RESUME_KEY, back.provider);
         adopt(u);
       } catch {
         forget();
@@ -314,6 +329,25 @@ export function createAuth(cfg: AuthConfig): AuthService {
       }
     },
     signIn: (p, loginHint) => go(p, loginHint),
+    singleSignOn: cfg.singleSignOn
+      ? async (email: string) => {
+          let connection: unknown;
+          try {
+            const r = await call(`${cfg.apiBase ?? ""}/v1/sso/discover`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ email }),
+              cache: "no-store",
+            });
+            connection = r.ok ? ((await r.json()) as { connection?: unknown }).connection : undefined;
+          } catch {
+            connection = undefined;
+          }
+          if (typeof connection !== "string" || !connection) return false;
+          await go("sso", email, connection);
+          return true;
+        }
+      : undefined,
     // Keycloak opens registration on `prompt=create`; Cognito's managed login serves it at /signup, which takes
     // the same query as /oauth2/authorize. The return path is kept, so an invite link survives sign-up.
     signUp:

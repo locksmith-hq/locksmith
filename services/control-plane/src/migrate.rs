@@ -392,6 +392,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "certificates",
         include_str!("../migrations/0077_certificates.sql"),
     ),
+    (
+        79,
+        "drop_production_first_use_pins",
+        include_str!("../migrations/0079_drop_production_first_use_pins.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

@@ -42,6 +42,7 @@ import { requestsFrom } from "./pages/gateway-live";
 import { toAction } from "./session-actions";
 import { live } from "./paid";
 import { PLAN_LIMIT, setLivePlan } from "./plans";
+import { setLiveFlags } from "./flags";
 import { NOW } from "./time";
 
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -1254,6 +1255,12 @@ export async function load(
   setLivePlan(
     await Promise.resolve()
       .then(() => api.entitlements())
+      .catch(() => null),
+  );
+  // Release toggles are not needed either: an API that cannot answer leaves every flag on its code default.
+  setLiveFlags(
+    await Promise.resolve()
+      .then(() => api.flags())
       .catch(() => null),
   );
   // Policies are not needed to open the console either: an API without them shows the defaults, which it enforces.

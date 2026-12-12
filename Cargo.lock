@@ -3190,6 +3190,7 @@ dependencies = [
  "ls-crypto",
  "ls-entitlements",
  "ls-envelope",
+ "ls-flags",
  "ls-http",
  "ls-kms",
  "ls-mcp-server",

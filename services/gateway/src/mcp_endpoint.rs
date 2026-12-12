@@ -458,6 +458,16 @@ pub(crate) fn is_blocked(context: &RequestContext<RoleServer>) -> bool {
         .is_some_and(|p| p.extensions.get::<AgentBlocked>().is_some())
 }
 
+/// `403 workspace_held`: a workspace hold stops agent traffic, MCP tool calls included. It names
+/// no hold and no reason: the console shows those to the workspace's people.
+pub(crate) fn held() -> Response {
+    error(
+        StatusCode::FORBIDDEN,
+        "workspace_held",
+        &Uuid::new_v4().to_string(),
+    )
+}
+
 pub(crate) fn unauthorized(token_presented: bool) -> Response {
     unauthorized_with(token_presented, None)
 }
@@ -536,6 +546,10 @@ pub(crate) async fn admit(
             }
             Ok(identity)
         }
+        // A held workspace (unpaid bill, quota, quarantine) answers like the relay does, `403
+        // workspace_held`, so the agent learns to stop rather than to sign in again. Both `/mcp`
+        // and every `/mcp/upstream/{name}` tool call pass here.
+        Err(crate::auth::AuthError::Held) => Err(Box::new(held())),
         Err(e) => {
             // The reason is a fixed label, never token text.
             tracing::debug!(reason = e.as_str(), "mcp request refused");
@@ -763,6 +777,47 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK, "{body}");
         assert!(body.contains("protocolVersion"), "{body}");
         assert!(!body.contains(&t));
+    }
+
+    /// A workspace hold that stops the relay refuses MCP too, with the relay's own `403
+    /// workspace_held` (no challenge: signing in again does not help). The admin pause and a
+    /// hold that stops something else leave MCP as it was.
+    #[tokio::test]
+    async fn mcp_held_workspace_is_403_workspace_held() {
+        use crate::agent_access::testkit::StubAccess;
+        use crate::agent_access::{AccessCheck, AccessState};
+        use std::time::Duration;
+
+        let src = Arc::new(StubAccess::default());
+        let auth = Arc::new(
+            AgentAuth::new(
+                ORG,
+                Arc::new(StubJwks::with(vec![signer().jwk().clone()])),
+                JwksSettings::default(),
+            )
+            .with_access(AccessCheck::new(src.clone(), Duration::ZERO)),
+        );
+        let app = app::build(
+            AppState::new(Arc::new(ReadyFlag::new(true)))
+                .with_mcp(McpEndpoint::new(auth, &[HOST.to_owned()])),
+        );
+        let bearer = format!("Bearer {}", token(AUDIENCE, 600, ORG));
+
+        let (resp, body) = post(&app, Some(&bearer), HOST).await;
+        assert_eq!(resp.status(), StatusCode::OK, "no hold: {body}");
+
+        src.set(AccessState {
+            relay_held: true,
+            ..Default::default()
+        });
+        let (resp, body) = post(&app, Some(&bearer), HOST).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{body}");
+        assert!(body.contains("\"workspace_held\""), "{body}");
+        assert!(resp.headers().get(header::WWW_AUTHENTICATE).is_none());
+
+        src.set(AccessState::default());
+        let (resp, body) = post(&app, Some(&bearer), HOST).await;
+        assert_eq!(resp.status(), StatusCode::OK, "hold lifted: {body}");
     }
 
     #[tokio::test]

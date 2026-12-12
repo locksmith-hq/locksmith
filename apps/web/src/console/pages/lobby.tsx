@@ -18,7 +18,7 @@ import {
   type PageProps,
   type Pages,
 } from "../kit";
-import { write } from "../live";
+import { send, write } from "../live";
 import { useSecrets, type Secret } from "./gateway-data";
 import { counted } from "../data";
 import "./lobby.css";
@@ -106,16 +106,15 @@ function Overview({ say }: PageProps) {
           size="sm"
           type="button"
           aria-label={`Remove unused grants for ${where}`}
-          onClick={() =>
-            write(
-              (r) => Promise.all(s.grants.map((g) => r.revoke(s.id, g.agent))),
-              () => {
-                edit(s.id, (x) => ({ ...x, grants: [] }));
-                say(`Removed ${plural(s.grants.length, "grant")} from ${s.name}`);
-              },
-              warn,
-            )
-          }
+          onClick={async () => {
+            // Each grant the API refused stays on screen, so a second press retries only those.
+            const done = await Promise.allSettled(s.grants.map((g) => send((r) => r.revoke(s.id, g.agent))));
+            const gone = new Set(s.grants.filter((_, i) => done[i]!.status === "fulfilled").map((g) => g.agent));
+            edit(s.id, (x) => ({ ...x, grants: x.grants.filter((g) => !gone.has(g.agent)) }));
+            if (gone.size) say(`Removed ${plural(gone.size, "grant")} from ${s.name}`);
+            if (gone.size < s.grants.length)
+              warn(`${plural(s.grants.length - gone.size, "grant")} could not be removed`);
+          }}
         >
           Remove unused {s.grants.length === 1 ? "grant" : "grants"}
         </Button>

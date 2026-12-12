@@ -22,13 +22,18 @@ export function LiveIntegrations() {
   const [providers, setProviders] = useState<IntegrationProvider[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [managed, setManaged] = useState<string[]>([]);
+  // Set when the API refused a project's connections (403): the viewer is not that project's admin.
+  const [refused, setRefused] = useState(false);
 
   useEffect(() => {
     let live = true;
     const each = projects.map((p) =>
       send((r) => r.listConnections(p.id)).then(
         (cs) => ({ project: p.id, items: cs ?? [] }),
-        () => null,
+        (e: unknown) => {
+          if ((e as { status?: number } | null)?.status === 403) setRefused(true);
+          return null;
+        },
       ),
     );
     Promise.all([send((r) => r.listIntegrationProviders()).catch(() => []), Promise.all(each)]).then(([pr, lists]) => {
@@ -66,7 +71,7 @@ export function LiveIntegrations() {
           </Button>
         )}
       </Head>
-      {loaded && managed.length === 0 ? (
+      {loaded && managed.length === 0 && refused ? (
         // The API refused every project's connections: say so, never "none yet", which would read as a fact.
         <EmptyState kind="no-access" size="compact" title="Only a project's admins see its connections">
           Ask an admin of the project to add you as one, or to make the connection on the project's Syncs page.

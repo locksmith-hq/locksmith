@@ -1,8 +1,7 @@
-// Certificates product: your own certificate authorities, post-quantum by default. Overview, the certificates they
+// Certificates product: your own certificate authorities. Overview, the certificates they
 // issued, and the authorities themselves. Reads and writes the control plane's `/v1/pki` when the console is connected
 // to one, and sample rows otherwise (./certs-data). Expiry alerts (Team) and outside roots (Enterprise) are paid pages.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@locksmith-hq/ui/chart";
@@ -80,7 +79,13 @@ type Say = PageProps["say"];
 const PAGE = 20;
 const href = (tab: string, id?: string) => `#/app/certs/${tab}${id ? `/${encodeURIComponent(id)}` : ""}`;
 const day = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
+  iso
+    ? new Date(iso).toLocaleDateString(undefined, {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : "—";
 /** Date and time in the viewer's own time zone, as the browser reports it. */
 const when = (iso: string | null | undefined) =>
   iso
@@ -115,20 +120,9 @@ const TONE: Record<CertStatus | AuthorityStatus, "live" | "warning" | "danger" |
 };
 const Status = ({ s }: { s: CertStatus | AuthorityStatus }) => <Pill tone={TONE[s]}>{s}</Pill>;
 
-/** An algorithm or key, with whether it is post-quantum. */
-function Algo({ id, pq }: { id: string; pq: boolean }) {
-  return (
-    <span className="ct-algo">
-      <span className="mono">{algorithmName(id)}</span>
-      {pq ? (
-        <Badge variant="secondary">Post-quantum</Badge>
-      ) : (
-        <Badge variant="outline" className="ct-classic">
-          Classic
-        </Badge>
-      )}
-    </span>
-  );
+/** An algorithm or key, by the name people know it by. */
+function Algo({ id }: { id: string }) {
+  return <span className="mono">{algorithmName(id)}</span>;
 }
 
 /** Reads the data once when a page opens (connected); the pages say so while it loads or when it failed. */
@@ -188,7 +182,9 @@ function Pager({
 
 // Overview: counts, what ends when, which keys are in use, and what needs someone.
 
-const one = (label: string): ChartConfig => ({ count: { label, color: "var(--chart-1)" } });
+const one = (label: string): ChartConfig => ({
+  count: { label, color: "var(--chart-1)" },
+});
 const axis = { tickLine: false, axisLine: false, fontSize: 12 } as const;
 
 function HBars({ rows, label }: { rows: { name: string; count: number }[]; label: string }) {
@@ -210,19 +206,14 @@ function Overview({ say }: PageProps) {
   const [issuing, setIssuing] = useState(false);
   if (pki.state === "error") return <Failed error={pki.error} />;
   const s = summary(pki.certificates, pki.authorities);
-  const pq = s.live ? Math.round((s.postQuantum / s.live) * 100) : 100;
   const soon = pki.certificates
     .filter((c) => certStatus(c) === "Ends soon")
     .sort((a, b) => Date.parse(a.not_after) - Date.parse(b.not_after));
   const pending = pki.authorities.filter((a) => a.status === "pending");
-  const classic = pki.authorities.filter((a) => authorityStatus(a) === "Active" && !a.post_quantum);
   const busy = pki.state === "loading";
   return (
     <section>
-      <Head
-        title="Overview"
-        sub="Your own certificate authorities and what they issued, post-quantum unless you choose otherwise."
-      >
+      <Head title="Overview" sub="Your own certificate authorities and the certificates they issued.">
         <Button onClick={() => setIssuing(true)} disabled={busy || pki.authorities.length === 0}>
           Issue certificate
         </Button>
@@ -233,24 +224,14 @@ function Overview({ say }: PageProps) {
           value={busy ? "…" : s.live}
           note={`${s.expired} expired, ${s.revoked} revoked`}
         />
-        <Stat
-          label="Post-quantum"
-          value={busy ? "…" : pq}
-          unit="%"
-          tone={pq === 100 ? "live" : undefined}
-          note={`${s.postQuantum} of ${plural(s.live, "certificate")} in use`}
-        />
+        <Stat label="Issued in 30 days" value={busy ? "…" : s.issued30} note="New certificates this month" />
         <Stat
           label="End within 30 days"
           value={busy ? "…" : s.soon}
           tone={s.soon ? "warning" : undefined}
           note="Issue new ones before they end"
         />
-        <Stat
-          label="Active authorities"
-          value={busy ? "…" : s.authorities}
-          note={s.classicAuthorities ? `${s.classicAuthorities} classic` : "All post-quantum"}
-        />
+        <Stat label="Active authorities" value={busy ? "…" : s.authorities} note="Signing certificates now" />
       </div>
       {pki.certificates.length === 0 && !busy ? (
         <EmptyState
@@ -302,9 +283,9 @@ function Overview({ say }: PageProps) {
             <h2 id="ov-need" className="ct-card-h">
               Needs attention
             </h2>
-            {soon.length + pending.length + classic.length === 0 ? (
+            {soon.length + pending.length === 0 ? (
               <p className="text-muted-foreground small m-0">
-                Nothing ends within 30 days, and every authority is post-quantum.
+                Nothing ends within 30 days, and no authority is waiting.
               </p>
             ) : (
               <ul className="ct-need">
@@ -333,17 +314,6 @@ function Overview({ say }: PageProps) {
                     <span className="text-muted-foreground small">needs its certificate from the outside root</span>
                   </li>
                 ))}
-                {classic.map((a) => (
-                  <li key={a.id}>
-                    <Badge variant="outline">Classic</Badge>
-                    <a className="ct-link" href={href("authorities", a.id)}>
-                      {a.name}
-                    </a>
-                    <span className="text-muted-foreground small">
-                      signs with {algorithmName(a.algorithm)}, which is not post-quantum
-                    </span>
-                  </li>
-                ))}
               </ul>
             )}
           </Card>
@@ -365,14 +335,22 @@ function CertList({ say }: { say: Say }) {
   if (pki.state === "error") return <Failed error={pki.error} />;
   const nameOf = (id: string) => pki.authorities.find((a) => a.id === id)?.name ?? id;
   const filters: Filter[] = [
-    { key: "status", label: "Status", options: ["Valid", "Ends soon", "Expired", "Revoked"] },
+    {
+      key: "status",
+      label: "Status",
+      options: ["Valid", "Ends soon", "Expired", "Revoked"],
+    },
     {
       key: "authority",
       label: "Authority",
       options: [...new Set(pki.certificates.map((c) => nameOf(c.ca_id)))].sort(),
     },
     { key: "profile", label: "Use", options: PROFILES.map(([, l]) => l) },
-    { key: "key", label: "Key", options: ["Post-quantum", "Classic"] },
+    {
+      key: "key",
+      label: "Key",
+      options: [...new Set(pki.certificates.map((c) => algorithmName(c.key_type)))].sort(),
+    },
   ];
   const matched = filterCerts(pki.certificates, pki.authorities, { q, ...f });
   const p = pageOf(matched, page, PAGE);
@@ -396,7 +374,7 @@ function CertList({ say }: { say: Say }) {
         </a>
       ),
       use: profileName(c.profile),
-      key: <Algo id={c.key_type} pq={c.post_quantum} />,
+      key: <Algo id={c.key_type} />,
       ends: (
         <span className="ct-ends">
           {day(c.not_after)}
@@ -634,7 +612,7 @@ function CertDetail({ id, say }: { id: string; say: Say }) {
               items={[
                 { label: "Use", value: profileName(c.profile) },
                 { label: "Issued", value: when(c.created_at) },
-                { label: "Key", value: <Algo id={c.key_type} pq={c.post_quantum} /> },
+                { label: "Key", value: <Algo id={c.key_type} /> },
                 { label: "Valid from", value: day(c.not_before) },
                 {
                   label: "Ends",
@@ -652,8 +630,14 @@ function CertDetail({ id, say }: { id: string; say: Say }) {
                       },
                     ]
                   : []),
-                { label: "Subject", value: <span className="mono">{c.subject}</span> },
-                { label: "Serial", value: <span className="mono">{c.serial}</span> },
+                {
+                  label: "Subject",
+                  value: <span className="mono">{c.subject}</span>,
+                },
+                {
+                  label: "Serial",
+                  value: <span className="mono">{c.serial}</span>,
+                },
                 {
                   label: "SHA-256",
                   value: (
@@ -729,7 +713,12 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
     if (problem || daysProblem || !at) return;
     setBusy(true);
     setError(null);
-    issue(at, { csr, profile, validity_days: n, ...(names.length ? { names: { dns: names } } : {}) }).then(
+    issue(at, {
+      csr,
+      profile,
+      validity_days: n,
+      ...(names.length ? { names: { dns: names } } : {}),
+    }).then(
       (c) => {
         say(`Issued ${mainName(c)}`);
         setBusy(false);
@@ -871,7 +860,7 @@ function AuthList({ say }: { say: Say }) {
         </span>
       ),
       kind: kindName(a),
-      algorithm: <Algo id={a.algorithm} pq={a.post_quantum} />,
+      algorithm: <Algo id={a.algorithm} />,
       names: a.permitted_dns.length ? (
         <span className="mono small">{a.permitted_dns.join(", ")}</span>
       ) : (
@@ -1295,8 +1284,11 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
               items={[
                 { label: "Kind", value: kindName(a) },
                 { label: "Made", value: when(a.created_at) },
-                { label: "Signs with", value: <Algo id={a.algorithm} pq={a.post_quantum} /> },
-                { label: "Subject", value: <span className="mono">{a.subject}</span> },
+                { label: "Signs with", value: <Algo id={a.algorithm} /> },
+                {
+                  label: "Subject",
+                  value: <span className="mono">{a.subject}</span>,
+                },
                 { label: "Valid from", value: day(a.not_before) },
                 {
                   label: "Ends",
@@ -1409,7 +1401,10 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
                   label: "Systems check",
                   value: a.crl_url ? <span className="mono">{a.crl_url}</span> : "No address set",
                 },
-                { label: "Read it from", value: <span className="mono">GET /v1/pki/authorities/{a.id}/crl</span> },
+                {
+                  label: "Read it from",
+                  value: <span className="mono">GET /v1/pki/authorities/{a.id}/crl</span>,
+                },
               ]}
             />
           </Card>

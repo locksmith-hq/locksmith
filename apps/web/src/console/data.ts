@@ -480,8 +480,7 @@ export const products: Product[] = [
     icon: "doc",
     tint: "b",
     group: "Products",
-    blurb:
-      "Run your own certificate authorities, post-quantum by default, and issue and revoke certificates for TLS and mTLS.",
+    blurb: "Run your own certificate authorities, and issue and revoke certificates for TLS and mTLS.",
   },
   {
     id: "keys",
@@ -600,11 +599,41 @@ export const signInRules = {
 };
 
 export const members: Member[] = [
-  { name: "Tomer Levy", email: "tomer@acme.example", role: "Owner", team: "Platform", seen: NOW - 2 * m },
-  { name: "Dana Okafor", email: "dana@acme.example", role: "Admin", team: "Billing", seen: NOW - 44 * m },
-  { name: "Ravi Menon", email: "ravi@acme.example", role: "Member", team: "Platform", seen: NOW - 3 * h },
-  { name: "Lea Fischer", email: "lea@acme.example", role: "Member", team: "Billing", seen: NOW - 2 * d },
-  { name: "Sam Ito", email: "sam@acme.example", role: "Member", team: "Platform", seen: NOW - 6 * d },
+  {
+    name: "Tomer Levy",
+    email: "tomer@acme.example",
+    role: "Owner",
+    team: "Platform",
+    seen: NOW - 2 * m,
+  },
+  {
+    name: "Dana Okafor",
+    email: "dana@acme.example",
+    role: "Admin",
+    team: "Billing",
+    seen: NOW - 44 * m,
+  },
+  {
+    name: "Ravi Menon",
+    email: "ravi@acme.example",
+    role: "Member",
+    team: "Platform",
+    seen: NOW - 3 * h,
+  },
+  {
+    name: "Lea Fischer",
+    email: "lea@acme.example",
+    role: "Member",
+    team: "Billing",
+    seen: NOW - 2 * d,
+  },
+  {
+    name: "Sam Ito",
+    email: "sam@acme.example",
+    role: "Member",
+    team: "Platform",
+    seen: NOW - 6 * d,
+  },
 ];
 
 const keyOf = (project: string, env: string, name: string) =>
@@ -822,7 +851,11 @@ export const roles: Role[] = [
   { name: "Member", builtIn: true, can: ["sm.share", "gw.revoke"] },
 ];
 export const groups = [
-  { name: "Platform", projects: "acme-api, acme-web", about: "Runs the API and the web app" },
+  {
+    name: "Platform",
+    projects: "acme-api, acme-web",
+    about: "Runs the API and the web app",
+  },
   { name: "Billing", projects: "billing", about: "Owns invoices and payouts" },
 ];
 
@@ -941,7 +974,9 @@ export const connections: Connection[] = [
 export function renameProject(from: string, to: string) {
   const p = projects.find((x) => x.id === from);
   if (p) p.id = to;
-  for (const list of [secrets, sessions, personGrants, shares] as { project?: string }[][])
+  for (const list of [secrets, sessions, personGrants, shares] as {
+    project?: string;
+  }[][])
     for (const x of list) if (x.project === from) x.project = to;
   for (const x of shares) if (x.secret?.project === from) x.secret.project = to;
   if (projectMembers[from]) {

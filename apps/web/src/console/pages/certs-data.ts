@@ -82,15 +82,15 @@ export interface NewCertificate {
 
 // What the API takes, with the console's words for each.
 export const ALGORITHMS: [id: string, label: string, note: string][] = [
-  ["ml-dsa-65", "ML-DSA-65", "Post-quantum. The default: strong, with signatures small enough for TLS."],
-  ["ml-dsa-87", "ML-DSA-87", "Post-quantum, the strongest level. A good fit for a root that lasts years."],
-  ["ml-dsa-44", "ML-DSA-44", "Post-quantum, the smallest signatures, for short-lived certificates."],
+  ["ml-dsa-65", "ML-DSA-65", "The default: strong, with signatures small enough for TLS."],
+  ["ml-dsa-87", "ML-DSA-87", "The strongest level. A good fit for a root that lasts years."],
+  ["ml-dsa-44", "ML-DSA-44", "The smallest signatures, for short-lived certificates."],
   [
     "ml-dsa-65+ecdsa-p256",
     "ML-DSA-65 + ECDSA P-256",
-    "Two signatures in one: post-quantum, and still checkable by software that only knows ECDSA.",
+    "Two signatures in one, still checkable by software that only knows ECDSA.",
   ],
-  ["ecdsa-p256", "ECDSA P-256", "Classic, not post-quantum. Only for devices that cannot check anything newer."],
+  ["ecdsa-p256", "ECDSA P-256", "An older algorithm. Only for devices that cannot check anything newer."],
 ];
 export const PROFILES: [id: string, label: string][] = [
   ["server", "TLS server"],
@@ -208,7 +208,7 @@ export function filterCerts(certs: Certificate[], all: Authority[], f: CertFilte
         (!f.status?.length || f.status.includes(certStatus(c, now))) &&
         (!f.authority?.length || f.authority.includes(nameOf(c.ca_id))) &&
         (!f.profile?.length || f.profile.includes(profileName(c.profile))) &&
-        (!f.key?.length || f.key.includes(c.post_quantum ? "Post-quantum" : "Classic")),
+        (!f.key?.length || f.key.includes(algorithmName(c.key_type))),
     )
     .sort((a, b) => Date.parse(a.not_after) - Date.parse(b.not_after) || a.id.localeCompare(b.id));
 }
@@ -217,7 +217,12 @@ export function filterCerts(certs: Certificate[], all: Authority[], f: CertFilte
 export function pageOf<T>(rows: T[], page: number, size: number) {
   const pages = Math.max(1, Math.ceil(rows.length / size));
   const at = Math.min(Math.max(1, page), pages);
-  return { rows: rows.slice((at - 1) * size, at * size), page: at, pages, from: (at - 1) * size + 1 };
+  return {
+    rows: rows.slice((at - 1) * size, at * size),
+    page: at,
+    pages,
+    from: (at - 1) * size + 1,
+  };
 }
 
 /** The counts and charts of the Overview page. */
@@ -226,14 +231,20 @@ export function summary(certs: Certificate[], all: Authority[], now = NOW) {
   const live = certs.filter((c) => ["Valid", "Ends soon"].includes(certStatus(c, now)));
   // What ends in each of the next 13 weeks, counted from today, each labelled by its first day in the viewer's zone.
   const weeks = Array.from({ length: 13 }, (_, i) => ({
-    week: new Date((now + i * 7 * DAY) * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+    week: new Date((now + i * 7 * DAY) * 1000).toLocaleDateString(undefined, {
+      day: "numeric",
+      month: "short",
+    }),
     count: live.filter((c) => Math.floor(daysLeft(c.not_after, now)! / 7) === i).length,
   }));
   const keys = new Map<string, number>();
   for (const c of live) keys.set(algorithmName(c.key_type), (keys.get(algorithmName(c.key_type)) ?? 0) + 1);
   const issuedBy = all
     .filter((a) => a.kind !== "root" || certs.some((c) => c.ca_id === a.id))
-    .map((a) => ({ name: a.name, count: live.filter((c) => c.ca_id === a.id).length }))
+    .map((a) => ({
+      name: a.name,
+      count: live.filter((c) => c.ca_id === a.id).length,
+    }))
     .filter((x) => x.count > 0)
     .sort((a, b) => b.count - a.count);
   return {
@@ -242,9 +253,8 @@ export function summary(certs: Certificate[], all: Authority[], now = NOW) {
     expired: status("Expired"),
     revoked: status("Revoked"),
     live: live.length,
-    postQuantum: live.filter((c) => c.post_quantum).length,
+    issued30: certs.filter((c) => Date.parse(c.created_at) / 1000 >= now - 30 * DAY).length,
     authorities: all.filter((a) => authorityStatus(a, now) === "Active").length,
-    classicAuthorities: all.filter((a) => authorityStatus(a, now) === "Active" && !a.post_quantum).length,
     weeks,
     keys: [...keys].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
     issuedBy,
@@ -318,7 +328,13 @@ const sampleAuthority = (
 export const SAMPLE_AUTHORITIES: Authority[] = [
   sampleAuthority(
     1,
-    { id: "ca_root", name: "Acme Root", kind: "root", algorithm: "ml-dsa-87", status: "active" },
+    {
+      id: "ca_root",
+      name: "Acme Root",
+      kind: "root",
+      algorithm: "ml-dsa-87",
+      status: "active",
+    },
     420,
     3650,
   ),
@@ -382,7 +398,14 @@ export const SAMPLE_AUTHORITIES: Authority[] = [
   ),
   sampleAuthority(
     6,
-    { id: "ca_corp", name: "Acme Corporate", kind: "external", algorithm: "ml-dsa-65", status: "pending", path_len: 0 },
+    {
+      id: "ca_corp",
+      name: "Acme Corporate",
+      kind: "external",
+      algorithm: "ml-dsa-65",
+      status: "pending",
+      path_len: 0,
+    },
     1,
     0,
   ),
@@ -443,7 +466,10 @@ export const SAMPLE_CERTIFICATES: Certificate[] = SAMPLE_CERTS.map(([cn, ca, pro
     profile,
     subject: `CN=${cn}`,
     common_name: cn,
-    names: { dns, uri: profile === "client" ? [`spiffe://acme.internal/${cn}`] : [] },
+    names: {
+      dns,
+      uri: profile === "client" ? [`spiffe://acme.internal/${cn}`] : [],
+    },
     key_type: key,
     post_quantum: !["ecdsa-p256", "rsa-3072"].includes(key),
     not_before: iso(NOW - made * DAY),
@@ -481,14 +507,22 @@ export function load(force = false): Promise<void> {
     send<{ items: Authority[] }>("GET", "/v1/pki/authorities"),
     send<{ items: Certificate[] }>("GET", "/v1/pki/certificates"),
   ]).then(
-    ([a, c]) => usePki.set({ state: "ready", authorities: a.items, certificates: c.items }),
+    ([a, c]) =>
+      usePki.set({
+        state: "ready",
+        authorities: a.items,
+        certificates: c.items,
+      }),
     (e: Error) => usePki.set((s) => ({ ...s, state: "error", error: e.message })),
   );
   return loading;
 }
 
 const put = (c: Certificate) =>
-  usePki.set((s) => ({ ...s, certificates: [c, ...s.certificates.filter((x) => x.id !== c.id)] }));
+  usePki.set((s) => ({
+    ...s,
+    certificates: [c, ...s.certificates.filter((x) => x.id !== c.id)],
+  }));
 
 /** Makes a root, or an intermediate under `parent_id`. On sample data the authority is made up on the spot. */
 export async function createAuthority(body: NewAuthority): Promise<Authority> {
@@ -553,7 +587,11 @@ export async function issue(caId: string, body: NewCertificate): Promise<Certifi
     profile: body.profile ?? "server",
     subject: `CN=${cn}`,
     common_name: cn,
-    names: { dns: body.names?.dns ?? [cn], ip: body.names?.ip ?? [], uri: body.names?.uri ?? [] },
+    names: {
+      dns: body.names?.dns ?? [cn],
+      ip: body.names?.ip ?? [],
+      uri: body.names?.uri ?? [],
+    },
     key_type: ca.algorithm,
     post_quantum: ca.post_quantum,
     not_before: iso(NOW),
@@ -576,7 +614,12 @@ export async function revoke(id: string, reason: string): Promise<Certificate> {
     return c;
   }
   const c = current().certificates.find((x) => x.id === id)!;
-  const out = { ...c, state: "revoked" as const, revoked_at: iso(NOW), revocation_reason: reason };
+  const out = {
+    ...c,
+    state: "revoked" as const,
+    revoked_at: iso(NOW),
+    revocation_reason: reason,
+  };
   put(out);
   return out;
 }
@@ -596,16 +639,27 @@ export async function disable(id: string, reason?: string): Promise<Authority> {
   const out: Authority = {
     ...a,
     status: "disabled",
-    ...(a.parent_id ? { revoked_at: iso(NOW), revocation_reason: reason ?? "cessation_of_operation" } : {}),
+    ...(a.parent_id
+      ? {
+          revoked_at: iso(NOW),
+          revocation_reason: reason ?? "cessation_of_operation",
+        }
+      : {}),
   };
-  usePki.set((s) => ({ ...s, authorities: s.authorities.map((x) => (x.id === id ? out : x)) }));
+  usePki.set((s) => ({
+    ...s,
+    authorities: s.authorities.map((x) => (x.id === id ? out : x)),
+  }));
   return out;
 }
 
 /** Saves text as a file in the person's downloads. */
 export function save(name: string, text: string, type = "application/x-pem-file") {
   const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  const a = Object.assign(document.createElement("a"), {
+    href: url,
+    download: name,
+  });
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

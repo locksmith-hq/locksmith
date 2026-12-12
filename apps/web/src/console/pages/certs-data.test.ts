@@ -28,7 +28,13 @@ test("a certificate's status follows its dates and revocation", () => {
   expect(certStatus({ ...base, revoked_at: null, not_after: iso(NOW + 90 * DAY) })).toBe("Valid");
   expect(certStatus({ ...base, revoked_at: null, not_after: iso(NOW + 5 * DAY) })).toBe("Ends soon");
   expect(certStatus({ ...base, revoked_at: null, not_after: iso(NOW - DAY) })).toBe("Expired");
-  expect(certStatus({ ...base, revoked_at: iso(NOW - DAY), not_after: iso(NOW + 90 * DAY) })).toBe("Revoked");
+  expect(
+    certStatus({
+      ...base,
+      revoked_at: iso(NOW - DAY),
+      not_after: iso(NOW + 90 * DAY),
+    }),
+  ).toBe("Revoked");
 });
 
 test("authorities: status, the tree and the path to the root", () => {
@@ -47,8 +53,9 @@ test("authorities: status, the tree and the path to the root", () => {
 test("filters, search and pages", () => {
   const revoked = filterCerts(C, A, { status: ["Revoked"] });
   expect(revoked.every((c) => certStatus(c) === "Revoked")).toBe(true);
-  const pq = filterCerts(C, A, { key: ["Post-quantum"] });
-  expect(pq.every((c) => c.post_quantum)).toBe(true);
+  const mldsa = filterCerts(C, A, { key: ["ML-DSA-65"] });
+  expect(mldsa.length).toBeGreaterThan(0);
+  expect(mldsa.every((c) => c.key_type === "ml-dsa-65")).toBe(true);
   const one = C[3]!;
   expect(filterCerts(C, A, { q: one.serial }).map((c) => c.id)).toEqual([one.id]);
   const all = filterCerts(C, A, {});
@@ -65,7 +72,7 @@ test("the overview's counts add up", () => {
   expect(s.live).toBe(s.valid + s.soon);
   expect(s.weeks).toHaveLength(13);
   expect(s.keys.reduce((n, k) => n + k.count, 0)).toBe(s.live);
-  expect(s.postQuantum).toBeLessThanOrEqual(s.live);
+  expect(s.issued30).toBeLessThanOrEqual(C.length);
 });
 
 test("input checks", () => {
@@ -76,11 +83,20 @@ test("input checks", () => {
 });
 
 test("on sample data, making, issuing and revoking change the rows", async () => {
-  const a = await createAuthority({ name: "Test issuing", subject: { common_name: "Test" }, parent_id: "ca_root" });
+  const a = await createAuthority({
+    name: "Test issuing",
+    subject: { common_name: "Test" },
+    parent_id: "ca_root",
+  });
   expect(usePki.get().authorities.some((x) => x.id === a.id)).toBe(true);
   await expect(createAuthority({ name: "Test issuing", subject: { common_name: "x" } })).rejects.toThrow();
   const csr = "-----BEGIN CERTIFICATE REQUEST-----\nAAA\n-----END CERTIFICATE REQUEST-----";
-  const c = await issue(a.id, { csr, profile: "server", validity_days: 30, names: { dns: ["t.acme.example"] } });
+  const c = await issue(a.id, {
+    csr,
+    profile: "server",
+    validity_days: 30,
+    names: { dns: ["t.acme.example"] },
+  });
   expect(certStatus(c)).toBe("Valid");
   const r = await revoke(c.id, "superseded");
   expect(certStatus(r)).toBe("Revoked");

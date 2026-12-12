@@ -1,8 +1,6 @@
 /* Certificates: overview cards, lists, detail views and dialogs. Tokens only. */
 .ct-link { color: var(--foreground); text-decoration: none; }
 .ct-link:hover { text-decoration: underline; }
-.ct-algo { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ct-classic { color: var(--warning-text); }
 .ct-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
 .ct-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .ct-wide { grid-column: 1 / -1; }

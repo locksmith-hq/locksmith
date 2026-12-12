@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use ls_mcp_server::upstream::{CatalogueEntry, valid_tool_name};
+use ls_mcp_server::upstream::{CatalogueEntry, MAX_DESCRIPTION, valid_tool_name};
 use rmcp::model::{PaginatedRequestParams, Tool};
 
 use super::hop::{self, HopDeps, HopError};
@@ -19,6 +19,25 @@ use crate::config::McpUpstream;
 const MAX_TITLE: usize = 200;
 
 /// Lowercase hex SHA-256 of `text`.
+/// A description fit to store: control characters (newlines and tabs kept as spaces) dropped,
+/// trimmed, capped at [`MAX_DESCRIPTION`] characters; `None` when nothing is left.
+fn clean_description(text: &str) -> Option<String> {
+    let kept: String = text
+        .chars()
+        .map(|c| {
+            if c == '\n' || c == '\t' || c == '\r' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .filter(|c| !c.is_control())
+        .take(MAX_DESCRIPTION)
+        .collect();
+    let kept = kept.trim();
+    (!kept.is_empty()).then(|| kept.to_owned())
+}
+
 fn sha256_hex(text: &str) -> String {
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
@@ -70,8 +89,9 @@ impl Catalogue {
                     .clone()
                     .or_else(|| t.annotations.as_ref().and_then(|a| a.title.clone()))
                     .map(|s| s.chars().take(MAX_TITLE).collect()),
-                // Only a digest of the description leaves the gateway, never its text.
+                // The digest decides whether the tool changed; the capped text is for an admin's review.
                 description_sha256: t.description.as_deref().map(sha256_hex),
+                description: t.description.as_deref().and_then(clean_description),
                 read_only_hint: t.annotations.as_ref().and_then(|a| a.read_only_hint),
                 destructive_hint: t.annotations.as_ref().and_then(|a| a.destructive_hint),
             })
@@ -99,4 +119,23 @@ pub async fn fetch(
         }
     }
     Err(HopError::Upstream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_description_is_kept_as_one_capped_line_of_plain_text() {
+        assert_eq!(
+            clean_description("Reads an issue.\n\tReturns\u{7}its body. ").as_deref(),
+            Some("Reads an issue.  Returnsits body.")
+        );
+        assert_eq!(clean_description(" \n\u{1b}"), None);
+        let long = "x".repeat(MAX_DESCRIPTION + 50);
+        assert_eq!(
+            clean_description(&long).map(|d| d.chars().count()),
+            Some(MAX_DESCRIPTION)
+        );
+    }
 }

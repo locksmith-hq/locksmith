@@ -4432,6 +4432,12 @@ export interface components {
              * @description When the server last changed the tool's description: its review was cleared then.
              */
             changed_at: string | null;
+            /**
+             * @description The tool's description as the server last gave it (at most 2000 characters), refreshed each time the gateway
+             *     lists the tools. The server's own words: untrusted, shown as plain text. `null` when it gave none, or before
+             *     the gateway first sent it.
+             */
+            description: string | null;
             destructive_hint: boolean | null;
             /** Format: date-time */
             first_seen: string;
@@ -6135,6 +6141,11 @@ export interface components {
         };
         /** @description A tool as the gateway saw it in the server's `tools/list`. */
         SeenTool: {
+            /**
+             * @description The description itself, at most 2000 characters with no control characters; stored for an admin's review
+             *     and replaced each time the gateway lists the tools again.
+             */
+            description?: string | null;
             /** @description SHA-256 of the tool's description, lowercase hex. */
             description_sha256?: string | null;
             destructive_hint?: boolean | null;

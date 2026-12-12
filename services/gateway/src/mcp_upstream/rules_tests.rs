@@ -121,6 +121,7 @@ async fn sends_the_agent_and_digests_and_maps_each_decision() {
             name: "read".to_owned(),
             title: Some("Read".to_owned()),
             description_sha256: Some(DIGEST.to_owned()),
+            description: Some("Reads a document.".to_owned()),
             read_only_hint: Some(true),
             destructive_hint: Some(false),
         },
@@ -153,6 +154,7 @@ async fn sends_the_agent_and_digests_and_maps_each_decision() {
             "name": "read",
             "title": "Read",
             "description_sha256": DIGEST,
+            "description": "Reads a document.",
             "read_only_hint": true,
             "destructive_hint": false,
         })

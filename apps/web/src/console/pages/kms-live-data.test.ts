@@ -1,15 +1,6 @@
 import { expect, test } from "vitest";
 import type { AuditEvent } from "@locksmith/control-plane-client";
-import {
-  SPECS,
-  kmsLogFrom,
-  lastUsedByKey,
-  operationsUsedUp,
-  orderOps,
-  safetyOf,
-  specInfo,
-  specOps,
-} from "./kms-live-data";
+import { SPECS, kmsLogFrom, lastUsedByKey, operationsUsedUp, orderOps, specInfo, specOps } from "./kms-live-data";
 
 const ev = (over: Partial<AuditEvent>): AuditEvent => ({
   seq: 1,
@@ -33,7 +24,7 @@ const names = {
     ({ "agent:a1": "ci", "user:u1": "ana@example.com", "service:kms_rotation": "Locksmith" })[ref] ?? ref,
 };
 
-test("the specs are the seven the KMS makes, each with its usage's operations and quantum safety", () => {
+test("the specs are the seven the KMS makes, each with its usage's operations", () => {
   expect(SPECS.map((s) => s.spec).sort()).toEqual(
     ["aes-256-gcm", "ed25519", "ed25519+ml-dsa-65", "hmac-sha-256", "ml-dsa-65", "ml-dsa-87", "x-wing"].sort(),
   );
@@ -41,8 +32,8 @@ test("the specs are the seven the KMS makes, each with its usage's operations an
   expect(specOps("x-wing")).toEqual(["encrypt", "decrypt", "generate_data_key", "re_encrypt"]);
   expect(specOps("hmac-sha-256")).toEqual(["generate_mac", "verify_mac"]);
   expect(specOps("ml-dsa-87")).toEqual(["sign", "verify"]);
-  // Only plain Ed25519 is broken by a quantum computer.
-  expect(SPECS.filter((s) => !safetyOf(s.safety).safe).map((s) => s.spec)).toEqual(["ed25519"]);
+  // The copy names algorithms and standards, not marketing words.
+  expect(SPECS.map((s) => s.about).join(" ")).not.toMatch(/quantum/i);
   // A spec this console does not know yet offers no operation rather than a wrong one.
   expect(specOps("rsa-4096")).toEqual([]);
   expect(specInfo("rsa-4096").name).toBe("rsa-4096");

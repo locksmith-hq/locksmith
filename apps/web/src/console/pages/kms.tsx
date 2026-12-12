@@ -46,7 +46,6 @@ import {
   USAGE_LABEL,
   opLabel,
   orderOps,
-  safetyOf,
   specInfo,
   specOps,
   type LogRow,
@@ -61,7 +60,6 @@ import {
   ListFilters,
   LogView,
   NoMatch,
-  QuantumBadge,
   RotationCell,
   Spark,
   StatusPill,
@@ -563,7 +561,6 @@ function Keys({ say, sub }: PageProps) {
                   {SPECS.map((x) => (
                     <Option key={x.spec} value={x.spec}>
                       {x.name} · {USAGE_LABEL[x.usage]}
-                      {safetyOf(x.safety).safe ? "" : " (not quantum-safe)"}
                     </Option>
                   ))}
                 </Dropdown>
@@ -581,10 +578,7 @@ function Keys({ say, sub }: PageProps) {
               </Button>
             </div>
             <p className="hint flex flex-wrap items-center gap-2">
-              <QuantumBadge safety={specInfo(spec).safety} />
-              <span>
-                {specInfo(spec).about} {safetyOf(specInfo(spec).safety).about}
-              </span>
+              <span>{specInfo(spec).about}</span>
             </p>
             {err && (
               <p className="kms-warn" role="alert">
@@ -704,11 +698,7 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
                     { label: "Status", value: <StatusPill status={kv.status} deleteAt={k.deleteAt} /> },
                     {
                       label: "Type",
-                      value: (
-                        <>
-                          {info.name} <QuantumBadge safety={info.safety} />
-                        </>
-                      ),
+                      value: info.name,
                     },
                     { label: "Key id", value: <span className="mono">{k.id}</span> },
                     { label: "Current version", value: <span className="mono">v{cur.n}</span> },
@@ -1213,8 +1203,8 @@ function Settings({ say }: PageProps) {
           <Meter label="Operations this month" value={PLAN.operations} max={PLAN.operationsLimit} />
         </div>
         <p className="text-muted-foreground mt-3">
-          Every key type is available on every plan, the post-quantum ones included. Only successful operations count,
-          and the count resets on {localDateTime(monthlyReset(NOW))}, your time.
+          Every key type is available on every plan. Only successful operations count, and the count resets on{" "}
+          {localDateTime(monthlyReset(NOW))}, your time.
         </p>
       </Card>
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-keys">

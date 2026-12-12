@@ -27,7 +27,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use ls_audit::{Actor, Attrs, Code, Event, Target, Text, attr, kind, outcome};
 use ls_envelope::{Binding, DataKey, KeyId, Purpose, WrappedDek};
-use ls_kms::{KeyMaterial, KeySpec, Operation, QuantumSafety, SecretKey32, Usage};
+use ls_kms::{KeyMaterial, KeySpec, Operation, SecretKey32, Usage};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
@@ -68,9 +68,6 @@ pub struct KmsKey {
     pub spec: String,
     /// `encrypt_decrypt`, `mac` or `sign_verify`.
     pub usage: String,
-    /// `symmetric_256` (safe against quantum attacks at 128-bit strength), `hybrid` (post-quantum and classical
-    /// together), `post_quantum`, or `classical` (broken by a large quantum computer).
-    pub quantum_safety: String,
     /// The operations this spec supports; a grant gives an agent some of them.
     pub operations: Vec<String>,
     /// `enabled`, `disabled` or `pending_deletion`.
@@ -315,15 +312,6 @@ fn usage_str(u: Usage) -> &'static str {
     }
 }
 
-fn safety_str(q: QuantumSafety) -> &'static str {
-    match q {
-        QuantumSafety::Symmetric256 => "symmetric_256",
-        QuantumSafety::Hybrid => "hybrid",
-        QuantumSafety::PostQuantum => "post_quantum",
-        QuantumSafety::Classical => "classical",
-    }
-}
-
 fn b64(field: &str, s: &str) -> Result<Vec<u8>, ApiError> {
     B64.decode(s)
         .map_err(|_| ApiError::validation(format!("`{field}` must be standard base64")))
@@ -382,7 +370,6 @@ fn key_row(r: &PgRow) -> sql::Result<KmsKey> {
         description: r.try_get("description")?,
         spec: spec_text,
         usage: usage_str(spec.usage()).to_owned(),
-        quantum_safety: safety_str(spec.quantum_safety()).to_owned(),
         operations: op_strings(spec.operations()),
         state: r.try_get("state")?,
         primary_version: u32_col(r, "primary_version")?,
@@ -564,7 +551,7 @@ fn wrapper(state: &AppState) -> Result<std::sync::Arc<dyn DekWrapper>, ApiError>
     operation_id = "create_kms_key",
     tag = "kms",
     summary = "Create a key in a project (those who manage the project)",
-    description = "Makes version 1 at once. Every spec is available on every plan, the post-quantum ones included; a plan may limit how many keys a workspace keeps.",
+    description = "Makes version 1 at once. Every spec is available on every plan; a plan may limit how many keys a workspace keeps.",
     request_body = NewKmsKey,
     responses(
         (status = 201, description = "Created", body = KmsKey),
@@ -1494,7 +1481,7 @@ pub async fn internal_material(
 ) -> Result<Json<KmsKeyMaterial>, ApiError> {
     let kms = state.kms().cloned();
     let org_id = org.org_id;
-    let out = state
+    let (out, hold_changed) = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
@@ -1510,7 +1497,64 @@ pub async fn internal_material(
             })
         })
         .await?;
+    if hold_changed {
+        state.forget_holds(org_id);
+    }
     Ok(Json(out))
+}
+
+/// The workspace hold the monthly operations limit places. It stops [`OPS_STOP`], which
+/// [`material_for`] checks: while any live hold stops it, agents get no key material. Placed when a
+/// counted use reaches the plan's limit, lifted when the month's count is under it again (a new
+/// month, or a plan with a higher limit or none).
+pub const OPS_HOLD: &str = "kms.ops";
+/// The stop the KMS checks. Any hold may name it: an admin or a security quarantine can pause key
+/// operations the same way.
+pub const OPS_STOP: &str = "kms_ops";
+const OPS_HOLD_REASON: &str = "This workspace used every key operation its plan allows this month. \
+     Agents' key operations start again when the monthly count resets, or on a plan with a higher limit.";
+
+/// Whether the bound workspace has used its plan's KMS operations this month.
+async fn ops_limit_reached(c: &mut PgConnection, org_id: Uuid) -> Result<bool, ApiError> {
+    Ok(
+        match crate::plans::read(c, org_id)
+            .await?
+            .limits
+            .get(ls_entitlements::Limit::KmsOperationsPerMonth)
+        {
+            Some(max) => crate::plans::kms_operations_this_month(c).await? >= max,
+            None => false,
+        },
+    )
+}
+
+/// Bring the [`OPS_HOLD`] hold in line with the month's count: placed while the limit is reached,
+/// lifted once it is not. Returns whether it changed, so the caller clears the holds cache after
+/// its transaction commits.
+pub async fn sync_ops_hold(c: &mut PgConnection, org_id: Uuid) -> Result<bool, ApiError> {
+    let reached = ops_limit_reached(c, org_id).await?;
+    let held = crate::holds::active(c, org_id)
+        .await?
+        .0
+        .iter()
+        .any(|h| h.key == OPS_HOLD);
+    match (reached, held) {
+        (true, false) => {
+            crate::holds::place(
+                c,
+                org_id,
+                OPS_HOLD,
+                &[OPS_STOP],
+                OPS_HOLD_REASON,
+                crate::audit::KMS_LIMIT_ACTOR,
+            )
+            .await
+        }
+        (false, true) => {
+            crate::holds::lift(c, org_id, OPS_HOLD, crate::audit::KMS_LIMIT_ACTOR).await
+        }
+        _ => Ok(false),
+    }
 }
 
 /// The material an agent may use on a key, rotating it first when its schedule is due. Inside the bound org.
@@ -1525,7 +1569,7 @@ pub async fn material_for(
     key_id: Uuid,
     agent_id: Uuid,
     version: Option<u32>,
-) -> Result<KmsKeyMaterial, ApiError> {
+) -> Result<(KmsKeyMaterial, bool), ApiError> {
     let due = |k: &KmsKey| {
         usable(k)
             && k.next_rotation_at
@@ -1562,18 +1606,15 @@ pub async fn material_for(
     .fetch_optional(&mut *c)
     .await?;
     let operations = ops.unwrap_or_default();
-    let operations_limit_reached = if usable(&key) && !operations.is_empty() {
-        match crate::plans::read(c, org_id)
+    // The limit is a workspace hold: bring it in line with the count (a new month lifts it), then
+    // refuse while any live hold stops key operations.
+    let hold_changed = sync_ops_hold(c, org_id).await?;
+    let operations_limit_reached = usable(&key)
+        && !operations.is_empty()
+        && crate::holds::active(c, org_id)
             .await?
-            .limits
-            .get(ls_entitlements::Limit::KmsOperationsPerMonth)
-        {
-            Some(max) => crate::plans::kms_operations_this_month(c).await? >= max,
-            None => false,
-        }
-    } else {
-        false
-    };
+            .stopping(OPS_STOP)
+            .is_some();
     let versions = if usable(&key) && !operations.is_empty() && !operations_limit_reached {
         let rows = sql::query(
             "SELECT version, wrap_key_id, wrapped_key FROM kms_key_versions \
@@ -1598,17 +1639,20 @@ pub async fn material_for(
     } else {
         Vec::new()
     };
-    Ok(KmsKeyMaterial {
-        key_id: key.id,
-        project_id: key.project_id,
-        spec: key.spec,
-        state: key.state,
-        primary_version: key.primary_version,
-        min_version: key.min_version,
-        operations,
-        operations_limit_reached,
-        versions,
-    })
+    Ok((
+        KmsKeyMaterial {
+            key_id: key.id,
+            project_id: key.project_id,
+            spec: key.spec,
+            state: key.state,
+            primary_version: key.primary_version,
+            min_version: key.min_version,
+            operations,
+            operations_limit_reached,
+            versions,
+        },
+        hold_changed,
+    ))
 }
 
 /// Why the gateway refused or failed an operation. A closed list, so the ledger holds no free text.
@@ -1716,7 +1760,7 @@ pub async fn internal_use(
     };
     let counts = input.outcome == KmsUseOutcome::Ok;
     let org_id = org.org_id;
-    let a = state
+    let (a, hold_changed) = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
@@ -1746,13 +1790,18 @@ pub async fn internal_use(
                     attrs,
                 };
                 let a = crate::audit::append(c, org_id, &event).await?;
+                let mut hold_changed = false;
                 if counts {
                     crate::plans::count_kms_operation(c, org_id).await?;
+                    hold_changed = sync_ops_hold(c, org_id).await?;
                 }
-                Ok::<_, ApiError>(a)
+                Ok::<_, ApiError>((a, hold_changed))
             })
         })
         .await?;
+    if hold_changed {
+        state.forget_holds(org_id);
+    }
     Ok((
         StatusCode::CREATED,
         Json(KmsUseRecorded {
@@ -1792,7 +1841,7 @@ mod tests {
 
     #[test]
     fn operation_names_match_the_migration() {
-        let sql = include_str!("../../migrations/0070_kms_keys.sql");
+        let sql = include_str!("../../migrations/0072_kms_keys.sql");
         for op in Operation::ALL {
             assert!(
                 sql.contains(&format!("'{}'", op.as_str())),

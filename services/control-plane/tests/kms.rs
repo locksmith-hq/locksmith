@@ -168,7 +168,7 @@ async fn a_key_lives_through_versions_and_its_material_works() {
     let (key, body) = create(&t, "orders-at-rest", "aes-256-gcm").await;
     assert_eq!(body["spec"], "aes-256-gcm");
     assert_eq!(body["usage"], "encrypt_decrypt");
-    assert_eq!(body["quantum_safety"], "symmetric_256");
+    assert!(body.get("quantum_safety").is_none());
     assert_eq!(body["state"], "enabled");
     assert_eq!(body["primary_version"], 1);
     for field in ["wrapped_key", "seed", "public_key"] {
@@ -318,8 +318,7 @@ async fn signatures_verify_with_the_public_key() {
         assert_eq!(bad.body["valid"], false, "{spec}");
     }
     // An encryption key has a public key too (X-Wing) but does not verify.
-    let (xw, body) = create(&t, "inbox", "x-wing").await;
-    assert_eq!(body["quantum_safety"], "hybrid");
+    let (xw, _) = create(&t, "inbox", "x-wing").await;
     t.w.anonymous()
         .dev(t.org)
         .get(&format!("/v1/kms/keys/{xw}/public-key"))
@@ -794,6 +793,14 @@ async fn a_plan_limit_caps_operations_a_month() {
     let m = material(&t, key).await;
     assert_eq!(m["operations_limit_reached"], true, "{m}");
     assert_eq!(m["versions"], json!([]));
+    // Reaching the limit placed one workspace hold that stops key operations, and the ledger says so.
+    let live = "key = 'kms.ops' AND stops = ARRAY['kms_ops'] AND lifted_at IS NULL";
+    assert_eq!(t.w.count("workspace_holds", t.org, live).await, 1);
+    assert_eq!(
+        t.w.count("audit_events", t.org, "kind = 'workspace.held'")
+            .await,
+        1
+    );
 
     let e =
         t.w.anonymous()
@@ -813,4 +820,84 @@ async fn a_plan_limit_caps_operations_a_month() {
     let m = material(&t, key).await;
     assert_eq!(m["operations_limit_reached"], false);
     assert_eq!(m["versions"].as_array().unwrap().len(), 1);
+    // ... and lifts the hold.
+    assert_eq!(t.w.count("workspace_holds", t.org, live).await, 0);
+    assert_eq!(
+        t.w.count(
+            "workspace_holds",
+            t.org,
+            "key = 'kms.ops' AND lifted_at IS NOT NULL"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        t.w.count("audit_events", t.org, "kind = 'workspace.released'")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_higher_plan_lifts_the_operations_hold() {
+    let t = start().await;
+    t.w.exec(
+        r#"UPDATE plans SET limits = '{"kms_operations_per_month": 1}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    let (key, _) = create(&t, "upgraded", "aes-256-gcm").await;
+    grant(&t, key, &["encrypt"]).await;
+    t.w.anonymous()
+        .header("authorization", &format!("Bearer {TOKEN}"))
+        .header("x-locksmith-org", &t.org.to_string())
+        .post(
+            "/internal/v1/kms/events",
+            json!({ "agent_id": t.agent, "key_id": key, "operation": "encrypt", "outcome": "ok", "key_version": 1 }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(material(&t, key).await["operations_limit_reached"], true);
+    // The plan now has no operations limit: the next read lifts the hold and hands out the key.
+    t.w.exec("UPDATE plans SET limits = '{}' WHERE id = 'free'", &[])
+        .await;
+    let m = material(&t, key).await;
+    assert_eq!(m["operations_limit_reached"], false);
+    assert_eq!(m["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        t.w.count(
+            "workspace_holds",
+            t.org,
+            "key = 'kms.ops' AND lifted_at IS NULL"
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn any_hold_that_stops_key_operations_refuses_them() {
+    let t = start().await;
+    let (key, _) = create(&t, "quarantined", "aes-256-gcm").await;
+    grant(&t, key, &["encrypt"]).await;
+    // A hold another owner placed, as a security quarantine would: it names the KMS stop.
+    t.w.exec(
+        "INSERT INTO workspace_holds (org_id, key, stops, reason, placed_by) \
+         VALUES ($1, 'security.quarantine', ARRAY['kms_ops'], 'Quarantined', 'service:control_plane')",
+        &[t.org],
+    )
+    .await;
+    let m = material(&t, key).await;
+    assert_eq!(m["operations_limit_reached"], true, "{m}");
+    assert_eq!(m["versions"], json!([]));
+    // The KMS lifts only its own hold.
+    assert_eq!(
+        t.w.count(
+            "workspace_holds",
+            t.org,
+            "key = 'security.quarantine' AND lifted_at IS NULL"
+        )
+        .await,
+        1
+    );
 }

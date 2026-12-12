@@ -664,6 +664,11 @@ async fn exchange(
     let redirect_uri = field("redirect_uri").unwrap_or_default().to_owned();
     let verifier = SecretString::from(field("code_verifier").unwrap_or_default().to_owned());
     let signer_state = state.clone();
+    // No agent signs in to a workspace whose holds stop agents; the code stays unused.
+    let holds = state.hold_gate().holds(state, org_id).await?;
+    if holds.stopping(crate::holds::stop::AGENTS).is_some() {
+        return Err(super::agents::held_error().into());
+    }
     let (minted, secret) = state
         .db()
         .with_org(org_id, move |c| {

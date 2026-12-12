@@ -4,8 +4,6 @@
 // are in ./kms-view.ts.
 import { useState, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { ShieldAlert, ShieldCheck } from "lucide-react";
-import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@locksmith-hq/ui/chart";
@@ -21,7 +19,7 @@ import { Stat } from "@locksmith-hq/ui/stat";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Dropdown, Option } from "../../Dropdown";
 import { Icon, ago, inTime, localDateTime, localDay, plural } from "../kit";
-import { USAGE_LABEL, opLabel, safetyOf, specInfo, type LogRow } from "./kms-live-data";
+import { USAGE_LABEL, opLabel, specInfo, type LogRow } from "./kms-live-data";
 import {
   PAGE_SIZE,
   PAGE_SIZES,
@@ -43,17 +41,6 @@ import {
 const DAY = 86_400;
 const days = (n: number) => plural(n, "day");
 
-/** A key type's standing against a quantum computer, as a small badge; the reason is its title. */
-export function QuantumBadge({ safety }: { safety: string }) {
-  const s = safetyOf(safety);
-  return (
-    <Badge variant={s.safe ? "secondary" : "outline"} title={s.about} className="kms-q" data-safe={s.safe}>
-      {s.safe ? <ShieldCheck aria-hidden="true" /> : <ShieldAlert aria-hidden="true" />}
-      {s.label}
-    </Badge>
-  );
-}
-
 /** A key's state as a lamp: green when on, red while it waits for deletion. */
 export function StatusPill({ status, deleteAt }: { status: KeyStatus; deleteAt?: number | null }) {
   return (
@@ -63,14 +50,12 @@ export function StatusPill({ status, deleteAt }: { status: KeyStatus; deleteAt?:
   );
 }
 
-/** A key's type, its quantum standing and what it is for, in one cell. */
-export function KeyType({ spec, safety }: { spec: string; safety?: string }) {
+/** A key's type and what it is for, in one cell. */
+export function KeyType({ spec }: { spec: string }) {
   const info = specInfo(spec);
   return (
     <div className="kms-type">
-      <span>
-        {info.name} <QuantumBadge safety={safety ?? info.safety} />
-      </span>
+      <span>{info.name}</span>
       <span className="kms-sub">{USAGE_LABEL[info.usage]}</span>
     </div>
   );
@@ -308,7 +293,7 @@ const Limit = ({ used, limit }: { used: number; limit: number | null }) =>
   limit === null ? <>No plan limit</> : <Meter label="Plan limit" value={used} max={limit} />;
 
 /**
- * The strip over the keys list: how many keys against the plan, the quantum-safe share, rotations that are late or
+ * The strip over the keys list: how many keys against the plan, how many are enabled, rotations that are late or
  * due, and this month's operations against the plan with their last two weeks.
  */
 export function KmsStats({
@@ -330,11 +315,10 @@ export function KmsStats({
     <div className="kms-stats" role="group" aria-label="Key summary">
       <Stat label="Keys" value={summary.total} note={<Limit used={summary.total} limit={keysLimit} />} />
       <Stat
-        label="Quantum-safe"
-        value={summary.safeShare}
-        unit="%"
-        tone={summary.safeShare === 100 ? "live" : undefined}
-        note={`${summary.safe} of ${plural(summary.total, "key")}`}
+        label="Enabled"
+        value={summary.enabled}
+        tone={summary.total && summary.enabled === summary.total ? "live" : undefined}
+        note={`${summary.total - summary.enabled} disabled or scheduled for deletion`}
       />
       <Stat
         label="Rotation overdue"

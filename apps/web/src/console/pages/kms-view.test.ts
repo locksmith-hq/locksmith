@@ -56,8 +56,7 @@ const keys = [
 
 test("the keys list offers only filters some key matches, and a project filter only across projects", () => {
   const f = keyFilters(keys);
-  expect(f.map((x) => x.key)).toEqual(["type", "usage", "quantum", "status", "project"]);
-  expect(f.find((x) => x.key === "quantum")!.options).toEqual(["Quantum-safe", "Not quantum-safe"]);
+  expect(f.map((x) => x.key)).toEqual(["type", "usage", "status", "project"]);
   expect(f.find((x) => x.key === "status")!.options).toEqual(["Enabled", "Scheduled for deletion"]);
   expect(keyFilters(keys.filter((x) => x.project === "shop")).map((x) => x.key)).not.toContain("project");
   expect(keyFilters([]).length).toBe(0);
@@ -68,19 +67,18 @@ test("keys match on every word of the search and every filter", () => {
   expect(names("")).toEqual(["orders", "releases", "tokens", "old"]);
   expect(names("ED25519")).toEqual(["releases"]);
   expect(names("shop hmac")).toEqual(["tokens"]);
-  expect(names("", { quantum: ["Not quantum-safe"] })).toEqual(["releases"]);
   expect(names("", { usage: ["Sign and verify"], status: ["Enabled"] })).toEqual(["releases"]);
   expect(names("", { type: ["AES-256-GCM", "HMAC-SHA-256"], project: ["shop"] })).toEqual(["orders", "tokens"]);
 });
 
-test("the summary counts quantum-safe keys and enabled keys whose rotation is late or near", () => {
+test("the summary counts enabled keys and those whose rotation is late or near", () => {
   expect(rotationOf(keys[0]!, NOW)).toBe("overdue");
   expect(rotationOf(keys[1]!, NOW)).toBe("soon");
   expect(rotationOf(keys[2]!, NOW)).toBeNull();
   // A key waiting for deletion is not rotated, however late.
   expect(rotationOf(keys[3]!, NOW)).toBeNull();
-  expect(keySummary(keys, NOW)).toEqual({ total: 4, safe: 3, safeShare: 75, overdue: 1, soon: 1 });
-  expect(keySummary([], NOW).safeShare).toBe(100);
+  expect(keySummary(keys, NOW)).toEqual({ total: 4, enabled: 3, overdue: 1, soon: 1 });
+  expect(keySummary([], NOW).enabled).toBe(0);
 });
 
 const row = (over: Partial<LogRow>): LogRow => ({

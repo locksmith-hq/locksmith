@@ -10,7 +10,6 @@ const key = {
   spec: "aes-256-gcm",
   usage: "encrypt_decrypt",
   operations: ["encrypt", "decrypt", "generate_data_key", "re_encrypt"],
-  quantum_safety: "symmetric_256",
   state: "enabled",
   primary_version: 2,
   min_version: 1,
@@ -27,7 +26,6 @@ const signing = {
   spec: "ed25519",
   usage: "sign_verify",
   operations: ["sign", "verify"],
-  quantum_safety: "classical",
 };
 const grant = { id: "g1", key_id: "k1", agent_id: "a1", agent: "ci", operations: ["encrypt"], created_at: "t" };
 const usage = { keys: 2, keysLimit: 3, operations: 10, operationsLimit: 1000 };
@@ -85,18 +83,18 @@ beforeEach(() => {
   location.hash = "";
 });
 
-test("the keys list shows each key's real type and whether it is quantum-safe", async () => {
+test("the keys list shows each key's real type", async () => {
   render(<LiveKeys say={vi.fn()} />);
   expect(await screen.findByText("orders")).toBeTruthy();
   expect(screen.getByText("AES-256-GCM")).toBeTruthy();
   const table = screen.getByRole("table");
-  expect(within(table).getByText("Quantum-safe")).toBeTruthy();
-  expect(within(table).getByText("Not quantum-safe")).toBeTruthy();
+  expect(within(table).getByText("Ed25519")).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/quantum/i);
   expect(within(table).getAllByText("acme-api").length).toBe(2);
-  // The summary: two keys of a plan's three, half of them quantum-safe, and the month's operations on a meter.
+  // The summary: two keys of a plan's three, how many are enabled, and the month's operations on a meter.
   const summary = screen.getByRole("group", { name: "Key summary" });
   expect(within(summary).getAllByRole("meter", { name: "Plan limit" }).length).toBe(2);
-  expect(within(summary).getByText("50")).toBeTruthy();
+  expect(within(summary).getByText("Enabled")).toBeTruthy();
 });
 
 test("the keys list filters by search and pages ten keys at a time", async () => {

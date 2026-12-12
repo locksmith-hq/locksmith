@@ -48,7 +48,6 @@ import {
   opLabel,
   operationsUsedUp,
   orderOps,
-  safetyOf,
   specInfo,
   type LogRow,
   type Usage,
@@ -61,7 +60,6 @@ import {
   ListFilters,
   LogView,
   NoMatch,
-  QuantumBadge,
   RotationCell,
   Spark,
   StatusPill,
@@ -351,7 +349,7 @@ export function LiveKeys({ say, sub }: PageProps) {
         </a>
       ),
       project: k.project,
-      type: <KeyType spec={k.spec} safety={k.quantum_safety} />,
+      type: <KeyType spec={k.spec} />,
       rotation: <RotationCell version={k.primary_version} every={k.rotation_days} k={x} now={NOW} />,
       use: (
         <Spark
@@ -412,7 +410,6 @@ export function LiveKeys({ say, sub }: PageProps) {
                   {SPECS.map((s) => (
                     <Option key={s.spec} value={s.spec}>
                       {s.name} · {USAGE_LABEL[s.usage]}
-                      {safetyOf(s.safety).safe ? "" : " (not quantum-safe)"}
                     </Option>
                   ))}
                 </Dropdown>
@@ -442,10 +439,7 @@ export function LiveKeys({ say, sub }: PageProps) {
               </Button>
             </div>
             <p className="hint flex flex-wrap items-center gap-2">
-              <QuantumBadge safety={picked.safety} />
-              <span>
-                {picked.about} {safetyOf(picked.safety).about}
-              </span>
+              <span>{picked.about}</span>
             </p>
             {err && (
               <p className="kms-warn" role="alert">
@@ -703,11 +697,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                     { label: "Status", value: <StatusPill status={statusOf(k)} deleteAt={deleteAtOf(k)} /> },
                     {
                       label: "Type",
-                      value: (
-                        <>
-                          {info.name} <QuantumBadge safety={k.quantum_safety} />
-                        </>
-                      ),
+                      value: info.name,
                     },
                     { label: "Key id", value: <span className="mono">{k.id}</span> },
                     { label: "Current version", value: <span className="mono">v{k.primary_version}</span> },
@@ -1376,7 +1366,7 @@ export function LiveSettings(_: PageProps) {
           </p>
         )}
         <p className="text-muted-foreground mt-3">
-          Every key type is available on every plan, the post-quantum ones included. Only successful operations count.
+          Every key type is available on every plan. Only successful operations count.
         </p>
       </Card>
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-rules">

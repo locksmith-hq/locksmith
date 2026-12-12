@@ -1,4 +1,4 @@
-// What the KMS really offers (key specs, their operations and how each stands against a quantum computer), and the
+// What the KMS really offers (key specs and their operations), and the
 // KMS activity log built from audit events. Pure, so the shapes are tested without a control plane. The specs follow
 // `crates/ls-kms/src/spec.rs`; the sample pages use them too, so sample data never shows a key type we do not have.
 import type { AuditEvent } from "@locksmith/control-plane-client";
@@ -54,29 +54,6 @@ export const OLD_VERSION: Record<Usage, string> = {
   sign_verify: "Verify only",
 };
 
-export type Safety = "symmetric_256" | "hybrid" | "post_quantum" | "classical";
-/** How each spec stands against a large quantum computer, in a few words; `classical` is the only one it breaks. */
-const SAFETY: Record<Safety, { safe: boolean; label: string; about: string }> = {
-  symmetric_256: {
-    safe: true,
-    label: "Quantum-safe",
-    about: "A 256-bit symmetric key keeps 128-bit strength against a quantum computer.",
-  },
-  hybrid: {
-    safe: true,
-    label: "Quantum-safe",
-    about: "Post-quantum and classical together: it holds while either one does.",
-  },
-  post_quantum: { safe: true, label: "Quantum-safe", about: "A post-quantum algorithm (FIPS 204)." },
-  classical: {
-    safe: false,
-    label: "Not quantum-safe",
-    about:
-      "Classical only: a large quantum computer would break it. Use it only for systems that cannot check a post-quantum signature yet.",
-  },
-};
-export const safetyOf = (s: string) => SAFETY[s as Safety] ?? SAFETY.classical;
-
 export type Spec =
   | "aes-256-gcm"
   | "hmac-sha-256"
@@ -89,7 +66,6 @@ export interface SpecInfo {
   spec: Spec;
   name: string;
   usage: Usage;
-  safety: Safety;
   about: string;
 }
 /** The key types the KMS makes, in the order the create form offers them. `aes-256-gcm` is the default. */
@@ -98,50 +74,43 @@ export const SPECS: readonly SpecInfo[] = [
     spec: "aes-256-gcm",
     name: "AES-256-GCM",
     usage: "encrypt_decrypt",
-    safety: "symmetric_256",
     about: "Encrypt and decrypt data, and make data keys.",
   },
   {
     spec: "x-wing",
     name: "X-Wing (ML-KEM-768 + X25519)",
     usage: "encrypt_decrypt",
-    safety: "hybrid",
     about: "Anyone with the public key encrypts; only Locksmith decrypts.",
   },
   {
     spec: "ed25519+ml-dsa-65",
     name: "Ed25519 + ML-DSA-65",
     usage: "sign_verify",
-    safety: "hybrid",
     about: "Both signatures over the same message; a check needs both.",
   },
   {
     spec: "ml-dsa-65",
     name: "ML-DSA-65",
     usage: "sign_verify",
-    safety: "post_quantum",
-    about: "Post-quantum signatures.",
+    about: "Signatures to the FIPS 204 standard.",
   },
   {
     spec: "ml-dsa-87",
     name: "ML-DSA-87",
     usage: "sign_verify",
-    safety: "post_quantum",
-    about: "Post-quantum signatures at the highest security level.",
+    about: "FIPS 204 signatures at the highest security level.",
   },
   {
     spec: "hmac-sha-256",
     name: "HMAC-SHA-256",
     usage: "mac",
-    safety: "symmetric_256",
     about: "Make and check message authentication codes.",
   },
   {
     spec: "ed25519",
     name: "Ed25519",
     usage: "sign_verify",
-    safety: "classical",
-    about: "Classical signatures, for systems that cannot check a post-quantum one yet.",
+    about: "Signatures for systems that only check Ed25519.",
   },
 ];
 export const DEFAULT_SPEC: Spec = "aes-256-gcm";
@@ -151,7 +120,6 @@ export const specInfo = (spec: string): SpecInfo =>
     spec: spec as Spec,
     name: spec,
     usage: "encrypt_decrypt",
-    safety: "classical",
     about: "",
   };
 export const specOps = (spec: string): Op[] =>

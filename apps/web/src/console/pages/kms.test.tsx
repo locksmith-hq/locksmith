@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 vi.mock("../live", () => ({
@@ -11,7 +11,7 @@ vi.mock("../live", () => ({
 const { pages } = await import("./kms");
 const { SPECS } = await import("./kms-live-data");
 
-test("sample keys use only key types the KMS makes, and say which are quantum-safe", () => {
+test("sample keys use only key types the KMS makes, with no quantum wording", () => {
   const Keys = pages["keys/keys"]!;
   render(<Keys say={vi.fn()} />);
   // Ten keys on the first page, the rest on the next.
@@ -21,9 +21,7 @@ test("sample keys use only key types the KMS makes, and say which are quantum-sa
   );
   expect(types.length).toBe(10);
   for (const t of types) expect(SPECS.map((s) => s.name)).toContain(t);
-  expect(within(table).getAllByText("Quantum-safe").length).toBeGreaterThan(0);
-  expect(within(table).getAllByText("Not quantum-safe").length).toBeGreaterThan(0);
-  expect(document.body.textContent).not.toMatch(/ECDSA|RSA/);
+  expect(document.body.textContent).not.toMatch(/ECDSA|RSA|quantum/i);
 });
 
 test("the sample is rich enough to page, and its filters narrow the keys", () => {

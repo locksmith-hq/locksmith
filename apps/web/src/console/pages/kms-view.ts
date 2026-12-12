@@ -2,7 +2,7 @@
 // summary over the keys and the operations per day. Pure, so the sample pages (./kms.tsx) and the live ones
 // (./kms-live.tsx) filter and page the same way, and the rules are tested without rendering.
 import { localDayStart } from "../time";
-import { opLabel, safetyOf, specInfo, USAGE_LABEL, type LogRow } from "./kms-live-data";
+import { opLabel, specInfo, USAGE_LABEL, type LogRow } from "./kms-live-data";
 
 const DAY = 86_400;
 
@@ -79,8 +79,6 @@ export const STATUS_LABEL: Record<KeyStatus, string> = {
   disabled: "Disabled",
   pending_deletion: "Scheduled for deletion",
 };
-const SAFE = "Quantum-safe";
-const NOT_SAFE = "Not quantum-safe";
 
 /** What the keys list filters and sums up, from either the sample or the API. */
 export interface KeyView {
@@ -98,13 +96,6 @@ export function keyFilters(keys: readonly KeyView[]): FilterSpec[] {
   const out: FilterSpec[] = [
     { key: "type", label: "Key type", options: uniq(keys.map((k) => specInfo(k.spec).name)) },
     { key: "usage", label: "Usage", options: uniq(keys.map((k) => USAGE_LABEL[specInfo(k.spec).usage])) },
-    {
-      key: "quantum",
-      label: "Quantum safety",
-      options: [SAFE, NOT_SAFE].filter((s) =>
-        keys.some((k) => (safetyOf(specInfo(k.spec).safety).safe ? SAFE : NOT_SAFE) === s),
-      ),
-    },
     {
       key: "status",
       label: "Status",
@@ -126,7 +117,6 @@ export function filterKeys<T extends KeyView>(keys: readonly T[], q: string, pic
       matches(q, k.name, info.name, k.spec, k.project) &&
       has(picks, "type", info.name) &&
       has(picks, "usage", USAGE_LABEL[info.usage]) &&
-      has(picks, "quantum", safetyOf(info.safety).safe ? SAFE : NOT_SAFE) &&
       has(picks, "status", STATUS_LABEL[k.status]) &&
       has(picks, "project", k.project ?? "")
     );
@@ -143,14 +133,11 @@ export function rotationOf(k: KeyView, now: number): "overdue" | "soon" | null {
   return k.due - now <= SOON_DAYS * DAY ? "soon" : null;
 }
 
-/** The keys summed up: how many, how many are quantum-safe, and how many enabled keys need rotating. */
+/** The keys summed up: how many, how many are enabled, and how many enabled keys need rotating. */
 export function keySummary(keys: readonly KeyView[], now: number) {
-  const safe = keys.filter((k) => safetyOf(specInfo(k.spec).safety).safe).length;
   return {
     total: keys.length,
-    safe,
-    /** Whole percent of keys that are quantum-safe; 100 with no keys. */
-    safeShare: keys.length ? Math.round((safe / keys.length) * 100) : 100,
+    enabled: keys.filter((k) => k.status === "enabled").length,
     overdue: keys.filter((k) => rotationOf(k, now) === "overdue").length,
     soon: keys.filter((k) => rotationOf(k, now) === "soon").length,
   };

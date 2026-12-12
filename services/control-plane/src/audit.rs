@@ -18,6 +18,8 @@ use crate::db::sql::{self, PgConnection};
 pub const DEV_AUTH_ACTOR: Actor = Actor::Service(Code::new("dev_auth"));
 /// The actor of a scheduled KMS key rotation, which no person started.
 pub const KMS_ROTATION_ACTOR: Actor = Actor::Service(Code::new("kms_rotation"));
+/// The actor that places and lifts the workspace hold for the monthly KMS operations limit.
+pub const KMS_LIMIT_ACTOR: Actor = Actor::Service(Code::new("kms_limit"));
 
 /// Append `event` to `org_id`'s chain inside the caller's transaction (already bound to
 /// `org_id`). Holds the org's head row lock until that transaction ends.
@@ -230,6 +232,25 @@ pub fn agents_paused(actor: Actor, org_id: Uuid, paused: bool) -> Event {
         kind::AGENTS_RESUMED
     };
     admin(kind, actor, Target::Org(org_id), Attrs::new())
+}
+
+/// `workspace.held` or `workspace.released`: a hold on the workspace changed ([`crate::holds`]).
+/// Records the hold's key and, when placed, what it stops; never its reason text.
+pub fn workspace_hold(
+    actor: Actor,
+    org_id: Uuid,
+    key: ls_audit::Text,
+    stops: Option<ls_audit::Text>,
+) -> Event {
+    let mut attrs = Attrs::new().text(attr::HOLD, key);
+    let kind = match stops {
+        Some(stops) => {
+            attrs = attrs.text(attr::STOPS, stops);
+            kind::WORKSPACE_HELD
+        }
+        None => kind::WORKSPACE_RELEASED,
+    };
+    admin(kind, actor, Target::Org(org_id), attrs)
 }
 
 /// `agent.blocked` or `agent.unblocked`.

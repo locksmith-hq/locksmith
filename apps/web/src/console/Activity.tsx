@@ -93,6 +93,8 @@ const KIND_LABEL: Record<string, string> = {
   "binding.updated": "Binding changed",
   "binding.deleted": "Binding removed",
   "binding.pinned": "Binding set on first use",
+  "workspace.held": "Workspace put on hold",
+  "workspace.released": "Workspace hold lifted",
   "workload.login": "Machine signed in",
   "access_grant.given": "Secret access given",
   "access_grant.changed": "Secret access changed",

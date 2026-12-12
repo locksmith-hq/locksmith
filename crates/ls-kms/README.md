@@ -85,5 +85,8 @@ Answers are `Cache-Control: no-store`.
   verifying what an existing key made.
 - A plan can also cap `kms_operations_per_month`. Each use that went through counts once in
   `kms_usage` for its UTC month; refusals do not count. Once the count reaches the cap, the
-  control plane sends the gateway no versions and every operation is refused with
-  `operations_limit` (HTTP 429) until the next month or a plan change. Keys and data are kept.
+  control plane places the workspace hold `kms.ops`, which stops `kms_ops`. While any live hold
+  stops `kms_ops` (this one, or one an admin or a security quarantine places), the control plane
+  sends the gateway no versions and every operation is refused with `operations_limit` (HTTP 429).
+  The control plane lifts `kms.ops` itself once the month's count is under the cap again (the next
+  month, or a plan with a higher cap or none). Keys and data are kept.

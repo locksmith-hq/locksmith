@@ -370,6 +370,7 @@ pub(crate) fn auth_refused(e: crate::auth::AuthError, request_id: &str) -> Respo
         crate::auth::AuthError::Blocked => {
             error(StatusCode::FORBIDDEN, "agent_blocked", request_id)
         }
+        crate::auth::AuthError::Held => error(StatusCode::FORBIDDEN, "workspace_held", request_id),
         _ => error(StatusCode::UNAUTHORIZED, "unauthenticated", request_id),
     }
 }
@@ -2520,6 +2521,9 @@ mod tests {
         let (status, text) = body(auth_refused(AuthError::Paused, "r")).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(text.contains("\"agents_paused\""));
+        let (status, text) = body(auth_refused(AuthError::Held, "r")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(text.contains("\"workspace_held\""));
         for e in [
             AuthError::Revoked,
             AuthError::AccessUnavailable,

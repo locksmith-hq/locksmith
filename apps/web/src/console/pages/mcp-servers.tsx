@@ -520,14 +520,17 @@ function ConnectSheet({
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
             {!entry && (
-              <AvatarUpload
-                name={f.displayName || "Custom server"}
-                src={f.icon}
-                shape="square"
-                hint="Optional. Your company's or the tool's logo, shown beside the server's name."
-                onChange={(icon) => set({ icon })}
-                onRemove={() => set({ icon: null })}
-              />
+              <Field>
+                <FieldLabel>Logo</FieldLabel>
+                <AvatarUpload
+                  name={f.displayName || "Custom server"}
+                  src={f.icon}
+                  shape="square"
+                  hint="Optional. Your company's or the tool's logo, shown beside the server's name."
+                  onChange={(icon) => set({ icon })}
+                  onRemove={() => set({ icon: null })}
+                />
+              </Field>
             )}
             <TextField
               id="mcp-name"
@@ -1539,16 +1542,19 @@ function SettingsTab({
             </div>
           </Field>
         ) : (
-          <AvatarUpload
-            name={server.display_name}
-            src={server.icon}
-            shape="square"
-            hint="Optional. Shown beside the server's name. PNG, JPEG or WebP; saved as soon as you pick it."
-            busy={logoBusy}
-            error={logoFailed || undefined}
-            onChange={putLogo}
-            onRemove={() => putLogo(null)}
-          />
+          <Field>
+            <FieldLabel>Logo</FieldLabel>
+            <AvatarUpload
+              name={server.display_name}
+              src={server.icon}
+              shape="square"
+              hint="Optional. Shown beside the server's name. PNG, JPEG or WebP; saved as soon as you pick it."
+              busy={logoBusy}
+              error={logoFailed || undefined}
+              onChange={putLogo}
+              onRemove={() => putLogo(null)}
+            />
+          </Field>
         )}
         <TextField
           id="mcp-name"

@@ -211,8 +211,8 @@ export function createStore<T>(initial: T) {
       subs.delete(f);
     };
   };
-  // `.set` is for code outside React: live.ts fills a store before the first render.
-  return Object.assign(() => [useSyncExternalStore(subscribe, () => state), set] as const, { set });
+  // `.set` and `.get` are for code outside React: live.ts fills a store before the first render.
+  return Object.assign(() => [useSyncExternalStore(subscribe, () => state), set] as const, { set, get: () => state });
 }
 
 /** Trail above a detail page: `<Crumbs trail={[["Certificates", "#/app/certs/certificates"], ["api.acme.example"]]} />`. */

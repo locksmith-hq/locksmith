@@ -106,6 +106,19 @@ export const FEATURES = {
     title: "Audit streaming",
     about: "Send every audit event to your own SIEM as it happens. Audit file export is in every plan.",
   },
+  certAlerts: {
+    plan: "Team",
+    key: "certificate_alerts",
+    title: "Certificate expiry alerts",
+    about:
+      "Get told before a certificate or an authority ends, on the days you choose. Issuing and revoking are in every plan.",
+  },
+  outsideRoot: {
+    plan: "Enterprise",
+    key: "external_certificate_authority",
+    title: "Outside roots",
+    about: "Run an authority under a root you already have, such as your corporate root, instead of a Locksmith root.",
+  },
 } as const satisfies Record<string, { plan: PlanId; key: string; title: string; about: string }>;
 export type Feature = keyof typeof FEATURES;
 
@@ -226,5 +239,7 @@ export function gateOf(route: string[]): Feature | undefined {
   if (page === "secrets" && tab === "rotation") return "rotation";
   if (page === "secrets" && tab === "dynamic") return "dynamic";
   if (page === "secrets" && tab === "approvals") return "approvals";
+  if (page === "app" && route[1] === "certs" && tab === "alerts") return "certAlerts";
+  if (page === "app" && route[1] === "certs" && tab === "outside-roots") return "outsideRoot";
   return undefined;
 }

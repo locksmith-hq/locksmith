@@ -33,6 +33,7 @@ export const pageFor = (key: string) => PAGES[key] ?? paid.pages[key];
 const LIVE: ReadonlySet<string> = new Set([
   ...Object.keys(access),
   ...Object.keys(bindings),
+  ...Object.keys(certs),
   "hub/notifications",
   "secrets/syncs",
 ]);

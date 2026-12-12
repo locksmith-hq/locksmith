@@ -75,7 +75,7 @@ test("planned products: one page per section, under their own list", () => {
   expect(n.products.map((p) => p.id)).toEqual(["access", "secrets"]);
   expect(n.planned.map((p) => p.id)).toEqual(["certs", "keys", "broker", "scan"]);
   expect(tabs("certs", "Authorities")).toEqual(["#/app/certs/authorities"]);
-  expect(where("app/certs")).toEqual(["Certificates", "Certificates", "Certificates"]);
+  expect(where("app/certs")).toEqual(["Certificates", "Overview", "Overview"]);
   expect(where("app/keys/clients")).toEqual(["KMS", "Clients", "Clients"]);
 });
 

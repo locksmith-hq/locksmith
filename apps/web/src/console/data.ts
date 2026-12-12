@@ -480,7 +480,8 @@ export const products: Product[] = [
     icon: "doc",
     tint: "b",
     group: "Products",
-    blurb: "Issue, renew and revoke X.509 certificates for TLS, mTLS and code signing from your own authorities.",
+    blurb:
+      "Run your own certificate authorities, post-quantum by default, and issue and revoke certificates for TLS and mTLS.",
   },
   {
     id: "keys",
@@ -691,10 +692,11 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["sharing", "Secret sharing", "arrow"],
   ],
   certs: [
+    ["overview", "Overview", "grid"],
     ["certificates", "Certificates", "doc"],
     ["authorities", "Authorities", "shield"],
-    ["templates", "Profiles", "grid"],
-    ["settings", "Settings", "s_window"],
+    ["alerts", "Expiry alerts", "s_window"],
+    ["outside-roots", "Outside roots", "arrow"],
   ],
   keys: [
     ["keys", "Keys", "lock"],

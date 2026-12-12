@@ -20,6 +20,7 @@ pub(crate) mod default_environments;
 mod entitlements;
 pub(crate) mod environments;
 pub mod extract;
+mod flags;
 mod gateway_bindings;
 pub(crate) mod grant_batch;
 pub(crate) mod integrations;
@@ -105,6 +106,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             default_environments::put
         ))
         .routes(routes!(entitlements::get))
+        .routes(routes!(flags::list))
         .routes(routes!(agent_profiles::list))
         .routes(routes!(announcements::list))
         .routes(routes!(announcements::seen))

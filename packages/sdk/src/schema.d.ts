@@ -950,6 +950,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Release toggles, evaluated */
+        get: operations["list_flags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/gateway-bindings": {
         parameters: {
             query?: never;
@@ -2945,6 +2962,29 @@ export interface components {
             description?: string | null;
             name?: string | null;
             production?: boolean | null;
+        };
+        /** @description One flag's answer. */
+        FlagValue: {
+            /**
+             * @description What went wrong, with reason `ERROR`: `PROVIDER_NOT_READY`, `FLAG_NOT_FOUND`, `TYPE_MISMATCH` or
+             *     `GENERAL`.
+             */
+            error_code?: string | null;
+            /** @description Why: `STATIC`, `DISABLED`, `DEFAULT`, `STALE` or `ERROR`. */
+            reason: string;
+            /**
+             * @description The value to use. `null` means "use the default written in your code" (the flag is off, missing,
+             *     or could not be evaluated).
+             */
+            result: unknown;
+            /** @description The variant served, when the flag served one. */
+            variant?: string | null;
+        };
+        /** @description Every release toggle, by key. */
+        FlagsResponse: {
+            flags: {
+                [key: string]: components["schemas"]["FlagValue"];
+            };
         };
         GatewayBinding: {
             /** Format: date-time */
@@ -8739,6 +8779,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntitlementsResponse"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_flags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagsResponse"];
                 };
             };
             /** @description Missing or invalid org binding */

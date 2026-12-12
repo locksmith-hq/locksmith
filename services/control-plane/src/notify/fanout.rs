@@ -357,6 +357,9 @@ async fn payload(
             .then(|| ev.try_get::<String, _>("outcome").ok())
             .flatten();
         (secret, host_attr(attrs, "host"), reason)
+    } else if kind == Kind::AuditStreamFailing {
+        // The destination, by host only.
+        (None, host_attr(ev.try_get("attrs")?, "host"), None)
     } else if kind == Kind::SecurityAlert {
         // The rule, as a code the words switch on.
         let rule =

@@ -534,6 +534,12 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     label: "Workspace hold lifted",
     about: "What a hold stopped works again.",
   },
+  {
+    kind: "audit_stream.failing",
+    product: "Organization",
+    label: "Audit stream failing",
+    about: "A destination has refused every batch for an hour.",
+  },
   { kind: "honey.triggered", product: "Security", label: "Honey token used", about: "Someone used a decoy secret." },
   {
     kind: "auth.sign_in_pass.given",

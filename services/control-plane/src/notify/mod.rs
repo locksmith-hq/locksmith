@@ -56,13 +56,16 @@ pub enum Kind {
     /// A hold was lifted.
     #[serde(rename = "workspace.released")]
     WorkspaceReleased,
+    /// An audit stream destination has refused or missed every batch for an hour (a paid build streams the ledger).
+    #[serde(rename = "audit_stream.failing")]
+    AuditStreamFailing,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -76,6 +79,7 @@ impl Kind {
         Self::SecurityAlert,
         Self::WorkspaceHeld,
         Self::WorkspaceReleased,
+        Self::AuditStreamFailing,
         Self::Test,
     ];
 
@@ -94,6 +98,7 @@ impl Kind {
             Self::SecurityAlert => "security.alert",
             Self::WorkspaceHeld => "workspace.held",
             Self::WorkspaceReleased => "workspace.released",
+            Self::AuditStreamFailing => "audit_stream.failing",
             Self::Test => "notification.test",
         }
     }
@@ -115,6 +120,7 @@ impl Kind {
             Self::SignInPassGiven => "/members",
             // The console names a hold where every page shows it; the overview is its home.
             Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
+            Self::AuditStreamFailing => "/settings",
             Self::Test => "/notifications",
         }
     }
@@ -385,6 +391,15 @@ pub fn describe(p: &Payload) -> Described {
             Level::Info,
             "Organization",
         ),
+        Kind::AuditStreamFailing => words(
+            match &p.host {
+                Some(host) => format!("Audit streaming to {host} is failing"),
+                None => "Audit streaming is failing".into(),
+            },
+            "For an hour, every batch of audit events sent to this destination was refused or got no answer. Locksmith keeps retrying from where it stopped, so nothing is lost; after a week of failures the destination is paused. Check its address and its credential in Settings.".into(),
+            Level::Action,
+            "Organization",
+        ),
         Kind::Test => words(
             "Email alerts work".into(),
             "This is the test you asked for. Security alerts for this workspace will reach this address.".into(),
@@ -649,6 +664,18 @@ mod tests {
         );
         assert!(d.body.starts_with("deploy-bot sent it there first"));
         assert_eq!(Kind::BindingPinned.link(), "/access/bindings");
+
+        let mut failing = payload(Kind::AuditStreamFailing);
+        failing.host = Some("siem.example.com".into());
+        let d = describe(&failing);
+        assert_eq!(d.title, "Audit streaming to siem.example.com is failing");
+        assert!(d.body.contains("nothing is lost"), "{}", d.body);
+        assert_eq!(d.level, Level::Action);
+        assert_eq!(Kind::AuditStreamFailing.link(), "/settings");
+        assert_eq!(
+            Kind::parse("audit_stream.failing"),
+            Some(Kind::AuditStreamFailing)
+        );
     }
 
     #[test]

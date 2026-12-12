@@ -351,6 +351,24 @@ pub mod kind {
     /// A certificate or an authority comes to the end of its validity soon (`certificate_id` or `ca_id`,
     /// `days_left`): the expiry alerts of a paid plan write it once for each threshold it crosses.
     pub const CERTIFICATE_EXPIRING: Code = Code::new("certificate.expiring");
+    /// Audit streaming: a destination that receives the ledger was added, changed (its address, credential, or
+    /// switched on or off) or removed. Targets the org and records `stream_id`, `host` and `secret_id` (the
+    /// credential it sends with). Never the credential's value.
+    pub const AUDIT_STREAM_ADDED: Code = Code::new("audit_stream.added");
+    pub const AUDIT_STREAM_CHANGED: Code = Code::new("audit_stream.changed");
+    pub const AUDIT_STREAM_REMOVED: Code = Code::new("audit_stream.removed");
+    /// Audit streaming: one batch of ledger lines reached a destination, sent with its credential. Targets the
+    /// credential's secret and records `stream_id`, `host`, `from_seq`, `to_seq` and `status`. It is streamed like any
+    /// other line, but never starts a batch: a sender stays idle while every new line is `audit_stream.sent`, so an
+    /// idle workspace sends nothing and destinations never feed each other.
+    pub const AUDIT_STREAM_SENT: Code = Code::new("audit_stream.sent");
+    /// Audit streaming: a destination has refused or missed every batch for an hour (`stream_id`, `host`,
+    /// `status` when it answered); it is retried until it is paused.
+    pub const AUDIT_STREAM_FAILING: Code = Code::new("audit_stream.failing");
+    /// Audit streaming: a destination failed for a week and was paused, or took batches again after failing
+    /// (`stream_id`, `host`). A paused one resumes from where it stopped.
+    pub const AUDIT_STREAM_PAUSED: Code = Code::new("audit_stream.paused");
+    pub const AUDIT_STREAM_RECOVERED: Code = Code::new("audit_stream.recovered");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -482,6 +500,13 @@ pub mod kind {
         CERTIFICATE_ISSUED,
         CERTIFICATE_REVOKED,
         CERTIFICATE_EXPIRING,
+        AUDIT_STREAM_ADDED,
+        AUDIT_STREAM_CHANGED,
+        AUDIT_STREAM_REMOVED,
+        AUDIT_STREAM_SENT,
+        AUDIT_STREAM_FAILING,
+        AUDIT_STREAM_PAUSED,
+        AUDIT_STREAM_RECOVERED,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -660,6 +685,11 @@ pub mod attr {
     pub const EFFECT: Code = Code::new("effect");
     /// A tool's reviewed risk (`unreviewed`, `read`, `write`, `destructive`).
     pub const RISK: Code = Code::new("risk");
+    /// One of the org's audit stream destinations.
+    pub const STREAM_ID: Code = Code::new("stream_id");
+    /// The first and last ledger `seq` a streamed batch held, as integers.
+    pub const FROM_SEQ: Code = Code::new("from_seq");
+    pub const TO_SEQ: Code = Code::new("to_seq");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -739,6 +769,9 @@ pub mod attr {
         REQUEST_ID,
         EFFECT,
         RISK,
+        STREAM_ID,
+        FROM_SEQ,
+        TO_SEQ,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -757,9 +790,18 @@ pub mod service {
     pub const SERVER_COMMAND: Code = Code::new("server_command");
     /// The security watch: detections and automatic responses.
     pub const SECURITY: Code = Code::new("security");
+    /// Audit streaming: the sender that delivers the ledger to a workspace's destinations.
+    pub const AUDIT_STREAM: Code = Code::new("audit_stream");
 
     /// Every service code: the allow-list a request string is checked against.
-    pub const ALL: &[Code] = &[GATEWAY, CONTROL_PLANE, DEV_AUTH, SERVER_COMMAND, SECURITY];
+    pub const ALL: &[Code] = &[
+        GATEWAY,
+        CONTROL_PLANE,
+        DEV_AUTH,
+        SERVER_COMMAND,
+        SECURITY,
+        AUDIT_STREAM,
+    ];
 
     /// The code spelled `s`, if it is on the allow-list.
     pub fn lookup(s: &str) -> Option<Code> {

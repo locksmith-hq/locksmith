@@ -22,6 +22,7 @@ use ls_audit::export::{
 };
 use ls_audit::verifier::KeyRing;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::Error;
@@ -125,9 +126,17 @@ impl Api {
         let public_key = B64
             .decode(field("public_key")?)
             .map_err(|_| Error::Api("checkpoint_key.public_key is not base64".into()))?;
+        // The fingerprint we print is the one of the key we verify with, never the server's word
+        // for it: a server could pair its own key with the operator's real fingerprint.
+        let fingerprint = hex::encode(Sha256::digest(&public_key));
+        if field("fingerprint")? != fingerprint {
+            return Err(Error::Api(
+                "checkpoint_key.fingerprint does not match its public_key".into(),
+            ));
+        }
         Ok(Some(ServerKey {
             key_id: field("key_id")?,
-            fingerprint: field("fingerprint")?,
+            fingerprint,
             public_key,
         }))
     }

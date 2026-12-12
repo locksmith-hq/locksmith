@@ -148,3 +148,28 @@ fn a_plain_http_address_other_than_localhost_is_refused() {
     assert_eq!(r.code, 2, "{}", r.stderr);
     assert!(r.stderr.contains("https"), "{}", r.stderr);
 }
+
+#[tokio::test]
+async fn a_server_that_pairs_another_key_with_the_real_fingerprint_is_refused() {
+    let server = MockServer::start().await;
+    let honest = fixture_public_key();
+    let other = [7u8; 32];
+    Mock::given(method("GET"))
+        .and(path("/v1/audit/status"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "head_seq": 0,
+            "checkpoint_key": {
+                "key_id": KEY_ID,
+                "public_key": STANDARD.encode(other),
+                "fingerprint": hex::encode(sha2::Sha256::digest(honest)),
+            }
+        })))
+        .mount(&server)
+        .await;
+    let api = locksmith_audit::pull::Api::new(&server.uri(), TOKEN.to_owned()).unwrap();
+    let Err(err) = api.server_key().await else {
+        panic!("a key whose fingerprint does not match was taken");
+    };
+    let err = err.to_string();
+    assert!(err.contains("does not match its public_key"), "{err}");
+}

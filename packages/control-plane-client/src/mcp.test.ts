@@ -148,3 +148,13 @@ test("MCP access across servers: an agent, a map and the rules naming a project 
     "GET /v1/mcp-rules?mine=true",
   ]);
 });
+
+test("setMcpServerIcon PUTs the logo, or null to remove it", async () => {
+  const f = vi.fn().mockReturnValue(json({ id: "mcs_1", icon: null }));
+  vi.stubGlobal("fetch", f);
+  await createClient("org1", B).setMcpServerIcon("mcs_1", null);
+  const [url, init] = f.mock.calls[0] as [string, RequestInit];
+  expect(url).toBe(`${B}/v1/mcp-servers/mcs_1/icon`);
+  expect(init.method).toBe("PUT");
+  expect(init.body).toBe(JSON.stringify({ icon: null }));
+});

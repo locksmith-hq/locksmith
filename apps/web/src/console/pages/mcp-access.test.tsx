@@ -4,8 +4,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { members } from "../kit";
 
 const servers: McpAccessMap["servers"] = [
-  { server_id: "s1", slug: "github", display_name: "GitHub", serving: true },
-  { server_id: "s2", slug: "linear", display_name: "Linear", serving: false },
+  { server_id: "s1", slug: "github", display_name: "GitHub", catalog_key: "github", icon: null, serving: true },
+  { server_id: "s2", slug: "linear", display_name: "Linear", catalog_key: null, icon: null, serving: false },
 ];
 const map: McpAccessMap = {
   servers,
@@ -69,20 +69,21 @@ const fake = {
   listMcpRulesNaming: vi.fn(async (_scope: { projectId?: string; mine?: boolean }) => [rule]),
   getAgentMcpAccess: vi.fn(async (_id: string) => access),
   listMcpServers: vi.fn(async () => [{ id: "s1", slug: "github", display_name: "GitHub" }]),
-  mcpCallEvents: vi.fn(async (_f: unknown, _c: string | null) => ({
+  // One time for every event: two clock reads can land in different milliseconds and reorder the rows.
+  mcpCallEvents: vi.fn(async (_f: unknown, _c: string | null, at = new Date().toISOString()) => ({
     items: [
-      ev("e2", "mcp.upstream_call", new Date().toISOString(), "denied", {
+      ev("e2", "mcp.upstream_call", at, "denied", {
         upstream: "github",
         tool: "delete_repository",
         decision: "deny",
         reason: "deny",
       }),
-      ev("e1", "mcp.upstream_call", new Date().toISOString(), "pending", {
+      ev("e1", "mcp.upstream_call", at, "pending", {
         upstream: "github",
         tool: "get_issue",
         decision: "allow",
       }),
-      ev("e3", "mcp.upstream_outcome", new Date().toISOString(), "ok", { attempt_id: "e1" }),
+      ev("e3", "mcp.upstream_outcome", at, "ok", { attempt_id: "e1" }),
     ],
     next: "older",
   })),
@@ -148,6 +149,8 @@ test("tool calls join outcomes, say why a call was refused, filter, and page bac
   render(<McpActivity sub="claude-laptop" say={vi.fn()} />);
   const table = await screen.findByRole("table", { name: "MCP tool calls" });
   expect(fake.mcpCallEvents).toHaveBeenCalledWith({ actor: ["agent:id-claude-laptop"] }, null);
+  // The servers arrive after the calls; wait for them (and their logos) so the rows are final.
+  await waitFor(() => expect(within(table).getAllByRole("link", { name: "GitHub" })).toHaveLength(2));
   const rows = within(table).getAllByRole("row").slice(1);
   expect(rows).toHaveLength(2);
   expect(within(rows[0]!).getByText("Refused")).toBeTruthy();

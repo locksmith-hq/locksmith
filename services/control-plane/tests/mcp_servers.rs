@@ -215,6 +215,75 @@ async fn bad_servers_taken_slugs_and_used_secrets_are_refused_and_a_member_chang
 // ---------------------------------------------------------------------------------------------------------------
 // Rules
 
+/// A PNG's first bytes, as a data URL; a page labelled as a PNG is refused.
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAE=";
+const NOT_PNG: &str = "data:image/png;base64,PHNjcmlwdD4=";
+
+#[tokio::test]
+async fn a_custom_server_takes_an_uploaded_logo_and_a_catalog_server_keeps_the_catalogs() {
+    let w = world().await;
+    let x = workspace(&w, "logos").await;
+    let [s1, s2, s3] = x.secrets;
+    member(&w, x.id, "carol", "member").await;
+    let olga = || as_in(&w, "olga", x.id);
+
+    // Given when it is connected.
+    let mut body = custom("linear", s1);
+    body["icon"] = json!(PNG);
+    let made = olga()
+        .post(SERVERS, body)
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    assert_eq!(made["icon"], PNG);
+    let id = w.internal_id(made["id"].as_str().unwrap()).await;
+
+    // Changed, refused when its bytes are not the image it says, removed; a member changes nothing.
+    let path = format!("{SERVERS}/{id}/icon");
+    let r = olga().put(&path, json!({ "icon": NOT_PNG })).await;
+    problem(&r, StatusCode::BAD_REQUEST, "validation");
+    let svg = "data:image/svg+xml;base64,PHN2Zy8+";
+    let r = olga().put(&path, json!({ "icon": svg })).await;
+    problem(&r, StatusCode::BAD_REQUEST, "validation");
+    let r = as_in(&w, "carol", x.id)
+        .put(&path, json!({ "icon": null }))
+        .await;
+    problem(&r, StatusCode::FORBIDDEN, "forbidden");
+    let got = olga()
+        .put(&path, json!({ "icon": null }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(got["icon"], Value::Null);
+    let got = olga()
+        .put(&path, json!({ "icon": PNG }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(got["icon"], PNG);
+
+    // A catalog server's logo comes with the catalog: none on connect, none later.
+    let gh = json!({
+        "slug": "github", "display_name": "GitHub", "catalog_key": "github",
+        "credential": { "auth": "secret_header", "secret_id": s2 }, "icon": PNG,
+    });
+    let r = olga().post(SERVERS, gh).await;
+    problem(&r, StatusCode::BAD_REQUEST, "validation");
+    let gh = connect(
+        &w,
+        x.id,
+        json!({
+            "slug": "github", "display_name": "GitHub", "catalog_key": "github",
+            "credential": { "auth": "secret_header", "secret_id": s3 },
+        }),
+    )
+    .await;
+    let r = olga()
+        .put(&format!("{SERVERS}/{gh}/icon"), json!({ "icon": PNG }))
+        .await;
+    problem(&r, StatusCode::BAD_REQUEST, "validation");
+}
+
 #[tokio::test]
 async fn who_may_write_which_rule() {
     let w = world().await;

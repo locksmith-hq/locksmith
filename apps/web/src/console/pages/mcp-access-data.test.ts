@@ -21,7 +21,14 @@ test("one agent on every sample server: read tools allowed, the denied and unrev
   const a = sampleAgentAccess(sampleState(), "claude-laptop", NOW);
   expect(a.servers).toHaveLength(1);
   const gh = a.servers[0]!;
-  expect(gh.server).toEqual({ server_id: "srv-github", slug: "github", display_name: "GitHub", serving: true });
+  expect(gh.server).toEqual({
+    server_id: "srv-github",
+    slug: "github",
+    display_name: "GitHub",
+    catalog_key: "github",
+    icon: null,
+    serving: true,
+  });
   expect(gh.reachable).toBe(true);
   const by = Object.fromEntries(gh.tools.map((t) => [t.name, t.decision]));
   expect(by).toMatchObject({

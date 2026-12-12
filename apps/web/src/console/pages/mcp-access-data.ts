@@ -24,6 +24,8 @@ const ref = (s: McpServer) => ({
   server_id: s.id,
   slug: s.slug,
   display_name: s.display_name,
+  catalog_key: s.catalog_key,
+  icon: s.icon,
   serving: s.enabled,
 });
 

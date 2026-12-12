@@ -19,6 +19,7 @@ const server: McpServer = {
   enabled: true,
   project_grant_max: "read",
   steward_group_id: null,
+  icon: null,
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
@@ -36,6 +37,15 @@ const tool = (name: string, risk: McpServerTool["risk"], more: Partial<McpServer
   changed_at: null,
   ...more,
 });
+const custom: McpServer = {
+  ...server,
+  id: "s2",
+  slug: "billing-tools",
+  display_name: "Billing tools",
+  catalog_key: null,
+  url: "https://mcp.acme.example/mcp",
+  icon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAE=",
+};
 const rule: McpRule = {
   id: "r1",
   server_id: "s1",
@@ -67,6 +77,7 @@ const fake = {
   listMcpServers: vi.fn(async () => [server]),
   getMcpServer: vi.fn(async () => server),
   updateMcpServer: vi.fn(async (_id: string, p: { enabled?: boolean | null }) => ({ ...server, ...p })),
+  setMcpServerIcon: vi.fn(async (_id: string, icon: string | null) => ({ ...custom, icon })),
   listMcpServerTools: vi.fn(async () => [
     tool("get_issue", "read", { read_only_hint: true }),
     tool("merge_pull_request", "unreviewed", { changed_at: "2026-12-09T00:00:00Z" }),
@@ -275,4 +286,27 @@ test("the requests page is the paid inbox when a build has it, and says it is no
   } finally {
     done();
   }
+});
+
+test("a catalog server's settings show its company logo, with nothing to upload", async () => {
+  render(<McpServers sub="s1/settings" say={vi.fn()} />);
+  expect(await screen.findByText("GitHub's own logo, set by the catalog.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Upload picture|Change picture/ })).toBeNull();
+});
+
+test("an admin changes or removes a custom server's logo from its settings", async () => {
+  fake.getMcpServer.mockResolvedValueOnce(custom);
+  const say = vi.fn();
+  render(<McpServers sub="s2/settings" say={say} />);
+  expect(await screen.findByRole("button", { name: /Change picture/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(fake.setMcpServerIcon).toHaveBeenCalledWith("s2", null));
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Removed the logo of Billing tools"));
+});
+
+test("the custom server form offers a logo upload, and a catalog one does not", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Stripe" }));
+  expect(await screen.findByRole("form", { name: "Connect Stripe" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Upload picture/ })).toBeNull();
 });

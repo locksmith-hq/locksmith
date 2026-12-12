@@ -42,10 +42,18 @@ CREATE TABLE mcp_servers (
     -- The group that runs this server day to day: reviews its tools, writes its rules, answers its requests. Set
     -- by the paid build (Enterprise); every build honours it.
     steward_group_id     uuid,
+    -- A custom server's logo, shown beside its name: a PNG, JPEG or WebP data URL like a project's picture (0049),
+    -- 64 KB of image at most. No SVG. A catalog server's logo comes with the console, so it holds none.
+    icon                 text        CHECK (
+                                         icon IS NULL
+                                         OR (length(icon) <= 90000
+                                             AND icon ~ '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$')
+                                     ),
     created_by           uuid,
     created_at           timestamptz NOT NULL DEFAULT now(),
     updated_at           timestamptz NOT NULL DEFAULT now(),
     CHECK ((source = 'catalog') = (catalog_key IS NOT NULL)),
+    CHECK (icon IS NULL OR source = 'custom'),
     CHECK (auth <> 'none' OR (secret_id IS NULL AND header IS NULL AND template IS NULL AND NOT require_secret_grant)),
     CHECK (auth <> 'secret_header' OR (header IS NOT NULL AND template IS NOT NULL AND secret_version IS NOT NULL)),
     FOREIGN KEY (org_id, secret_id) REFERENCES secrets (org_id, id) ON DELETE SET NULL (secret_id),

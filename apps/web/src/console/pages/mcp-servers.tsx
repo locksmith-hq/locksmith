@@ -12,7 +12,6 @@ import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet 
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@locksmith-hq/ui/input-group";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@locksmith-hq/ui/item";
-import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
@@ -25,6 +24,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@locksmith-hq/ui/sheet";
+import { AvatarUpload } from "@locksmith-hq/ui/avatar-upload";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
@@ -79,6 +79,7 @@ import {
   formProblems,
   grantMaxLabel,
   hintsOf,
+  localDay,
   newRuleBody,
   newServerBody,
   problemOf,
@@ -103,6 +104,7 @@ import {
 } from "./mcp-servers-data";
 import { sampleAgentAccess, sampleCallEvents, sampleMap, sampleRulesNaming } from "./mcp-access-data";
 import { SecretPicker } from "./secret-picker";
+import { ServerLogo } from "./mcp-logo";
 
 const BASE = "#/access/mcp-servers";
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -117,6 +119,7 @@ type Api = Pick<
   | "getMcpServer"
   | "createMcpServer"
   | "updateMcpServer"
+  | "setMcpServerIcon"
   | "deleteMcpServer"
   | "listMcpServerTools"
   | "reviewMcpTool"
@@ -155,6 +158,7 @@ const sampleApi: Api = {
       enabled: body.enabled ?? true,
       project_grant_max: body.project_grant_max ?? "read",
       steward_group_id: null,
+      icon: body.icon ?? null,
       created_by: members[0]?.email ?? null,
       created_at: now(),
       updated_at: now(),
@@ -186,6 +190,13 @@ const sampleApi: Api = {
         : {}),
       updated_at: now(),
     });
+    return { ...s };
+  },
+  setMcpServerIcon: async (id, icon) => {
+    const s = sampleRows().servers.find((x) => x.id === id);
+    if (!s) return notFound();
+    if (s.catalog_key) return Promise.reject(new Error("A catalog server's logo comes with the catalog."));
+    Object.assign(s, { icon, updated_at: now() });
     return { ...s };
   },
   deleteMcpServer: async (id) => {
@@ -499,12 +510,25 @@ function ConnectSheet({
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
         <form className="flex h-full min-h-0 flex-col" onSubmit={submit} aria-label={title} noValidate>
           <SheetHeader>
-            <SheetTitle>{title}</SheetTitle>
+            <SheetTitle className="flex items-center gap-2">
+              {entry && <ServerLogo catalogKey={entry.catalog_key} name={entry.display_name} size={24} />}
+              {title}
+            </SheetTitle>
             <SheetDescription>
               Agents reach it through the gateway, which signs in for them. Nobody can use it until you add a rule.
             </SheetDescription>
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+            {!entry && (
+              <AvatarUpload
+                name={f.displayName || "Custom server"}
+                src={f.icon}
+                shape="square"
+                hint="Optional. Your company's or the tool's logo, shown beside the server's name."
+                onChange={(icon) => set({ icon })}
+                onRemove={() => set({ icon: null })}
+              />
+            )}
             <TextField
               id="mcp-name"
               label="Name"
@@ -671,7 +695,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
                   <Item asChild variant="outline" size="sm">
                     <button type="button" onClick={() => setConnecting(e)} aria-label={`Connect ${e.display_name}`}>
                       <ItemMedia>
-                        <KindIcon kind="mcp" className="size-5" />
+                        <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={24} />
                       </ItemMedia>
                       <ItemContent>
                         <ItemTitle>{e.display_name}</ItemTitle>
@@ -719,7 +743,10 @@ function ServerList({ say }: { say: (note: string) => void }) {
                 <TableRow key={s.id}>
                   <TableCell>
                     <a href={`${BASE}/${s.id}`} className="grid min-w-0 gap-0.5">
-                      <span className="strong">{s.display_name}</span>
+                      <span className="strong flex items-center gap-2">
+                        <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} />
+                        {s.display_name}
+                      </span>
                       <span className="mono truncate text-xs text-muted-foreground">
                         /mcp/upstream/{s.slug} · {s.url}
                       </span>
@@ -940,7 +967,7 @@ function RuleSheet({
   // A build with group rules (see ../paid.ts) brings its own form for a group subject; without it the group is locked.
   const GroupRule = paid.pages["mcp/group-rule"];
   const groupForm = f.subjectKind === "group" && !groupBlocked && !!GroupRule;
-  const tomorrow = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
+  const tomorrow = localDay(new Date(Date.now() + 86400_000));
 
   const pickKind = (subjectKind: SubjectKind) => {
     setPlanLocked(false);
@@ -1459,6 +1486,23 @@ function SettingsTab({
       },
       (err: Error) => warn(err.message),
     );
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [logoFailed, setLogoFailed] = useState("");
+  const putLogo = (icon: string | null) => {
+    setLogoBusy(true);
+    setLogoFailed("");
+    call((r) => r.setMcpServerIcon(server.id, icon)).then(
+      (next) => {
+        setLogoBusy(false);
+        setServer(next);
+        say(icon ? `New logo for ${next.display_name}` : `Removed the logo of ${next.display_name}`);
+      },
+      (err: Error) => {
+        setLogoBusy(false);
+        setLogoFailed(err.message);
+      },
+    );
+  };
   const remove = () =>
     call((r) => r.deleteMcpServer(server.id)).then(
       () => {
@@ -1486,6 +1530,26 @@ function SettingsTab({
         </ItemActions>
       </Item>
       <form className="grid max-w-2xl gap-6" onSubmit={save} aria-label="Server settings" noValidate>
+        {server.catalog_key ? (
+          <Field>
+            <FieldLabel>Logo</FieldLabel>
+            <div className="flex items-center gap-3">
+              <ServerLogo catalogKey={server.catalog_key} name={server.display_name} size={40} />
+              <FieldDescription>{server.display_name}'s own logo, set by the catalog.</FieldDescription>
+            </div>
+          </Field>
+        ) : (
+          <AvatarUpload
+            name={server.display_name}
+            src={server.icon}
+            shape="square"
+            hint="Optional. Shown beside the server's name. PNG, JPEG or WebP; saved as soon as you pick it."
+            busy={logoBusy}
+            error={logoFailed || undefined}
+            onChange={putLogo}
+            onRemove={() => putLogo(null)}
+          />
+        )}
         <TextField
           id="mcp-name"
           label="Name"
@@ -1591,8 +1655,11 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
       <Head
         title={server.display_name}
         sub={
-          <span className="mono text-xs">
-            /mcp/upstream/{server.slug} → {server.url}
+          <span className="flex items-center gap-2">
+            <ServerLogo catalogKey={server.catalog_key} icon={server.icon} name={server.display_name} size={24} />
+            <span className="mono text-xs">
+              /mcp/upstream/{server.slug} → {server.url}
+            </span>
           </span>
         }
       >

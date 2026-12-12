@@ -213,6 +213,8 @@ export interface ServerForm {
   header: string;
   template: string;
   grantMax: McpGrantMax;
+  /** A custom server's uploaded logo, as a data URL. A catalog server's logo comes with the console. */
+  icon: string | null;
 }
 
 export const formFromCatalog = (e: McpCatalogEntry | null, taken: readonly string[] = []): ServerForm => ({
@@ -226,6 +228,7 @@ export const formFromCatalog = (e: McpCatalogEntry | null, taken: readonly strin
   header: e?.header ?? "Authorization",
   template: e?.template ?? "Bearer {secret}",
   grantMax: "read",
+  icon: null,
 });
 
 export const formFromServer = (s: McpServer): ServerForm => ({
@@ -239,6 +242,7 @@ export const formFromServer = (s: McpServer): ServerForm => ({
   header: s.header ?? "Authorization",
   template: s.template ?? "Bearer {secret}",
   grantMax: s.project_grant_max,
+  icon: s.icon,
 });
 
 export type FormField = "displayName" | "slug" | "url" | "secret" | "header" | "template";
@@ -277,7 +281,7 @@ const credentialOf = (f: ServerForm): NewMcpServer["credential"] =>
 export const newServerBody = (f: ServerForm): NewMcpServer => ({
   slug: f.slug,
   display_name: f.displayName.trim(),
-  ...(f.catalogKey ? { catalog_key: f.catalogKey } : { url: f.url.trim() }),
+  ...(f.catalogKey ? { catalog_key: f.catalogKey } : { url: f.url.trim(), ...(f.icon ? { icon: f.icon } : {}) }),
   credential: credentialOf(f),
   project_grant_max: f.grantMax,
 });
@@ -326,7 +330,16 @@ export const blankRule = (): RuleForm => ({
 
 type RuleField = "subject" | "tools" | "expires";
 
-export function ruleProblems(f: RuleForm, today = new Date().toISOString().slice(0, 10)) {
+const pad = (n: number) => String(n).padStart(2, "0");
+/** A day in the viewer's own time zone, from the browser, as YYYY-MM-DD: what a date field holds. */
+export const localDay = (d: Date = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/** The last second of a YYYY-MM-DD day in the viewer's own time zone, as the instant the API stores. */
+export function endOfLocalDay(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y!, m! - 1, d!, 23, 59, 59).toISOString();
+}
+
+export function ruleProblems(f: RuleForm, today = localDay()) {
   const out: Partial<Record<RuleField, string>> = {};
   if (subjectNamed(f.subjectKind) && !f.subjectId) out.subject = "Choose who the rule is for.";
   if (f.tools === "named" && f.toolNames.length === 0) out.tools = "Pick at least one tool.";
@@ -334,7 +347,7 @@ export function ruleProblems(f: RuleForm, today = new Date().toISOString().slice
   return out;
 }
 
-/** The create body; `idOf` turns the picked name into the API's id. The expiry is the end of the chosen day, UTC. */
+/** The create body; `idOf` turns the picked name into the API's id. The expiry is the end of the chosen day, local time. */
 export function newRuleBody(f: RuleForm, idOf: (kind: SubjectKind, key: string) => string = (_, k) => k): NewMcpRule {
   return {
     subject_kind: f.subjectKind,
@@ -343,7 +356,7 @@ export function newRuleBody(f: RuleForm, idOf: (kind: SubjectKind, key: string) 
     ...(f.tools === "risk" ? { risk_max: f.riskMax } : {}),
     ...(f.tools === "named" ? { tool_names: f.toolNames } : {}),
     effect: f.effect,
-    ...(f.expires ? { expires_at: `${f.expires}T23:59:59Z` } : {}),
+    ...(f.expires ? { expires_at: endOfLocalDay(f.expires) } : {}),
     ...(f.reason.trim() ? { reason: f.reason.trim() } : {}),
   };
 }
@@ -413,6 +426,7 @@ export function sampleState(secretId: string | null = null): SampleState {
     enabled: true,
     project_grant_max: "read",
     steward_group_id: null,
+    icon: null,
     created_by: "tomer@acme.example",
     created_at: T0,
     updated_at: T0,

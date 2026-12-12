@@ -29,6 +29,7 @@ import {
 } from "./mcp-access-data";
 import { Problem, call, subjectName, viewerIsAdmin } from "./mcp-servers";
 import { decisionLabel, expired, ruleLabel, subjectInText } from "./mcp-servers-data";
+import { ServerLogo } from "./mcp-logo";
 
 const SERVERS = "#/access/mcp-servers";
 /** The dropdowns' "every agent" choice (a dropdown option cannot have an empty value). */
@@ -86,7 +87,10 @@ function AccessGrid({ map, label }: { map: McpAccessMap; label: string }) {
             <TableHead>Agent</TableHead>
             {map.servers.map((s) => (
               <TableHead key={s.server_id}>
-                <a href={serverHref(s.server_id)}>{s.display_name}</a>
+                <a href={serverHref(s.server_id)} className="inline-flex items-center gap-1.5">
+                  <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} size={16} />
+                  {s.display_name}
+                </a>
                 {!s.serving && <span className="ml-1 text-muted-foreground">(off)</span>}
               </TableHead>
             ))}
@@ -142,7 +146,17 @@ function RuleList({ rules, servers, label }: { rules: McpRule[]; servers: McpAcc
           {rules.map((r) => (
             <TableRow key={r.id}>
               <TableCell>
-                <a href={serverHref(r.server_id, "rules")}>{serverOf(r.server_id)?.display_name ?? "A server"}</a>
+                <a href={serverHref(r.server_id, "rules")} className="inline-flex items-center gap-1.5">
+                  {serverOf(r.server_id) && (
+                    <ServerLogo
+                      catalogKey={serverOf(r.server_id)?.catalog_key}
+                      icon={serverOf(r.server_id)?.icon}
+                      name={serverOf(r.server_id)?.display_name ?? ""}
+                      size={16}
+                    />
+                  )}
+                  {serverOf(r.server_id)?.display_name ?? "A server"}
+                </a>
               </TableCell>
               <TableCell>{ruleLabel(r)}</TableCell>
               <TableCell>{subjectInText(r, subjectName)}</TableCell>
@@ -358,6 +372,10 @@ export function McpActivity({ sub }: PageProps) {
     { agent: agent || undefined, server: server || undefined, result },
   );
   const serverName = (slug: string) => servers?.find((s) => s.slug === slug)?.display_name ?? slug;
+  const serverLogo = (slug: string) => {
+    const s = servers?.find((x) => x.slug === slug);
+    return s ? <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} size={16} /> : null;
+  };
   const serverId = (slug: string) => servers?.find((s) => s.slug === slug)?.id;
   return (
     <section>
@@ -427,14 +445,17 @@ export function McpActivity({ sub }: PageProps) {
                 const id = serverId(c.server);
                 return (
                   <TableRow key={c.id}>
-                    <TableCell className="small text-muted-foreground" title={c.at}>
+                    <TableCell className="small text-muted-foreground" title={new Date(c.at).toLocaleString()}>
                       {ago(secs(c.at))}
                     </TableCell>
                     <TableCell>
                       <a href={agentHref(c.agent)}>{c.agent}</a>
                     </TableCell>
                     <TableCell>
-                      {id ? <a href={serverHref(id)}>{serverName(c.server)}</a> : serverName(c.server)}
+                      <span className="inline-flex items-center gap-1.5">
+                        {serverLogo(c.server)}
+                        {id ? <a href={serverHref(id)}>{serverName(c.server)}</a> : serverName(c.server)}
+                      </span>
                     </TableCell>
                     <TableCell className="mono">{c.tool}</TableCell>
                     <TableCell>
@@ -492,6 +513,12 @@ export function AgentMcpAccessSection({ agent }: { agent: string }) {
         return (
           <div key={s.server.server_id} className="grid gap-1.5 rounded-[10px] border border-border px-3 py-2">
             <div className="flex items-center gap-2">
+              <ServerLogo
+                catalogKey={s.server.catalog_key}
+                icon={s.server.icon}
+                name={s.server.display_name}
+                size={18}
+              />
               <a href={serverHref(s.server.server_id)} className="min-w-0 flex-1 truncate font-medium">
                 {s.server.display_name}
               </a>

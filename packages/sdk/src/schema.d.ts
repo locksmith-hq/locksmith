@@ -1199,6 +1199,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp-servers/{server_id}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set or remove a custom MCP server's logo */
+        put: operations["set_mcp_server_icon"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-servers/{server_id}/rules": {
         parameters: {
             query?: never;
@@ -3472,6 +3489,11 @@ export interface components {
             display_name: string;
             enabled: boolean;
             header: string | null;
+            /**
+             * @description A custom server's logo: a PNG, JPEG or WebP data URL. `null` for a catalog server, whose logo the console
+             *     knows by `catalog_key`, and for a custom server without one.
+             */
+            icon: string | null;
             id: string;
             project_grant_max: components["schemas"]["GrantMax"];
             /** @description Moved from an old binding: an agent also needs a relay grant on the secret. */
@@ -3500,6 +3522,11 @@ export interface components {
             server: components["schemas"]["McpServerRef"];
             tools: components["schemas"]["ToolAnswer"][];
         };
+        /** @description Set or remove a custom server's logo. */
+        McpServerIcon: {
+            /** @description A base64 PNG, JPEG or WebP data URL of at most 64 KB; `null` removes it. */
+            icon: string | null;
+        };
         McpServerList: {
             items: components["schemas"]["McpServer"][];
         };
@@ -3513,7 +3540,11 @@ export interface components {
         };
         /** @description One server, as the views that span servers name it. */
         McpServerRef: {
+            /** @description The catalog entry, whose logo the console knows; `null` for a custom server. */
+            catalog_key: string | null;
             display_name: string;
+            /** @description A custom server's uploaded logo. */
+            icon: string | null;
             server_id: string;
             /** @description On, and holding its secret when it needs one. */
             serving: boolean;
@@ -3883,6 +3914,8 @@ export interface components {
             display_name: string;
             /** @description Defaults to `true`. */
             enabled?: boolean | null;
+            /** @description A custom server's logo: a base64 PNG, JPEG or WebP data URL of at most 64 KB. Not for a catalog server. */
+            icon?: string | null;
             project_grant_max?: components["schemas"]["GrantMax"] | null;
             slug: string;
             /** @description Required for a custom server: an https URL with no credentials, query or fragment. */
@@ -10497,6 +10530,87 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_mcp_server_icon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpServerIcon"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

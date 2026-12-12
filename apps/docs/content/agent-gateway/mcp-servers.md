@@ -15,6 +15,10 @@ tools their access rules allow. In the console, open **Agent Gateway > MCP serve
 - **Custom.** Give it a name, a slug (lowercase letters, digits and dashes, unique in the workspace) and its `https`
   address.
 
+Each server shows a logo beside its name. A catalog server shows its company's logo. For a custom server, an admin
+can upload a PNG, JPEG or WebP image when connecting it or later on its Settings tab; without one, the console shows
+its initials.
+
 A server that needs a credential takes one secret from your vault, sent in a header the gateway fills from a
 template such as `Bearer {secret}`. The gateway opens that secret and adds the header to each request it forwards;
 the agent never receives the value, and nothing in the agent's MCP file holds it. A secret is the credential of at

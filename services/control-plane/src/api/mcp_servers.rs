@@ -141,6 +141,10 @@ pub struct McpServer {
     /// The group whose members run this server day to day (paid build).
     #[schema(required = true)]
     pub steward_group_id: Option<Uuid>,
+    /// A custom server's logo: a PNG, JPEG or WebP data URL. `null` for a catalog server, whose logo the console
+    /// knows by `catalog_key`, and for a custom server without one.
+    #[schema(required = true)]
+    pub icon: Option<String>,
     #[schema(required = true)]
     pub created_by: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
@@ -186,6 +190,17 @@ pub struct NewMcpServer {
     pub enabled: Option<bool>,
     /// Defaults to `read`.
     pub project_grant_max: Option<GrantMax>,
+    /// A custom server's logo: a base64 PNG, JPEG or WebP data URL of at most 64 KB. Not for a catalog server.
+    pub icon: Option<String>,
+}
+
+/// Set or remove a custom server's logo.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpServerIcon {
+    /// A base64 PNG, JPEG or WebP data URL of at most 64 KB; `null` removes it.
+    #[schema(required = true)]
+    pub icon: Option<String>,
 }
 
 /// Fields to change. The URL and the credential are for owners and admins; a steward may change `enabled`.
@@ -202,7 +217,7 @@ pub struct McpServerPatch {
 macro_rules! server_columns {
     () => {
         "id, slug, display_name, catalog_key, url, auth, secret_id, secret_version, header, template, \
-         require_secret_grant, enabled, project_grant_max, steward_group_id, created_by, created_at, updated_at"
+         require_secret_grant, enabled, project_grant_max, steward_group_id, icon, created_by, created_at, updated_at"
     };
 }
 
@@ -228,10 +243,22 @@ fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
         enabled: r.try_get("enabled")?,
         project_grant_max: GrantMax::parse(&max).ok_or_else(|| ApiError::bare(Kind::Internal))?,
         steward_group_id: r.try_get("steward_group_id")?,
+        icon: r.try_get("icon")?,
         created_by: r.try_get("created_by")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
     })
+}
+
+/// A logo the console can show as an `<img>`: the same rule as a project's picture.
+fn server_icon(icon: &str) -> Result<(), ApiError> {
+    if super::me::is_avatar(icon) {
+        Ok(())
+    } else {
+        Err(ApiError::validation(
+            "`icon` must be a base64 PNG, JPEG or WebP data URL of at most 64 KB",
+        ))
+    }
 }
 
 fn display_name(s: &str) -> Result<(), ApiError> {
@@ -556,6 +583,14 @@ pub async fn create(
         )
     })?;
     display_name(&input.display_name)?;
+    if let Some(icon) = &input.icon {
+        if input.catalog_key.is_some() {
+            return Err(ApiError::validation(
+                "a catalog server's logo comes with the catalog: leave `icon` out",
+            ));
+        }
+        server_icon(icon)?;
+    }
     let entry = match &input.catalog_key {
         Some(key) => Some(
             mcp_catalog::find(key)
@@ -594,8 +629,8 @@ pub async fn create(
                 }
                 let row = sql::query(concat!(
                     "INSERT INTO mcp_servers (org_id, slug, display_name, source, catalog_key, url, auth, \
-                     secret_id, secret_version, header, template, enabled, project_grant_max, created_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
+                     secret_id, secret_version, header, template, enabled, project_grant_max, icon, created_by) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) \
                      ON CONFLICT DO NOTHING RETURNING ",
                     server_columns!()
                 ))
@@ -612,6 +647,7 @@ pub async fn create(
                 .bind(cred.template)
                 .bind(input.enabled.unwrap_or(true))
                 .bind(max.as_str())
+                .bind(input.icon)
                 .bind(org.user)
                 .fetch_optional(&mut *c)
                 .await?
@@ -2217,12 +2253,72 @@ async fn may_see_agent(
     Err(ApiError::not_found())
 }
 
+/// A custom server's logo, shown beside its name. Owners and admins only; a catalog server's logo comes with the
+/// console. Changing it records an `mcp.server_changed` audit event.
+#[utoipa::path(
+    put,
+    path = "/v1/mcp-servers/{server_id}/icon",
+    operation_id = "set_mcp_server_icon",
+    tag = "mcp",
+    summary = "Set or remove a custom MCP server's logo",
+    params(("server_id" = String, Path, description = "Server id")),
+    request_body = McpServerIcon,
+    responses(
+        (status = 200, description = "OK", body = McpServer),
+        WriteErrors,
+    ),
+    security(("dev_org" = []))
+)]
+pub async fn set_icon(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<McpServerIcon>,
+) -> Result<Json<McpServer>, ApiError> {
+    if !is_admin(&org) {
+        return Err(ApiError::forbidden());
+    }
+    if let Some(icon) = &input.icon {
+        server_icon(icon)?;
+    }
+    let server = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let current = load_server(c, server_id, true).await?;
+                if current.catalog_key.is_some() {
+                    return Err(ApiError::validation(
+                        "a catalog server's logo comes with the catalog",
+                    ));
+                }
+                let row = sql::query(concat!(
+                    "UPDATE mcp_servers SET icon = $2, updated_at = now() WHERE id = $1 RETURNING ",
+                    server_columns!()
+                ))
+                .bind(server_id)
+                .bind(input.icon)
+                .fetch_one(&mut *c)
+                .await?;
+                record_server(c, kind::MCP_SERVER_CHANGED, &org, server_id).await?;
+                server_from_row(&row)
+            })
+        })
+        .await?;
+    Ok(Json(server))
+}
+
 /// One server, as the views that span servers name it.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct McpServerRef {
     pub server_id: Uuid,
     pub slug: String,
     pub display_name: String,
+    /// The catalog entry, whose logo the console knows; `null` for a custom server.
+    #[schema(required = true)]
+    pub catalog_key: Option<String>,
+    /// A custom server's uploaded logo.
+    #[schema(required = true)]
+    pub icon: Option<String>,
     /// On, and holding its secret when it needs one.
     pub serving: bool,
 }
@@ -2233,6 +2329,8 @@ impl McpServerRef {
             server_id: s.id,
             slug: s.slug.clone(),
             display_name: s.display_name.clone(),
+            catalog_key: s.catalog_key.clone(),
+            icon: s.icon.clone(),
             serving: server_on(s),
         }
     }

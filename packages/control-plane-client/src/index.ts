@@ -464,6 +464,8 @@ export interface Client {
   /** Owners and admins. */
   createMcpServer(body: NewMcpServer): Promise<McpServer>;
   updateMcpServer(serverId: string, body: McpServerPatch): Promise<McpServer>;
+  /** A custom server's logo: a PNG, JPEG or WebP data URL, or `null` to remove it. Owners and admins only. */
+  setMcpServerIcon(serverId: string, icon: string | null): Promise<McpServer>;
   deleteMcpServer(serverId: string): Promise<void>;
   /** The tools the gateway saw on a server. */
   listMcpServerTools(serverId: string): Promise<McpServerTool[]>;
@@ -808,6 +810,8 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     createMcpServer: (body) => run(c.POST("/v1/mcp-servers", { body })),
     updateMcpServer: (server_id, body) =>
       run(c.PATCH("/v1/mcp-servers/{server_id}", { params: { path: { server_id } }, body })),
+    setMcpServerIcon: (server_id, icon) =>
+      run(c.PUT("/v1/mcp-servers/{server_id}/icon", { params: { path: { server_id } }, body: { icon } })),
     deleteMcpServer: async (server_id) => {
       await run(c.DELETE("/v1/mcp-servers/{server_id}", { params: { path: { server_id } } }));
     },

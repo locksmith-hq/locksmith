@@ -18,6 +18,8 @@ import {
   toolsInReviewOrder,
   toolsLabel,
   SAMPLE_CATALOG,
+  endOfLocalDay,
+  localDay,
 } from "./mcp-servers-data";
 
 const rule = (p: Partial<McpRule>): McpRule => ({
@@ -65,7 +67,7 @@ test("the rule body names the subject by its API id and sends only the fields it
     tools: "risk",
     risk_max: "read",
     effect: "allow",
-    expires_at: "2027-01-31T23:59:59Z",
+    expires_at: new Date(2027, 0, 31, 23, 59, 59).toISOString(),
   });
   expect(newRuleBody({ ...blankRule(), subjectKind: "everyone", tools: "named", toolNames: ["x"] })).toEqual({
     subject_kind: "everyone",
@@ -166,4 +168,14 @@ test("the sample check: deny wins, risk skips unreviewed tools, an agent's own r
   const c = sampleCheck(off, tools, rules, "bot");
   expect(c.reachable).toBe(false);
   expect(c.tools.every((t) => t.reason === "server_off")).toBe(true);
+});
+
+test("dates are the viewer's own days, from the browser's time zone, not UTC", () => {
+  // 00:30 on Dec 12 local time is still Dec 11 in UTC anywhere east of UTC, and the field must say Dec 12.
+  expect(localDay(new Date(2026, 11, 12, 0, 30))).toBe("2026-12-12");
+  expect(localDay(new Date(2026, 0, 5, 23, 59))).toBe("2026-01-05");
+  const end = new Date(endOfLocalDay("2026-12-20"));
+  expect([end.getFullYear(), end.getMonth(), end.getDate(), end.getHours(), end.getMinutes()]).toEqual([
+    2026, 11, 20, 23, 59,
+  ]);
 });

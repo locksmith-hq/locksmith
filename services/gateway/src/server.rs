@@ -241,6 +241,14 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
         )
         .with_internal_hosts(shared.internal_hosts.clone()),
     );
+    // Deliveries: the control plane asks this gateway to send a body to a saved destination with its credential.
+    let deliveries = crate::delivery::router(crate::delivery::DeliveryState {
+        control_plane: control_plane.clone(),
+        unwrapper: shared.unwrapper.clone(),
+        fixed_org: config.bindings.as_ref().map(|b| b.org_id),
+        internal_hosts: shared.internal_hosts.clone(),
+        local_test_destination: false,
+    });
     let mut pg_task = None;
     let mut _fixed_app = None;
     let (router, binding_count) = match config.bindings {
@@ -281,7 +289,11 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
     tracing::info!(addr = %config.bind, bindings = binding_count, "locksmith-gateway listening");
     Ok(Prepared {
         listener,
-        router: router.merge(rewrap).merge(pki).merge(syncs),
+        router: router
+            .merge(rewrap)
+            .merge(pki)
+            .merge(syncs)
+            .merge(deliveries),
         pg_task,
         _fixed_app,
     })

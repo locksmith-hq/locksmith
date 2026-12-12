@@ -292,7 +292,7 @@ impl reqwest::dns::Resolve for PublicOnly {
     }
 }
 
-fn client(
+pub(crate) fn client(
     allow_private: bool,
     internal: Arc<InternalHosts>,
     refused: Arc<AtomicBool>,
@@ -312,7 +312,7 @@ fn client(
 
 /// A settings URL whose host is an IP address must be a public one or an internal host (a name is checked when it
 /// connects).
-fn config_hosts_allowed(
+pub(crate) fn config_hosts_allowed(
     config: &std::collections::BTreeMap<String, String>,
     allow_private: bool,
     internal: &InternalHosts,

@@ -13,6 +13,7 @@ pub mod checkpoint;
 pub mod client_product;
 pub mod config;
 pub mod db;
+pub mod delivery;
 pub mod enrollment;
 pub mod gateway_binding_spec;
 pub mod holds;

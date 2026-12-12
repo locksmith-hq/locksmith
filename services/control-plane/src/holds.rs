@@ -425,10 +425,10 @@ pub async fn gate(
     if holds.is_empty() {
         return Ok(());
     }
-    if let Some(h) = holds.stopping(stop::AGENTS) {
-        if agent_read || (internal && agents_internal(path)) {
-            return Err(refused(h));
-        }
+    if let Some(h) = holds.stopping(stop::AGENTS)
+        && (agent_read || (internal && agents_internal(path)))
+    {
+        return Err(refused(h));
     }
     if safe(method) {
         return Ok(());

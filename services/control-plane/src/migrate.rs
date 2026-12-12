@@ -387,6 +387,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "user_time_zones",
         include_str!("../migrations/0076_user_time_zones.sql"),
     ),
+    (
+        77,
+        "certificates",
+        include_str!("../migrations/0077_certificates.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

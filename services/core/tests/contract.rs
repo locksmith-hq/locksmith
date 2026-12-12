@@ -104,6 +104,16 @@ fn good_body(path: &str) -> Option<Value> {
             json!({"org_id": ORG, "seq": 7, "hash": "ab".repeat(32), "at": "2025-11-17T12:00:00Z"})
         }
         "/v1/seal-keys/provision" => json!({"org_id": ORG, "environment_id": AGENT}),
+        "/v1/pki/ca-keys/provision" => json!({
+            "org_id": ORG,
+            "ca_id": AGENT,
+            "algorithm": "ml-dsa-65",
+            "self_sign": {
+                "subject": {"common_name": "Contract Root"},
+                "not_before": 1_700_000_000,
+                "not_after": 1_900_000_000,
+            },
+        }),
         "/v1/enrollment-secrets/generate" => json!({"org_id": ORG, "agent_id": AGENT}),
         // Malformed and unknown-agent verdicts need no prior response.
         "/v1/enrollment-secrets/verify" => {
@@ -117,8 +127,8 @@ fn good_body(path: &str) -> Option<Value> {
 }
 
 #[test]
-fn the_contract_has_the_eleven_operations() {
-    assert_eq!(operations().len(), 11);
+fn the_contract_has_the_twelve_operations() {
+    assert_eq!(operations().len(), 12);
 }
 
 #[tokio::test]

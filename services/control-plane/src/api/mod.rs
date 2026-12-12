@@ -36,6 +36,7 @@ mod oauth;
 mod oauth_wag;
 mod orgs;
 mod password_reset;
+pub mod pki;
 pub(crate) mod policies;
 pub(crate) mod projects;
 mod reseal;
@@ -232,6 +233,15 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp::update_tool))
         .routes(routes!(mcp::list_clients))
         .routes(routes!(mcp::revoke_client))
+        .routes(routes!(pki::list_authorities, pki::create_authority))
+        .routes(routes!(pki::get_authority))
+        .routes(routes!(pki::authority_chain))
+        .routes(routes!(pki::disable_authority))
+        .routes(routes!(pki::crl))
+        .routes(routes!(pki::issue))
+        .routes(routes!(pki::list_certificates))
+        .routes(routes!(pki::get_certificate))
+        .routes(routes!(pki::revoke))
         .routes(routes!(shares::list, shares::create))
         .routes(routes!(shares::revoke))
         .routes(routes!(shares::open))
@@ -264,6 +274,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(kms::internal_material))
         .routes(routes!(kms::internal_use))
         .routes(routes!(internal::material))
+        .routes(routes!(pki::issuance))
         .routes(routes!(reseal::pending))
         .routes(routes!(reseal::key))
         .routes(routes!(reseal::store))

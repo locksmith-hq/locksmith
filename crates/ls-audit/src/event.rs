@@ -332,6 +332,19 @@ pub mod kind {
     pub const MCP_REQUEST_OPENED: Code = Code::new("mcp.request_opened");
     pub const MCP_REQUEST_DECIDED: Code = Code::new("mcp.request_decided");
 
+    /// A certificate authority was made (`ca_id`, `algorithm`, `parent_id` for an intermediate), took the
+    /// certificate an outside root signed for it, or was turned off. Never a key.
+    pub const CERTIFICATE_AUTHORITY_CREATED: Code = Code::new("certificate_authority.created");
+    pub const CERTIFICATE_AUTHORITY_ACTIVATED: Code = Code::new("certificate_authority.activated");
+    pub const CERTIFICATE_AUTHORITY_DISABLED: Code = Code::new("certificate_authority.disabled");
+    /// A certificate was issued (`ca_id`, `certificate_id`, `serial`, `algorithm` of its key) or revoked
+    /// (`reason`).
+    pub const CERTIFICATE_ISSUED: Code = Code::new("certificate.issued");
+    pub const CERTIFICATE_REVOKED: Code = Code::new("certificate.revoked");
+    /// A certificate or an authority comes to the end of its validity soon (`certificate_id` or `ca_id`,
+    /// `days_left`): the expiry alerts of a paid plan write it once for each threshold it crosses.
+    pub const CERTIFICATE_EXPIRING: Code = Code::new("certificate.expiring");
+
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
         RELAY_ATTEMPT,
@@ -454,6 +467,12 @@ pub mod kind {
         MCP_STEWARD_CHANGED,
         MCP_REQUEST_OPENED,
         MCP_REQUEST_DECIDED,
+        CERTIFICATE_AUTHORITY_CREATED,
+        CERTIFICATE_AUTHORITY_ACTIVATED,
+        CERTIFICATE_AUTHORITY_DISABLED,
+        CERTIFICATE_ISSUED,
+        CERTIFICATE_REVOKED,
+        CERTIFICATE_EXPIRING,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -557,6 +576,16 @@ pub mod attr {
     pub const ENVIRONMENT_ID: Code = Code::new("environment_id");
     /// A share link (secret sharing).
     pub const SHARE_ID: Code = Code::new("share_id");
+    /// A certificate authority, its parent, and a certificate it issued.
+    pub const CA_ID: Code = Code::new("ca_id");
+    pub const PARENT_ID: Code = Code::new("parent_id");
+    pub const CERTIFICATE_ID: Code = Code::new("certificate_id");
+    /// A certificate's serial number, in lower-case hex.
+    pub const SERIAL: Code = Code::new("serial");
+    /// A key's algorithm (`ml-dsa-65`, `ecdsa-p256`, ...).
+    pub const ALGORITHM: Code = Code::new("algorithm");
+    /// Whole days until a certificate's end (0 when it ends today or has ended).
+    pub const DAYS_LEFT: Code = Code::new("days_left");
     /// Whether an environment is tagged production (`on`) or not (`off`).
     pub const PRODUCTION: Code = Code::new("production");
     /// The sign-in methods a workspace accepts, joined with `.` (`google.password`).
@@ -663,6 +692,12 @@ pub mod attr {
         ENABLED,
         ENVIRONMENT_ID,
         SHARE_ID,
+        CA_ID,
+        PARENT_ID,
+        CERTIFICATE_ID,
+        SERIAL,
+        ALGORITHM,
+        DAYS_LEFT,
         PRODUCTION,
         ALLOW,
         CONNECTION_ID,

@@ -24,6 +24,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 | `crates/ls-hooks` | Rust lib | `just test ls-hooks` | no | `just test-rust` |  |
 | `crates/ls-mcp-server` | Rust lib | `just test ls-mcp-server` | no | `just test-rust` | Shared Hub and Agent MCP tool registry, switch check and no-value schema test |
 | `crates/ls-ipc` | Rust lib | `just test ls-ipc` | no | `just test-rust` | `just api-types` regenerates `packages/api-types` from it |
+| `crates/ls-pki` | Rust lib | `just test ls-pki` | no | `just test-rust` | Certificate authority engine: post-quantum (ML-DSA) and composite certificates, CSRs, revocation lists; OpenSSL interop tests are `--ignored` and need OpenSSL 3.5+ in `LS_PKI_OPENSSL` |
 | `crates/ls-platform` | Rust lib | `just test ls-platform` | no | `just test-rust` |  |
 | `crates/ls-proxy` | Rust lib | `just test ls-proxy` | no | `just test-rust` |  |
 | `crates/ls-providers` | Rust lib | `just test ls-providers` | no | `just test-rust` | Secrets-provider integrations: manifests, the Provider trait, HTTP adapter, sync/import runtime; conformance suite in `tests/` |

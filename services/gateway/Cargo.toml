@@ -38,6 +38,7 @@ ipnet = "2.12"
 # libraries (design decision 1).
 ls-envelope = { path = "../../crates/ls-envelope" }
 ls-kms = { path = "../../crates/ls-kms" }
+ls-pki = { path = "../../crates/ls-pki" }
 ls-redact = { path = "../../crates/ls-redact" }
 ls-proxy = { path = "../../crates/ls-proxy" }
 # TLS policy lives in ls-http.

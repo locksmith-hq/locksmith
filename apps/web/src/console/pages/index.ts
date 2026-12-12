@@ -41,6 +41,7 @@ const LIVE: ReadonlySet<string> = new Set([
   ...Object.keys(kms),
   ...Object.keys(mcpServers),
   ...Object.keys(mcpAccess),
+  ...Object.keys(certs),
   "hub/notifications",
   "secrets/syncs",
 ]);

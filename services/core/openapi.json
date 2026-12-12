@@ -787,6 +787,148 @@
             "description": "Hybrid verifying key: Ed25519 (32 bytes) then ML-DSA-65 (1952 bytes), base64."
           }
         }
+      },
+      "ProvisionCaKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "org_id",
+          "ca_id",
+          "algorithm"
+        ],
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ca_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "algorithm": {
+            "type": "string",
+            "enum": [
+              "ml-dsa-44",
+              "ml-dsa-65",
+              "ml-dsa-87",
+              "ml-dsa-65-ecdsa-p256",
+              "ecdsa-p256"
+            ]
+          },
+          "self_sign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "subject",
+                  "not_before",
+                  "not_after"
+                ],
+                "properties": {
+                  "subject": {
+                    "type": "object"
+                  },
+                  "not_before": {
+                    "type": "integer"
+                  },
+                  "not_after": {
+                    "type": "integer"
+                  },
+                  "path_len": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "name_constraints": {
+                    "type": "object"
+                  },
+                  "crl_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "request": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "subject"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "subject": {
+                    "type": "object"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "ProvisionCaKeyResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ca_id",
+          "algorithm",
+          "public_key",
+          "wrapped_key",
+          "wrap_key_id",
+          "certificate",
+          "request"
+        ],
+        "properties": {
+          "ca_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "algorithm": {
+            "type": "string",
+            "enum": [
+              "ml-dsa-44",
+              "ml-dsa-65",
+              "ml-dsa-87",
+              "ml-dsa-65-ecdsa-p256",
+              "ecdsa-p256"
+            ]
+          },
+          "public_key": {
+            "type": "string",
+            "description": "SubjectPublicKeyInfo DER, base64"
+          },
+          "wrapped_key": {
+            "type": "string"
+          },
+          "wrap_key_id": {
+            "type": "string"
+          },
+          "certificate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The root certificate (DER, base64) when self_sign was given"
+          },
+          "request": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A certificate request signed by the new key (DER, base64) when `request` was given"
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -1718,6 +1860,81 @@
           {
             "service_token": []
           }
+        ]
+      }
+    },
+    "/v1/pki/ca-keys/provision": {
+      "post": {
+        "description": "The core makes a 32-byte master seed for one certificate authority, derives its signing key (ML-DSA-44/65/87, ML-DSA-65 with ECDSA P-256 composite, or ECDSA P-256), signs the root's own certificate when `self_sign` is given, and wraps the seed with the KMS (binding org, CA id, version 4294967295, dek-wrap). The key never leaves the core; only the gateway can unwrap it.",
+        "operationId": "provisionCaKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProvisionCaKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvisionCaKeyResponse"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed input, or a root certificate the rules do not allow."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid caller credentials; nothing was done."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The KMS is unavailable or not configured; retry."
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Generate and wrap a certificate authority key, and self-sign a root",
+        "tags": [
+          "keys"
         ]
       }
     }

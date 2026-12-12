@@ -120,6 +120,19 @@ export const FEATURES = {
     about:
       "Spot agents probing for secrets, tune every detection, send security events to signed webhooks, and quarantine an agent the moment it touches a decoy.",
   },
+  certAlerts: {
+    plan: "Team",
+    key: "certificate_alerts",
+    title: "Certificate expiry alerts",
+    about:
+      "Get told before a certificate or an authority ends, on the days you choose. Issuing and revoking are in every plan.",
+  },
+  outsideRoot: {
+    plan: "Enterprise",
+    key: "external_certificate_authority",
+    title: "Outside roots",
+    about: "Run an authority under a root you already have, such as your corporate root, instead of a Locksmith root.",
+  },
 } as const satisfies Record<string, { plan: PlanId; key: string; title: string; about: string }>;
 export type Feature = keyof typeof FEATURES;
 
@@ -244,5 +257,7 @@ export function gateOf(route: string[]): Feature | undefined {
   const app = page === "app" ? route[1] : undefined;
   if (app === "scan" && tab === "webhooks") return "securityResponse";
   if (app === "scan" && tab && ["overview", "decoys", "detections"].includes(tab)) return "security";
+  if (page === "app" && route[1] === "certs" && tab === "alerts") return "certAlerts";
+  if (page === "app" && route[1] === "certs" && tab === "outside-roots") return "outsideRoot";
   return undefined;
 }

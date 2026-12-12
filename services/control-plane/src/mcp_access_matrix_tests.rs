@@ -1038,7 +1038,7 @@ fn named_allow_on_a_changed_tool_waits_for_a_person() {
 
 #[test]
 fn all_tools_allow_on_a_changed_tool_waits_for_a_person_and_a_deny_still_hides_it() {
-    // What migration 0070 writes for an old binding's default: everyone, all tools, allow.
+    // What migration 0074 writes for an old binding's default: everyone, all tools, allow.
     let allow = r(1, Subject::Everyone, ALL, ALLOW);
     assert_eq!(
         decide(

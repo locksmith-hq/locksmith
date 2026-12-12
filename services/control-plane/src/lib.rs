@@ -41,6 +41,7 @@ pub mod service_catalog;
 pub mod share_rewrap;
 pub mod sign_in_policy;
 pub mod sign_in_reset;
+pub mod sync_auto;
 pub mod sync_run;
 pub mod users;
 

@@ -13,7 +13,10 @@ delete = true
 write_only = true
 
 [naming]
-allowed = "^[A-Za-z_][A-Za-z0-9_]*$"
+# Names starting with SUPABASE_ are reserved and refused by the API
+# (https://supabase.com/docs/guides/functions/secrets): the rule spells out "not that prefix", as the regex has no
+# lookahead, so such a key is reported as an invalid name instead of failing the write.
+allowed = '^(?:[A-RT-Z_a-z]|S(?:$|[0-9A-TV-Z_a-z]|U(?:$|[0-9A-OQ-Z_a-z]|P(?:$|[0-9B-Z_a-z]|A(?:$|[0-9AC-Z_a-z]|B(?:$|[0-9B-Z_a-z]|A(?:$|[0-9A-RT-Z_a-z]|S(?:$|[0-9A-DF-Z_a-z]|E(?:$|[0-9A-Za-z])))))))))[A-Za-z0-9_]*$'
 max_len = 256
 
 [[auth]]

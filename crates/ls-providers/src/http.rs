@@ -296,6 +296,12 @@ impl HttpProvider {
 
     async fn write(&self, op: &WriteOp, ctx: &Ctx<'_>) -> Result<Option<String>, ProviderError> {
         let answer = Answer(self.send(&op.request, ctx, None).await?);
+        // A 2xx that lists refused entries is a refusal: the entry was not written.
+        if let Some(p) = &op.failed
+            && !path(p)?.query(&answer.0).all().is_empty()
+        {
+            return Err(ProviderError::Invalid);
+        }
         Ok(match &op.remote_id {
             Some(p) => first_text(&path(p)?, &answer.0),
             None => None,

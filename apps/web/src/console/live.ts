@@ -743,6 +743,11 @@ export const remote = {
     const y = await api!.runSync(syncId);
     return { ...y, env: envName(project, y.environment_id) ?? "" };
   },
+  /** Turn a sync's automatic runs on or off. */
+  async setAutoSync(project: string, syncId: string, on: boolean): Promise<Sync & { env: string }> {
+    const y = await api!.updateSync(syncId, { auto_sync: on });
+    return { ...y, env: envName(project, y.environment_id) ?? "" };
+  },
   deleteSync(syncId: string): Promise<void> {
     return api!.deleteSync(syncId);
   },

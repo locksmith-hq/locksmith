@@ -22,7 +22,7 @@ pub(crate) mod environments;
 pub mod extract;
 mod gateway_bindings;
 pub(crate) mod grant_batch;
-mod integrations;
+pub(crate) mod integrations;
 mod internal;
 mod mcp;
 pub mod mcp_servers;

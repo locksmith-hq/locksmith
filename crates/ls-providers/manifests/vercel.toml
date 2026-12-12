@@ -37,6 +37,8 @@ fields = [
   { name = "target", label = "Environment", enum = ["production", "preview", "development"], default = "production" },
 ]
 
+# The listing is only used to show what is there: the endpoint documents no paging parameter, and a write-only sync
+# writes every key on each run, so nothing depends on seeing every entry.
 [ops.list]
 request = { path = "/v10/projects/{{scope.project}}/env", query = { teamId = "{{config.team_id}}" } }
 items = "$.envs[*]"
@@ -44,6 +46,8 @@ key = "$.key"
 
 [ops.put]
 request = { method = "POST", path = "/v10/projects/{{scope.project}}/env", query = { teamId = "{{config.team_id}}", upsert = "true" }, body = { key = "{{key}}", value = "{{value}}", type = "encrypted", target = ["{{scope.target}}"] } }
+# Vercel answers 201 even when it refused the entry, listing why in `failed`.
+failed = "$.failed[*]"
 
 [limits]
 rps = 5

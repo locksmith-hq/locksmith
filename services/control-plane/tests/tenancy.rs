@@ -72,15 +72,19 @@ async fn create_env(db: &Database, org: Uuid, project: Uuid, name: &str) -> sql:
 }
 
 /// The number of migration files in `migrations/`.
-fn migration_count() -> i64 {
+/// The version of every migration file (`0042_name.sql` is 42), in order. Numbers are handed out per pull
+/// request, so the list may skip some.
+fn migration_versions() -> Vec<i64> {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
-    std::fs::read_dir(dir)
+    let mut versions: Vec<i64> = std::fs::read_dir(dir)
         .expect("read migrations folder")
-        .filter(|e| {
-            e.as_ref()
-                .is_ok_and(|e| e.path().extension().is_some_and(|x| x == "sql"))
+        .filter_map(|e| {
+            let name = e.ok()?.file_name().to_string_lossy().into_owned();
+            name.strip_suffix(".sql")?.split('_').next()?.parse().ok()
         })
-        .count() as i64
+        .collect();
+    versions.sort_unstable();
+    versions
 }
 
 fn sqlstate(e: &sql::Error) -> Option<String> {
@@ -102,8 +106,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             .unwrap();
     // Every migration file is applied, in order. Counted from the folder, so two PRs that each add a migration
     // don't break main when both merge.
-    let files = migration_count();
-    assert_eq!(applied, (1..=files).collect::<Vec<i64>>());
+    assert_eq!(applied, migration_versions());
 
     // Restart: once the roles exist, locksmith_owner itself can run the (no-op) migrations.
     migrate::run(pg.options("locksmith_owner", OWNER_PASSWORD))
@@ -113,7 +116,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
         .fetch_one(&mut admin)
         .await
         .unwrap();
-    assert_eq!(count, files);
+    assert_eq!(count, applied.len() as i64);
 
     let tables: Vec<(String, String, bool, bool)> = sql::query_as(
         "SELECT c.relname::text, pg_get_userbyid(c.relowner)::text, c.relrowsecurity, c.relforcerowsecurity
@@ -155,6 +158,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "group_members",
             "groups",
             "integration_connections",
+            "integration_sync_jobs",
             "integration_syncs",
             "invites",
             "mcp_access_rules",
@@ -203,7 +207,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 60);
+    assert_eq!(policies, 61);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns

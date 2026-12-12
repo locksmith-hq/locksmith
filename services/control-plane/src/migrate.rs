@@ -354,8 +354,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         70,
+        "integration sync auto run",
+        include_str!("../migrations/0070_integration_sync_auto_run.sql"),
+    ),
+    (
+        74,
         "mcp_servers",
-        include_str!("../migrations/0070_mcp_servers.sql"),
+        include_str!("../migrations/0074_mcp_servers.sql"),
     ),
 ];
 

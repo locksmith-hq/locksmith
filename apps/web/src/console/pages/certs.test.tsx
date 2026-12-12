@@ -26,7 +26,8 @@ test("with no authority, Issue certificate is off and links to making one", () =
   render(<Overview say={vi.fn()} />);
   const issue = screen.getAllByRole("button", { name: "Issue certificate" })[0]!;
   expect((issue as HTMLButtonElement).disabled).toBe(true);
-  expect(issue.getAttribute("aria-describedby")).toBe("ct-issue-why");
+  const why = document.getElementById(issue.getAttribute("aria-describedby")!);
+  expect(why?.textContent).toBe("Make an authority first");
   expect(screen.getAllByRole("link", { name: "Make an authority first" })[0]!.getAttribute("href")).toBe(
     "#/app/certs/authorities",
   );
@@ -39,4 +40,16 @@ test("with authorities that cannot sign, Issue certificate says why", () => {
   });
   render(<Overview say={vi.fn()} />);
   expect(screen.getByText("No authority is active to sign it")).toBeTruthy();
+});
+
+test("with no certificates and no authority that can sign, the empty state offers no live Issue button", () => {
+  usePki.set({
+    state: "ready",
+    certificates: [],
+    authorities: sample.authorities.map((a) => ({ ...a, status: "disabled" as const })),
+  });
+  render(<Overview say={vi.fn()} />);
+  for (const b of screen.getAllByRole("button", { name: "Issue certificate" }))
+    expect((b as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getAllByText("No authority is active to sign it").length).toBe(2);
 });

@@ -34,7 +34,7 @@ import { TagsInput } from "@locksmith-hq/ui/tags-input";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Dropdown, Option } from "../../Dropdown";
 import { Crumbs, Head, NOW, inTime, plural, type PageProps, type Pages } from "../kit";
@@ -148,6 +148,7 @@ function Failed({ error }: { error?: string }) {
  * yet, a link to make one.
  */
 function IssueButton({ pki, onIssue }: { pki: ReturnType<typeof useLoaded>; onIssue: () => void }) {
+  const why = useId();
   const ready = pki.state === "ready";
   if (!ready || pki.authorities.some((a) => canIssue(pki.authorities, a.id)))
     return (
@@ -157,7 +158,7 @@ function IssueButton({ pki, onIssue }: { pki: ReturnType<typeof useLoaded>; onIs
     );
   return (
     <span className="ct-issue-off">
-      <span id="ct-issue-why" className="text-muted-foreground small">
+      <span id={why} className="text-muted-foreground small">
         {pki.authorities.length === 0 ? (
           <a className="ct-link" href={href("authorities")}>
             Make an authority first
@@ -166,7 +167,7 @@ function IssueButton({ pki, onIssue }: { pki: ReturnType<typeof useLoaded>; onIs
           "No authority is active to sign it"
         )}
       </span>
-      <Button disabled aria-describedby="ct-issue-why">
+      <Button disabled aria-describedby={why}>
         Issue certificate
       </Button>
     </span>
@@ -267,7 +268,7 @@ function Overview({ say }: PageProps) {
           title="No certificates yet"
           action={
             pki.authorities.length ? (
-              <Button onClick={() => setIssuing(true)}>Issue certificate</Button>
+              <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
             ) : (
               <Button asChild>
                 <a href={href("authorities")}>Make an authority</a>

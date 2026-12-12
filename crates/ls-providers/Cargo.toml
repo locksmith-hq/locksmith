@@ -15,7 +15,7 @@ testing = []
 
 [dependencies]
 async-trait = "0.1.92"
-base64 = "0.22"
+base64 = "0.23"
 ls-crypto = { path = "../ls-crypto" }
 percent-encoding = "2.3.2"
 regex = "1.13.2"

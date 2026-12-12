@@ -1459,6 +1459,10 @@ pub struct KmsKeyMaterial {
     pub min_version: u32,
     /// What the agent's grant allows now: empty without a live grant.
     pub operations: Vec<String>,
+    /// The workspace used all the key operations its plan allows this month: the gateway refuses
+    /// the operation (`429 operations_limit`), and no versions come.
+    #[serde(default)]
+    pub operations_limit_reached: bool,
     /// The primary version and the asked `version` when it lies in `min_version..=primary_version`;
     /// empty unless the key is enabled and the agent has a live grant.
     pub versions: Vec<KmsVersionMaterial>,
@@ -1558,7 +1562,19 @@ pub async fn material_for(
     .fetch_optional(&mut *c)
     .await?;
     let operations = ops.unwrap_or_default();
-    let versions = if usable(&key) && !operations.is_empty() {
+    let operations_limit_reached = if usable(&key) && !operations.is_empty() {
+        match crate::plans::read(c, org_id)
+            .await?
+            .limits
+            .get(ls_entitlements::Limit::KmsOperationsPerMonth)
+        {
+            Some(max) => crate::plans::kms_operations_this_month(c).await? >= max,
+            None => false,
+        }
+    } else {
+        false
+    };
+    let versions = if usable(&key) && !operations.is_empty() && !operations_limit_reached {
         let rows = sql::query(
             "SELECT version, wrap_key_id, wrapped_key FROM kms_key_versions \
              WHERE key_id = $1 AND (version = $3 OR (version = $4 AND version BETWEEN $2 AND $3)) \
@@ -1590,6 +1606,7 @@ pub async fn material_for(
         primary_version: key.primary_version,
         min_version: key.min_version,
         operations,
+        operations_limit_reached,
         versions,
     })
 }
@@ -1614,6 +1631,8 @@ pub enum KmsUseReason {
     Integrity,
     /// The key service could not unwrap the key.
     KeyService,
+    /// The workspace used all the key operations its plan allows this month.
+    OperationsLimit,
 }
 
 impl KmsUseReason {
@@ -1627,6 +1646,7 @@ impl KmsUseReason {
             Self::BadInput => Code::new("bad_input"),
             Self::Integrity => Code::new("integrity"),
             Self::KeyService => Code::new("key_service"),
+            Self::OperationsLimit => Code::new("operations_limit"),
         }
     }
 }
@@ -1694,6 +1714,7 @@ pub async fn internal_use(
         (KmsUseOutcome::Denied, Some(r)) => (outcome::DENIED, Some(r)),
         (KmsUseOutcome::Error, Some(r)) => (outcome::ERROR, Some(r)),
     };
+    let counts = input.outcome == KmsUseOutcome::Ok;
     let org_id = org.org_id;
     let a = state
         .db()
@@ -1724,11 +1745,14 @@ pub async fn internal_use(
                     outcome: out,
                     attrs,
                 };
-                crate::audit::append(c, org_id, &event).await
+                let a = crate::audit::append(c, org_id, &event).await?;
+                if counts {
+                    crate::plans::count_kms_operation(c, org_id).await?;
+                }
+                Ok::<_, ApiError>(a)
             })
         })
-        .await
-        .map_err(ApiError::from)?;
+        .await?;
     Ok((
         StatusCode::CREATED,
         Json(KmsUseRecorded {
@@ -1805,6 +1829,7 @@ mod tests {
             KmsUseReason::BadInput,
             KmsUseReason::Integrity,
             KmsUseReason::KeyService,
+            KmsUseReason::OperationsLimit,
         ] {
             let _ = r.code();
         }

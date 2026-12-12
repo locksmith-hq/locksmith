@@ -12,6 +12,9 @@
 -- never served again. Nothing is deleted for real: a deleted row moves to `deleted_rows` (0028).
 --
 -- An agent uses a key only through a grant naming it and the operations it may run, until an optional expiry.
+--
+-- `kms_usage` counts a workspace's successful operations per calendar month (UTC), for the plan limit
+-- `kms_operations_per_month`. One row per workspace and month; only the count changes.
 SET LOCAL ROLE locksmith_owner;
 
 CREATE TABLE kms_keys (
@@ -80,6 +83,14 @@ CREATE UNIQUE INDEX kms_key_grants_public_id_key ON kms_key_grants (public_id);
 -- The gateway reads an agent's grants; cascades from agents look them up by agent.
 CREATE INDEX kms_key_grants_agent_idx ON kms_key_grants (org_id, agent_id);
 
+CREATE TABLE kms_usage (
+    org_id      uuid    NOT NULL REFERENCES orgs (id),
+    -- The first day of the month (UTC).
+    month       date    NOT NULL CHECK (extract(day FROM month) = 1),
+    operations  bigint  NOT NULL DEFAULT 0 CHECK (operations >= 0),
+    PRIMARY KEY (org_id, month)
+);
+
 ALTER TABLE kms_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE kms_keys FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON kms_keys
@@ -95,6 +106,11 @@ ALTER TABLE kms_key_grants FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON kms_key_grants
     USING (org_id = current_org_id())
     WITH CHECK (org_id = current_org_id());
+ALTER TABLE kms_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE kms_usage FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON kms_usage
+    USING (org_id = current_org_id())
+    WITH CHECK (org_id = current_org_id());
 
 -- A key's id, project, name and spec never change; its state, versions and schedule do.
 GRANT SELECT, INSERT, DELETE ON kms_keys TO locksmith_app;
@@ -104,12 +120,17 @@ GRANT UPDATE (description, state, primary_version, min_version, rotation_days, n
 GRANT SELECT, INSERT ON kms_key_versions TO locksmith_app;
 GRANT SELECT, INSERT, DELETE ON kms_key_grants TO locksmith_app;
 GRANT UPDATE (operations, expires_at) ON kms_key_grants TO locksmith_app;
+-- A month's count only goes up.
+GRANT SELECT, INSERT ON kms_usage TO locksmith_app;
+GRANT UPDATE (operations) ON kms_usage TO locksmith_app;
 
 CREATE TRIGGER keep_deleted_row BEFORE DELETE ON kms_keys
     FOR EACH ROW EXECUTE FUNCTION keep_deleted_row();
 CREATE TRIGGER keep_deleted_row BEFORE DELETE ON kms_key_versions
     FOR EACH ROW EXECUTE FUNCTION keep_deleted_row();
 CREATE TRIGGER keep_deleted_row BEFORE DELETE ON kms_key_grants
+    FOR EACH ROW EXECUTE FUNCTION keep_deleted_row();
+CREATE TRIGGER keep_deleted_row BEFORE DELETE ON kms_usage
     FOR EACH ROW EXECUTE FUNCTION keep_deleted_row();
 CREATE TRIGGER register_public_id AFTER INSERT ON kms_keys
     FOR EACH ROW EXECUTE FUNCTION register_public_id();

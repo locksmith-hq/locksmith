@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>KMS keys: post-quantum keys agents use but never hold</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code> (0070). Every row carries <code>org_id</code> under forced row-level security. A key version stores only its seed, wrapped by the key service; the control plane wraps and <code>crates/ls-kms</code> in the gateway unwraps and runs encrypt, decrypt, sign, verify and MAC operations. A grant names the operations one agent may run on one key.</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code> (0070). Every row carries <code>org_id</code> under forced row-level security. A key version stores only its seed, wrapped by the key service; the control plane wraps and <code>crates/ls-kms</code> in the gateway unwraps and runs encrypt, decrypt, sign, verify and MAC operations. A grant names the operations one agent may run on one key. <code>kms_usage</code> counts each month's operations for a plan cap.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>
@@ -95,15 +95,16 @@
       <a href="architecture-schema-notifications.html">Notifications</a>
       <a href="architecture-schema-plans.html">Plans and limits</a>
       <a href="architecture-schema-share-links.html">Share links</a>
+      <a href="architecture-schema-kms.html">KMS keys</a>
       <a href="architecture-schema-kms.html" aria-current="page">KMS keys</a>
       <a href="architecture-schema-integrations.html">Integrations</a>
       <a href="architecture-schema-retention.html">Deleted rows</a>
     </nav>
 
     <div class="diagram-container">
-      <svg viewBox="0 0 1280 662" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-kms-title architecture-schema-kms-desc">
+      <svg viewBox="0 0 1280 800" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-kms-title architecture-schema-kms-desc">
         <title id="architecture-schema-kms-title">Locksmith schema: KMS keys</title>
-        <desc id="architecture-schema-kms-desc">Database schema diagram of kms_keys, kms_key_versions and kms_key_grants with their column types and constraints; they reference orgs, projects and agents on other diagrams.</desc>
+        <desc id="architecture-schema-kms-desc">Database schema diagram of kms_keys, kms_key_versions, kms_key_grants and kms_usage with their column types and constraints; they reference orgs, projects and agents on other diagrams.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
         </defs>
@@ -270,18 +271,40 @@
         <rect x="988" y="556" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
         <text x="998" y="565" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
         <text x="1208" y="564" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <!-- Table: public.kms_usage -->
+        <rect x="60" y="534" width="380" height="100" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="60" y="534" width="380" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <line x1="60" y1="562" x2="440" y2="562" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="72" y="552" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.kms_usage</text>
+        <rect x="60" y="562" width="380" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="72" y="578" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">org_id</text>
+        <rect x="208" y="570" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="218" y="579" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <rect x="232" y="570" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="242" y="579" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="428" y="578" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → orgs</text>
+        <text x="72" y="602" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">month</text>
+        <rect x="208" y="594" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="218" y="603" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="428" y="602" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">date, first of month (UTC)</text>
+        <rect x="60" y="610" width="380" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="72" y="626" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">operations</text>
+        <rect x="208" y="618" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="218" y="627" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="428" y="626" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">bigint, uses that went through</text>
         <path d="M 440 150 L 840 150" stroke="#4f5d75" stroke-width="1.2" fill="none" marker-end="url(#arrow)"/>
         <text x="640" y="142" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">versions (org_id, key_id)</text>
         <path d="M 440 300 C 640 300 640 368 840 368" stroke="#4f5d75" stroke-width="1.2" fill="none" marker-end="url(#arrow)"/>
         <text x="640" y="326" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">agent grants (org_id, key_id)</text>
-        <text x="60" y="514" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">A version keeps only its 32-byte seed, wrapped by the key service with binding (org, key, version, dek-wrap).</text>
-        <text x="60" y="530" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">The control plane wraps; only the gateway unwraps. Every table has row level security and keeps deleted rows.</text>
+        <text x="60" y="664" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">A version keeps only its 32-byte seed, wrapped by the key service with binding (org, key, version, dek-wrap).</text>
+        <text x="60" y="680" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">The control plane wraps; only the gateway unwraps. Every table has row level security and keeps deleted rows.</text>
+        <text x="60" y="696" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">kms_usage counts each month's operations for the plan cap; a refused use is recorded but not counted.</text>
         <!-- Legend strip -->
-        <line x1="40" y1="590" x2="1240" y2="590" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="40" y="610" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
-        <rect x="40" y="630" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="68" y="639" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Table</text>
-        <text x="140" y="639" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">PK primary key, FK foreign key, NN not null; uuid → table: foreign key to a table on another diagram</text>
+        <line x1="40" y1="728" x2="1240" y2="728" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="40" y="748" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="768" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="68" y="777" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Table</text>
+        <text x="140" y="777" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">PK primary key, FK foreign key, NN not null; uuid → table: foreign key to a table on another diagram</text>
       </svg>
     </div>
   </div>

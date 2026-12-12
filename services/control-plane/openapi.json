@@ -2440,6 +2440,10 @@
             },
             "type": "array"
           },
+          "operations_limit_reached": {
+            "description": "The workspace used all the key operations its plan allows this month: the gateway refuses\nthe operation (`429 operations_limit`), and no versions come.",
+            "type": "boolean"
+          },
           "primary_version": {
             "format": "int32",
             "minimum": 0,
@@ -2603,7 +2607,8 @@
           "version_retired",
           "bad_input",
           "integrity",
-          "key_service"
+          "key_service",
+          "operations_limit"
         ],
         "type": "string"
       },
@@ -2728,6 +2733,13 @@
               "null"
             ]
           },
+          "kms_operations_per_month": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "projects": {
             "format": "int64",
             "type": [
@@ -2765,7 +2777,8 @@
           "workload_identities",
           "relayed_requests_per_month",
           "audit_days",
-          "kms_keys"
+          "kms_keys",
+          "kms_operations_per_month"
         ],
         "type": "object"
       },
@@ -7957,6 +7970,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "kms_operations_this_month": {
+            "description": "Successful KMS operations this calendar month (UTC).",
+            "format": "int64",
+            "type": "integer"
+          },
           "projects": {
             "format": "int64",
             "type": "integer"
@@ -7976,7 +7994,8 @@
           "projects",
           "agents",
           "workload_identities",
-          "kms_keys"
+          "kms_keys",
+          "kms_operations_this_month"
         ],
         "type": "object"
       },

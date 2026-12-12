@@ -53,6 +53,9 @@ pub struct KmsMaterial {
     pub primary_version: u32,
     pub min_version: u32,
     pub operations: Vec<String>,
+    /// The workspace used all the key operations its plan allows this month.
+    #[serde(default)]
+    pub operations_limit_reached: bool,
     pub versions: Vec<KmsVersion>,
 }
 
@@ -219,6 +222,12 @@ const KEY_PENDING_DELETION: Refusal = refusal(
     "denied",
     Some("key_pending_deletion"),
 );
+const OPERATIONS_LIMIT: Refusal = refusal(
+    StatusCode::TOO_MANY_REQUESTS,
+    "operations_limit",
+    "denied",
+    Some("operations_limit"),
+);
 const KEY_SERVICE: Refusal = refusal(
     StatusCode::BAD_GATEWAY,
     "key_service_error",
@@ -365,6 +374,9 @@ fn allowed(m: &KmsMaterial, spec: KeySpec, op: Operation) -> Result<(), Refusal>
     }
     if !spec.supports(op) || !m.operations.iter().any(|o| o == op.as_str()) {
         return Err(OP_NOT_ALLOWED);
+    }
+    if m.operations_limit_reached {
+        return Err(OPERATIONS_LIMIT);
     }
     if m.versions.is_empty() {
         return Err(NO_GRANT);

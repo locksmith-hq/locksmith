@@ -93,6 +93,7 @@ async fn material(spec: KeySpec, primary: u32, min: u32, ops: &[Operation]) -> K
         primary_version: primary,
         min_version: min,
         operations: ops.iter().map(|o| o.as_str().to_owned()).collect(),
+        operations_limit_reached: false,
         versions,
     }
 }
@@ -717,4 +718,33 @@ fn needed_versions_per_operation() {
         vec![2, 9]
     );
     assert_eq!(needed_versions(Operation::ReEncrypt, 9, Some(9)), vec![9]);
+}
+
+#[tokio::test]
+async fn the_plan_operations_limit_refuses_and_is_recorded() {
+    let mut m = material(KeySpec::Aes256Gcm, 1, 1, KeySpec::Aes256Gcm.operations()).await;
+    m.operations_limit_reached = true;
+    m.versions.clear();
+    let h = Harness::start(Some(m));
+    let (status, refused, _) = h.call("encrypt", json!({"plaintext": b64(b"x")})).await;
+    assert_eq!(
+        (status, refused["error"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("operations_limit"))
+    );
+    assert_eq!(h.unwraps.load(Ordering::SeqCst), 0, "nothing is unwrapped");
+    let uses = h.uses();
+    assert_eq!(
+        (uses[0].outcome, uses[0].reason),
+        ("denied", Some("operations_limit"))
+    );
+
+    // A missing grant is still named as such, not hidden behind the limit.
+    let mut m = material(KeySpec::Aes256Gcm, 1, 1, &[]).await;
+    m.operations_limit_reached = true;
+    let h = Harness::start(Some(m));
+    let (status, refused, _) = h.call("encrypt", json!({"plaintext": b64(b"x")})).await;
+    assert_eq!(
+        (status, refused["error"].as_str()),
+        (StatusCode::FORBIDDEN, Some("no_grant"))
+    );
 }

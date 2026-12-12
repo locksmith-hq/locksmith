@@ -22,6 +22,8 @@ pub struct Usage {
     pub workload_identities: i64,
     /// KMS keys, except those whose deletion date has passed.
     pub kms_keys: i64,
+    /// Successful KMS operations this calendar month (UTC).
+    pub kms_operations_this_month: i64,
 }
 
 /// The bound workspace's plan, what it includes, and what the workspace uses.
@@ -59,6 +61,7 @@ pub async fn get(
                     agents: plans::used(c, Counted::Agents).await?,
                     workload_identities: plans::used(c, Counted::WorkloadIdentities).await?,
                     kms_keys: plans::used(c, Counted::KmsKeys).await?,
+                    kms_operations_this_month: plans::kms_operations_this_month(c).await?,
                 };
                 Ok::<_, ApiError>(EntitlementsResponse {
                     entitlements,

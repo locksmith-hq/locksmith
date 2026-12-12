@@ -746,3 +746,71 @@ async fn a_plan_limit_counts_live_keys() {
     assert_eq!(e.body["usage"]["kms_keys"], 1);
     assert_eq!(e.body["limits"]["kms_keys"], 1);
 }
+
+/// A monthly cap on operations: only uses that went through count, and once the month's
+/// count reaches the cap the gateway gets no versions and a flag saying why.
+#[tokio::test]
+async fn a_plan_limit_caps_operations_a_month() {
+    let t = start().await;
+    t.w.exec(
+        r#"UPDATE plans SET limits = '{"kms_operations_per_month": 2}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    let (key, _) = create(&t, "capped", "aes-256-gcm").await;
+    grant(&t, key, &["encrypt"]).await;
+    let event = |outcome: &str| {
+        let mut body = json!({ "agent_id": t.agent, "key_id": key, "operation": "encrypt", "outcome": outcome });
+        if outcome == "ok" {
+            body["key_version"] = json!(1);
+        } else {
+            body["reason"] = json!("no_grant");
+        }
+        body
+    };
+    let gw = || {
+        t.w.anonymous()
+            .header("authorization", &format!("Bearer {TOKEN}"))
+            .header("x-locksmith-org", &t.org.to_string())
+    };
+
+    let m = material(&t, key).await;
+    assert_eq!(m["operations_limit_reached"], false);
+    assert_eq!(m["versions"].as_array().unwrap().len(), 1);
+
+    // A refusal is recorded but does not count.
+    gw().post("/internal/v1/kms/events", event("denied"))
+        .await
+        .expect(StatusCode::CREATED);
+    gw().post("/internal/v1/kms/events", event("ok"))
+        .await
+        .expect(StatusCode::CREATED);
+    let m = material(&t, key).await;
+    assert_eq!(m["operations_limit_reached"], false);
+
+    gw().post("/internal/v1/kms/events", event("ok"))
+        .await
+        .expect(StatusCode::CREATED);
+    let m = material(&t, key).await;
+    assert_eq!(m["operations_limit_reached"], true, "{m}");
+    assert_eq!(m["versions"], json!([]));
+
+    let e =
+        t.w.anonymous()
+            .dev(t.org)
+            .get("/v1/entitlements")
+            .await
+            .expect(StatusCode::OK);
+    assert_eq!(e.body["usage"]["kms_operations_this_month"], 2);
+    assert_eq!(e.body["limits"]["kms_operations_per_month"], 2);
+
+    // A new month starts the count again.
+    t.w.exec(
+        "UPDATE kms_usage SET month = (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month')::date",
+        &[],
+    )
+    .await;
+    let m = material(&t, key).await;
+    assert_eq!(m["operations_limit_reached"], false);
+    assert_eq!(m["versions"].as_array().unwrap().len(), 1);
+}

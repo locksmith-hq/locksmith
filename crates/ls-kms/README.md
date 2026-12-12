@@ -81,5 +81,9 @@ Answers are `Cache-Control: no-store`.
 - A grant is per agent, per key, per operation, with an optional expiry.
 - Every use, allowed or refused, is a `kms.used` ledger event (key, operation, version,
   outcome, reason; never data). A result is withheld when its use is not recorded.
-- Keys count against the plan's `kms_keys` limit; a limit never blocks decrypting or
+- Keys count against the plan's `kms_keys` limit; that limit never blocks decrypting or
   verifying what an existing key made.
+- A plan can also cap `kms_operations_per_month`. Each use that went through counts once in
+  `kms_usage` for its UTC month; refusals do not count. Once the count reaches the cap, the
+  control plane sends the gateway no versions and every operation is refused with
+  `operations_limit` (HTTP 429) until the next month or a plan change. Keys and data are kept.

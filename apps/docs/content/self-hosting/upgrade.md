@@ -43,8 +43,9 @@ version, no counts and nothing from your data. The console never reaches the int
 The server also writes one log line when it first sees a newer release.
 
 To turn it off, set `LOCKSMITH_UPDATE_CHECK=0` on the `locksmith` service (in `compose.override.yaml`), or
-`updateCheck: false` with Helm. An install that cannot reach GitHub needs nothing: the check fails quietly and shows
-nothing. Watch the [releases page](https://github.com/locksmith-hq/locksmith/releases) instead.
+`updateCheck: false` with Helm. Behind an egress proxy, set `HTTPS_PROXY` (and `NO_PROXY` if needed) on the `locksmith`
+service: the update check is the one request of the server that uses it. An install that cannot reach GitHub needs
+nothing: the check fails quietly (logged at `debug`) and shows nothing. Watch the [releases page](https://github.com/locksmith-hq/locksmith/releases) instead.
 
 ## Pin the images by digest
 

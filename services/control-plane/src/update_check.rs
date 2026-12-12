@@ -96,6 +96,12 @@ impl UpdateCheck {
     pub fn spawn(self) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let client = ls_http::builder().ok().and_then(|b| {
+                // Other clients ignore the environment's proxy on purpose; this one request goes to one fixed public
+                // address, and many installs reach the internet only through an egress proxy.
+                let b = match egress_proxy(|k| std::env::var(k).ok()) {
+                    Some(p) => b.proxy(p),
+                    None => b,
+                };
                 b.connect_timeout(Duration::from_secs(5))
                     .timeout(Duration::from_secs(20))
                     .user_agent("locksmith-update-check")
@@ -132,6 +138,21 @@ impl UpdateCheck {
             }
         })
     }
+}
+
+/// The proxy named by `HTTPS_PROXY` (or `https_proxy`), minus the hosts in `NO_PROXY`. `None` when unset or invalid.
+fn egress_proxy(get: impl Fn(&str) -> Option<String>) -> Option<reqwest::Proxy> {
+    let url = get("HTTPS_PROXY")
+        .or_else(|| get("https_proxy"))
+        .filter(|v| !v.trim().is_empty())?;
+    let no_proxy = get("NO_PROXY")
+        .or_else(|| get("no_proxy"))
+        .unwrap_or_default();
+    Some(
+        reqwest::Proxy::https(url.trim())
+            .ok()?
+            .no_proxy(reqwest::NoProxy::from_string(&no_proxy)),
+    )
 }
 
 async fn fetch(client: &reqwest::Client) -> Result<Vec<u8>, &'static str> {
@@ -180,6 +201,28 @@ mod tests {
             .map(|(t, pre)| serde_json::json!({"tag_name": t, "draft": false, "prerelease": pre, "body": "notes"}))
             .collect();
         serde_json::to_vec(&items).unwrap()
+    }
+
+    #[test]
+    fn takes_the_proxy_from_https_proxy() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        assert!(egress_proxy(env(&[])).is_none());
+        assert!(egress_proxy(env(&[("HTTPS_PROXY", " ")])).is_none());
+        assert!(egress_proxy(env(&[("HTTPS_PROXY", "http://proxy.corp:3128")])).is_some());
+        assert!(
+            egress_proxy(env(&[
+                ("https_proxy", "http://proxy.corp:3128"),
+                ("NO_PROXY", ".corp")
+            ]))
+            .is_some()
+        );
     }
 
     #[test]

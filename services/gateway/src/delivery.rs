@@ -43,6 +43,8 @@ const MAX_SPEC: usize = 16 * 1024;
 /// Most `locksmith-*` headers passed on, and the longest of each (a hybrid signature is about 4.5 KB in base64).
 const MAX_PASSED: usize = 8;
 const MAX_PASSED_LEN: usize = 8 * 1024;
+/// The longest a send may take, the spec and the credential included. The control plane waits a little longer.
+const SEND_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// What the route needs. No `Debug`: the control-plane client holds the token.
 #[derive(Clone)]
@@ -76,6 +78,11 @@ struct Spec {
     /// An owner or admin set the URL: only then may it be one of the install's internal hosts.
     #[serde(default)]
     internal_allowed: bool,
+    /// What the log names: the workspace and the destination by public id, never by uuid.
+    #[serde(default)]
+    org_public_id: Option<String>,
+    #[serde(default)]
+    delivery_public_id: Option<String>,
 }
 
 /// The answer: the destination's status, or why there is none.
@@ -168,7 +175,14 @@ async fn send(
     if state.fixed_org.is_some_and(|fixed| fixed != org) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let outcome = carry_out(&state, org, delivery_id, &headers, body).await;
+    // The log names the workspace and the destination by public id once the spec is read; never by uuid.
+    let ids = std::sync::Mutex::new((String::from("-"), String::from("-")));
+    let outcome = tokio::time::timeout(
+        SEND_LIMIT,
+        carry_out(&state, org, delivery_id, &headers, body, &ids),
+    )
+    .await
+    .unwrap_or(Err("timeout"));
     let sent = match outcome {
         Ok(status) => Sent {
             delivery_id,
@@ -181,7 +195,10 @@ async fn send(
             error: Some(code.to_owned()),
         },
     };
+    let (org_ref, delivery_ref) = ids.lock().map(|g| g.clone()).unwrap_or_default();
     tracing::info!(
+        org.id = %org_ref,
+        delivery.id = %delivery_ref,
         status = sent.status.unwrap_or(0),
         error = sent.error.as_deref().unwrap_or("none"),
         "delivery sent"
@@ -195,6 +212,7 @@ async fn carry_out(
     delivery_id: Uuid,
     headers: &HeaderMap,
     body: Bytes,
+    ids: &std::sync::Mutex<(String, String)>,
 ) -> Result<u16, &'static str> {
     let passed = passed_on(headers)?;
     let cp = Arc::new(state.control_plane.for_org(org));
@@ -211,6 +229,17 @@ async fn carry_out(
     let spec: Spec = serde_json::from_slice(&spec).map_err(|_| "spec")?;
     if spec.delivery_id != delivery_id {
         return Err("spec");
+    }
+    if let Ok(mut g) = ids.lock() {
+        let short = |v: &Option<String>| {
+            v.as_deref()
+                .filter(|s| {
+                    s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                })
+                .unwrap_or("-")
+                .to_owned()
+        };
+        *g = (short(&spec.org_public_id), short(&spec.delivery_public_id));
     }
     let url = url::Url::parse(&spec.url).map_err(|_| "spec")?;
     let scheme_ok =
@@ -287,6 +316,16 @@ mod tests {
     const DELIVERY: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000e5);
 
     async fn app(server: &MockServer, spec: serde_json::Value, local: bool) -> Router {
+        app_with(server, spec, local, None, InternalHosts::default()).await
+    }
+
+    async fn app_with(
+        server: &MockServer,
+        spec: serde_json::Value,
+        local: bool,
+        fixed_org: Option<Uuid>,
+        internal_hosts: InternalHosts,
+    ) -> Router {
         let sealed = testkit::seal(ORG, SECRET, 3, b"canary-siem-token\n");
         Mock::given(method("GET"))
             .and(path(format!("/internal/v1/deliveries/{DELIVERY}/spec")))
@@ -313,8 +352,8 @@ mod tests {
                 dek: Some(sealed.dek),
                 calls: Default::default(),
             }),
-            fixed_org: None,
-            internal_hosts: Arc::new(InternalHosts::default()),
+            fixed_org,
+            internal_hosts: Arc::new(internal_hosts),
             local_test_destination: local,
         })
     }
@@ -471,6 +510,67 @@ mod tests {
                 .as_deref(),
             Some("not_found")
         );
+    }
+
+    fn error(text: &str) -> Option<String> {
+        serde_json::from_str::<Sent>(text).unwrap().error
+    }
+
+    #[tokio::test]
+    async fn an_internal_host_is_reached_only_when_an_admin_allowed_it_and_the_install_lists_it() {
+        // A closed loopback port: allowed, the connection is tried and refused ("unreachable"); not allowed, the
+        // gateway never connects ("egress_denied").
+        let listed = || InternalHosts::parse("127.0.0.0/8").unwrap();
+        let url = "https://127.0.0.1:9/x";
+
+        let server = MockServer::start().await;
+        let mut s = spec(url);
+        s["internal_allowed"] = true.into();
+        let (_, text) = call(
+            app_with(&server, s, false, None, listed()).await,
+            TOKEN,
+            &[],
+        )
+        .await;
+        assert_eq!(error(&text).as_deref(), Some("unreachable"));
+
+        let server = MockServer::start().await;
+        let (_, text) = call(
+            app_with(&server, spec(url), false, None, listed()).await,
+            TOKEN,
+            &[],
+        )
+        .await;
+        assert_eq!(error(&text).as_deref(), Some("egress_denied"));
+
+        let server = MockServer::start().await;
+        let mut s = spec(url);
+        s["internal_allowed"] = true.into();
+        let (_, text) = call(
+            app_with(&server, s, false, None, InternalHosts::default()).await,
+            TOKEN,
+            &[],
+        )
+        .await;
+        assert_eq!(error(&text).as_deref(), Some("egress_denied"));
+    }
+
+    #[tokio::test]
+    async fn a_fixed_org_gateway_sends_for_no_other_org() {
+        let server = MockServer::start().await;
+        let other = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000ff);
+        let app = app_with(
+            &server,
+            spec("https://siem.example.com/x"),
+            false,
+            Some(other),
+            InternalHosts::default(),
+        )
+        .await;
+        let (status, _) = call(app, TOKEN, &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let got = server.received_requests().await.unwrap();
+        assert!(got.is_empty(), "the spec is never asked for");
     }
 
     #[test]

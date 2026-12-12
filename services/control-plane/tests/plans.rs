@@ -387,12 +387,20 @@ async fn seats_a_paid_build_holds_count_toward_the_user_limit() {
     .await;
     let olga = w.person("olga").await;
     assert_eq!(entitlements(&w, olga.org).await["usage"]["users"], 1);
-    w.exec(
+    // As a paid build's migration does: as the owner role, which must own the function to replace it.
+    let mut owner = w.pg.admin().await;
+    sql::query("SET ROLE locksmith_owner")
+        .execute(&mut owner)
+        .await
+        .unwrap();
+    sql::query(
         "CREATE OR REPLACE FUNCTION seats_held_elsewhere() RETURNS bigint \
          LANGUAGE sql STABLE AS $$ SELECT 2::bigint $$",
-        &[],
     )
-    .await;
+    .execute(&mut owner)
+    .await
+    .unwrap();
+    drop(owner);
     assert_eq!(entitlements(&w, olga.org).await["usage"]["users"], 3);
     let full = w
         .as_("olga")

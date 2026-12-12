@@ -61,7 +61,7 @@ import { signOut } from "./auth";
 import { isLive, pollingAllowed, send, signInCodes, startWorkspace, switchOrg, warmSeal, write } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { paid, type AccessPick } from "./paid";
-import { ADMIN_PAUSE, shownHolds } from "./holds";
+import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
 import { ProjectEnvironments } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
@@ -671,10 +671,10 @@ export function Console() {
     setHolds(items);
     setPaused(heldAgents(items));
   };
-  // Agents are stopped by the admin's own pause (Resume lifts it), or only by another hold, which Resume cannot lift.
-  // An API that names no hold that stops agents (an older one, or sample data) is taken to be the admin's pause.
-  const otherStop =
-    paused && !holds.some((h) => h.key === ADMIN_PAUSE) ? holds.find((h) => h.stops.includes("agents")) : undefined;
+  // Resume lifts the agents stop of every admin hold (the pause, a freeze). A hold that is not the admins' (billing, a
+  // licence) keeps agents stopped until its owner lifts it, so the pill names it and offers no Resume. An API that
+  // names no hold (an older one, or sample data) is taken to be the admin's pause.
+  const otherStop = paused ? agentStopper(holds) : undefined;
   // A short confirmation after an action ("Saved X"): a toast in the corner, never text in the top bar.
   const say = (note: string) => {
     if (note) toast.success(note);
@@ -965,7 +965,11 @@ export function Console() {
         const by = now.holds.find((h) => h.stops.includes("agents"));
         warn(by ? `Agents are still stopped by a hold: ${by.reason}` : "Agents are still stopped.");
       },
-      warn,
+      (message) => {
+        // pauseAgents read the holds again on a refusal, so a hold that blocks Resume shows up.
+        setHolds([...seed.holds.items]);
+        warn(message);
+      },
     );
   // Connected, the Sessions page reads the live sessions again every 15 seconds while it is open, visible and in use
   // (pollingAllowed), so a tab left open does not keep the database awake.
@@ -1228,11 +1232,6 @@ export function Console() {
                 <Button type="button" onClick={resume}>
                   <Icon name="unlock" />
                   Resume agents
-                </Button>
-              )}
-              {otherStop && isAdmin && otherStop.key.startsWith("admin.") && (
-                <Button asChild variant="outline">
-                  <a href="#/settings">See holds</a>
                 </Button>
               )}
               <AnnouncementMenu />

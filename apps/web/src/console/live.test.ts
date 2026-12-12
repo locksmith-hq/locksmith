@@ -291,6 +291,7 @@ test("load replaces the sample rows with the control plane's and drops what it c
 test("write calls the API with the API's ids and changes the page only when the call succeeded", async () => {
   const calls: unknown[][] = [];
   let freeze = false;
+  let billing = false;
   const said: string[] = [];
   const api = {
     getOrg: async () => ({ id: "o1", name: "Org", region: "eu", ...stamp }),
@@ -375,9 +376,14 @@ test("write calls the API with the API's ids and changes the page only when the 
     revokeAgentSession: async (...a: unknown[]) => void calls.push(["revokeAgentSession", ...a]),
     revokeAllAgentSessions: async (...a: unknown[]) => (calls.push(["revokeAllAgentSessions", ...a]), 2),
     // An admin freeze stops agents too, so a resume of the pause leaves them stopped: the API answers paused.
-    setAgentPause: async (...a: unknown[]) => (calls.push(["setAgentPause", ...a]), freeze || a[0]),
-    listHolds: async () =>
-      freeze
+    // A billing hold stops agents and refuses a resume (423).
+    setAgentPause: async (...a: unknown[]) => {
+      calls.push(["setAgentPause", ...a]);
+      if (billing && !a[0]) throw new Error("Agents are stopped by a billing hold");
+      return freeze || a[0];
+    },
+    listHolds: async () => [
+      ...(freeze
         ? [
             {
               key: "admin.hold",
@@ -387,7 +393,11 @@ test("write calls the API with the API's ids and changes the page only when the 
               placed_by: "user",
             },
           ]
-        : [],
+        : []),
+      ...(billing
+        ? [{ key: "billing.unpaid", stops: ["agents"], reason: "Invoice unpaid", placed_at: at, placed_by: "system" }]
+        : []),
+    ],
     liftHold: async (...a: unknown[]) => {
       calls.push(["liftHold", ...a]);
       freeze = false;
@@ -506,6 +516,19 @@ test("write calls the API with the API's ids and changes the page only when the 
   await settle();
   expect(left).toEqual([]);
   expect(seed.holds.items).toEqual([]);
+  // A billing hold placed after the page loaded refuses the resume: the holds are read again, so the pill learns why.
+  billing = true;
+  let refused: string | undefined;
+  write(
+    (r) => r.pauseAgents(false),
+    () => {},
+    (m) => (refused = m),
+  );
+  await settle();
+  expect(refused).toContain("billing hold");
+  expect(seed.holds.items.map((h) => h.key)).toEqual(["billing.unpaid"]);
+  billing = false;
+  seed.holds.items = [];
 
   // The API gives a new project its environments; the console learns them, so a secret can go in at once.
   calls.length = 0;

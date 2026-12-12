@@ -1071,11 +1071,21 @@ export const remote = {
    * resume leaves agents stopped while another hold stops them (an admin freeze, a billing suspension).
    */
   async pauseAgents(paused: boolean): Promise<{ paused: boolean; holds: WorkspaceHold[] }> {
-    seed.agentPause.on = await api!.setAgentPause(paused);
     // An API older than workspace holds answers none: keep what the console had.
-    seed.holds.items = await Promise.resolve()
-      .then(() => api!.listHolds())
-      .catch(() => seed.holds.items);
+    const reread = async () => {
+      seed.holds.items = await Promise.resolve()
+        .then(() => api!.listHolds())
+        .catch(() => seed.holds.items);
+    };
+    try {
+      seed.agentPause.on = await api!.setAgentPause(paused);
+    } catch (e) {
+      // A refusal (423: a billing or licence hold stops agents) may come from a hold placed after the page loaded:
+      // read the holds again so the pill stops offering Resume.
+      await reread();
+      throw e;
+    }
+    await reread();
     return { paused: seed.agentPause.on, holds: seed.holds.items };
   },
   /** Places or changes an admin hold (`admin.*`); answers the workspace's live holds. */
@@ -1414,8 +1424,8 @@ export async function load(
           updated: secs(s.updated_at),
           lastUsed: s.last_used_at ? secs(s.last_used_at) : null,
           restricted: s.restricted || e.restricted,
-          // The API marks a decoy once it says so (`decoy`); until then every secret counts.
-          decoy: (s as { decoy?: boolean }).decoy === true || undefined,
+          // Only owners and admins are told a secret is a decoy; to everyone else it reads like any other.
+          decoy: s.decoy === true || undefined,
           grants: grants
             .filter((g) => g.secret_id === s.id)
             .map((g) => ({

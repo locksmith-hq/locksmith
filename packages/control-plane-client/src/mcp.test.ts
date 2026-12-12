@@ -123,3 +123,28 @@ test("MCP servers: tools, a risk review, a rule and an access check reach their 
   ]);
   expect(JSON.parse((f.mock.calls[1]![1] as RequestInit).body as string)).toEqual({ risk: "read" });
 });
+
+test("MCP access across servers: an agent, a map and the rules naming a project or me reach their routes", async () => {
+  const f = vi
+    .fn()
+    .mockReturnValueOnce(json({ agent_id: "a1", servers: [] }))
+    .mockReturnValueOnce(json({ servers: [], agents: [], cells: [], truncated: false }))
+    .mockReturnValueOnce(json({ servers: [], agents: [], cells: [], truncated: false }))
+    .mockReturnValueOnce(json({ items: [{ id: "r1" }] }))
+    .mockReturnValueOnce(json({ items: [] }));
+  vi.stubGlobal("fetch", f);
+  const c = createClient("org1", B);
+  expect((await c.getAgentMcpAccess("a1")).agent_id).toBe("a1");
+  expect((await c.getMcpAccessMap()).truncated).toBe(false);
+  await c.getMcpAccessMap({ projectId: "p1" });
+  expect((await c.listMcpRulesNaming({ projectId: "p1" }))[0]?.id).toBe("r1");
+  await c.listMcpRulesNaming({ mine: true });
+  const calls = f.mock.calls.map(([url, init]) => `${(init as RequestInit).method} ${String(url).slice(B.length)}`);
+  expect(calls).toEqual([
+    "GET /v1/mcp-access/agents/a1",
+    "GET /v1/mcp-access/map",
+    "GET /v1/mcp-access/map?project_id=p1",
+    "GET /v1/mcp-rules?project_id=p1",
+    "GET /v1/mcp-rules?mine=true",
+  ]);
+});

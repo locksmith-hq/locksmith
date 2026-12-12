@@ -162,6 +162,12 @@ export type NewMcpRule = components["schemas"]["NewMcpRuleBody"];
 export type McpAccessCheck = components["schemas"]["AccessCheck"];
 /** One tool's answer in an access check: allow, approve (held for a person) or hide. */
 export type McpToolAnswer = components["schemas"]["ToolAnswer"];
+/** What one agent gets on every MCP server. */
+export type AgentMcpAccess = components["schemas"]["AgentMcpAccess"];
+/** Agents by MCP servers: each cell counts the tools an agent calls freely, after approval, or not at all. */
+export type McpAccessMap = components["schemas"]["McpAccessMap"];
+/** Which agents a map or a rules list covers: every agent (owners and admins), a project's, or the caller's own. */
+export type McpAccessScope = { projectId?: string; mine?: boolean };
 /** One gateway binding, non-secret fields only (never a password, template, secret id or key). */
 export type BindingSummary = components["schemas"]["BindingSummary"];
 export type BindingKind = components["schemas"]["BindingKind"];
@@ -467,6 +473,12 @@ export interface Client {
   deleteMcpRule(serverId: string, ruleId: string): Promise<void>;
   /** What one agent would get on each of the server's tools now. */
   checkMcpAccess(serverId: string, agentId: string): Promise<McpAccessCheck>;
+  /** What one agent gets on every server: its own people, a project's people and admins may look. */
+  getAgentMcpAccess(agentId: string): Promise<AgentMcpAccess>;
+  /** Agents by servers, for every agent (owners and admins), a project's agents, or the caller's own. */
+  getMcpAccessMap(scope?: McpAccessScope): Promise<McpAccessMap>;
+  /** The rules on every server that name a project, or the caller (themselves, their groups, their agents). */
+  listMcpRulesNaming(scope: McpAccessScope): Promise<McpRule[]>;
   /** The gateway's bindings for the org, non-secret fields only. */
   listBindings(): Promise<BindingSummary[]>;
   /** The org's gateway bindings, by name (the shared gateway reads them). */
@@ -819,6 +831,21 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       (await run(
         c.GET("/v1/mcp-servers/{server_id}/check", { params: { path: { server_id }, query: { agent_id } } }),
       )) as McpAccessCheck,
+    getAgentMcpAccess: (agent_id) => run(c.GET("/v1/mcp-access/agents/{agent_id}", { params: { path: { agent_id } } })),
+    getMcpAccessMap: ({ projectId, mine } = {}) =>
+      run(
+        c.GET("/v1/mcp-access/map", {
+          params: { query: { ...(projectId ? { project_id: projectId } : {}), ...(mine ? { mine: true } : {}) } },
+        }),
+      ),
+    listMcpRulesNaming: async ({ projectId, mine }) =>
+      (
+        await run(
+          c.GET("/v1/mcp-rules", {
+            params: { query: { ...(projectId ? { project_id: projectId } : {}), ...(mine ? { mine: true } : {}) } },
+          }),
+        )
+      ).items,
     revokeMcpClient: (client_row_id) =>
       run(c.POST("/v1/mcp/clients/{client_row_id}/revoke", { params: { path: { client_row_id } } })),
     listAgentSessions: async () => (await run(c.GET("/v1/agent-sessions"))).items,

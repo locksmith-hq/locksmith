@@ -113,6 +113,7 @@ import {
 import type { AgentProfile } from "@locksmith/control-plane-client";
 import { liveReady, pageFor, withoutSampleOnly } from "./pages";
 import { LiveIntegrations } from "./pages/integrations";
+import { AgentMcpAccessSection } from "./pages/mcp-access";
 import { useSecrets } from "./pages/gateway-data";
 import { useNotices } from "./pages/platform-store";
 import { AnnouncementMenu } from "./Announcements";
@@ -4146,6 +4147,7 @@ function Agents({ db }: { db: Db }) {
                 </dl>
                 <AgentGrants db={db} agent={a.name} />
                 <AgentSessions db={db} agent={a.name} />
+                <AgentMcpAccessSection agent={a.name} />
               </SheetBody>
               <SheetFooter className="mt-auto flex-row flex-wrap items-center gap-2 border-t border-border">
                 <AgentBlockButton

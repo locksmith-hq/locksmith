@@ -77,6 +77,23 @@ connected, a rule on the agent itself can only narrow what its person gets, neve
 The **Check access** tab shows, for one agent, what it gets on each known tool and which rule decided it, or that no
 rule covers the tool. Use it after you change a rule.
 
+## See access across servers
+
+A server's pages answer who may use that one server. These answer the questions that span every server, with the
+same rules and the same evaluator the gateway uses:
+
+| Where | What it shows | Who sees it |
+|---|---|---|
+| **MCP servers > Access map** | Every agent against every server: how many tools it calls freely, how many need approval, or no access. Pick a project to see only its agents. | Owners and admins |
+| An agent's panel (**Agents**, then the agent) | Each server the agent reaches and the tools it may call there now. | Owners and admins, the agent's person, and members of its projects |
+| **MCP servers > My access** | Your agents against every server, and the rules that name you, a group you are in, or one of your agents. | Everyone, for their own |
+| A project's **MCP tools** tab | The rules that name the project, and the project's agents against every server. | Anyone with a role on the project |
+| **MCP servers > Tool calls** | Each tool call agents made: the agent, server and tool, whether it ran, was held for approval or was refused, and why. Filter by agent, server or result. | Owners and admins see every call; a member sees their own agents' and their projects' |
+
+The API behind them is `GET /v1/mcp-access/agents/{agent_id}`, `GET /v1/mcp-access/map` (with `project_id` or
+`mine=true`) and `GET /v1/mcp-rules` (with `project_id` or `mine=true`). Tool calls are the `mcp.upstream_call` and
+`mcp.upstream_outcome` events in the [audit log](audit-log.md).
+
 ## When something fails
 
 The gateway fails closed. If it cannot read a server's rules, the agent is answered as if the server did not exist.

@@ -59,6 +59,7 @@ import {
 } from "../kit";
 import { paid } from "../paid";
 import { GateBadge, Locked, useLocked } from "../plans";
+import { sessions } from "../data";
 import { useBindings } from "./bindings-data";
 import { useSecrets, type Secret } from "./gateway-data";
 import {
@@ -100,6 +101,7 @@ import {
   type SubjectKind,
   type ToolsKind,
 } from "./mcp-servers-data";
+import { sampleAgentAccess, sampleCallEvents, sampleMap, sampleRulesNaming } from "./mcp-access-data";
 import { SecretPicker } from "./secret-picker";
 
 const BASE = "#/access/mcp-servers";
@@ -122,6 +124,10 @@ type Api = Pick<
   | "createMcpRule"
   | "deleteMcpRule"
   | "checkMcpAccess"
+  | "getAgentMcpAccess"
+  | "getMcpAccessMap"
+  | "listMcpRulesNaming"
+  | "mcpCallEvents"
 >;
 
 let sample: ReturnType<typeof sampleState> | undefined;
@@ -226,10 +232,26 @@ const sampleApi: Api = {
     if (!s) return notFound();
     return sampleCheck(s, rows.tools[id] ?? [], rows.rules[id] ?? [], agent);
   },
+  getAgentMcpAccess: async (agent) => sampleAgentAccess(sampleRows(), agent),
+  getMcpAccessMap: async (scope) =>
+    sampleMap(
+      sampleRows(),
+      scope?.projectId
+        ? agents
+            .filter((a) => sessions.some((s) => s.agent === a.name && s.project === scope.projectId))
+            .map((a) => a.name)
+        : agents.map((a) => a.name),
+    ),
+  listMcpRulesNaming: async (scope) =>
+    sampleRulesNaming(sampleRows(), {
+      projectId: scope.projectId,
+      mine: [members[0]?.email ?? "", ...agents.map((a) => a.name)],
+    }),
+  mcpCallEvents: async () => ({ items: sampleCallEvents(), next: null }),
 };
 
 /** One call: the API's answer, or the sample's. Rejects with the message to show, the problem type kept on it. */
-function call<T>(f: (r: Api) => Promise<T>): Promise<T> {
+export function call<T>(f: (r: Api) => Promise<T>): Promise<T> {
   return isLive() ? (send(f) as Promise<T>) : f(sampleApi);
 }
 
@@ -237,11 +259,11 @@ function call<T>(f: (r: Api) => Promise<T>): Promise<T> {
 // Who the viewer is, and names for the ids the API answers with.
 
 /** Owners and admins change servers and tools; anyone may add the narrower rules the API lets them. */
-const viewerIsAdmin = () => members[0]?.role === "Owner" || members[0]?.role === "Admin";
+export const viewerIsAdmin = () => members[0]?.role === "Owner" || members[0]?.role === "Admin";
 
 const subjectApiKind = (k: SubjectKind) => (k === "user" ? "member" : k === "agent" ? "agent" : "project");
 /** What the console shows for a subject's id: an agent's name, a person's email, a project's name. */
-const subjectName = (kind: SubjectKind, id: string) =>
+export const subjectName = (kind: SubjectKind, id: string) =>
   kind === "group" ? id : (apiNameOf(subjectApiKind(kind), id) ?? id);
 /** The API's id for what the form picked (on sample data, the name itself). */
 const subjectId = (kind: SubjectKind, key: string) =>
@@ -263,7 +285,7 @@ function useCredentialSecrets(servers: readonly McpServer[], except?: string) {
 // ---------------------------------------------------------------------------------------------------------------
 // Small parts
 
-function Problem({ message }: { message: string }) {
+export function Problem({ message }: { message: string }) {
   return message ? (
     <Alert variant="destructive" className="mb-4">
       <AlertDescription>{message}</AlertDescription>

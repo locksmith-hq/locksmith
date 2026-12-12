@@ -25,7 +25,7 @@ test("Agent Gateway: Sessions holds Sessions and Activity, Agents holds Agent pl
   expect(tabs("access", "Sessions")).toEqual(["#/access/sessions", "#/access/activity"]);
   expect(tabs("access", "Agents")).toEqual(["#/access/agents", "#/access/platforms"]);
   expect(where("access/platforms")).toEqual(["Agent Gateway", "Agents", "Agent platforms"]);
-  for (const p of ["Grants", "Bindings", "MCP servers", "Settings"]) expect(tabs("access", p)).toHaveLength(1);
+  for (const p of ["Grants", "Bindings", "Settings"]) expect(tabs("access", p)).toHaveLength(1);
   expect(where("access/mcp-servers/s1/rules")).toEqual(["Agent Gateway", "MCP servers", "MCP servers"]);
   expect(where("access/activity")).toEqual(["Agent Gateway", "Sessions", "Activity"]);
   expect(where("access")).toEqual(["Agent Gateway", "Sessions", "Sessions"]);
@@ -39,7 +39,7 @@ test("a project in scope: its pages and their tabs keep today's addresses", () =
   expect(tabs("secrets", "Secrets")).toEqual([p("secrets"), p("history"), p("activity")]);
   expect(tabs("secrets", "Lifecycle")).toEqual([p("rotation"), p("syncs"), p("dynamic")]);
   expect(tabs("secrets", "Secret sharing")).toEqual([p("sharing")]);
-  expect(tabs("secrets", "Access")).toEqual([p("access"), p("members"), p("machines"), p("approvals")]);
+  expect(tabs("secrets", "Access")).toEqual([p("access"), p("mcp"), p("members"), p("machines"), p("approvals")]);
   // Project Settings is one page with no tabs: its environments are on it.
   expect(navModel(input()).projectSettings?.sections.map((s) => s.href)).toEqual(["#/projects/acme-api/settings"]);
   expect(where("secrets/acme-api/rotation")).toEqual(["Secret Management", "Lifecycle", "Rotation"]);
@@ -57,7 +57,11 @@ test("not a project admin: no Project Settings, and Access lists only what they 
     .pages.map((p) => p.label);
   expect(pages).toEqual(["Secrets", "Lifecycle", "Secret sharing", "Access"]);
   expect(navModel(input(dev)).projectSettings).toBeUndefined();
-  expect(tabs("secrets", "Access", dev)).toEqual(["#/secrets/acme-api/access", "#/secrets/acme-api/approvals"]);
+  expect(tabs("secrets", "Access", dev)).toEqual([
+    "#/secrets/acme-api/access",
+    "#/secrets/acme-api/mcp",
+    "#/secrets/acme-api/approvals",
+  ]);
 });
 
 test("all projects in scope: Secret Management lists only Secrets and Secret sharing", () => {
@@ -164,10 +168,23 @@ test("a page's own address opens its first tab", () => {
 });
 
 test("MCP servers has a Requests tab only in a build with the requests inbox", () => {
-  expect(tabs("access", "MCP servers")).toEqual(["#/access/mcp-servers"]);
+  const views = ["#/access/mcp-servers", "#/access/mcp-access", "#/access/mcp-mine", "#/access/mcp-activity"];
+  expect(tabs("access", "MCP servers")).toEqual(views);
   expect(where("access/mcp-requests")).toBeUndefined();
   const inbox = { mcpRequests: true };
-  expect(tabs("access", "MCP servers", inbox)).toEqual(["#/access/mcp-servers", "#/access/mcp-requests"]);
+  expect(tabs("access", "MCP servers", inbox)).toEqual([...views, "#/access/mcp-requests"]);
   expect(where("access/mcp-requests", inbox)).toEqual(["Agent Gateway", "MCP servers", "Requests"]);
   expect(where("access/mcp-servers/s1/rules", inbox)).toEqual(["Agent Gateway", "MCP servers", "MCP servers"]);
+});
+
+test("the access map across every server is for owners and admins; everyone has My access and Tool calls", () => {
+  const member = { isAdmin: false };
+  expect(tabs("access", "MCP servers", member)).toEqual([
+    "#/access/mcp-servers",
+    "#/access/mcp-mine",
+    "#/access/mcp-activity",
+  ]);
+  expect(where("access/mcp-access")).toEqual(["Agent Gateway", "MCP servers", "Access map"]);
+  expect(where("access/mcp-activity/claude-laptop")).toEqual(["Agent Gateway", "MCP servers", "Tool calls"]);
+  expect(where("secrets/acme-api/mcp")).toEqual(["Secret Management", "Access", "MCP tools"]);
 });

@@ -23,6 +23,7 @@ import {
   type NewSync,
   type Sync,
   type GatewayBindingUpdate,
+  type McpAccessScope,
   type McpRule,
   type McpServerPatch,
   type McpToolRisk,
@@ -524,6 +525,26 @@ export const remote = {
   },
   checkMcpAccess(serverId: string, agentId: string) {
     return api!.checkMcpAccess(serverId, agentId);
+  },
+  /** One agent on every server: what it sees there, and what each tool would get now. */
+  getAgentMcpAccess(agentId: string) {
+    return api!.getAgentMcpAccess(agentId);
+  },
+  /** Agents by servers: how many tools each agent gets on each server (all of it, a project's, or the caller's). */
+  getMcpAccessMap(scope?: McpAccessScope) {
+    return api!.getMcpAccessMap(scope);
+  },
+  /** One page of the gateway's MCP tool calls (and their outcomes) matching `filter`, newest first, as the API lists them. */
+  mcpCallEvents(filter: AuditFilter, cursor: string | null) {
+    return api!.listAuditEvents({
+      cursor,
+      limit: 100,
+      filter: { ...filter, kind: ["mcp.upstream_call", "mcp.upstream_outcome"] },
+    });
+  },
+  /** The rules on any server that name a project, or the caller (as themself, a group of theirs or their agent). */
+  listMcpRulesNaming(scope: McpAccessScope) {
+    return api!.listMcpRulesNaming(scope);
   },
   /** Creates a team organization owned by the signed-in person, and opens it. */
   async createOrg(name: string) {

@@ -56,14 +56,14 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
     ["agents", "Agents", ["agents", "platforms"]],
     ["grants", "Grants", ["grants"]],
     ["bindings", "Bindings", ["bindings"]],
-    ["mcp-servers", "MCP servers", ["mcp-servers", "mcp-requests"]],
+    ["mcp-servers", "MCP servers", ["mcp-servers", "mcp-access", "mcp-mine", "mcp-activity", "mcp-requests"]],
     ["settings", "Settings", ["settings"]],
   ],
   secrets: [
     ["secrets", "Secrets", ["secrets", "history", "activity"]],
     ["lifecycle", "Lifecycle", ["rotation", "syncs", "dynamic"]],
     ["sharing", "Secret sharing", ["sharing"]],
-    ["access", "Access", ["access", "members", "machines", "approvals"]],
+    ["access", "Access", ["access", "mcp", "members", "machines", "approvals"]],
   ],
   "secrets-lobby": [
     ["secrets", "Secrets", ["secrets", "overview", "activity"]],
@@ -107,7 +107,7 @@ export function navModel({
             "access",
             spaces,
             (t) => `#/access/${t}`,
-            (t) => t !== "mcp-requests" || mcpRequests,
+            (t) => (t !== "mcp-requests" || mcpRequests) && (t !== "mcp-access" || isAdmin),
           )
         : p.id === "secrets"
           ? project

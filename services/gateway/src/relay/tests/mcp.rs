@@ -253,6 +253,110 @@ async fn mcp_relay_without_a_version_uses_the_current_one_from_the_grant() {
     assert_eq!(h.outcomes(), ["ok"]);
 }
 
+/// M2 of self-host trial 7: `list_my_keys` names keys by the public id the console and
+/// `smith grants` show, and `relay_http_request` takes it (and still takes the uuid).
+#[tokio::test]
+async fn mcp_keys_are_named_by_their_public_id_and_relayed_by_it() {
+    const PUBLIC: &str = "sec_83nuRe423j3Xn4";
+    let h = harness(Setup::default()).await;
+    Mock::given(method("GET"))
+        .and(path("/pub"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("fine"))
+        .mount(&h.upstream)
+        .await;
+    let mut g = grant(SECRET, "STRIPE_KEY", None);
+    g.secret_public_id = Some(PUBLIC.to_owned());
+    h.grants.set(AGENT, vec![g]);
+    let sid = session(&h).await;
+    let keys = structured(&call_tool(&h, &sid, "list_my_keys", json!({})).await);
+    assert_eq!(keys["items"][0]["secret_id"], PUBLIC, "{keys}");
+    assert!(!keys.to_string().contains(&SECRET.to_string()), "{keys}");
+    for args in [
+        json!({"secret_id": PUBLIC, "method": "GET", "url": format!("{}/pub", h.origin())}),
+        json!({"secret_id": PUBLIC, "version": 1, "method": "GET",
+               "url": format!("{}/pub", h.origin())}),
+        json!({"secret_id": SECRET, "method": "GET", "url": format!("{}/pub", h.origin())}),
+    ] {
+        let msg = call_tool(&h, &sid, "relay_http_request", args).await;
+        assert_ne!(msg["result"]["isError"], true, "{msg}");
+        assert_eq!(structured(&msg)["status"], 200, "{msg}");
+    }
+    assert_eq!(h.outcomes(), ["ok", "ok", "ok"]);
+}
+
+/// A key the agent holds no grant for, named by a public id or by a uuid without a version, is
+/// refused as not granted (not as a missing version), and nothing is unwrapped or sent.
+#[tokio::test]
+async fn mcp_relay_of_an_unknown_key_says_it_is_not_granted() {
+    let h = harness(Setup::default()).await;
+    h.grants.set(AGENT, vec![grant(SECRET, "STRIPE_KEY", None)]);
+    let sid = session(&h).await;
+    for id in [json!("sec_unknown0000000"), json!(UNBOUND)] {
+        let msg = call_tool(
+            &h,
+            &sid,
+            "relay_http_request",
+            json!({"secret_id": id, "method": "GET", "url": format!("{}/x", h.origin())}),
+        )
+        .await;
+        assert_eq!(msg["result"]["isError"], true, "{msg}");
+        let err = structured(&msg)["error"].clone();
+        assert_eq!(err["code"], "no_grant", "{msg}");
+        assert_eq!(err["status"], 403, "{msg}");
+        assert!(
+            err["message"].as_str().unwrap().contains("list_my_keys"),
+            "{msg}"
+        );
+    }
+    assert_eq!(h.kms_calls().await, 0);
+    assert_eq!(Harness::hits(&h.upstream).await, 0);
+}
+
+/// L4 of self-host trial 7: a key sent to a host it is not bound to (a GitLab token bound to
+/// the public host, used on the company's own) is refused with the host it is bound to and how
+/// to bind another.
+#[tokio::test]
+async fn mcp_relay_to_another_host_says_how_to_bind_it() {
+    let h = harness(Setup::default()).await;
+    let sid = session(&h).await;
+    let msg = call_tool(
+        &h,
+        &sid,
+        "relay_http_request",
+        json!({"secret_id": SECRET, "version": 1, "method": "GET",
+               "url": "https://git.corp.example/api/v4/user"}),
+    )
+    .await;
+    assert_eq!(msg["result"]["isError"], true, "{msg}");
+    let err = structured(&msg)["error"].clone();
+    assert_eq!(err["code"], "denied", "{msg}");
+    let text = err["message"].as_str().unwrap();
+    assert!(text.contains(&h.origin()), "{text}");
+    assert!(text.contains("Bindings page"), "{text}");
+    assert!(text.contains("LOCKSMITH_INTERNAL_HOSTS"), "{text}");
+    // A key with no binding at all is refused for another reason: no binding text then.
+    h.grants.set(
+        AGENT,
+        vec![
+            grant(SECRET, "STRIPE_KEY", None),
+            grant(UNBOUND, "OTHER", None),
+        ],
+    );
+    let msg = call_tool(
+        &h,
+        &sid,
+        "relay_http_request",
+        json!({"secret_id": UNBOUND, "version": 1, "method": "GET",
+               "url": format!("{}/x", h.origin())}),
+    )
+    .await;
+    assert_eq!(msg["result"]["isError"], true, "{msg}");
+    let err = structured(&msg)["error"].clone();
+    assert_eq!(err["code"], "denied", "{msg}");
+    assert!(err["message"].is_null(), "{msg}");
+    assert_eq!(h.kms_calls().await, 0);
+}
+
 #[tokio::test]
 async fn mcp_relay_takes_headers_as_an_object_too() {
     let h = harness(Setup::default()).await;

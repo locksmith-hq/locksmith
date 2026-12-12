@@ -3151,6 +3151,12 @@ export interface components {
              *     stops `relay`, and names the hold's reason when it refuses.
              */
             holds: components["schemas"]["AccessHold"][];
+            /**
+             * @description The blocked agents whose person is no longer a member of the workspace (a subset of
+             *     `blocked_agents`), so the gateway's refusal says they left rather than that an admin
+             *     blocked them.
+             */
+            removed_agents: string[];
             /** @description Token ids whose sessions were revoked within the last hour; the gateway refuses them. */
             revoked_jtis: string[];
         };

@@ -310,6 +310,14 @@
             },
             "type": "array"
           },
+          "removed_agents": {
+            "description": "The blocked agents whose person is no longer a member of the workspace (a subset of\n`blocked_agents`), so the gateway's refusal says they left rather than that an admin\nblocked them.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "revoked_jtis": {
             "description": "Token ids whose sessions were revoked within the last hour; the gateway refuses them.",
             "items": {
@@ -323,7 +331,8 @@
           "agents_paused",
           "holds",
           "revoked_jtis",
-          "blocked_agents"
+          "blocked_agents",
+          "removed_agents"
         ],
         "type": "object"
       },

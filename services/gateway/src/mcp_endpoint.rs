@@ -373,10 +373,10 @@ impl ServerHandler for GatewayMcp {
         let agent = Self::agent(&context)?;
         // Only a registry name is ever recorded, never client-supplied text.
         let tool = self.registry.tool_name(&request.name).unwrap_or("unknown");
-        if is_blocked(&context) {
+        if let Some(block) = blocked(&context) {
             self.record(&agent, tool, McpOutcome::Denied, Some(McpReason::ToolError))
                 .await;
-            return Ok(mcp_tools::blocked_result().into());
+            return Ok(mcp_tools::blocked_result(block).into());
         }
         let settings = match self.settings.settings().await {
             Ok(s) => s,
@@ -453,14 +453,15 @@ impl GatewayMcp {
 /// Set on a request by an agent blocked from the console: it stays connected and signed in, and
 /// every tool call answers that it is blocked ([`mcp_tools::blocked_result`]) until the block ends.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct AgentBlocked;
+pub(crate) struct AgentBlocked(pub(crate) crate::auth::Block);
 
-/// Whether the request in `context` comes from a blocked agent.
-pub(crate) fn is_blocked(context: &RequestContext<RoleServer>) -> bool {
+/// Why the request in `context` comes from a blocked agent, if it does.
+pub(crate) fn blocked(context: &RequestContext<RoleServer>) -> Option<crate::auth::Block> {
     context
         .extensions
         .get::<axum::http::request::Parts>()
-        .is_some_and(|p| p.extensions.get::<AgentBlocked>().is_some())
+        .and_then(|p| p.extensions.get::<AgentBlocked>())
+        .map(|b| b.0)
 }
 
 /// `403 workspace_held`: a workspace hold stops agent traffic, MCP tool calls included. It names
@@ -546,8 +547,8 @@ pub(crate) async fn admit(
             }
             endpoint.auth.touch(&identity, "mcp", "agent");
             request.extensions_mut().insert(identity);
-            if blocked {
-                request.extensions_mut().insert(AgentBlocked);
+            if let Some(block) = blocked {
+                request.extensions_mut().insert(AgentBlocked(block));
             }
             Ok(identity)
         }

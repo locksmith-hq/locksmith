@@ -309,15 +309,23 @@ const PROBLEM_URN: &str = "urn:locksmith:problem:";
 /// The gateway's answer while an admin has paused every agent of the org (T8).
 pub const AGENTS_PAUSED: &str = "agents_paused";
 
+/// Why every call fails while a workspace hold stops agents: the same words for sign-in and for
+/// every gateway call.
+const WORKSPACE_HELD_HINT: &str = " (this workspace is on hold: an admin or a plan limit has \
+     stopped agents for now; an admin can see why and lift it in the console)";
+
 fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
     let hint = match status.as_u16() {
         401 => " (token or enrollment secret not accepted)",
-        423 => {
-            " (this workspace is on hold: an admin or a plan limit has stopped agents for now; \
-             an admin can see why and lift it in the console)"
-        }
+        // Sign-in answers a hold `423`; the gateway answers the agent's calls `403 workspace_held`.
+        423 => WORKSPACE_HELD_HINT,
+        403 if error_slug(body) == "workspace_held" => WORKSPACE_HELD_HINT,
         403 if error_slug(body) == "agent_blocked" => {
             " (an admin blocked this agent; an admin can unblock it on the Agents page)"
+        }
+        403 if error_slug(body) == "member_removed" => {
+            " (the person who connected this agent is no longer a member of this workspace, so it \
+             can no longer use the workspace's keys; if you were added back, sign in again)"
         }
         403 if error_slug(body) == AGENTS_PAUSED => {
             " (an admin paused this workspace's agents; ask them to resume agents)"
@@ -334,7 +342,11 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
         // The gateway answers every other refusal the same way: a missing grant, or a URL whose
         // host is not the one bound to the key.
         403 if what == "relay" => {
-            " (refused: check that this key is granted and that the URL's host is the one bound to it)"
+            " (refused: check that this key is granted and that the URL's host is the one bound to \
+             it; `smith grants` shows that host. To use the key with another host, such as a \
+             self-hosted GitLab, a workspace owner or admin binds it to that host on the Bindings \
+             page; a self-hosted install also lists an internal host in \
+             LOCKSMITH_INTERNAL_HOSTS)"
         }
         403 if what == "kms" => {
             " (refused: check that this agent has a grant on the key for this operation, and that \
@@ -774,6 +786,24 @@ mod tests {
             blocked.message.contains("an admin blocked this agent"),
             "{}",
             blocked.message
+        );
+        assert!(relay.message.contains("Bindings page"), "{}", relay.message);
+        let removed = super::http_fail(forbidden, br#"{"error":"member_removed"}"#, "grants");
+        assert!(
+            removed
+                .message
+                .contains("no longer a member of this workspace"),
+            "{}",
+            removed.message
+        );
+        // A hold reads the same on sign-in (`423`) and on every gateway call (`403`).
+        let relay_held = super::http_fail(forbidden, br#"{"error":"workspace_held"}"#, "grants");
+        assert_eq!(
+            relay_held.message,
+            format!(
+                "grants failed: 403 workspace_held{}",
+                super::WORKSPACE_HELD_HINT
+            )
         );
         let held = super::http_fail(
             reqwest::StatusCode::LOCKED,

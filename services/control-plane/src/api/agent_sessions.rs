@@ -264,6 +264,10 @@ pub struct AgentAccess {
     /// (`memberships.agents_blocked_until`), or connected by a person who is no longer a member
     /// of the workspace. The gateway refuses every token of theirs.
     pub blocked_agents: Vec<Uuid>,
+    /// The blocked agents whose person is no longer a member of the workspace (a subset of
+    /// `blocked_agents`), so the gateway's refusal says they left rather than that an admin
+    /// blocked them.
+    pub removed_agents: Vec<Uuid>,
 }
 
 /// A live workspace hold, as the gateway needs it.
@@ -315,8 +319,11 @@ pub async fn access(
                 // Blocked on their own, the agents of a person whose agents are blocked (a
                 // reconnected client is a new agent, and the person's block covers it too), and
                 // the agents of a person who is no longer a member: their agents end with them.
-                let blocked_agents: Vec<Uuid> = sql::query_scalar(
-                    "SELECT a.id FROM agents a \
+                let blocked: Vec<(Uuid, bool)> = sql::query_as(
+                    "SELECT a.id, (w.person IS NOT NULL AND NOT EXISTS ( \
+                       SELECT 1 FROM memberships m \
+                       WHERE m.org_id = a.org_id AND m.user_id = w.person)) AS removed \
+                     FROM agents a \
                      LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
                      CROSS JOIN LATERAL (SELECT coalesce(p.connected_by, \
                        (SELECT o.created_by FROM agent_oauth_codes o \
@@ -333,6 +340,12 @@ pub async fn access(
                 .bind(org_id)
                 .fetch_all(c)
                 .await?;
+                let removed_agents = blocked
+                    .iter()
+                    .filter(|(_, removed)| *removed)
+                    .map(|(id, _)| *id)
+                    .collect();
+                let blocked_agents = blocked.into_iter().map(|(id, _)| id).collect();
                 Ok::<_, ApiError>(AgentAccess {
                     agents_paused,
                     holds: holds
@@ -346,6 +359,7 @@ pub async fn access(
                         .collect(),
                     revoked_jtis,
                     blocked_agents,
+                    removed_agents,
                 })
             })
         })

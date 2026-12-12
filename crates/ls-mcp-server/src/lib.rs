@@ -371,6 +371,13 @@ fn id() -> Value {
     json!({"type": "string", "format": UUID})
 }
 
+/// A key as the agent tools name it: its public id (`sec_...`), or the uuid an older gateway
+/// listed.
+fn key_id() -> Value {
+    json!({"type": "string", "minLength": 1, "maxLength": 64,
+           "description": "The key's id from list_my_keys (sec_...)."})
+}
+
 fn time() -> Value {
     json!({"type": "string", "format": "date-time"})
 }
@@ -528,7 +535,7 @@ pub fn agent_tools() -> Vec<ToolDef> {
             page_input(&[], json!({})),
             page_of(obj(
                 &["secret_id", "name", "mode"],
-                json!({"secret_id": id(), "name": {"type": "string"},
+                json!({"secret_id": key_id(), "name": {"type": "string"},
                        "mode": {"type": "string"},
                        "allowed_origin": {"type": ["string", "null"]},
                        "current_version": {"type": ["integer", "null"]},
@@ -544,7 +551,7 @@ pub fn agent_tools() -> Vec<ToolDef> {
             ),
             obj(
                 &["secret_id", "method", "url"],
-                json!({"secret_id": id(),
+                json!({"secret_id": key_id(),
                        "version": {"type": "integer", "minimum": 1,
                                    "description": "Omit for the secret's current version."},
                        "method": {"type": "string",
@@ -576,7 +583,7 @@ pub fn agent_tools() -> Vec<ToolDef> {
             ),
             obj(
                 &["secret_id", "job", "ttl_secs"],
-                json!({"secret_id": id(),
+                json!({"secret_id": key_id(),
                        "job": {"type": "string", "minLength": 1, "maxLength": 128,
                                "pattern": "^[A-Za-z0-9._:/-]+$"},
                        "ttl_secs": {"type": "integer", "minimum": 60, "maximum": 900}}),

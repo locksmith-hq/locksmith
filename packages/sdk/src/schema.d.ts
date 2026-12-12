@@ -3083,7 +3083,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "notification.test";
         /**
          * @description How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is
          *     for the record.
@@ -3096,6 +3096,8 @@ export interface components {
             agents: number | null;
             /** Format: int64 */
             audit_days: number | null;
+            /** Format: int64 */
+            decoys: number | null;
             /** Format: int64 */
             environments_per_project: number | null;
             /** Format: int64 */

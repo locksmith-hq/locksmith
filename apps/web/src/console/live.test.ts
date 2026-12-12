@@ -1055,6 +1055,7 @@ test("workspace events name the environment, project or user they are about, not
         ev(2, "member.role_changed", { member_id: { id: "u92" }, role: { text: "admin" } }),
         ev(1, "member.removed", { member_id: { id: "unknown" } }),
         ev(0, "org.renamed", {}),
+        ev(-1, "project.deleted", { project_id: { id: "unknown" } }),
       ],
     }),
     listMcpTools: async () => [],
@@ -1082,6 +1083,7 @@ test("workspace events name the environment, project or user they are about, not
     2: "dina@real.example",
     1: "Former user",
     0: "This workspace",
+    [-1]: "A removed project",
   });
   // A user and the place they got access to read together; an event about no one thing keeps its target.
   expect(targetName("user:u92 environment:p91/e91")).toBe("dina@real.example on depot/staging");

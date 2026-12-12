@@ -261,7 +261,8 @@ export function refName(ref: string): string {
   const [type, id] = ref.split(":") as [string, string | undefined];
   if (!id) return ref;
   // The API names a row that is gone (a user who left the workspace) `unknown`.
-  if (id === "unknown") return type === "user" ? "Former user" : `Removed ${type}`;
+  if (id === "unknown")
+    return type === "user" ? "Former user" : type === "project" ? "A removed project" : `Removed ${type}`;
   if (type === "agent") return agentNameOf(id);
   // A user who is no longer a member is not in the member list, so their address is not known here.
   if (type === "user") return [...ids.member].find(([, v]) => v === id)?.[0] ?? "Former user";

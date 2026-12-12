@@ -633,7 +633,7 @@ async fn readyz_follows_migrations_and_database() {
         max_connections: 2,
         ..PoolSettings::default()
     });
-    let probe = db.spawn_readiness_probe(readiness.clone(), Duration::from_millis(200));
+    let probe = db.spawn_readiness_probe(readiness.clone(), Duration::from_millis(200), false);
     let state = AppState::new(false, readiness.clone(), db.clone());
 
     // Not migrated: the app role does not even exist yet.
@@ -653,6 +653,32 @@ async fn readyz_follows_migrations_and_database() {
         "readiness must drop within 5 s of Postgres stopping"
     );
     assert_eq!(readyz(&state).await, StatusCode::SERVICE_UNAVAILABLE);
+    probe.abort();
+}
+
+/// With an on-demand database (`LOCKSMITH_DB_ON_DEMAND=1`), `/readyz` still turns ready after migrations with no
+/// request at all: the probe always runs until it has reached the database once, and only then waits for requests.
+#[tokio::test]
+async fn an_on_demand_probe_turns_ready_without_a_request() {
+    let pg = Pg::start().await;
+    let readiness = Arc::new(DbReadiness::new());
+    let db = pg.app_db(PoolSettings {
+        max_connections: 2,
+        ..PoolSettings::default()
+    });
+    let probe = db.spawn_readiness_probe(readiness.clone(), Duration::from_millis(200), true);
+    let state = AppState::new(false, readiness.clone(), db.clone());
+
+    migrate::run_until_done(pg.bootstrap(), readiness.clone())
+        .await
+        .expect("migrations apply");
+    let r = readiness.clone();
+    assert!(wait_for(move || r.is_ready(), Duration::from_secs(10)).await);
+    assert_eq!(readyz(&state).await, StatusCode::OK);
+    assert!(
+        !db.used_within(ls_control_plane::db::ON_DEMAND_WINDOW),
+        "the probe is not a use"
+    );
     probe.abort();
 }
 

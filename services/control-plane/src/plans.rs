@@ -255,7 +255,8 @@ pub async fn used(c: &mut PgConnection, what: Counted) -> Result<i64, ApiError> 
         Counted::Users => {
             sql::query_scalar(
                 "SELECT (SELECT count(*) FROM memberships) + (SELECT count(*) FROM invites \
-                 WHERE accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now())",
+                 WHERE accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()) \
+                 + seats_held_elsewhere()",
             )
             .fetch_one(c)
             .await?

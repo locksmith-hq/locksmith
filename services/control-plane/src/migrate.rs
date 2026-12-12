@@ -393,6 +393,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0077_certificates.sql"),
     ),
     (
+        78,
+        "seats held elsewhere",
+        include_str!("../migrations/0078_seats_held_elsewhere.sql"),
+    ),
+    (
         79,
         "drop_production_first_use_pins",
         include_str!("../migrations/0079_drop_production_first_use_pins.sql"),

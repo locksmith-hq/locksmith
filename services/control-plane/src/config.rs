@@ -26,6 +26,10 @@ pub const ENV_DATABASE_OWNER_URL: &str = "DATABASE_OWNER_URL";
 /// so a database waking from a pause is never migrated).
 pub const ENV_MIGRATE_ON_START: &str = "LOCKSMITH_MIGRATE_ON_START";
 pub const ENV_BIND: &str = "LOCKSMITH_BIND";
+/// `1` for a database that pauses when idle (a serverless database such as Aurora Serverless v2): nothing but a
+/// request reaches it. The readiness probe, the notification pass and automatic syncs then run only in the minutes
+/// after a request used the database, and an unauthenticated request never looks anything up. Default `0`.
+pub const ENV_DB_ON_DEMAND: &str = "LOCKSMITH_DB_ON_DEMAND";
 pub const ENV_OTLP_ENDPOINT: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 pub const ENV_DEV_AUTH: &str = "LOCKSMITH_DEV_AUTH";
 /// Explicit override that lets a release build start with `LOCKSMITH_DEV_AUTH=1`.
@@ -187,6 +191,8 @@ pub struct Config {
     /// The owner role's URL, for migrations at start. `None` when `LOCKSMITH_MIGRATE_ON_START=0`.
     pub database_owner_url: Option<SecretString>,
     pub bind: SocketAddr,
+    /// `LOCKSMITH_DB_ON_DEMAND=1`: background work touches the database only after a request did.
+    pub db_on_demand: bool,
     pub otlp_endpoint: Option<String>,
     pub dev_auth: bool,
     /// The KMS that wraps secret-version DEKs (S2). `None` when `OPENBAO_ADDR` is unset; secret
@@ -301,6 +307,11 @@ impl Config {
             None
         };
 
+        let db_on_demand = match get(ENV_DB_ON_DEMAND).as_deref().map(str::trim) {
+            None | Some("") | Some("0") => false,
+            Some("1") => true,
+            Some(_) => return Err(ConfigError::Invalid(ENV_DB_ON_DEMAND)),
+        };
         let bind = get(ENV_BIND).unwrap_or_else(|| DEFAULT_BIND.to_owned());
         let bind: SocketAddr = bind.parse().map_err(|_| ConfigError::Invalid(ENV_BIND))?;
 
@@ -515,6 +526,7 @@ impl Config {
             database_url,
             database_owner_url,
             bind,
+            db_on_demand,
             otlp_endpoint,
             dev_auth,
             local_kek,
@@ -843,6 +855,19 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(err, ConfigError::Invalid(ENV_MIGRATE_ON_START));
+    }
+
+    #[test]
+    fn an_on_demand_database_is_off_by_default_and_only_1_turns_it_on() {
+        assert!(!Config::from_lookup(lookup(&DB)).ok().unwrap().db_on_demand);
+        let on = Config::from_lookup(lookup(&with(&[(ENV_DB_ON_DEMAND, "1")])));
+        assert!(on.ok().unwrap().db_on_demand);
+        let off = Config::from_lookup(lookup(&with(&[(ENV_DB_ON_DEMAND, "0")])));
+        assert!(!off.ok().unwrap().db_on_demand);
+        let err = Config::from_lookup(lookup(&with(&[(ENV_DB_ON_DEMAND, "yes")])))
+            .err()
+            .unwrap();
+        assert_eq!(err, ConfigError::Invalid(ENV_DB_ON_DEMAND));
     }
 
     #[test]

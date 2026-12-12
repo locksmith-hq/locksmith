@@ -644,6 +644,7 @@ pub async fn invite(
         InviteToken::mint().ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
     let org_id = org.org_id;
     let role = input.role;
+    let policy = state.sign_in_policy();
     let invite = state
         .db()
         .with_org(org, move |c| {
@@ -667,6 +668,10 @@ pub async fn invite(
                     return Err(ApiError::conflict(
                         "this address already has an open invite",
                     ));
+                }
+                // A paid build refuses addresses a company's directory manages (they join by single sign-on).
+                if let Some(why) = policy.invite_refusal(c, org_id, &email).await? {
+                    return Err(ApiError::conflict(why));
                 }
                 // An open invite holds a place: accepting it later is never refused.
                 plans::room(c, org_id, Counted::Users).await?;
@@ -916,6 +921,8 @@ pub async fn accept(
         Err(refused) => return Err(refused),
     };
     let me = org.user.ok_or_else(ApiError::unauthenticated)?;
+    let policy = state.sign_in_policy();
+    let bound = org.org_id;
     let accepted = state
         .db()
         .with_org(org, move |c| {
@@ -995,6 +1002,13 @@ pub async fn accept(
                 if single_workspace && crate::install::workspace_in(c).await? != Some(invite_org) {
                     return Err(ApiError::not_found());
                 }
+                // An invite made before a company's directory began managing the address is refused too.
+                // It reads the invite's workspace, so the transaction is bound to it while it asks, then back.
+                bind_org(c, invite_org).await?;
+                if let Some(why) = policy.invite_refusal(c, invite_org, &invited).await? {
+                    return Err(ApiError::conflict(why));
+                }
+                bind_org(c, bound).await?;
                 let role = role_col(&invite, "role")?;
                 // The membership goes in while the invite is still open: that is what its
                 // insert policy checks.

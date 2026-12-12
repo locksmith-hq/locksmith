@@ -136,6 +136,7 @@ const KIND_LABEL: Record<string, string> = {
   "workload_identity.deleted": "Machine trust removed",
   "workload_identity.exchanged": "Machine token exchanged",
   "workload_identity.denied": "Machine token refused",
+  "project.created": "Project created",
   "project.renamed": "Project renamed",
   "project.deleted": "Project deleted",
   "environment.created": "Environment added",

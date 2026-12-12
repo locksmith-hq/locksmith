@@ -39,7 +39,7 @@ bytes = "1"
 sha2 = "0.10"
 secrecy = "0.10"
 # Keys made on first start (`keys.rs`).
-getrandom = "0.2"
+getrandom = "0.4"
 zeroize = "1.9.1"
 serde = { workspace = true }
 serde_json = { workspace = true }

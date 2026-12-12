@@ -842,9 +842,10 @@ pub struct McpTool {
     /// the gateway first sent it.
     #[schema(required = true)]
     pub description: Option<String>,
-    /// What the description said before the server last changed it (see `changed_at`), so a review can show the old
-    /// text next to the new. The server's own words: untrusted, shown as plain text. `null` when it never changed, or
-    /// when the gateway had not sent the text before the change.
+    /// What the description said before the server changed it (see `changed_at`), so a review can show the old text
+    /// next to the new. Further changes before anyone reviews it keep this text, so it stays the last text a review
+    /// saw (or the first the gateway saw). The server's own words: untrusted, shown as plain text. `null` when it
+    /// never changed, or when the gateway had not sent the text before the change.
     #[schema(required = true)]
     pub previous_description: Option<String>,
     /// What the server says about the tool; a hint, not a review.
@@ -1956,6 +1957,7 @@ async fn record_tools(
            destructive_hint = excluded.destructive_hint, last_seen = now(), \
            description_sha256 = excluded.description_sha256, \
            previous_description = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
+                  AND (t.changed_at IS NULL OR t.reviewed_at >= t.changed_at) \
                   THEN t.description ELSE t.previous_description END, \
            description = CASE WHEN excluded.description IS NOT NULL THEN excluded.description \
                   WHEN t.description_sha256 IS NOT DISTINCT FROM excluded.description_sha256 THEN t.description END, \

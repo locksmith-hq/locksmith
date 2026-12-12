@@ -834,7 +834,27 @@ async fn a_tool_keeps_the_description_the_gateway_last_saw() {
     )
     .await;
     assert_eq!(read().await, "One.\u{2028}Two.");
-    assert_eq!(before().await, "Reads and edits an issue.");
+    // A second change before any review keeps the text from before the first: no step slips past the review.
+    assert_eq!(before().await, "Reads an issue.");
+    // Once reviewed, the next change keeps the reviewed text.
+    review(&w, x.id, server, "t1", "read").await;
+    decisions(
+        &w,
+        x.id,
+        server,
+        service,
+        described('e', Some("Deletes an issue.")),
+    )
+    .await;
+    assert_eq!(before().await, "One.\u{2028}Two.");
+    decisions(
+        &w,
+        x.id,
+        server,
+        service,
+        described('d', Some("One.\u{2028}Two.")),
+    )
+    .await;
     // A new digest with no text: the old text no longer describes the tool.
     decisions(&w, x.id, server, service, described('c', None)).await;
     assert_eq!(read().await, Value::Null);

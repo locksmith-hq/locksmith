@@ -104,6 +104,7 @@ export const SECTIONS: NavSection[] = [
           { route: "/self-hosting/internal-services/" },
           { route: "/self-hosting/enterprise/" },
           { route: "/self-hosting/single-sign-on/" },
+          { route: "/self-hosting/audit-streaming/" },
           { route: "/self-hosting/kms/" },
           { route: "/self-hosting/certificates/" },
         ],

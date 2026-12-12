@@ -1414,8 +1414,8 @@ export async function load(
           updated: secs(s.updated_at),
           lastUsed: s.last_used_at ? secs(s.last_used_at) : null,
           restricted: s.restricted || e.restricted,
-          // The API marks a decoy once it says so (`decoy`); until then every secret counts.
-          decoy: (s as { decoy?: boolean }).decoy === true || undefined,
+          // Only owners and admins are told a secret is a decoy; to everyone else it reads like any other.
+          decoy: s.decoy === true || undefined,
           grants: grants
             .filter((g) => g.secret_id === s.id)
             .map((g) => ({

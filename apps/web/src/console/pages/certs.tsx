@@ -37,7 +37,7 @@ import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Dropdown, Option } from "../../Dropdown";
-import { Crumbs, Head, NOW, days, inTime, plural, type PageProps, type Pages } from "../kit";
+import { Crumbs, Head, Icon, NOW, days, inTime, plural, type PageProps, type Pages } from "../kit";
 import {
   ALGORITHMS,
   PROFILES,
@@ -464,7 +464,7 @@ function CertList({ say }: { say: Say }) {
               Clear the filters or the search to see every certificate.
             </EmptyState>
           ) : (
-            <EmptyState size="compact" title="No certificates yet">
+            <EmptyState size="compact" icon={<Icon name="doc" />} title="No certificates yet">
               Issue one from a certificate request, made where its key lives.
             </EmptyState>
           )
@@ -930,7 +930,7 @@ function AuthList({ say }: { say: Say }) {
         ]}
         rows={rows}
         empty={
-          <EmptyState size="compact" title="No authorities yet">
+          <EmptyState size="compact" icon={<Icon name="shield" />} title="No authorities yet">
             Make a root first. It signs the intermediates that issue your certificates.
           </EmptyState>
         }

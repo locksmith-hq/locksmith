@@ -329,7 +329,7 @@ function ListDemo() {
         }))}
         empty={
           state === "empty" ? (
-            <EmptyState size="compact" title="No agents yet">
+            <EmptyState size="compact" icon={<Bot />} title="No agents yet">
               Register one, then give it a grant.
             </EmptyState>
           ) : (
@@ -1493,7 +1493,7 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     </Empty>,
   ],
   "empty-state": [
-    "The four reasons a slot is empty, each with its own picture of the mark and one next step. Compact fits a table or a card. Start here; drop to Empty only when none of the four fits.",
+    "The four reasons a slot is empty, each with its own picture of the mark and one next step. Compact fits a table or a card, with an icon for what the slot holds. Start here; drop to Empty only when none of the four fits.",
     <Col>
       <Row>
         <EmptyState title="No agents yet" action={<Button>Register an agent</Button>}>
@@ -1523,8 +1523,11 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
           The gateway did not answer in time.
         </EmptyState>
       </Row>
-      <EmptyState size="compact" kind="no-results" title="No grants match">
+      <EmptyState size="compact" kind="no-results" icon={<Search />} title="No grants match">
         Try a wider date range.
+      </EmptyState>
+      <EmptyState size="compact" icon={<KeyRound />} title="No keys yet">
+        Compact with an icon: the small dial reads as the loader, so give a compact empty state an icon.
       </EmptyState>
     </Col>,
   ],

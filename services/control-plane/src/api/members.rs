@@ -644,6 +644,7 @@ pub async fn invite(
         InviteToken::mint().ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
     let org_id = org.org_id;
     let role = input.role;
+    let policy = state.sign_in_policy();
     let invite = state
         .db()
         .with_org(org, move |c| {
@@ -667,6 +668,10 @@ pub async fn invite(
                     return Err(ApiError::conflict(
                         "this address already has an open invite",
                     ));
+                }
+                // A paid build refuses addresses a company's directory manages (they join by single sign-on).
+                if let Some(why) = policy.invite_refusal(c, org_id, &email).await? {
+                    return Err(ApiError::conflict(why));
                 }
                 // An open invite holds a place: accepting it later is never refused.
                 plans::room(c, org_id, Counted::Users).await?;

@@ -10,7 +10,9 @@
 //! - add or link the user as a member of the workspace whose connection they signed in through
 //!   ([`SignInPolicy::signed_in`]);
 //! - say whether a sign-in method is accepted and whether the workspace's email code is needed, before the open rules
-//!   ([`SignInPolicy::verdict`]).
+//!   ([`SignInPolicy::verdict`]);
+//! - refuse an invite to an address the workspace's directory manages, which joins through single sign-on instead
+//!   ([`SignInPolicy::invite_refusal`]).
 //!
 //! These run on every signed-in request, so an implementation answers from memory or one indexed query. A policy
 //! decides sign-in only: unlock, export, read and write are never gated by a plan.
@@ -24,6 +26,7 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::human::HumanIdentity;
 use crate::db::Database;
+use crate::db::sql::PgConnection;
 use crate::problem::ApiError;
 use crate::users::{self, Admission, ResolvedUser};
 
@@ -76,6 +79,17 @@ pub trait SignInPolicy: Send + Sync {
         _org_id: Uuid,
     ) -> PolicyFuture<'a, SignInVerdict> {
         Box::pin(async { Ok(SignInVerdict::default()) })
+    }
+
+    /// Why an invite to `email` (lower case) may not be made in `org_id`, or `None` to allow it. Asked inside the
+    /// invite's transaction, bound to `org_id`, after the open checks. A refusal is a `409` with this text.
+    fn invite_refusal<'a>(
+        &'a self,
+        _c: &'a mut PgConnection,
+        _org_id: Uuid,
+        _email: &'a str,
+    ) -> PolicyFuture<'a, Option<String>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

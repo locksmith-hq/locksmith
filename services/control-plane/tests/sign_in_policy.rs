@@ -78,6 +78,16 @@ impl SignInPolicy for Connection {
         };
         Box::pin(async move { Ok(verdict) })
     }
+
+    fn invite_refusal<'a>(
+        &'a self,
+        _c: &'a mut ls_control_plane::db::sql::PgConnection,
+        _org_id: Uuid,
+        email: &'a str,
+    ) -> PolicyFuture<'a, Option<String>> {
+        let managed = email.ends_with("@managed.test");
+        Box::pin(async move { Ok(managed.then(|| "Added by your directory".to_owned())) })
+    }
 }
 
 async fn world() -> (World, Arc<Connection>) {
@@ -305,4 +315,30 @@ async fn a_connection_identity_cannot_take_an_invite_sent_to_its_address() {
         .post("/v1/invites/accept", json!({ "token": token }))
         .await;
     assert!(r.status.is_success(), "{:?}", r.body);
+}
+
+#[tokio::test]
+async fn the_policy_can_refuse_an_invite_to_an_address_a_directory_manages() {
+    let (w, _policy) = world().await;
+    let (_, org) = acme(&w).await;
+    let refused = w
+        .as_("alice")
+        .org(org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "Dana@Managed.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert_eq!(refused.body["detail"], "Added by your directory");
+    assert_eq!(w.count("invites", org, "true").await, 0);
+    // Other addresses (a contractor, say) are still invited.
+    w.as_("alice")
+        .org(org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "erin@elsewhere.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
 }

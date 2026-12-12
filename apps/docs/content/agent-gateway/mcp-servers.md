@@ -68,7 +68,7 @@ connected, a rule on the agent itself can only narrow what its person gets, neve
 | Who | What |
 |---|---|
 | Owners and admins | Everything: connect, edit and delete servers, review tools, write any rule. |
-| The server's stewards (a group set on the server) | Turn it on or off, review its tools and write its rules. |
+| The server's stewards (a group set on the server; Enterprise plan) | Turn it on or off, review its tools and write its rules. |
 | A project's admins | Rules for their own project, up to the most the server lets a project have (set in its **Settings**: none, or reviewed tools up to read, write or destructive). A deny is always allowed. |
 | A member | Needs approval or deny rules on an agent they connected, and removing such a rule they added. |
 

@@ -266,4 +266,8 @@ ALTER TABLE mcp_access_rules FORCE ROW LEVEL SECURITY;
 ALTER TABLE gateway_binding_defs DROP CONSTRAINT gateway_binding_defs_kind_check;
 ALTER TABLE gateway_binding_defs ADD CONSTRAINT gateway_binding_defs_kind_check CHECK (kind IN ('http', 'git', 'aws'));
 
+-- Stewards and access requests for MCP servers are Enterprise only, apart from the approvals Team has for secrets.
+UPDATE plans SET features = array_append(features, 'mcp_approvals')
+ WHERE id = 'enterprise' AND NOT ('mcp_approvals' = ANY(features));
+
 RESET ROLE;

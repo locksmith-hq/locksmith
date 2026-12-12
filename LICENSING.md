@@ -10,7 +10,7 @@
 | Design system: the `@locksmith-hq/ui` kit, its docs and its MCP server (`design-system/`) | Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)) |
 | Third-party components | Their own licenses ([THIRD_PARTY.md](THIRD_PARTY.md)) |
 
-Anything else, such as `tests/`, `scripts/` and `docs/`, is AGPL-3.0-only unless its own `Cargo.toml` or `package.json` names another license. The `license` field of each `Cargo.toml` and `package.json` matches this table.
+Anything else, such as `tests/`, `scripts/` and `docs/`, is AGPL-3.0-only unless a `Cargo.toml` or `package.json` inside that folder names another license (`tests/e2e`, for example, is Apache-2.0). The root `package.json` and the workspace `Cargo.toml` set the default for packages, not for the repository. The `license` field of each `Cargo.toml` and `package.json` matches this table.
 
 Everything works without a license. Unlocking, reading, writing and exporting your secrets never depends on a subscription. Paid features are not in this repository: they are separate and private, as are the hosted service, its billing and its license server. The open code gives them places to plug in (`crates/ls-entitlements`, the `AppState` builders of `services/control-plane`, `apps/web/src/console/paid.ts`) and works with nothing plugged in.
 

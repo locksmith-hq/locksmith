@@ -407,6 +407,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "upgrade_bindings_and_connection_targets",
         include_str!("../migrations/0080_upgrade_bindings_and_connection_targets.sql"),
     ),
+    (
+        82,
+        "mcp_tool_descriptions",
+        include_str!("../migrations/0082_mcp_tool_descriptions.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

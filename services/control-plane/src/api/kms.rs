@@ -396,6 +396,21 @@ async fn read_key(c: &mut PgConnection, key_id: Uuid, lock: bool) -> Result<KmsK
     super::one(row, key_row)
 }
 
+/// A key's public id (`kms_...`). Its tokens name [`ls_kms::token_key_id`] of it.
+async fn key_public_id(c: &mut PgConnection, key_id: Uuid) -> Result<String, ApiError> {
+    sql::query_scalar::<_, String>("SELECT public_id FROM kms_keys WHERE id = $1")
+        .bind(key_id)
+        .fetch_optional(&mut *c)
+        .await?
+        .ok_or_else(ApiError::not_found)
+}
+
+/// The ids a key's tokens may name: the one made from its public id, and its uuid for tokens
+/// made before tokens stopped carrying it.
+fn token_ids(key_id: Uuid, public_id: &str) -> [[u8; 16]; 2] {
+    [ls_kms::token_key_id(public_id), *key_id.as_bytes()]
+}
+
 fn grant_row(r: &PgRow) -> sql::Result<KmsGrant> {
     Ok(KmsGrant {
         id: r.try_get("id")?,
@@ -1118,19 +1133,28 @@ pub async fn verify(
     let header = ls_kms::TokenHeader::parse(&token)
         .map_err(|_| ApiError::validation("`signature` is not a Locksmith signature token"))?;
     let access = state.access(org);
-    let (key, _, pk) = state
+    let (key, pk, public_id) = state
         .db()
         .with_org(org, move |c| {
-            Box::pin(
-                async move { public_key_of(c, &access, key_id, Some(header.key_version)).await },
-            )
+            Box::pin(async move {
+                let (key, _, pk) =
+                    public_key_of(c, &access, key_id, Some(header.key_version)).await?;
+                let public_id = key_public_id(c, key_id).await?;
+                Ok::<_, ApiError>((key, pk, public_id))
+            })
         })
         .await?;
     let spec = spec_of_key(&key)?;
     if spec.usage() != Usage::SignVerify {
         return Err(ApiError::unprocessable("this key does not sign"));
     }
-    let result = ls_kms::verify_token(*key.id.as_bytes(), spec, |_| pk.clone(), &message, &token);
+    let result = ls_kms::verify_token(
+        &token_ids(key.id, &public_id),
+        spec,
+        |_| pk.clone(),
+        &message,
+        &token,
+    );
     match result {
         Ok(valid) => Ok(Json(KmsVerifyResult {
             valid,
@@ -1439,6 +1463,9 @@ pub struct KmsVersionMaterial {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct KmsKeyMaterial {
     pub key_id: Uuid,
+    /// The key's public id (`kms_...`), the id agents are given. New tokens name
+    /// `ls_kms::token_key_id` of it, never `key_id`.
+    pub public_id: String,
     pub project_id: Uuid,
     pub spec: String,
     /// `enabled`, `disabled` or `pending_deletion`. Only `enabled` carries versions.
@@ -1464,7 +1491,7 @@ pub struct KmsKeyMaterial {
     summary = "A key's wrapped versions and an agent's grant on it (gateway only; never a key)",
     description = "Rotates a key whose schedule is due first, so a scheduled rotation needs no job. Versions come only when the key is enabled and the agent holds an unexpired grant.",
     params(
-        ("key_id" = Uuid, Path, description = "Key id"),
+        ("key_id" = String, Path, description = "The key's public id (`kms_...`), or its uuid"),
         MaterialParams,
         ("X-Locksmith-Org" = Uuid, Header, description = "The org the agent belongs to"),
     ),
@@ -1477,7 +1504,7 @@ pub struct KmsKeyMaterial {
 pub async fn internal_material(
     State(state): State<AppState>,
     org: ServiceOrgBinding,
-    ApiPath(key_id): ApiPath<Uuid>,
+    ApiPath(key): ApiPath<String>,
     ApiQuery(params): ApiQuery<MaterialParams>,
 ) -> Result<Json<KmsKeyMaterial>, ApiError> {
     let kms = state.kms().cloned();
@@ -1486,6 +1513,12 @@ pub async fn internal_material(
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
+                // Agents are given the public id; the uuid still works for older callers. Inside
+                // the bound org, so another org's key is a plain `404`.
+                let key_id = match Uuid::parse_str(&key) {
+                    Ok(id) => id,
+                    Err(_) => crate::public_id::Kind::KmsKey.resolve(c, &key).await?,
+                };
                 material_for(
                     c,
                     kms.as_deref(),
@@ -1640,9 +1673,11 @@ pub async fn material_for(
     } else {
         Vec::new()
     };
+    let public_id = key_public_id(c, key.id).await?;
     Ok((
         KmsKeyMaterial {
             key_id: key.id,
+            public_id,
             project_id: key.project_id,
             spec: key.spec,
             state: key.state,

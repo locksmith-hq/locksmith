@@ -89,7 +89,8 @@ fn every_vector_matches() {
                 let ours = ring.sign(&message).expect("sign");
                 let pk = ring.public_key(v.version).expect("pk");
                 assert!(
-                    verify_token(key_id, spec, |_| Some(pk.clone()), &message, &ours).expect("v")
+                    verify_token(&[key_id], spec, |_| Some(pk.clone()), &message, &ours)
+                        .expect("v")
                 );
                 let mut bad = message.clone();
                 bad.push(0);

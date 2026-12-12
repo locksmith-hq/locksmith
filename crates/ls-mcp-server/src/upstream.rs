@@ -35,10 +35,13 @@ impl ToolDecision {
     }
 }
 
+/// Longest tool description kept, in characters.
+pub const MAX_DESCRIPTION: usize = 2000;
+
 /// One tool of an upstream catalogue, as far as a policy may look at it. The hints are the
 /// upstream's own claim (`readOnlyHint`, `destructiveHint`); a policy must not trust them alone.
-/// The description itself never reaches a policy: only its SHA-256, so a remote evaluator can
-/// tell when it changed.
+/// The description's SHA-256 tells a remote evaluator when it changed; the text itself, capped,
+/// goes to the control plane only so an admin can read it when reviewing the tool.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CatalogueEntry {
     pub name: String,
@@ -46,6 +49,9 @@ pub struct CatalogueEntry {
     pub title: Option<String>,
     /// SHA-256 of the tool's description, lowercase hex; `None` when it has none.
     pub description_sha256: Option<String>,
+    /// The tool's description as the upstream gave it: control characters dropped, capped at
+    /// [`MAX_DESCRIPTION`] characters. Untrusted text, shown to admins as plain text only.
+    pub description: Option<String>,
     pub read_only_hint: Option<bool>,
     pub destructive_hint: Option<bool>,
 }

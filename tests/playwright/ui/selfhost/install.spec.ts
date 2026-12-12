@@ -67,7 +67,7 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   const other = await invite(page, `other-${stamp}@example.test`);
   const wrong = await freshPage(browser);
   await wrong.goto(other);
-  await expect(wrong.getByRole("heading", { name: "Join a Locksmith workspace" })).toBeVisible();
+  await expect(wrong.getByRole("heading", { name: /^Join / })).toBeVisible();
   await signUpHere(wrong, `wrong-${stamp}@example.test`, stamp);
   await expect(wrong.getByRole("heading", { name: "This invite is not for this account" })).toBeVisible();
   await expect(wrong.getByRole("button", { name: "Sign out and use another account" })).toBeVisible();

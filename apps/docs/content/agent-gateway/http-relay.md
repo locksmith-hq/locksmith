@@ -41,6 +41,14 @@ smith relay --secret-id GITHUB_TOKEN https://api.github.com/user/repos  # the ga
 The binding of each secret says which host it belongs to and how it is attached. The console sets it up when you save
 a secret for a known service, and you can add or edit it under **Bindings**.
 
+A secret with no binding is handled by its environment:
+
+- **Development and staging:** it is bound to the first `https` host an agent uses it with, and owners are told.
+- **Production:** it is never bound on first use. The gateway answers `binding_required` until an owner or admin binds
+  it on the **Bindings** page.
+- An internal host (see [Internal services](../self-hosting/internal-services.md)) is never bound on first use, in any
+  environment.
+
 ## Explicit-proxy mode
 
 Some tools cannot be pointed at a relay address. For them, `smith http ca install` makes a local certificate authority

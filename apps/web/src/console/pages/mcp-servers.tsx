@@ -868,6 +868,10 @@ function ToolsTab({
                     <span className="grid gap-0.5">
                       <span className="mono strong">{t.name}</span>
                       {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
+                      {/* The server's own words about the tool: shown as plain text, never as markup. */}
+                      {t.description && (
+                        <span className="max-w-prose text-xs text-muted-foreground wrap-anywhere">{t.description}</span>
+                      )}
                       {t.changed_at && (
                         <span>
                           <Pill tone="warning" title={`Changed ${ago(secs(t.changed_at))}`}>

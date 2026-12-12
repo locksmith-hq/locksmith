@@ -10,6 +10,8 @@ use crate::source::{CodeDefaults, FlagSource, SourceError};
 
 /// How often [`Flags::refresh_if_due`] asks the source for its version.
 pub const DEFAULT_REFRESH: Duration = Duration::from_secs(60);
+/// How long one refresh may take before it counts as a failure.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct State {
@@ -32,11 +34,13 @@ impl Drop for Running<'_> {
 /// Lookups ([`Flags::get`] and friends) are synchronous and read only memory. Call
 /// [`Flags::refresh_if_due`] at the start of each request (or from a timer): at most once per refresh
 /// interval it asks the source for its version and reloads only when the version changed. If the source
-/// fails, the last good copy keeps answering (reason [`Reason::Stale`]); with no copy at all, every lookup
-/// returns the caller's default.
+/// fails or takes longer than its timeout, the last good copy keeps answering (reason [`Reason::Stale`]);
+/// with no copy at all, every lookup returns the caller's default. A refresh on the request path costs one
+/// small read per interval; a source that stops answering costs a request at most the timeout.
 pub struct Flags<S> {
     source: S,
     refresh_every: Duration,
+    timeout: Duration,
     state: Mutex<State>,
     refreshing: AtomicBool,
 }
@@ -58,6 +62,7 @@ impl<S: FlagSource> Flags<S> {
         Flags {
             source,
             refresh_every: DEFAULT_REFRESH,
+            timeout: DEFAULT_TIMEOUT,
             state: Mutex::default(),
             refreshing: AtomicBool::new(false),
         }
@@ -66,6 +71,13 @@ impl<S: FlagSource> Flags<S> {
     /// Changes the refresh interval (default [`DEFAULT_REFRESH`]).
     pub fn with_refresh(mut self, every: Duration) -> Self {
         self.refresh_every = every;
+        self
+    }
+
+    /// Changes how long one refresh may take (default [`DEFAULT_TIMEOUT`]). Needs a Tokio runtime with
+    /// its timer, as every async caller of this crate has.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
         self
     }
 
@@ -113,10 +125,16 @@ impl<S: FlagSource> Flags<S> {
 
     async fn reload(&self, now: Instant) -> Result<bool, SourceError> {
         let current = self.lock().set.as_ref().map(|set| set.version);
-        let fetched = match self.source.version().await {
-            Ok(version) if Some(version) == current => Ok(None),
-            Ok(_) => self.source.load().await.map(Some),
-            Err(err) => Err(err),
+        let fetch = async {
+            match self.source.version().await {
+                Ok(version) if Some(version) == current => Ok(None),
+                Ok(_) => self.source.load().await.map(Some),
+                Err(err) => Err(err),
+            }
+        };
+        let fetched = match tokio::time::timeout(self.timeout, fetch).await {
+            Ok(result) => result,
+            Err(_) => Err(SourceError("timed out".to_owned())),
         };
         let mut state = self.lock();
         state.checked_at = Some(now);
@@ -305,6 +323,32 @@ mod tests {
         let cancelled = tokio::time::timeout(Duration::from_millis(5), flags.refresh()).await;
         assert!(cancelled.is_err());
         assert!(!flags.refreshing.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_hung_source_times_out_and_is_asked_again_when_due() {
+        let source = Scripted::default();
+        source.put(1, [Flag::release("x", true)]);
+        let flags = Flags::new(&source).with_timeout(Duration::from_millis(20));
+        flags.refresh().await.unwrap();
+
+        let hung = Flags::new(Hangs).with_timeout(Duration::from_millis(20));
+        let start = Instant::now();
+        hung.refresh_if_due_at(start).await;
+        assert!(
+            hung.lock().checked_at.is_some(),
+            "a timeout still counts as a check"
+        );
+        assert!(!hung.refreshing.load(Ordering::SeqCst));
+        // Not due yet: no second wait.
+        let quick = Instant::now();
+        hung.refresh_if_due_at(start).await;
+        assert!(quick.elapsed() < Duration::from_millis(15));
+        // Due again: asks (and times out) again.
+        let later = Instant::now();
+        hung.refresh_if_due_at(start + DEFAULT_REFRESH).await;
+        assert!(later.elapsed() >= Duration::from_millis(20));
+        assert!(!hung.get("x", false).value);
     }
 
     #[tokio::test]

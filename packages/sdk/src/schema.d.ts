@@ -269,6 +269,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/kms/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record an agent's use of a key (gateway only)
+         * @description Appends `kms.used` with the agent as actor. The gateway records each operation before it answers, and answers `503` when this fails: no use goes unrecorded.
+         */
+        post: operations["append_kms_use"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/kms/keys/{key_id}/material": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A key's wrapped versions and an agent's grant on it (gateway only; never a key)
+         * @description Rotates a key whose schedule is due first, so a scheduled rotation needs no job. Versions come only when the key is enabled and the agent holds an unexpired grant.
+         */
+        get: operations["get_internal_kms_key_material"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/mcp/agent-calls": {
         parameters: {
             query?: never;
@@ -1054,6 +1094,184 @@ export interface paths {
          * @description No sign-in needed. The token travels in the body. `404` for a token that is malformed, unknown, expired, revoked or used.
          */
         post: operations["preview_invite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a key in a project (those who manage the project)
+         * @description Makes version 1 at once. Every spec is available on every plan, the post-quantum ones included; a plan may limit how many keys a workspace keeps.
+         */
+        post: operations["create_kms_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One key (the project's viewers) */
+        get: operations["get_kms_key"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a key's description, turn it off or on, set its rotation schedule or retire old versions (those who manage the project) */
+        patch: operations["update_kms_key"];
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/deletion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Schedule a key's deletion (those who manage the project)
+         * @description The key stops working at once. Until the date (7 to 30 days out, 30 by default) the deletion can be cancelled; after it, nothing the key encrypted can be read again.
+         */
+        post: operations["schedule_kms_key_deletion"];
+        /**
+         * Take back a key's scheduled deletion before its date (those who manage the project)
+         * @description The key comes back turned off (`disabled`); turn it on with `PATCH`.
+         */
+        delete: operations["cancel_kms_key_deletion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The agents that may use a key (the project's viewers) */
+        get: operations["list_kms_grants"];
+        put?: never;
+        /**
+         * Let an agent use a key for some operations (those who manage the project)
+         * @description The agent uses the key through the gateway and never receives it. One grant per agent and key; change it with `PATCH`.
+         */
+        post: operations["create_kms_grant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop an agent using a key (those who manage the project) */
+        delete: operations["delete_kms_grant"];
+        options?: never;
+        head?: never;
+        /** Change what an agent may do with a key, or until when (those who manage the project) */
+        patch: operations["update_kms_grant"];
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/public-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The public key of an asymmetric key's version (the project's viewers)
+         * @description Encrypt to an `x-wing` key, or check an `ml-dsa`/`ed25519` signature, anywhere with this and no call to Locksmith.
+         */
+        get: operations["get_kms_public_key"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a key a new version now (those who manage the project)
+         * @description The new version encrypts and signs from now on; older versions keep decrypting and verifying until retired with `min_version`.
+         */
+        post: operations["rotate_kms_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a signature made with a key (the project's viewers)
+         * @description Uses only the public key of the version the signature names, so a person may check what an agent signed. A retired version or a key pending deletion still verifies: verifying needs no secret.
+         */
+        post: operations["verify_kms_signature"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A key's versions, newest first (the project's viewers) */
+        get: operations["list_kms_key_versions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2024,6 +2242,23 @@ export interface paths {
         put?: never;
         /** Write a new secret version (the value is encrypted and never returned) */
         post: operations["create_secret_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/kms/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's keys (the project's viewers) */
+        get: operations["list_kms_keys"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3084,6 +3319,196 @@ export interface components {
          * @enum {string}
          */
         Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "notification.test";
+        /** @description An agent's right to use a key. */
+        KmsGrant: {
+            agent_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            id: string;
+            key_id: string;
+            /**
+             * @description Operations from the key's list (`encrypt`, `decrypt`, `generate_data_key`, `re_encrypt`, `sign`, `verify`,
+             *     `generate_mac`, `verify_mac`).
+             */
+            operations: string[];
+        };
+        KmsGrantList: {
+            items: components["schemas"]["KmsGrant"][];
+        };
+        KmsGrantUpdate: {
+            clear_expiry?: boolean;
+            /**
+             * Format: date-time
+             * @description A new expiry. Leave out to keep it; `clear_expiry` removes it.
+             */
+            expires_at?: string | null;
+            operations?: string[] | null;
+        };
+        /** @description A key: what it does and where its versions stand. Never any key material. */
+        KmsKey: {
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When a key pending deletion is gone for good; it can be taken back until then.
+             */
+            deletion_at?: string | null;
+            description: string;
+            id: string;
+            /**
+             * Format: int32
+             * @description Versions below this are retired: their tokens are refused.
+             */
+            min_version: number;
+            name: string;
+            /** Format: date-time */
+            next_rotation_at?: string | null;
+            /** @description The operations this spec supports; a grant gives an agent some of them. */
+            operations: string[];
+            /**
+             * Format: int32
+             * @description The version that encrypts, signs and MACs. Starts at 1.
+             */
+            primary_version: number;
+            project_id: string;
+            /**
+             * @description `symmetric_256` (safe against quantum attacks at 128-bit strength), `hybrid` (post-quantum and classical
+             *     together), `post_quantum`, or `classical` (broken by a large quantum computer).
+             */
+            quantum_safety: string;
+            /**
+             * Format: int32
+             * @description Days between automatic rotations, or none.
+             */
+            rotation_days?: number | null;
+            /** @description `aes-256-gcm`, `hmac-sha-256`, `x-wing`, `ml-dsa-65`, `ml-dsa-87`, `ed25519+ml-dsa-65` or `ed25519`. */
+            spec: string;
+            /** @description `enabled`, `disabled` or `pending_deletion`. */
+            state: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description `encrypt_decrypt`, `mac` or `sign_verify`. */
+            usage: string;
+        };
+        KmsKeyDeletion: {
+            /**
+             * Format: int32
+             * @description Days until the key is gone for good, 7 to 30. Defaults to 30.
+             */
+            waiting_days?: number | null;
+        };
+        KmsKeyList: {
+            items: components["schemas"]["KmsKey"][];
+        };
+        /** @description What the gateway needs to run an agent's operation on a key. */
+        KmsKeyMaterial: {
+            /** Format: uuid */
+            key_id: string;
+            /** Format: int32 */
+            min_version: number;
+            /** @description What the agent's grant allows now: empty without a live grant. */
+            operations: string[];
+            /**
+             * @description The workspace used all the key operations its plan allows this month: the gateway refuses
+             *     the operation (`429 operations_limit`), and no versions come.
+             */
+            operations_limit_reached?: boolean;
+            /** Format: int32 */
+            primary_version: number;
+            /** Format: uuid */
+            project_id: string;
+            spec: string;
+            /** @description `enabled`, `disabled` or `pending_deletion`. Only `enabled` carries versions. */
+            state: string;
+            /**
+             * @description The primary version and the asked `version` when it lies in `min_version..=primary_version`;
+             *     empty unless the key is enabled and the agent has a live grant.
+             */
+            versions: components["schemas"]["KmsVersionMaterial"][];
+        };
+        KmsKeyUpdate: {
+            description?: string | null;
+            /** @description Turn the key off (`false`) or on again. A key pending deletion takes neither. */
+            enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description Retire every version below this one (1 to the primary version). Retiring only goes up: tokens made with a
+             *     retired version stay unreadable.
+             */
+            min_version?: number | null;
+            /**
+             * Format: int32
+             * @description Days between automatic rotations; `0` turns automatic rotation off.
+             */
+            rotation_days?: number | null;
+        };
+        /** @description One version of a key. Never the version's material. */
+        KmsKeyVersion: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description An asymmetric version has a public key (`GET .../public-key`). */
+            has_public_key: boolean;
+            /** @description Below the key's `min_version`. */
+            retired: boolean;
+            /** Format: int32 */
+            version: number;
+        };
+        KmsKeyVersionList: {
+            items: components["schemas"]["KmsKeyVersion"][];
+        };
+        /** @description The public key of one version of an asymmetric key. Public: share it freely. */
+        KmsPublicKey: {
+            key_id: string;
+            /**
+             * @description The raw public key (X-Wing 1216 bytes; ML-DSA-65 1952; ML-DSA-87 2592; Ed25519 32; Ed25519+ML-DSA-65 the
+             *     Ed25519 key then the ML-DSA-65 key), standard base64.
+             */
+            public_key: string;
+            spec: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /**
+         * @description `ok`, `denied` or `error`.
+         * @enum {string}
+         */
+        KmsUseOutcome: "ok" | "denied" | "error";
+        /**
+         * @description Why the gateway refused or failed an operation. A closed list, so the ledger holds no free text.
+         * @enum {string}
+         */
+        KmsUseReason: "no_grant" | "operation_not_allowed" | "key_disabled" | "key_pending_deletion" | "version_retired" | "bad_input" | "integrity" | "key_service" | "operations_limit";
+        KmsUseRecorded: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            seq: number;
+        };
+        KmsVerifyRequest: {
+            /** @description The signed message, standard base64 (up to 64 KiB). */
+            message: string;
+            /** @description The signature token the gateway's `sign` returned, standard base64. */
+            signature: string;
+        };
+        KmsVerifyResult: {
+            /**
+             * Format: int32
+             * @description The key version the signature names.
+             */
+            key_version: number;
+            valid: boolean;
+        };
+        /** @description One version's wrapped seed, for the gateway to unwrap. Never the seed. */
+        KmsVersionMaterial: {
+            /** Format: int32 */
+            version: number;
+            /** @description The key service key that wrapped it, e.g. `gateway:v1`. */
+            wrap_key_id: string;
+            /** @description A0-7 `dek-wrap` blob of the seed (binding: org, key id, version, `dek-wrap`), standard base64. */
+            wrapped_key: string;
+        };
         /**
          * @description How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is
          *     for the record.
@@ -3098,6 +3523,10 @@ export interface components {
             audit_days: number | null;
             /** Format: int64 */
             environments_per_project: number | null;
+            /** Format: int64 */
+            kms_keys: number | null;
+            /** Format: int64 */
+            kms_operations_per_month: number | null;
             /** Format: int64 */
             projects: number | null;
             /** Format: int64 */
@@ -3446,6 +3875,41 @@ export interface components {
             /** @description Trimmed and lower-cased before it is checked: an invite is bound to that exact form. */
             email: string;
             role: components["schemas"]["OrgRole"];
+        };
+        NewKmsGrant: {
+            agent_id: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            operations: string[];
+        };
+        NewKmsKey: {
+            description?: string;
+            /** @description 1 to 100 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit; unique in the project. */
+            name: string;
+            project_id: string;
+            /**
+             * Format: int32
+             * @description Rotate automatically every this many days (1 to 3650). Leave out for manual rotation only.
+             */
+            rotation_days?: number | null;
+            /** @description One of the specs in [`KmsKey::spec`]. Defaults to `aes-256-gcm`. */
+            spec?: string | null;
+        };
+        /** @description One use of a key by an agent, as the gateway saw it. Ids and codes only. */
+        NewKmsUse: {
+            /** Format: uuid */
+            agent_id: string;
+            /** Format: uuid */
+            key_id: string;
+            /**
+             * Format: int32
+             * @description The key version used, when one was.
+             */
+            key_version?: number | null;
+            /** @description One of the eight operations. */
+            operation: string;
+            outcome: components["schemas"]["KmsUseOutcome"];
+            reason?: components["schemas"]["KmsUseReason"] | null;
         };
         /**
          * @description One agent MCP call, as the gateway records it: who, which tool, and how it ended. There is no
@@ -4947,6 +5411,16 @@ export interface components {
         Usage: {
             /** Format: int64 */
             agents: number;
+            /**
+             * Format: int64
+             * @description KMS keys, except those whose deletion date has passed.
+             */
+            kms_keys: number;
+            /**
+             * Format: int64
+             * @description Successful KMS operations this calendar month (UTC).
+             */
+            kms_operations_this_month: number;
             /** Format: int64 */
             projects: number;
             /**
@@ -5835,6 +6309,157 @@ export interface operations {
             };
             /** @description Unsupported media type */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    append_kms_use: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the agent belongs to */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKmsUse"];
+            };
+        };
+        responses: {
+            /** @description Appended */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsUseRecorded"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_internal_kms_key_material: {
+        parameters: {
+            query: {
+                /** @description The agent asking. Its grant decides `operations`. */
+                agent_id: string;
+                /**
+                 * @description The version a ciphertext, signature or MAC names, when the operation reads one. The answer
+                 *     carries the primary version and this one (when it is still live), never the whole history.
+                 */
+                version?: number;
+            };
+            header: {
+                /** @description The org the agent belongs to */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key's state, the agent's operations and the wrapped versions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKeyMaterial"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9274,6 +9899,934 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InvitePreview"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_kms_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKmsKey"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_kms_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_kms_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KmsKeyUpdate"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    schedule_kms_key_deletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KmsKeyDeletion"];
+            };
+        };
+        responses: {
+            /** @description Scheduled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancel_kms_key_deletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_kms_grants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsGrantList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_kms_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKmsGrant"];
+            };
+        };
+        responses: {
+            /** @description Given */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsGrant"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_kms_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+                /** @description Grant id */
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_kms_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+                /** @description Grant id */
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KmsGrantUpdate"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsGrant"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_kms_public_key: {
+        parameters: {
+            query?: {
+                /** @description The version; the primary version when left out. */
+                version?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The public key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsPublicKey"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rotate_kms_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rotated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    verify_kms_signature: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KmsVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Whether it holds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsVerifyResult"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_kms_key_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKeyVersionList"];
                 };
             };
             /** @description Missing or invalid org binding */
@@ -14700,6 +16253,74 @@ export interface operations {
                 };
             };
             /** @description Service or key service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_kms_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKeyList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

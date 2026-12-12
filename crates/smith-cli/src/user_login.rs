@@ -5,7 +5,7 @@
 //! the token endpoint. Every request carries PKCE (S256, RFC 7636): the bundled sign-in service's
 //! `smith-cli` client requires it, and it binds the polling to this process.
 //!
-//! The issuer is `--issuer` (`LOCKSMITH_OIDC_ISSUER`) when given; otherwise the one the server
+//! The issuer is `--issuer` (`SMITH_OIDC_ISSUER`) when given; otherwise the one the server
 //! at `--control-plane-url` (`LOCKSMITH_CONTROL_PLANE_URL`) publishes for its console in
 //! `/config.json`, so a self-hosted install needs nothing but its own address. The protocol is the `oauth2` crate; the tokens go straight into the OS
 //! keystore (`keyring`) and are held only in `secrecy` types. Nothing here prints, logs or
@@ -268,7 +268,7 @@ fn issuer_from_server(control_plane: &str) -> Result<String, Fail> {
         .map_err(|_| unreachable())?;
     let no_issuer = || {
         fail(&format!(
-            "the server at {control_plane} does not publish its sign-in service (no oidcIssuer in {url}); give it with --issuer or LOCKSMITH_OIDC_ISSUER"
+            "the server at {control_plane} does not publish its sign-in service (no oidcIssuer in {url}); give it with --issuer or SMITH_OIDC_ISSUER"
         ))
     };
     if !resp.status().is_success() {
@@ -299,7 +299,7 @@ fn config(
         (None, Some(cp)) => issuer_from_server(&ls_connector::parse_endpoint(&cp)?)?,
         (None, None) => {
             return Err(usage(
-                "give the Locksmith server's address with --control-plane-url (or LOCKSMITH_CONTROL_PLANE_URL), or the sign-in service with --issuer (or LOCKSMITH_OIDC_ISSUER)",
+                "give the Locksmith server's address with --control-plane-url (or LOCKSMITH_CONTROL_PLANE_URL), or the sign-in service with --issuer (or SMITH_OIDC_ISSUER)",
             ));
         }
     };

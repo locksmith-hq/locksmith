@@ -451,11 +451,12 @@ pub fn grants(st: &State) -> Result<Value> {
         .map_err(|_| fail("grants failed: unexpected response from the gateway"))
 }
 
-/// A KMS key id as the console shows it (`kms_` and letters and digits), or its older uuid.
+/// A KMS key id as the console shows it (`kms_` and 14 to 32 letters and digits, as the gateway
+/// takes it), or its older uuid.
 pub fn kms_key_id(s: &str) -> bool {
     s.strip_prefix("kms_").map_or_else(
         || uuid_like(s).is_ok(),
-        |rest| (1..=32).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric()),
+        |rest| (14..=32).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric()),
     )
 }
 
@@ -471,10 +472,15 @@ pub const KMS_OPERATIONS: [&str; 8] = [
     "verify_mac",
 ];
 
-/// `POST /v1/kms/keys/{key}/{operation}` with `body` (base64 fields, as the gateway takes them).
-/// Returns the gateway's JSON answer, which may hold a plaintext the agent asked to decrypt;
-/// the agent's own token is redacted from it.
-pub fn kms_call(st: &State, key: &str, operation: &str, body: &Value) -> Result<Value> {
+/// `POST /v1/kms/keys/{key}/{operation}` with `body`, a JSON object of base64 fields as the
+/// gateway takes them. Returns the gateway's JSON answer, which may hold a plaintext the agent
+/// asked to decrypt: so only in a zeroizing buffer, with the agent's own token redacted from it.
+pub fn kms_call(
+    st: &State,
+    key: &str,
+    operation: &str,
+    body: Zeroizing<Vec<u8>>,
+) -> Result<Zeroizing<String>> {
     if !kms_key_id(key) {
         return Err(usage(
             "the key id must be the key's id from the console (kms_...)",
@@ -485,13 +491,12 @@ pub fn kms_call(st: &State, key: &str, operation: &str, body: &Value) -> Result<
             "unknown operation: use encrypt, decrypt, re_encrypt, generate_data_key, sign, verify, generate_mac or verify_mac",
         ));
     }
-    let req =
-        Zeroizing::new(serde_json::to_vec(body).map_err(|_| fail("cannot encode the request"))?);
+    let mut req = body;
     let resp = client()?
         .post(format!("{}/v1/kms/keys/{key}/{operation}", st.gateway_url))
         .bearer_auth(st.token.expose_secret())
         .header("content-type", "application/json")
-        .body(req.to_vec())
+        .body(std::mem::take(&mut *req))
         .send()
         .map_err(|e| transport(&e))?;
     let status = resp.status();
@@ -499,13 +504,16 @@ pub fn kms_call(st: &State, key: &str, operation: &str, body: &Value) -> Result<
     if !status.is_success() {
         return Err(http_fail(status, &body, "kms"));
     }
-    let red = st.redactor();
-    let text = Zeroizing::new(
-        String::from_utf8(body.to_vec())
-            .map_err(|_| fail("kms failed: unexpected response from the gateway"))?,
-    );
-    serde_json::from_str(&redact_str(&red, &text))
-        .map_err(|_| fail("kms failed: unexpected response from the gateway"))
+    let unexpected = || fail("kms failed: unexpected response from the gateway");
+    let text = std::str::from_utf8(&body).map_err(|_| unexpected())?;
+    if serde_json::from_str::<serde::de::IgnoredAny>(text).is_err() {
+        return Err(unexpected());
+    }
+    // The answer moves into the returned buffer without another copy.
+    let mut redacted = Zeroizing::new(st.redactor().redact_all(text.as_bytes()));
+    String::from_utf8(std::mem::take(&mut *redacted))
+        .map(Zeroizing::new)
+        .map_err(|_| unexpected())
 }
 
 /// What the gateway says to this agent's token, for `smith doctor`: the HTTP status of

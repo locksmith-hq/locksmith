@@ -69,12 +69,13 @@ pub struct LoginArgs {
     #[arg(long, env = GATEWAY_ENV)]
     pub gateway_url: Option<String>,
     /// OIDC issuer URL for `--user` (Keycloak realm layout; `https`, or `http` on loopback).
-    /// Default: the one the server at --control-plane-url publishes.
-    #[arg(long, env = "LOCKSMITH_OIDC_ISSUER", requires = "user")]
+    /// Default: the one the server at --control-plane-url publishes. Its variable is smith's own,
+    /// not the server's `LOCKSMITH_OIDC_ISSUER`, which holds an address inside the server's network.
+    #[arg(long, env = "SMITH_OIDC_ISSUER", requires = "user")]
     pub issuer: Option<String>,
     /// OAuth client id for `--user` (the issuer client must allow the device grant with PKCE).
     /// Default: `smith-cli`, the bundled sign-in service's client.
-    #[arg(long, env = "LOCKSMITH_OIDC_CLIENT_ID", requires = "user")]
+    #[arg(long, env = "SMITH_OIDC_CLIENT_ID", requires = "user")]
     pub client_id: Option<String>,
 }
 
@@ -88,16 +89,15 @@ pub enum Workload {
 }
 
 /// `smith kms <operation> <key>`: run an operation with a KMS key through the gateway. The key
-/// never leaves the gateway; inputs and outputs are base64, as the gateway takes them.
+/// never leaves the gateway. A plaintext never goes on the command line (where `ps`, other users
+/// and shell history see it): `encrypt` reads it from stdin as raw bytes. The other inputs are
+/// base64 flags, as the gateway takes them.
 #[derive(Args)]
 pub struct KmsArgs {
     /// encrypt, decrypt, re_encrypt, generate_data_key, sign, verify, generate_mac or verify_mac.
     pub operation: String,
     /// The key's id from the console (`kms_...`).
     pub key: String,
-    /// Base64 plaintext to encrypt.
-    #[arg(long)]
-    pub plaintext: Option<String>,
     /// Base64 ciphertext to decrypt or re-encrypt.
     #[arg(long)]
     pub ciphertext: Option<String>,
@@ -107,7 +107,7 @@ pub struct KmsArgs {
     /// Base64 context for the new ciphertext of `re_encrypt` (default: --context).
     #[arg(long)]
     pub new_context: Option<String>,
-    /// Base64 message to sign, verify or MAC.
+    /// Base64 message to sign, verify or MAC. Without it, these read the message from stdin.
     #[arg(long)]
     pub message: Option<String>,
     /// Base64 signature to verify.
@@ -118,30 +118,84 @@ pub struct KmsArgs {
     pub mac: Option<String>,
 }
 
+/// Largest input read from stdin: the gateway's limit for a plaintext or a message.
+const KMS_MAX_INPUT: u64 = 64 * 1024;
+
+/// The request body, borrowed so the plaintext is copied only into zeroizing buffers.
+#[derive(serde::Serialize)]
+struct KmsBody<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plaintext: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ciphertext: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_context: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mac: Option<&'a str>,
+}
+
+/// Stdin as base64, in zeroizing buffers.
+fn stdin_b64(what: &str) -> Result<Zeroizing<String>, Fail> {
+    use base64::Engine as _;
+    if std::io::stdin().is_terminal() {
+        return Err(Fail(
+            ExitCode::Usage,
+            format!("pipe the {what} on stdin, e.g. `printf '...' | smith kms ...`"),
+        ));
+    }
+    let mut raw = Zeroizing::new(Vec::new());
+    std::io::stdin()
+        .take(KMS_MAX_INPUT + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| fail(&format!("could not read the {what} from stdin")))?;
+    if raw.len() as u64 > KMS_MAX_INPUT {
+        return Err(fail(&format!("the {what} must be at most 64 KiB")));
+    }
+    Ok(Zeroizing::new(
+        base64::engine::general_purpose::STANDARD.encode(raw.as_slice()),
+    ))
+}
+
 pub fn kms(a: KmsArgs) -> Result<ExitCode, Fail> {
     let st = State::load_fresh()?;
-    let mut body = serde_json::Map::new();
-    for (name, v) in [
-        ("plaintext", a.plaintext),
-        ("ciphertext", a.ciphertext),
-        ("context", a.context),
-        ("new_context", a.new_context),
-        ("message", a.message),
-        ("signature", a.signature),
-        ("mac", a.mac),
-    ] {
-        if let Some(v) = v {
-            body.insert(name.to_owned(), v.into());
-        }
-    }
-    let out = ls_connector::kms_call(
-        &st,
-        a.key.trim(),
-        a.operation.trim(),
-        &serde_json::Value::Object(body),
-    )?;
-    // The answer is JSON either way: base64 fields and the key version.
-    println!("{out}");
+    let op = a.operation.trim();
+    let plaintext = match op {
+        "encrypt" => Some(stdin_b64("plaintext")?),
+        _ => None,
+    };
+    let message = match (op, &a.message) {
+        ("sign" | "verify" | "generate_mac" | "verify_mac", None) => Some(stdin_b64("message")?),
+        _ => None,
+    };
+    let body = KmsBody {
+        plaintext: plaintext.as_deref().map(String::as_str),
+        ciphertext: a.ciphertext.as_deref(),
+        context: a.context.as_deref(),
+        new_context: a.new_context.as_deref(),
+        message: message
+            .as_deref()
+            .map(String::as_str)
+            .or(a.message.as_deref()),
+        signature: a.signature.as_deref(),
+        mac: a.mac.as_deref(),
+    };
+    let body =
+        Zeroizing::new(serde_json::to_vec(&body).map_err(|_| fail("cannot encode the request"))?);
+    drop(plaintext);
+    let out = ls_connector::kms_call(&st, a.key.trim(), op, body)?;
+    // The gateway's JSON answer (base64 fields and the key version). A decrypted plaintext is
+    // written from a zeroizing buffer and kept nowhere else.
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(out.as_bytes())
+        .and_then(|()| stdout.write_all(b"\n"))
+        .map_err(|_| fail("could not write the answer"))?;
     Ok(ExitCode::Ok)
 }
 

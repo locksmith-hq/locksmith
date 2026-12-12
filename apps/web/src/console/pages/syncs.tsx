@@ -23,7 +23,7 @@ import type { Connection, IntegrationProvider, Sync } from "@locksmith/control-p
 import { providerIcon } from "@locksmith/integrations";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../../Dropdown";
-import { send } from "../live";
+import { pollingAllowed, send } from "../live";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
 
@@ -470,11 +470,13 @@ export function LiveSyncs({ project, say }: PageProps) {
     );
   };
 
-  // While a sync waits for its automatic run, look again now and then so its result shows without a reload.
+  // While a sync waits for its automatic run, look again now and then so its result shows without a reload. Only
+  // while the page is visible and in use (pollingAllowed): a tab left open must not keep the database awake.
   const due = syncs.some((y) => y.auto_sync && (y.stale || y.state === "running" || y.next_run_at));
   useEffect(() => {
     if (!due) return;
     const t = setInterval(() => {
+      if (!pollingAllowed()) return;
       send((r) => r.listSyncs(p)).then(
         (ys) => ys && setSyncs(ys),
         () => {},

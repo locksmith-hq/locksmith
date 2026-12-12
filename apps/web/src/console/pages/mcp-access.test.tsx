@@ -164,6 +164,30 @@ test("tool calls join outcomes, say why a call was refused, filter, and page bac
   );
 });
 
+test("a held call says it was not run and points to the server's tools, where a review releases it", async () => {
+  const at = new Date().toISOString();
+  fake.mcpCallEvents.mockResolvedValueOnce({
+    items: [
+      ev("h1", "mcp.upstream_call", at, "denied", {
+        upstream: "github",
+        tool: "merge_pull_request",
+        decision: "hold",
+        reason: "hold",
+      }),
+    ],
+    next: null as unknown as string,
+  });
+  render(<McpActivity sub="claude-laptop" say={vi.fn()} />);
+  const table = await screen.findByRole("table", { name: "MCP tool calls" });
+  await waitFor(() => expect(within(table).getAllByRole("link", { name: "GitHub" })).toHaveLength(1));
+  const row = within(table).getAllByRole("row")[1]!;
+  expect(within(row).getByText("Held")).toBeTruthy();
+  expect(within(row).getByText(/Not run: the tool changed since its review, or a rule asks for approval/)).toBeTruthy();
+  expect(within(row).getByRole("link", { name: "Review its tools" }).getAttribute("href")).toMatch(/s1\/tools$/);
+  // A call held by an approve rule is released on the rules tab instead.
+  expect(within(row).getByRole("link", { name: "its rules" }).getAttribute("href")).toMatch(/s1\/rules$/);
+});
+
 test("an agent's panel lists the servers it reaches and the tools it may call there", async () => {
   render(<AgentMcpAccessSection agent="claude-laptop" />);
   expect(await screen.findByText("What it may call now, on 1 server.")).toBeTruthy();

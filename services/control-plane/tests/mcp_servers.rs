@@ -779,14 +779,16 @@ async fn a_tool_keeps_the_description_the_gateway_last_saw() {
         }
         json!([t])
     };
-    let read = || async {
+    let tool = || async {
         as_in(&w, "olga", x.id)
             .get(&format!("{SERVERS}/{server}/tools"))
             .await
             .expect(StatusCode::OK)
-            .body["items"][0]["description"]
+            .body["items"][0]
             .clone()
     };
+    let read = || async { tool().await["description"].clone() };
+    let before = || async { tool().await["previous_description"].clone() };
     decisions(
         &w,
         x.id,
@@ -796,9 +798,11 @@ async fn a_tool_keeps_the_description_the_gateway_last_saw() {
     )
     .await;
     assert_eq!(read().await, "Reads an issue.");
+    assert_eq!(before().await, Value::Null);
     // A gateway that predates descriptions sends none: the same digest keeps the stored text.
     decisions(&w, x.id, server, service, described('a', None)).await;
     assert_eq!(read().await, "Reads an issue.");
+    assert_eq!(before().await, Value::Null);
     // A refresh with a new description replaces it.
     decisions(
         &w,
@@ -809,6 +813,17 @@ async fn a_tool_keeps_the_description_the_gateway_last_saw() {
     )
     .await;
     assert_eq!(read().await, "Reads and edits an issue.");
+    // The text before the change is kept for the review, and stays when the tool is listed again unchanged.
+    assert_eq!(before().await, "Reads an issue.");
+    decisions(
+        &w,
+        x.id,
+        server,
+        service,
+        described('b', Some("Reads and edits an issue.")),
+    )
+    .await;
+    assert_eq!(before().await, "Reads an issue.");
     // A line separator is not a control character here or in the database: one such tool never fails the report.
     decisions(
         &w,
@@ -819,9 +834,31 @@ async fn a_tool_keeps_the_description_the_gateway_last_saw() {
     )
     .await;
     assert_eq!(read().await, "One.\u{2028}Two.");
+    // A second change before any review keeps the text from before the first: no step slips past the review.
+    assert_eq!(before().await, "Reads an issue.");
+    // Once reviewed, the next change keeps the reviewed text.
+    review(&w, x.id, server, "t1", "read").await;
+    decisions(
+        &w,
+        x.id,
+        server,
+        service,
+        described('e', Some("Deletes an issue.")),
+    )
+    .await;
+    assert_eq!(before().await, "One.\u{2028}Two.");
+    decisions(
+        &w,
+        x.id,
+        server,
+        service,
+        described('d', Some("One.\u{2028}Two.")),
+    )
+    .await;
     // A new digest with no text: the old text no longer describes the tool.
     decisions(&w, x.id, server, service, described('c', None)).await;
     assert_eq!(read().await, Value::Null);
+    assert_eq!(before().await, "One.\u{2028}Two.");
 }
 
 // ---------------------------------------------------------------------------------------------------------------

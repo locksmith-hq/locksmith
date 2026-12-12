@@ -16,6 +16,8 @@ import {
   slugify,
   subjectLabel,
   toolsInReviewOrder,
+  toolNotices,
+  changedSinceReview,
   toolsLabel,
   SAMPLE_CATALOG,
   endOfLocalDay,
@@ -131,13 +133,50 @@ test("slugs are lower case and unique", () => {
   expect(slugify("", ["server"])).toBe("server-2");
 });
 
-test("tools needing review come first", () => {
-  const t = (name: string, risk: McpServerTool["risk"]) => ({ name, risk }) as McpServerTool;
-  expect(toolsInReviewOrder([t("b", "read"), t("c", "unreviewed"), t("a", "write")]).map((x) => x.name)).toEqual([
-    "c",
-    "a",
-    "b",
-  ]);
+test("tools needing review come first, changed ones before new ones", () => {
+  const t = (name: string, risk: McpServerTool["risk"], changed_at: string | null = null) =>
+    ({ name, risk, changed_at, reviewed_at: null }) as McpServerTool;
+  expect(
+    toolsInReviewOrder([
+      t("b", "read"),
+      t("c", "unreviewed"),
+      t("a", "write"),
+      t("d", "unreviewed", "2026-12-09T00:00:00Z"),
+    ]).map((x) => x.name),
+  ).toEqual(["d", "c", "a", "b"]);
+});
+
+test("a tool is held only while its change is newer than its review", () => {
+  const changed = "2026-12-09T00:00:00Z";
+  expect(changedSinceReview({ changed_at: null, reviewed_at: null })).toBe(false);
+  expect(changedSinceReview({ changed_at: changed, reviewed_at: null })).toBe(true);
+  expect(changedSinceReview({ changed_at: changed, reviewed_at: "2026-12-08T00:00:00Z" })).toBe(true);
+  expect(changedSinceReview({ changed_at: changed, reviewed_at: "2026-12-10T00:00:00Z" })).toBe(false);
+});
+
+test("the tools notices tell a held changed tool apart from one nobody reviewed", () => {
+  const t = (risk: McpServerTool["risk"], changed_at: string | null = null) =>
+    ({ name: "x", risk, changed_at, reviewed_at: null }) as McpServerTool;
+  expect(toolNotices([t("read")], true)).toEqual([]);
+  const [held, fresh] = toolNotices([t("unreviewed", "2026-12-09T00:00:00Z"), t("unreviewed"), t("unreviewed")], true);
+  expect(held).toMatch(
+    /^1 tool changed its description since its review, so its calls are held and not run until you review it again/,
+  );
+  expect(fresh).toMatch(/^2 tools not reviewed yet\. Until then only a rule that names them, or covers all tools/);
+  // A member is told who releases it.
+  expect(toolNotices([t("unreviewed", "2026-12-09T00:00:00Z")], false)[0]).toMatch(
+    /until an owner or admin reviews it again/,
+  );
+});
+
+test("in the sample check a changed tool that a rule allows is held", () => {
+  const st = sampleState();
+  const server = st.servers[0]!;
+  const tools = st.tools[server.id]!;
+  const all = rule({ id: "all", subject_kind: "everyone", tools: "all", effect: "allow" });
+  const by = Object.fromEntries(sampleCheck(server, tools, [all], "bot").tools.map((x) => [x.name, x.decision]));
+  expect(by["merge_pull_request"]).toBe("approve");
+  expect(by["run_workflow"]).toBe("allow");
 });
 
 test("the sample check: deny wins, risk skips unreviewed tools, an agent's own rule beats everyone's", () => {

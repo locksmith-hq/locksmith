@@ -39,7 +39,11 @@ trap 'rm -f "$out"' EXIT
   printf '[Upgrade](%s/upgrade/) (on Kubernetes, [Kubernetes (Helm)](%s/kubernetes/#upgrade)). What each change needs:\n\n' "$DOCS" "$DOCS"
   # Each pull request once, in the order the notes list them.
   for n in $(grep -oE '/pull/[0-9]+' <<<"$breaking" | cut -d/ -f3 | awk '!seen[$0]++'); do
-    pr="$(gh api "repos/$REPO/pulls/$n")"
+    # A failed lookup (rate limit, outage) must not stop the release: point at the pull request instead.
+    if ! pr="$(gh api "repos/$REPO/pulls/$n")"; then
+      printf '#### [#%s](https://github.com/%s/pull/%s)\n\nRead the pull request for its upgrade steps.\n\n' "$n" "$REPO" "$n"
+      continue
+    fi
     # The subject without its Conventional Commit type: "feat(audit)!: ledger codes" reads "ledger codes".
     title="$(jq -r .title <<<"$pr" | sed -E 's/^[a-z]+(\([^)]*\))?!?: *//')"
     notes="$(jq -r '.body // ""' <<<"$pr" | tr -d '\r' | upgrade_notes)"

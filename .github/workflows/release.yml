@@ -359,7 +359,7 @@ jobs:
           if grep -q '[^[:space:]]' notes.md; then
             # A breaking change gets an Upgrading section: the backup and upgrade pages, and each breaking pull
             # request's own upgrade notes.
-            scripts/release-upgrade-notes.sh notes.md
+            scripts/release-upgrade-notes.sh notes.md || echo "::warning::release notes: the Upgrading section could not be added"
             NOTES=(--notes-file notes.md)
           else
             NOTES=(--generate-notes)

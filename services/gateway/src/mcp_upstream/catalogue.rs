@@ -18,7 +18,6 @@ use crate::config::McpUpstream;
 /// Longest title passed to a policy, in characters (the control plane's limit).
 const MAX_TITLE: usize = 200;
 
-/// Lowercase hex SHA-256 of `text`.
 /// A description fit to store: control characters (newlines and tabs kept as spaces) dropped,
 /// trimmed, capped at [`MAX_DESCRIPTION`] characters; `None` when nothing is left.
 fn clean_description(text: &str) -> Option<String> {
@@ -36,6 +35,7 @@ fn clean_description(text: &str) -> Option<String> {
     (!kept.is_empty()).then(|| kept.to_owned())
 }
 
+/// Lowercase hex SHA-256 of `text`.
 fn sha256_hex(text: &str) -> String {
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;

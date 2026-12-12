@@ -418,6 +418,26 @@ test("the sign-in page of a Cognito deployment offers Google and email only", ()
   expect(screen.getByText("Access is invite-only.")).toBeInTheDocument();
 });
 
+test("a self-hosted install's sign-in page is invite-only, but its links still lead with Create an account", () => {
+  vi.stubEnv("VITE_SINGLE_WORKSPACE", "1");
+  try {
+    const { unmount } = render(<SignIn auth={mk()} />);
+    expect(screen.queryByRole("button", { name: "Create an account" })).toBeNull();
+    expect(screen.queryByText(/New to Locksmith/)).toBeNull();
+    expect(screen.getByText("Access is invite-only.")).toBeInTheDocument();
+    unmount();
+    for (const hash of ["#/invite/abc-123", "#/setup/abc_123"]) {
+      window.history.replaceState(null, "", `/${hash}`);
+      const page = render(<SignIn auth={mk()} />);
+      expect(screen.getAllByRole("button")[0]).toHaveTextContent("Create an account");
+      page.unmount();
+    }
+  } finally {
+    window.history.replaceState(null, "", "/");
+    vi.unstubAllEnvs();
+  }
+});
+
 test("an invite's address goes to the issuer as login_hint, on sign-in and sign-up", async () => {
   window.history.replaceState(null, "", "/#/invite/abc-123");
   render(<SignIn auth={mk()} invite={{ email: "bob@acme.test" }} />);

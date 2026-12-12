@@ -338,6 +338,14 @@ export const settings = [
       "`1`: once a day the server reads the public list of Locksmith releases from GitHub, and the console tells owners and admins when a newer one is out. The request is an anonymous `GET` that sends nothing about the install. `0` turns it off, for example on an install with no way out to the internet.",
   },
   {
+    name: "LOCKSMITH_SECURITY_HOOK_SEED",
+    group: "server",
+    default: "unset: batches unsigned",
+    meaning:
+      "Enterprise image only. 64 hex characters (`openssl rand -hex 32`) that make the key signing audit streaming batches and security webhooks. Unset or not 64 hex characters, batches go out unsigned and security webhooks are not sent. The same seed always gives the same key, so back it up. See [Audit streaming](audit-streaming.md).",
+    secret: true,
+  },
+  {
     name: "RUST_LOG",
     group: "server",
     default: "`info`",
@@ -466,9 +474,9 @@ export const settings = [
   {
     name: "LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS",
     group: "gateway",
-    default: "loopback only",
+    default: "loopback and the host of `LOCKSMITH_GATEWAY_PUBLIC_URL`",
     meaning:
-      "Public host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header. Add the gateway's public host name when agents use its MCP endpoint.",
+      "More host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header, for agents that reach the gateway under another name. From 0.1.1 the host of `LOCKSMITH_GATEWAY_PUBLIC_URL` is always accepted; on 0.1.0 add it here.",
   },
 ];
 

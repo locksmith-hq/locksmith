@@ -80,17 +80,17 @@ nav: smith CLI
 
 | Variable | Option | Meaning |
 |---|---|---|
-| `LOCKSMITH_CONTROL_PLANE_URL` | `--control-plane-url` | The server: the address you open the console at (`LOCKSMITH_URL` on a self-hosted install). `https`, or `http` on loopback only. For `--agent` and `--workload`, and for `--user` from the release after 0.1.0-beta.7. |
+| `LOCKSMITH_CONTROL_PLANE_URL` | `--control-plane-url` | The server: the address you open the console at (`LOCKSMITH_URL` on a self-hosted install). `https`, or `http` on loopback only. For `--agent`, `--workload` and `--user`. |
 | `LOCKSMITH_GATEWAY_URL` | `--gateway-url` | The gateway (`LOCKSMITH_GATEWAY_URL` on a self-hosted install). For `--agent` and `--workload`. |
-| `SMITH_OIDC_ISSUER` | `--issuer` | For `--user`: the sign-in issuer. Unset, smith asks the server for it. Both come in the release after 0.1.0-beta.7; earlier versions read `LOCKSMITH_OIDC_ISSUER` and need it set. |
-| `SMITH_OIDC_CLIENT_ID` | `--client-id` | For `--user`: the sign-in client. On a self-hosted install it is `smith-cli`, the default from the release after 0.1.0-beta.7 (earlier versions read `LOCKSMITH_OIDC_CLIENT_ID`). |
+| `SMITH_OIDC_ISSUER` | `--issuer` | For `--user`: the sign-in issuer. Unset, smith asks the server for it. |
+| `SMITH_OIDC_CLIENT_ID` | `--client-id` | For `--user`: the sign-in client. On a self-hosted install it is `smith-cli`, the default. |
 
 ## Sign in as a user
 
 `smith login --user` signs you in as yourself, so you can connect your own agents from the command line. It prints a
 code and an address; open the address in any browser, sign in as you do to the console, and enter the code.
 
-On a self-hosted install, with smith from the release after 0.1.0-beta.7, point smith at your server:
+On a self-hosted install, point smith at your server:
 
 ```sh
 export LOCKSMITH_CONTROL_PLANE_URL=https://locksmith.example.com
@@ -105,6 +105,5 @@ smith login --user --issuer https://auth.example.com/realms/locksmith --client-i
 ```
 
 > [!SELF-HOSTED]
-> smith 0.1.0-beta.7 and earlier do not ask the server for the issuer, default to another client, and do not send
-> PKCE, which the self-hosted sign-in service requires. They cannot sign in to a self-hosted install. Update smith
-> (`smith self update`) once the next release is out.
+> smith 0.1.0-beta.7 and earlier cannot sign in to a self-hosted install as a user. Update smith with
+> `smith self update`.

@@ -30,6 +30,9 @@ const READ_ELSEWHERE = {
   RUST_LOG: ["services/control-plane/src/server.rs", "EnvFilter::try_from_default_env()"],
 };
 
+/** Variables only the Enterprise image reads. Its code is not in this repository, so the check takes them as read. */
+const ENTERPRISE_ONLY = new Set(["LOCKSMITH_SECURITY_HOOK_SEED"]);
+
 const read = (path) => readFileSync(join(ROOT, path), "utf8");
 
 /** Names from every `const ENV_X: &str = "NAME"` in the sources (also when the value is on the next line). */
@@ -79,6 +82,8 @@ export function check({ rows = settings, excluded = notForSelfHosting } = {}) {
     } else if (READ_ELSEWHERE[row.name]) {
       const [file, text] = READ_ELSEWHERE[row.name];
       if (!read(file).includes(text)) problems.push(`${row.name}: ${file} no longer has ${text}`);
+    } else if (ENTERPRISE_ONLY.has(row.name)) {
+      if (!row.meaning.startsWith("Enterprise image only.")) problems.push(`${row.name}: say "Enterprise image only."`);
     } else if (!code.has(row.name)) {
       problems.push(`${row.name} is documented but no service reads it`);
     }

@@ -207,3 +207,49 @@ async fn a_project_admin_sets_the_projects_picture() {
         r.status
     );
 }
+
+#[tokio::test]
+async fn the_browsers_time_zone_is_saved_checked_and_cleared() {
+    let w = World::start().await;
+    w.person("alice").await;
+
+    let me = w
+        .as_("alice")
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(me["time_zone"], json!(null));
+    let me = w
+        .as_("alice")
+        .patch("/v1/me", json!({ "time_zone": "Asia/Jerusalem" }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(me["time_zone"], json!("Asia/Jerusalem"));
+    assert_eq!(me["display_name"], json!(null), "the name is left alone");
+    for bad in [json!("Mars/Olympus"), json!(""), json!("a b"), json!(3)] {
+        w.as_("alice")
+            .patch("/v1/me", json!({ "time_zone": bad }))
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+    let me = w
+        .as_("alice")
+        .patch("/v1/me", json!({ "display_name": "Alice" }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(
+        me["time_zone"],
+        json!("Asia/Jerusalem"),
+        "the zone is left alone"
+    );
+    let me = w
+        .as_("alice")
+        .patch("/v1/me", json!({ "time_zone": null }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(me["time_zone"], json!(null));
+}

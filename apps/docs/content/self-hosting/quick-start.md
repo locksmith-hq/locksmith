@@ -25,7 +25,7 @@ The install has four containers:
 
    ```sh
    mkdir locksmith && cd locksmith
-   VERSION=0.1.0-beta.5   # the latest release
+   VERSION=0.1.0-beta.6   # the latest release
    curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/compose.yaml"
    curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/env.example"
    ```
@@ -47,7 +47,11 @@ The install has four containers:
    ```sh
    cp env.example .env
    sed -i.bak "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env && rm .env.bak
+   chmod 600 .env
    ```
+
+   `.env` holds the database password, and later the email server's password: keep it readable by its owner only,
+   as `chmod 600` does.
 
    On a machine other than your own, decide its addresses now and set them in `.env` before the first start: see
    [Reverse proxy and TLS](reverse-proxy.md). `LOCKSMITH_URL` is the address your users open, such as

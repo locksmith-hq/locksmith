@@ -235,6 +235,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/gateway/mcp-servers/{server_id}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide an agent's access to a server's tools (gateway only) */
+        post: operations["decide_mcp_tools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/gateway/org-bindings": {
         parameters: {
             query?: never;
@@ -263,6 +280,66 @@ export interface paths {
         put?: never;
         /** Pin a secret to the first origin an agent relayed it to (gateway only) */
         post: operations["pin_org_binding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the workspace's live holds (services only)
+         * @description For a service that checks a stop name of its own, such as a feature that a hold stops by name. Never cache it longer than a few seconds.
+         */
+        get: operations["get_internal_workspace_holds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/kms/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record an agent's use of a key (gateway only)
+         * @description Appends `kms.used` with the agent as actor. The gateway records each operation before it answers, and answers `503` when this fails: no use goes unrecorded.
+         */
+        post: operations["append_kms_use"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/kms/keys/{key_id}/material": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A key's wrapped versions and an agent's grant on it (gateway only; never a key)
+         * @description Rotates a key whose schedule is due first, so a scheduled rotation needs no job. Versions come only when the key is enabled and the agent holds an unexpired grant.
+         */
+        get: operations["get_internal_kms_key_material"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -363,6 +440,23 @@ export interface paths {
          * @description The gateway records every call through its MCP upstream proxy: the agent, the upstream's configured name, the tool (a valid MCP tool name, else `unknown`), the decision and the outcome with a static reason; never arguments, results or the upstream credential. Phase `call` appends `mcp.upstream_call` with outcome `pending` (decision `allow`, before forwarding) or `denied` (a refusal, with a refusal reason). Phase `outcome` appends `mcp.upstream_outcome` with outcome `ok`, or `error` and a failure reason, and needs `attempt_id` (the id of the `pending` event); it is idempotent on it: resending the same outcome returns the stored event with `200`, and a different outcome for the same attempt is a `409`. Unknown fields, and fields that do not fit together, are a `400`.
          */
         post: operations["append_mcp_upstream_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/pki/issuances/{issuance_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Gateway: what to sign for an issuance, once and within a minute of it being written */
+        get: operations["read_certificate_issuance"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -950,6 +1044,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Release toggles, evaluated */
+        get: operations["list_flags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/gateway-bindings": {
         parameters: {
             query?: never;
@@ -1060,6 +1171,395 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/kms/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a key in a project (those who manage the project)
+         * @description Makes version 1 at once. Every spec is available on every plan; a plan may limit how many keys a workspace keeps.
+         */
+        post: operations["create_kms_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One key (the project's viewers) */
+        get: operations["get_kms_key"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a key's description, turn it off or on, set its rotation schedule or retire old versions (those who manage the project) */
+        patch: operations["update_kms_key"];
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/deletion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Schedule a key's deletion (those who manage the project)
+         * @description The key stops working at once. Until the date (7 to 30 days out, 30 by default) the deletion can be cancelled; after it, nothing the key encrypted can be read again.
+         */
+        post: operations["schedule_kms_key_deletion"];
+        /**
+         * Take back a key's scheduled deletion before its date (those who manage the project)
+         * @description The key comes back turned off (`disabled`); turn it on with `PATCH`.
+         */
+        delete: operations["cancel_kms_key_deletion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The agents that may use a key (the project's viewers) */
+        get: operations["list_kms_grants"];
+        put?: never;
+        /**
+         * Let an agent use a key for some operations (those who manage the project)
+         * @description The agent uses the key through the gateway and never receives it. One grant per agent and key; change it with `PATCH`.
+         */
+        post: operations["create_kms_grant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop an agent using a key (those who manage the project) */
+        delete: operations["delete_kms_grant"];
+        options?: never;
+        head?: never;
+        /** Change what an agent may do with a key, or until when (those who manage the project) */
+        patch: operations["update_kms_grant"];
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/public-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The public key of an asymmetric key's version (the project's viewers)
+         * @description Encrypt to an `x-wing` key, or check an `ml-dsa`/`ed25519` signature, anywhere with this and no call to Locksmith.
+         */
+        get: operations["get_kms_public_key"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a key a new version now (those who manage the project)
+         * @description The new version encrypts and signs from now on; older versions keep decrypting and verifying until retired with `min_version`.
+         */
+        post: operations["rotate_kms_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a signature made with a key (the project's viewers)
+         * @description Uses only the public key of the version the signature names, so a person may check what an agent signed. A retired version or a key pending deletion still verifies: verifying needs no secret.
+         */
+        post: operations["verify_kms_signature"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kms/keys/{key_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A key's versions, newest first (the project's viewers) */
+        get: operations["list_kms_key_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-access/agents/{agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What an agent gets on every MCP server */
+        get: operations["get_agent_mcp_access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-access/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agents by MCP servers */
+        get: operations["get_mcp_access_map"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** MCP servers the console offers to connect */
+        get: operations["list_mcp_catalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rules that name a project or the caller, on every server */
+        get: operations["list_mcp_rules_across_servers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the org's MCP servers */
+        get: operations["list_mcp_servers"];
+        put?: never;
+        /** Connect an MCP server */
+        post: operations["create_mcp_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One MCP server */
+        get: operations["get_mcp_server"];
+        put?: never;
+        post?: never;
+        /** Remove an MCP server */
+        delete: operations["delete_mcp_server"];
+        options?: never;
+        head?: never;
+        /** Change an MCP server */
+        patch: operations["update_mcp_server"];
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What an agent gets on a server's tools */
+        get: operations["check_mcp_access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set or remove a custom MCP server's logo */
+        put: operations["set_mcp_server_icon"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A server's access rules (expired ones included) */
+        get: operations["list_mcp_rules"];
+        put?: never;
+        /**
+         * Add an access rule
+         * @description Owners, admins and the server's stewards add any rule; a project's admins add rules for their project up to the server's `project_grant_max` (and any deny); a member adds deny or approve rules for an agent they connected. A group subject is part of the Team plan.
+         */
+        post: operations["create_mcp_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/rules/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an access rule */
+        delete: operations["delete_mcp_rule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tools the gateway has seen on a server */
+        get: operations["list_mcp_server_tools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/tools/{tool}/risk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set a tool's risk */
+        put: operations["review_mcp_tool"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp/clients": {
         parameters: {
             query?: never;
@@ -1148,7 +1648,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change the signed-in user's display name */
+        /** Change the signed-in user's display name or time zone */
         patch: operations["patch_me"];
         trace?: never;
     };
@@ -1511,6 +2011,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/current/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the workspace's live holds
+         * @description What is stopped in the workspace right now and why: an admin's agent pause, a billing suspension, a security quarantine. Any member may read it.
+         */
+        get: operations["list_workspace_holds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/current/holds/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Place or change an admin hold on the workspace
+         * @description Owners and admins only, and only `admin.*` keys: other holds belong to the service that placed them. Placing the same hold again records nothing.
+         */
+        put: operations["place_workspace_hold"];
+        post?: never;
+        /**
+         * Lift an admin hold
+         * @description Owners and admins only, and only `admin.*` keys. `404` when no such hold stands.
+         */
+        delete: operations["lift_workspace_hold"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/current/icon": {
         parameters: {
             query?: never;
@@ -1686,7 +2230,7 @@ export interface paths {
         get: operations["get_sign_in_rules"];
         /**
          * Change the workspace's sign-in rules
-         * @description Owners and admins. At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required). Not for a personal workspace (`409`).
+         * @description Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required). Not for a personal workspace (`409`).
          */
         put: operations["set_sign_in_rules"];
         post?: never;
@@ -1756,6 +2300,160 @@ export interface paths {
          * @description No sign-in needed. On a self-hosted install that sends email, a member's address gets a link that works once, for an hour. The answer is the same `202` whether or not the address has an account. `409` when the server sends no email: an owner or admin makes the link instead.
          */
         post: operations["request_password_reset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/authorities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's certificate authorities */
+        get: operations["list_certificate_authorities"];
+        put?: never;
+        /** Make a root (no parent) or an intermediate (a parent signs it). Workspace owners and admins. */
+        post: operations["create_certificate_authority"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/authorities/{ca_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One certificate authority, with its certificate */
+        get: operations["get_certificate_authority"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/authorities/{ca_id}/certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue a certificate from a certificate request. Workspace owners and admins. */
+        post: operations["issue_certificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/authorities/{ca_id}/chain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The authority's certificate and every one above it up to the root (PEM): what clients trust */
+        get: operations["get_certificate_authority_chain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/authorities/{ca_id}/crl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The authority's current revocation list (DER), signed again when it has less than a day left */
+        get: operations["get_certificate_revocation_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/authorities/{ca_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn an authority off: it issues nothing more. An intermediate is also revoked: it goes on its parent's revocation list, signed again at once. Owners and admins. */
+        post: operations["disable_certificate_authority"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Certificates the workspace's authorities issued */
+        get: operations["list_certificates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/certificates/{certificate_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One issued certificate, with its chain */
+        get: operations["get_certificate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/certificates/{certificate_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke a certificate: it goes on its authority's revocation list, signed again at once. Owners and admins. */
+        post: operations["revoke_certificate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2030,6 +2728,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/kms/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's keys (the project's viewers) */
+        get: operations["list_kms_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/production-access": {
         parameters: {
             query?: never;
@@ -2288,6 +3003,11 @@ export interface components {
             org_id: string;
             role: components["schemas"]["OrgRole"];
         };
+        AccessCheck: {
+            /** @description Whether the agent sees the server at all. */
+            reachable: boolean;
+            tools: components["schemas"]["ToolAnswer"][];
+        };
         /** @description One key, every secret of one environment, or every secret of a project, given to one member or one group. */
         AccessGrant: {
             /** @description Not expired. */
@@ -2330,6 +3050,12 @@ export interface components {
              */
             expires_at?: string | null;
         };
+        /** @description A live workspace hold, as the gateway needs it. */
+        AccessHold: {
+            key: string;
+            reason: string;
+            stops: string[];
+        };
         /** @description One unexpired grant, as the gateway needs it. Ids, a name and a mode: never a value. */
         ActiveGrant: {
             /**
@@ -2368,7 +3094,7 @@ export interface components {
         };
         /** @description What the gateway enforces right after token verification. */
         AgentAccess: {
-            /** @description Every agent of the org is refused while this is set. */
+            /** @description Every agent of the org is refused while this is set: a live workspace hold stops `agents`. */
             agents_paused: boolean;
             /**
              * @description Agents blocked from the console right now: blocked on their own (`agents.blocked_until`
@@ -2376,6 +3102,11 @@ export interface components {
              *     (`memberships.agents_blocked_until`). The gateway refuses every token of theirs.
              */
             blocked_agents: string[];
+            /**
+             * @description The workspace's live holds ([`crate::holds`]): the gateway refuses to relay while one
+             *     stops `relay`, and names the hold's reason when it refuses.
+             */
+            holds: components["schemas"]["AccessHold"][];
             /** @description Token ids whose sessions were revoked within the last hour; the gateway refuses them. */
             revoked_jtis: string[];
         };
@@ -2426,6 +3157,11 @@ export interface components {
             /** Format: uuid */
             agent_id: string;
             items: components["schemas"]["ActiveGrant"][];
+        };
+        /** @description What an agent gets on every server, by slug. */
+        AgentMcpAccess: {
+            agent_id: string;
+            servers: components["schemas"]["McpServerAccess"][];
         };
         /** @description The agent-layer `mcp_clients` row after the upsert. */
         AgentMcpClientState: {
@@ -2712,6 +3448,64 @@ export interface components {
              */
             truncated_at?: number | null;
         };
+        /** @description A certificate authority. Its key is never here; its certificate is public. */
+        Authority: {
+            /**
+             * @description `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `ml-dsa-65+ecdsa-p256` or `ecdsa-p256`.
+             * @example ml-dsa-65
+             */
+            algorithm: string;
+            /** @description Its certificate (PEM). */
+            certificate_pem?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            crl_url?: string | null;
+            /** @description The DNS names it may never issue for. */
+            excluded_dns: string[];
+            /** @description SHA-256 of its certificate, lower-case hex. */
+            fingerprint?: string | null;
+            /** @example ca_83nuRe423j3Xn4 */
+            id: string;
+            /**
+             * @description `root`, `intermediate` or `external` (an outside root certifies it).
+             * @example root
+             */
+            kind: string;
+            name: string;
+            /** Format: date-time */
+            not_after?: string | null;
+            /** Format: date-time */
+            not_before?: string | null;
+            /** @description The authority that signed it (an intermediate). */
+            parent_id?: string | null;
+            /**
+             * Format: int32
+             * @description How many intermediates may follow it; null is no limit.
+             */
+            path_len?: number | null;
+            /** @description The DNS names it may issue for (and every name under them). Empty: any name its own issuer allows. */
+            permitted_dns: string[];
+            /** @description Whether its signatures are post-quantum (every algorithm but `ecdsa-p256`). */
+            post_quantum: boolean;
+            /** @description While pending: the certificate request for the outside root's owner to sign (PEM). */
+            request_pem?: string | null;
+            revocation_reason?: string | null;
+            /**
+             * Format: date-time
+             * @description For a turned-off intermediate: when it went on its parent's revocation list, and why.
+             */
+            revoked_at?: string | null;
+            /**
+             * @description `pending` (an external authority waiting for its certificate), `active` or `disabled`.
+             * @example active
+             */
+            status: string;
+            /** @description Its distinguished name, as in its certificate (or its request, while pending). */
+            subject: string;
+        };
+        AuthorityList: {
+            items: components["schemas"]["Authority"][];
+        };
         /** @description The Connect page's approval, as the signed-in person. */
         AuthorizeRequest: {
             client_id: string;
@@ -2809,6 +3603,16 @@ export interface components {
          * @enum {string}
          */
         BlockDuration: "1h" | "24h" | "indefinite";
+        CertificateList: {
+            items: components["schemas"]["IssuedCertificate"][];
+        };
+        /** @description The names a certificate is for. */
+        CertificateNames: {
+            dns?: string[];
+            email?: string[];
+            ip?: string[];
+            uri?: string[];
+        };
         /** @enum {string} */
         Channel: "inbox" | "email" | "slack";
         /** @description RFC 7591 client metadata. Unknown fields are ignored. */
@@ -2874,6 +3678,16 @@ export interface components {
             secret_id?: string | null;
             /** @description The field itself, for a field that is not secret (a user name, an account id). */
             text?: string | null;
+        };
+        DecisionsAnswer: {
+            reachable: boolean;
+            tools: components["schemas"]["ToolAnswer"][];
+        };
+        DecisionsRequest: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description Every tool the server listed, at most 500. Leave empty to ask only whether the agent reaches the server. */
+            tools: components["schemas"]["SeenTool"][];
         };
         /** @description One environment a new project starts with. */
         DefaultEnvironment: {
@@ -2946,6 +3760,29 @@ export interface components {
             name?: string | null;
             production?: boolean | null;
         };
+        /** @description One flag's answer. */
+        FlagValue: {
+            /**
+             * @description What went wrong, with reason `ERROR`: `PROVIDER_NOT_READY`, `FLAG_NOT_FOUND`, `TYPE_MISMATCH` or
+             *     `GENERAL`.
+             */
+            error_code?: string | null;
+            /** @description Why: `STATIC`, `DISABLED`, `DEFAULT`, `STALE` or `ERROR`. */
+            reason: string;
+            /**
+             * @description The value to use. `null` means "use the default written in your code" (the flag is off, missing,
+             *     or could not be evaluated).
+             */
+            result: unknown;
+            /** @description The variant served, when the flag served one. */
+            variant?: string | null;
+        };
+        /** @description Every release toggle, by key. */
+        FlagsResponse: {
+            flags: {
+                [key: string]: components["schemas"]["FlagValue"];
+            };
+        };
         GatewayBinding: {
             /** Format: date-time */
             created_at: string;
@@ -2989,6 +3826,11 @@ export interface components {
             unchanged: number;
         };
         /**
+         * @description The most a project admin may give their own project on a server.
+         * @enum {string}
+         */
+        GrantMax: "none" | "read" | "write" | "destructive";
+        /**
          * @description How a grant lets the agent use the secret.
          * @enum {string}
          */
@@ -3013,6 +3855,19 @@ export interface components {
             environment_id?: string | null;
             project_id: string;
             secret_id?: string | null;
+        };
+        /** @description One live hold on a workspace. */
+        Hold: {
+            /** @description Who owns the hold and why: `admin.agents`, `billing.suspension`, `security.quarantine`. */
+            key: string;
+            /** Format: date-time */
+            placed_at: string;
+            /** @description `user`, `agent` or `service`: who placed it. */
+            placed_by: string;
+            /** @description Why, for the workspace's people. */
+            reason: string;
+            /** @description What it stops: `changes`, `agents`, `relay`, or a name a feature checks. */
+            stops: string[];
         };
         /**
          * @description The kind of a human audit event NestJS appends for a sign-in flow.
@@ -3058,6 +3913,49 @@ export interface components {
             /** @description The address the invite was sent to: the sign-in page fills it in. */
             email: string;
         };
+        /** @description A certificate an authority issued. */
+        IssuedCertificate: {
+            ca_id: string;
+            /** @description The certificate (PEM). */
+            certificate_pem: string;
+            /** @description The certificate followed by every authority above it, up to the root (PEM): what a server presents. */
+            chain_pem: string;
+            common_name?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @description SHA-256 of the certificate, lower-case hex. */
+            fingerprint: string;
+            /** @example crt_83nuRe423j3Xn4 */
+            id: string;
+            /**
+             * @description The certificate's key: `ml-dsa-65`, `ecdsa-p256`, `rsa-3072`, ...
+             * @example ml-dsa-65
+             */
+            key_type: string;
+            names: components["schemas"]["CertificateNames"];
+            /** Format: date-time */
+            not_after: string;
+            /** Format: date-time */
+            not_before: string;
+            /** @description Whether its key is post-quantum. */
+            post_quantum: boolean;
+            /**
+             * @description `server`, `client` or `server_client`.
+             * @example server
+             */
+            profile: string;
+            revocation_reason?: string | null;
+            /** Format: date-time */
+            revoked_at?: string | null;
+            /** @description Lower-case hex. */
+            serial: string;
+            /**
+             * @description `active`, `expired` or `revoked`.
+             * @example active
+             */
+            state: string;
+            subject: string;
+        };
         /** @description One public key in the JWKS: a composite `AKP` key (draft-ietf-jose-pq-composite-sigs). */
         Jwk: {
             /** @description Always `ML-DSA-44-Ed25519`. */
@@ -3083,7 +3981,192 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "notification.test";
+        /** @description An agent's right to use a key. */
+        KmsGrant: {
+            agent_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            id: string;
+            key_id: string;
+            /**
+             * @description Operations from the key's list (`encrypt`, `decrypt`, `generate_data_key`, `re_encrypt`, `sign`, `verify`,
+             *     `generate_mac`, `verify_mac`).
+             */
+            operations: string[];
+        };
+        KmsGrantList: {
+            items: components["schemas"]["KmsGrant"][];
+        };
+        KmsGrantUpdate: {
+            clear_expiry?: boolean;
+            /**
+             * Format: date-time
+             * @description A new expiry. Leave out to keep it; `clear_expiry` removes it.
+             */
+            expires_at?: string | null;
+            operations?: string[] | null;
+        };
+        /** @description A key: what it does and where its versions stand. Never any key material. */
+        KmsKey: {
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When a key pending deletion is gone for good; it can be taken back until then.
+             */
+            deletion_at?: string | null;
+            description: string;
+            id: string;
+            /**
+             * Format: int32
+             * @description Versions below this are retired: their tokens are refused.
+             */
+            min_version: number;
+            name: string;
+            /** Format: date-time */
+            next_rotation_at?: string | null;
+            /** @description The operations this spec supports; a grant gives an agent some of them. */
+            operations: string[];
+            /**
+             * Format: int32
+             * @description The version that encrypts, signs and MACs. Starts at 1.
+             */
+            primary_version: number;
+            project_id: string;
+            /**
+             * Format: int32
+             * @description Days between automatic rotations, or none.
+             */
+            rotation_days?: number | null;
+            /** @description `aes-256-gcm`, `hmac-sha-256`, `x-wing`, `ml-dsa-65`, `ml-dsa-87`, `ed25519+ml-dsa-65` or `ed25519`. */
+            spec: string;
+            /** @description `enabled`, `disabled` or `pending_deletion`. */
+            state: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description `encrypt_decrypt`, `mac` or `sign_verify`. */
+            usage: string;
+        };
+        KmsKeyDeletion: {
+            /**
+             * Format: int32
+             * @description Days until the key is gone for good, 7 to 30. Defaults to 30.
+             */
+            waiting_days?: number | null;
+        };
+        KmsKeyList: {
+            items: components["schemas"]["KmsKey"][];
+        };
+        /** @description What the gateway needs to run an agent's operation on a key. */
+        KmsKeyMaterial: {
+            /** Format: uuid */
+            key_id: string;
+            /** Format: int32 */
+            min_version: number;
+            /** @description What the agent's grant allows now: empty without a live grant. */
+            operations: string[];
+            /**
+             * @description The workspace used all the key operations its plan allows this month: the gateway refuses
+             *     the operation (`429 operations_limit`), and no versions come.
+             */
+            operations_limit_reached?: boolean;
+            /** Format: int32 */
+            primary_version: number;
+            /** Format: uuid */
+            project_id: string;
+            spec: string;
+            /** @description `enabled`, `disabled` or `pending_deletion`. Only `enabled` carries versions. */
+            state: string;
+            /**
+             * @description The primary version and the asked `version` when it lies in `min_version..=primary_version`;
+             *     empty unless the key is enabled and the agent has a live grant.
+             */
+            versions: components["schemas"]["KmsVersionMaterial"][];
+        };
+        KmsKeyUpdate: {
+            description?: string | null;
+            /** @description Turn the key off (`false`) or on again. A key pending deletion takes neither. */
+            enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description Retire every version below this one (1 to the primary version). Retiring only goes up: tokens made with a
+             *     retired version stay unreadable.
+             */
+            min_version?: number | null;
+            /**
+             * Format: int32
+             * @description Days between automatic rotations; `0` turns automatic rotation off.
+             */
+            rotation_days?: number | null;
+        };
+        /** @description One version of a key. Never the version's material. */
+        KmsKeyVersion: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description An asymmetric version has a public key (`GET .../public-key`). */
+            has_public_key: boolean;
+            /** @description Below the key's `min_version`. */
+            retired: boolean;
+            /** Format: int32 */
+            version: number;
+        };
+        KmsKeyVersionList: {
+            items: components["schemas"]["KmsKeyVersion"][];
+        };
+        /** @description The public key of one version of an asymmetric key. Public: share it freely. */
+        KmsPublicKey: {
+            key_id: string;
+            /**
+             * @description The raw public key (X-Wing 1216 bytes; ML-DSA-65 1952; ML-DSA-87 2592; Ed25519 32; Ed25519+ML-DSA-65 the
+             *     Ed25519 key then the ML-DSA-65 key), standard base64.
+             */
+            public_key: string;
+            spec: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /**
+         * @description `ok`, `denied` or `error`.
+         * @enum {string}
+         */
+        KmsUseOutcome: "ok" | "denied" | "error";
+        /**
+         * @description Why the gateway refused or failed an operation. A closed list, so the ledger holds no free text.
+         * @enum {string}
+         */
+        KmsUseReason: "no_grant" | "operation_not_allowed" | "key_disabled" | "key_pending_deletion" | "version_retired" | "bad_input" | "integrity" | "key_service" | "operations_limit";
+        KmsUseRecorded: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            seq: number;
+        };
+        KmsVerifyRequest: {
+            /** @description The signed message, standard base64 (up to 64 KiB). */
+            message: string;
+            /** @description The signature token the gateway's `sign` returned, standard base64. */
+            signature: string;
+        };
+        KmsVerifyResult: {
+            /**
+             * Format: int32
+             * @description The key version the signature names.
+             */
+            key_version: number;
+            valid: boolean;
+        };
+        /** @description One version's wrapped seed, for the gateway to unwrap. Never the seed. */
+        KmsVersionMaterial: {
+            /** Format: int32 */
+            version: number;
+            /** @description The key service key that wrapped it, e.g. `gateway:v1`. */
+            wrap_key_id: string;
+            /** @description A0-7 `dek-wrap` blob of the seed (binding: org, key id, version, `dek-wrap`), standard base64. */
+            wrapped_key: string;
+        };
         /**
          * @description How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is
          *     for the record.
@@ -3097,7 +4180,13 @@ export interface components {
             /** Format: int64 */
             audit_days: number | null;
             /** Format: int64 */
+            decoys: number | null;
+            /** Format: int64 */
             environments_per_project: number | null;
+            /** Format: int64 */
+            kms_keys: number | null;
+            /** Format: int64 */
+            kms_operations_per_month: number | null;
             /** Format: int64 */
             projects: number | null;
             /** Format: int64 */
@@ -3121,6 +4210,14 @@ export interface components {
              */
             name: string;
         };
+        /** @description Agents by servers: a cell for every pair. */
+        McpAccessMap: {
+            agents: components["schemas"]["McpMapAgent"][];
+            cells: components["schemas"]["McpMapCell"][];
+            servers: components["schemas"]["McpServerRef"][];
+            /** @description More agents matched than the map lists (200). */
+            truncated: boolean;
+        };
         /**
          * @description The outcome of an agent MCP call.
          * @enum {string}
@@ -3131,6 +4228,20 @@ export interface components {
          * @enum {string}
          */
         McpCallReason: "tool_off" | "invalid_arguments" | "tool_error" | "settings_unavailable";
+        McpCatalog: {
+            items: components["schemas"]["McpCatalogEntry"][];
+        };
+        McpCatalogEntry: {
+            auth: components["schemas"]["ServerAuth"];
+            /** @description What `catalog_key` names when a server is connected from this entry. */
+            catalog_key: string;
+            credential_hint: string;
+            display_name: string;
+            docs_url: string;
+            header: string | null;
+            template: string | null;
+            url: string;
+        };
         /** @description A client that signed in to an MCP server. Never carries a token. */
         McpClient: {
             /** @description The OAuth client id (hub) or the agent id (agent layer). */
@@ -3156,6 +4267,153 @@ export interface components {
          * @enum {string}
          */
         McpLayer: "hub" | "agent";
+        /** @description An agent on the map. */
+        McpMapAgent: {
+            agent_id: string;
+            name: string;
+            /** @description The person who connected it; `null` for a service agent. */
+            person_id: string | null;
+        };
+        /** @description What one agent gets on one server, counted by tool. */
+        McpMapCell: {
+            agent_id: string;
+            /**
+             * Format: int32
+             * @description Tools the agent calls freely.
+             */
+            allow: number;
+            /**
+             * Format: int32
+             * @description Tools each call of which waits for a person.
+             */
+            approve: number;
+            /**
+             * Format: int32
+             * @description Tools the agent does not see.
+             */
+            hidden: number;
+            reachable: boolean;
+            server_id: string;
+        };
+        McpRule: {
+            /** Format: date-time */
+            created_at: string;
+            created_by: string | null;
+            effect: components["schemas"]["RuleEffect"];
+            /** Format: date-time */
+            expires_at: string | null;
+            id: string;
+            reason: string | null;
+            risk_max: components["schemas"]["RuleRisk"] | null;
+            server_id: string;
+            /** @description The person, group, project or agent; `null` for the kinds that name none. */
+            subject_id: string | null;
+            subject_kind: components["schemas"]["SubjectKind"];
+            tool_names: string[];
+            tools: components["schemas"]["ToolsKind"];
+        };
+        McpRuleList: {
+            items: components["schemas"]["McpRule"][];
+        };
+        McpServer: {
+            auth: components["schemas"]["ServerAuth"];
+            /** @description The catalog entry it came from; `null` for a custom server. */
+            catalog_key: string | null;
+            /** Format: date-time */
+            created_at: string;
+            created_by: string | null;
+            display_name: string;
+            enabled: boolean;
+            header: string | null;
+            /**
+             * @description A custom server's logo: a PNG, JPEG or WebP data URL. `null` for a catalog server, whose logo the console
+             *     knows by `catalog_key`, and for a custom server without one.
+             */
+            icon: string | null;
+            id: string;
+            project_grant_max: components["schemas"]["GrantMax"];
+            /** @description Moved from an old binding: an agent also needs a relay grant on the secret. */
+            require_secret_grant: boolean;
+            /**
+             * @description The credential's secret. `null` with `secret_header` once the secret was deleted: the gateway then serves
+             *     nothing until a person sets another.
+             */
+            secret_id: string | null;
+            /** Format: int32 */
+            secret_version: number | null;
+            /** @description Unique in the org; the gateway serves the server at `/mcp/upstream/{slug}`. */
+            slug: string;
+            /** @description The group whose members run this server day to day (paid build). */
+            steward_group_id: string | null;
+            /** @description Holds `{secret}` once; never the secret. */
+            template: string | null;
+            /** Format: date-time */
+            updated_at: string;
+            url: string;
+        };
+        /** @description What an agent gets on one server. */
+        McpServerAccess: {
+            /** @description Whether the agent sees the server at all. */
+            reachable: boolean;
+            server: components["schemas"]["McpServerRef"];
+            tools: components["schemas"]["ToolAnswer"][];
+        };
+        /** @description Set or remove a custom server's logo. */
+        McpServerIcon: {
+            /** @description A base64 PNG, JPEG or WebP data URL of at most 64 KB; `null` removes it. */
+            icon: string | null;
+        };
+        McpServerList: {
+            items: components["schemas"]["McpServer"][];
+        };
+        /** @description Fields to change. The URL and the credential are for owners and admins; a steward may change `enabled`. */
+        McpServerPatch: {
+            credential?: components["schemas"]["ServerCredential"] | null;
+            display_name?: string | null;
+            enabled?: boolean | null;
+            project_grant_max?: components["schemas"]["GrantMax"] | null;
+            url?: string | null;
+        };
+        /** @description One server, as the views that span servers name it. */
+        McpServerRef: {
+            /** @description The catalog entry, whose logo the console knows; `null` for a custom server. */
+            catalog_key: string | null;
+            display_name: string;
+            /** @description A custom server's uploaded logo. */
+            icon: string | null;
+            server_id: string;
+            /** @description On, and holding its secret when it needs one. */
+            serving: boolean;
+            slug: string;
+        };
+        McpTool: {
+            /**
+             * Format: date-time
+             * @description When the server last changed the tool's description: its review was cleared then.
+             */
+            changed_at: string | null;
+            destructive_hint: boolean | null;
+            /** Format: date-time */
+            first_seen: string;
+            /** Format: date-time */
+            last_seen: string;
+            name: string;
+            /** @description What the server says about the tool; a hint, not a review. */
+            read_only_hint: boolean | null;
+            /** Format: date-time */
+            reviewed_at: string | null;
+            reviewed_by: string | null;
+            risk: components["schemas"]["ToolRisk"];
+            title: string | null;
+        };
+        /**
+         * @description What an agent gets on one tool.
+         * @enum {string}
+         */
+        McpToolDecision: "allow" | "approve" | "hide";
+        McpToolList: {
+            items: components["schemas"]["McpTool"][];
+        };
         /** @description One tool and whether it is on for this org. */
         McpToolSetting: {
             /** @description What the tool does when the org has not changed it. */
@@ -3219,6 +4477,11 @@ export interface components {
             issuer: string;
             /** @description How the user signed in for this request's token. */
             login: components["schemas"]["LoginMethod"];
+            /**
+             * @description The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails
+             *     show times in it. Null until a console saves one, and emails then show GMT.
+             */
+            time_zone: string | null;
             /** @description The user's public id (`usr_` and 14 characters). */
             user_id: string;
         };
@@ -3362,6 +4625,31 @@ export interface components {
              */
             token_jti?: string | null;
         };
+        NewAuthority: {
+            /** @description Default `ml-dsa-65`. */
+            algorithm?: string | null;
+            /** @description Where relying parties will fetch its revocation list (you serve the file `GET .../crl` answers). */
+            crl_url?: string | null;
+            excluded_dns?: string[];
+            /** @description What the workspace calls it (1 to 100 characters, unique in the workspace). */
+            name: string;
+            /** @description The authority that signs it: makes an intermediate. Without one, a root. */
+            parent_id?: string | null;
+            /**
+             * Format: int32
+             * @description How many intermediates may follow it. Default: no limit for a root, 0 for an intermediate.
+             */
+            path_len?: number | null;
+            /** @description The DNS names it may issue for, and every name under them. */
+            permitted_dns?: string[];
+            subject: components["schemas"]["NewSubject"];
+            /**
+             * Format: int32
+             * @description Default 3650 for a root, 1825 for an intermediate (at most 25 and 10 years). An intermediate never outlives
+             *     its parent.
+             */
+            validity_days?: number | null;
+        };
         /** @description Body of `PUT /v1/me/avatar`. */
         NewAvatar: {
             /**
@@ -3369,6 +4657,18 @@ export interface components {
              *     and scales the chosen file to a small square before it sends it.
              */
             avatar: string;
+        };
+        NewCertificate: {
+            /** @description The certificate request (PEM `CERTIFICATE REQUEST`), signed by the key the certificate is for. */
+            csr: string;
+            names?: components["schemas"]["CertificateNames"] | null;
+            /** @description `server` (default), `client` or `server_client`. */
+            profile?: string | null;
+            /**
+             * Format: int32
+             * @description Default 90, at most 398. Never past the authority's own end.
+             */
+            validity_days?: number | null;
         };
         NewConnection: {
             /** @description One of the provider's sign-in methods. */
@@ -3425,6 +4725,13 @@ export interface components {
             /** @description Members of the workspace to give to, by user public id. */
             users?: string[];
         };
+        /** @description An admin hold to place: what it stops and why. */
+        NewHold: {
+            /** @description Shown to the workspace's people while the hold stands (1 to 500 characters). */
+            reason: string;
+            /** @description `changes`, `agents`, `relay`, or a name a feature checks. */
+            stops: string[];
+        };
         /**
          * @description One human audit event. A kind, the user and the issuer host only: no subject, email, token
          *     or claim text can reach the ledger.
@@ -3446,6 +4753,41 @@ export interface components {
             /** @description Trimmed and lower-cased before it is checked: an invite is bound to that exact form. */
             email: string;
             role: components["schemas"]["OrgRole"];
+        };
+        NewKmsGrant: {
+            agent_id: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            operations: string[];
+        };
+        NewKmsKey: {
+            description?: string;
+            /** @description 1 to 100 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit; unique in the project. */
+            name: string;
+            project_id: string;
+            /**
+             * Format: int32
+             * @description Rotate automatically every this many days (1 to 3650). Leave out for manual rotation only.
+             */
+            rotation_days?: number | null;
+            /** @description One of the specs in [`KmsKey::spec`]. Defaults to `aes-256-gcm`. */
+            spec?: string | null;
+        };
+        /** @description One use of a key by an agent, as the gateway saw it. Ids and codes only. */
+        NewKmsUse: {
+            /** Format: uuid */
+            agent_id: string;
+            /** Format: uuid */
+            key_id: string;
+            /**
+             * Format: int32
+             * @description The key version used, when one was.
+             */
+            key_version?: number | null;
+            /** @description One of the eight operations. */
+            operation: string;
+            outcome: components["schemas"]["KmsUseOutcome"];
+            reason?: components["schemas"]["KmsUseReason"] | null;
         };
         /**
          * @description One agent MCP call, as the gateway records it: who, which tool, and how it ended. There is no
@@ -3471,6 +4813,34 @@ export interface components {
              */
             tool: string;
         };
+        /** @description A rule as a client sends it: [`NewMcpRule`] with `subject_id` as text, since a person is named by public id. */
+        NewMcpRuleBody: {
+            effect: components["schemas"]["RuleEffect"];
+            /** Format: date-time */
+            expires_at?: string | null;
+            reason?: string | null;
+            risk_max?: components["schemas"]["RuleRisk"] | null;
+            /** @description Required for `user`, `group`, `project` and `agent`: the person, group, project or agent's id. */
+            subject_id?: string | null;
+            subject_kind: components["schemas"]["SubjectKind"];
+            /** @description Required for `tools: named`: 1 to 200 tool names. */
+            tool_names?: string[] | null;
+            tools: components["schemas"]["ToolsKind"];
+        };
+        NewMcpServer: {
+            /** @description A catalog entry: its URL and credential shape are used. Leave out for a custom server. */
+            catalog_key?: string | null;
+            credential: components["schemas"]["ServerCredential"];
+            display_name: string;
+            /** @description Defaults to `true`. */
+            enabled?: boolean | null;
+            /** @description A custom server's logo: a base64 PNG, JPEG or WebP data URL of at most 64 KB. Not for a catalog server. */
+            icon?: string | null;
+            project_grant_max?: components["schemas"]["GrantMax"] | null;
+            slug: string;
+            /** @description Required for a custom server: an https URL with no credentials, query or fragment. */
+            url?: string | null;
+        };
         /**
          * @description One MCP upstream proxy call, as the gateway records it. There is no field for arguments, a
          *     result or the upstream credential.
@@ -3491,6 +4861,11 @@ export interface components {
             outcome: components["schemas"]["McpUpstreamOutcome"];
             phase: components["schemas"]["McpUpstreamPhase"];
             reason?: components["schemas"]["McpUpstreamReason"] | null;
+            /**
+             * Format: uuid
+             * @description The MCP access rule that decided the call, when an org server's rules did.
+             */
+            rule_id?: string | null;
             /**
              * Format: uuid
              * @description The verified agent token's `jti`, so the event is tagged with the session it belongs to
@@ -3681,6 +5056,17 @@ export interface components {
             max_views: number;
             pasted?: components["schemas"]["PastedValue"] | null;
             secret?: components["schemas"]["SharedSecret"] | null;
+        };
+        /** @description The parts of a distinguished name people fill in. */
+        NewSubject: {
+            /** @example Acme Root CA */
+            common_name: string;
+            /** @description Two-letter country code. */
+            country?: string | null;
+            locality?: string | null;
+            organization?: string | null;
+            organizational_unit?: string | null;
+            state?: string | null;
         };
         NewSync: {
             auto_sync?: boolean;
@@ -4162,7 +5548,7 @@ export interface components {
             description?: string | null;
             name?: string | null;
         };
-        /** @description Body of `PATCH /v1/me`. Only the display name can change. */
+        /** @description Body of `PATCH /v1/me`: the display name and the time zone. Fields left out stay. */
         PatchMe: {
             /**
              * @description The new display name (trimmed, 1 to 100 characters), or null to go back to the name the
@@ -4171,6 +5557,12 @@ export interface components {
             display_name?: string | null;
             /** @description Refused with `403`: the email comes from the sign-in provider and cannot be changed here. */
             email?: string | null;
+            /**
+             * @description The browser's IANA time zone (`Asia/Jerusalem`), which emails then show times in, or null to
+             *     go back to GMT. A console sends it when the browser's zone differs from the saved one. Left
+             *     out, it stays.
+             */
+            time_zone?: string | null;
         };
         PatchMember: {
             role: components["schemas"]["OrgRole"];
@@ -4186,6 +5578,10 @@ export interface components {
              * @description How many sessions a revoke-all ended.
              */
             count?: number | null;
+            /** @description A hold's key (`billing.suspension`), for `workspace.held` and `workspace.released`. */
+            hold?: string | null;
+            /** @description The upstream host a gateway event names, when the gateway recorded one. */
+            host?: string | null;
             kind: components["schemas"]["Kind"];
             /** @description A console route (`#/...` without the hash), never an external URL. */
             link: string;
@@ -4193,6 +5589,15 @@ export interface components {
             object_name?: string | null;
             /** @description RFC 3339, UTC. */
             occurred_at: string;
+            /**
+             * @description Why the gateway refused a request: the ledger's outcome code (`no_grant`, `denied`,
+             *     `denied_address`).
+             */
+            reason?: string | null;
+            /** @description The secret a gateway event was about, by name (`production / STRIPE_KEY`). */
+            secret_name?: string | null;
+            /** @description What a hold stops: `changes`, `agents`, `relay`. */
+            stops?: string[] | null;
         };
         /** @description Who acted: a person (their email), an agent (its name) or Locksmith itself. */
         PayloadActor: {
@@ -4570,6 +5975,13 @@ export interface components {
         Restriction: {
             restricted: boolean;
         };
+        Revocation: {
+            /**
+             * @description `unspecified` (default), `key_compromise`, `ca_compromise`, `affiliation_changed`, `superseded`,
+             *     `cessation_of_operation` or `privilege_withdrawn`.
+             */
+            reason?: string | null;
+        };
         /** @description One agent whose MCP access was revoked. */
         RevokedAgentClient: {
             /** Format: uuid */
@@ -4583,6 +5995,10 @@ export interface components {
             /** Format: int64 */
             revoked: number;
         };
+        /** @enum {string} */
+        RuleEffect: "allow" | "approve" | "deny";
+        /** @enum {string} */
+        RuleRisk: "read" | "write" | "destructive";
         /**
          * @description An environment's seal key: the public half and the core's hybrid signature over
          *     (org, environment, key id, public key). Public data only: the wrapped private key is never
@@ -4676,6 +6092,32 @@ export interface components {
             version: number;
             /** @description A0-7 `dek-wrap` blob (the KMS-wrapped data key), standard base64 with padding. */
             wrapped_dek: string;
+        };
+        /** @description A tool as the gateway saw it in the server's `tools/list`. */
+        SeenTool: {
+            /** @description SHA-256 of the tool's description, lowercase hex. */
+            description_sha256?: string | null;
+            destructive_hint?: boolean | null;
+            name: string;
+            read_only_hint?: boolean | null;
+            title?: string | null;
+        };
+        /** @enum {string} */
+        ServerAuth: "none" | "secret_header";
+        /** @description How the gateway signs in to a server. */
+        ServerCredential: {
+            auth: components["schemas"]["ServerAuth"];
+            /** @description Defaults to the catalog entry's, or `Authorization`. */
+            header?: string | null;
+            /** @description Required for `secret_header`; a secret that no gateway binding and no other server uses. */
+            secret_id?: string | null;
+            /**
+             * Format: int32
+             * @description Defaults to 1.
+             */
+            secret_version?: number | null;
+            /** @description Defaults to the catalog entry's, or `Bearer {secret}`. */
+            template?: string | null;
         };
         /**
          * @description Why a relayed Postgres session ended (`db.session.closed`).
@@ -4832,7 +6274,14 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @enum {string} */
+        SubjectKind: "everyone" | "user_agents" | "service_agents" | "user" | "group" | "project" | "agent";
         Sync: {
+            /**
+             * Format: int32
+             * @description Runs in a row that failed (0 after one that worked, or after a change).
+             */
+            attempts: number;
             /** @description Run by itself when a value of the environment changes. */
             auto_sync: boolean;
             connection_id: string;
@@ -4852,6 +6301,12 @@ export interface components {
              */
             managed: number;
             name: string;
+            /**
+             * Format: date-time
+             * @description When it runs by itself next: a short while after a change, or the next try after a failure that may pass.
+             *     Unset when nothing is planned (it is up to date, `auto_sync` is off, or it stopped retrying).
+             */
+            next_run_at?: string | null;
             options: components["schemas"]["SyncSettings"];
             project_id: string;
             provider: string;
@@ -4894,9 +6349,15 @@ export interface components {
             /** @description The environment's keys to write, by secret id and version. */
             entries: components["schemas"]["SpecSecret"][];
             environment_name: string;
+            /**
+             * @description An owner or admin set where the connection points, so the gateway may reach a host on the
+             *     install's internal list for it (as it does for a binding an owner or admin saved).
+             */
+            internal_allowed: boolean;
             /** @description Remote names the sync wrote before. */
             managed: string[];
             options: components["schemas"]["SyncSettings"];
+            org_public_id: string;
             project_name: string;
             provider: string;
             scope: {
@@ -4904,6 +6365,8 @@ export interface components {
             };
             /** Format: uuid */
             sync_id: string;
+            /** @description The sync's and its workspace's public ids, for the gateway's log (never a uuid there). */
+            sync_public_id: string;
         };
         /** @description Only the fields given change. */
         SyncUpdate: {
@@ -4916,20 +6379,45 @@ export interface components {
         };
         /** @enum {string} */
         TestState: "queued" | "unavailable";
+        ToolAnswer: {
+            decision: components["schemas"]["McpToolDecision"];
+            name: string;
+            /** @description Why a tool is hidden: `server_off`, `no_rule` or `denied`. */
+            reason: string | null;
+            /** @description The rule that decided; `null` when none did. */
+            rule_id: string | null;
+        };
         /**
          * @description What the gateway's tool policy does with an MCP tool (`mcp` bindings).
          * @enum {string}
          */
         ToolDecision: "allow" | "hide" | "deny" | "hold";
+        ToolReview: {
+            risk: components["schemas"]["ToolRisk"];
+        };
+        /** @enum {string} */
+        ToolRisk: "unreviewed" | "read" | "write" | "destructive";
         /** @description One per-tool rule of an `mcp` binding. The tool name is the upstream's own, never a value. */
         ToolRule: {
             decision: components["schemas"]["ToolDecision"];
             name: string;
         };
+        /** @enum {string} */
+        ToolsKind: "all" | "risk" | "named";
         /** @description How many the workspace has now, for the limits the API counts. */
         Usage: {
             /** Format: int64 */
             agents: number;
+            /**
+             * Format: int64
+             * @description KMS keys, except those whose deletion date has passed.
+             */
+            kms_keys: number;
+            /**
+             * Format: int64
+             * @description Successful KMS operations this calendar month (UTC).
+             */
+            kms_operations_this_month: number;
             /** Format: int64 */
             projects: number;
             /**
@@ -4982,6 +6470,10 @@ export interface components {
              * @description The external OIDC token (GitHub Actions or Kubernetes). Used once, never stored or logged.
              */
             token: string;
+        };
+        /** @description The workspace's live holds, oldest first. Empty when nothing is stopped. */
+        WorkspaceHolds: {
+            items: components["schemas"]["Hold"][];
         };
     };
     responses: never;
@@ -5221,6 +6713,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -5364,6 +6865,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -5463,6 +6973,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -5537,6 +7056,15 @@ export interface operations {
             };
             /** @description Unsupported media type */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5685,6 +7213,108 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decide_mcp_tools: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionsAnswer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -5825,6 +7455,234 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_internal_workspace_holds: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the service acts for */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceHolds"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    append_kms_use: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the agent belongs to */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKmsUse"];
+            };
+        };
+        responses: {
+            /** @description Appended */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsUseRecorded"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_internal_kms_key_material: {
+        parameters: {
+            query: {
+                /** @description The agent asking. Its grant decides `operations`. */
+                agent_id: string;
+                /**
+                 * @description The version a ciphertext, signature or MAC names, when the operation reads one. The answer
+                 *     carries the primary version and this one (when it is still live), never the whole history.
+                 */
+                version?: number;
+            };
+            header: {
+                /** @description The org the agent belongs to */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key's state, the agent's operations and the wrapped versions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKeyMaterial"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -5899,6 +7757,15 @@ export interface operations {
             };
             /** @description Unsupported media type */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5989,6 +7856,15 @@ export interface operations {
             };
             /** @description Unsupported media type */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6206,6 +8082,74 @@ export interface operations {
             };
             /** @description Unsupported media type */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_certificate_issuance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Issuance id */
+                issuance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The issuance: the authority's wrapped key and chain, and the certificate or list to sign */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6431,6 +8375,15 @@ export interface operations {
             };
             /** @description Unsupported media type */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6672,6 +8625,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -6731,6 +8693,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6812,6 +8783,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7002,6 +8982,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7460,6 +9449,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -7585,6 +9583,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -7659,6 +9666,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7942,6 +9958,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -8003,6 +10028,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8133,6 +10167,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8537,6 +10580,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -8596,6 +10648,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8684,6 +10745,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -8711,6 +10781,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntitlementsResponse"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_flags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagsResponse"];
                 };
             };
             /** @description Missing or invalid org binding */
@@ -8865,6 +10991,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -8946,6 +11081,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -9005,6 +11149,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9076,6 +11229,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9226,6 +11388,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -9279,6 +11450,2148 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_kms_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKmsKey"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_kms_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_kms_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KmsKeyUpdate"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    schedule_kms_key_deletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KmsKeyDeletion"];
+            };
+        };
+        responses: {
+            /** @description Scheduled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancel_kms_key_deletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_kms_grants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsGrantList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_kms_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKmsGrant"];
+            };
+        };
+        responses: {
+            /** @description Given */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsGrant"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_kms_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+                /** @description Grant id */
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_kms_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+                /** @description Grant id */
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KmsGrantUpdate"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsGrant"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_kms_public_key: {
+        parameters: {
+            query?: {
+                /** @description The version; the primary version when left out. */
+                version?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The public key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsPublicKey"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rotate_kms_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rotated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    verify_kms_signature: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KmsVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Whether it holds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsVerifyResult"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_kms_key_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKeyVersionList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_agent_mcp_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By server slug */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentMcpAccess"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_mcp_access_map: {
+        parameters: {
+            query?: {
+                /** @description Only the agents that work in this project (the caller needs a role on it). */
+                project_id?: string;
+                /** @description Only the caller's own agents. */
+                mine?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agents by name, servers by slug */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAccessMap"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_catalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpCatalog"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_rules_across_servers: {
+        parameters: {
+            query?: {
+                /** @description The rules whose subject is this project (the caller needs a role on it). */
+                project_id?: string;
+                /** @description The rules that name the caller, a group they are in, or one of their own agents. */
+                mine?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpRuleList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_servers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By slug */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMcpServer"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpServerPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_mcp_access: {
+        parameters: {
+            query: {
+                /** @description The agent to check. */
+                agent_id: string;
+            };
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCheck"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_mcp_server_icon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpServerIcon"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpRuleList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_mcp_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMcpRuleBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpRule"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_mcp_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+                /** @description Rule id */
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_server_tools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpToolList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    review_mcp_tool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+                /** @description Tool name */
+                tool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolReview"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpTool"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9563,6 +13876,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -9697,6 +14019,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -9775,6 +14106,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -9842,6 +14182,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9979,6 +14328,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Too soon after the last code */
             429: {
                 headers: {
@@ -10066,6 +14424,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -10137,6 +14504,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10271,6 +14647,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10461,6 +14846,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11210,6 +15604,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -11344,6 +15747,245 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_workspace_holds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceHolds"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    place_workspace_hold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The hold's key, such as `admin.agents` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewHold"];
+            };
+        };
+        responses: {
+            /** @description The workspace's live holds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceHolds"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lift_workspace_hold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The hold's key, such as `admin.agents` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lifted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -11471,6 +16113,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11626,6 +16277,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -11685,6 +16345,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11887,6 +16556,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -11968,6 +16646,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -12042,6 +16729,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12185,6 +16881,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -12255,6 +16960,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12452,6 +17166,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -12577,6 +17300,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -12651,6 +17383,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12734,6 +17475,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -12803,6 +17553,728 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_certificate_authorities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorityList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_certificate_authority: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAuthority"];
+            };
+        };
+        responses: {
+            /** @description Made and active */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Authority"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_certificate_authority: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Authority id (`ca_...`) */
+                ca_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The authority */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Authority"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    issue_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The issuing authority (`ca_...`) */
+                ca_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCertificate"];
+            };
+        };
+        responses: {
+            /** @description Issued */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCertificate"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_certificate_authority_chain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Authority id (`ca_...`) */
+                ca_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PEM, the authority first and the root last */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pem-certificate-chain": string;
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_certificate_revocation_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Authority id (`ca_...`) */
+                ca_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description DER */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pkix-crl": number[];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    disable_certificate_authority: {
+        parameters: {
+            query?: {
+                /**
+                 * @description For an intermediate: `cessation_of_operation` (the default), `key_compromise`, `ca_compromise`,
+                 *     `superseded`, `affiliation_changed`, `privilege_withdrawn` or `unspecified`. A root takes none: it is on
+                 *     no list, so take it out of trust stores instead.
+                 */
+                reason?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Authority id (`ca_...`) */
+                ca_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Turned off */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Authority"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_certificates: {
+        parameters: {
+            query?: {
+                /** @description Only this authority's certificates. */
+                ca_id?: string;
+                /** @description Only certificates that are not revoked and expire within this many days (expired ones included). */
+                expires_within_days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first (soonest to expire first with `expires_within_days`) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Certificate id (`crt_...`) */
+                certificate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The certificate */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCertificate"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revoke_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Certificate id (`crt_...`) */
+                certificate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Revocation"];
+            };
+        };
+        responses: {
+            /** @description Revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCertificate"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12940,6 +18412,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13088,6 +18569,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -13213,6 +18703,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -13294,6 +18793,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -13368,6 +18876,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13599,6 +19116,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -13728,6 +19254,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -13811,6 +19346,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -13887,6 +19431,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14115,6 +19668,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -14248,6 +19810,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -14333,6 +19904,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -14411,6 +19991,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14516,6 +20105,15 @@ export interface operations {
             };
             /** @description Unsupported media type */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14682,7 +20280,84 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service or key service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_kms_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsKeyList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -14824,6 +20499,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -14885,6 +20569,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15038,6 +20731,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -15175,6 +20877,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -15272,6 +20983,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -15341,6 +21061,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -15400,6 +21129,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15481,6 +21219,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15704,6 +21451,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Service unavailable */
             503: {
                 headers: {
@@ -15822,6 +21578,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

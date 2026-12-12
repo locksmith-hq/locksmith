@@ -504,6 +504,80 @@ pub async fn sync_agent(
     Ok(())
 }
 
+/// Revoke the agent grants into production that their giver could not give now (security review 2026-12-11, M1).
+/// Someone who does not manage a project may give a service agent keys, or a whole environment, that are not in
+/// production; once the environment is tagged production, or `protect_production` is switched on, those grants would
+/// keep relaying production values. Runs when either happens: `environment` names the newly tagged environment, or
+/// `None` covers every production environment. Only while `protect_production` is on; a grant whose giver is unknown
+/// (made by this policy service, or before givers were recorded with no person in the ledger) stays. A person's agent
+/// is left to [`sync_agent`]. Each revoke is a ledger event by the `policy` service. Answers how many were revoked.
+///
+/// The giver is judged by their role *now*, as the owner chose ("revoke grants from people who don't manage the
+/// project now"): a grant a manager gave stays only while they still manage the project or are still in the
+/// workspace. So re-tagging, or switching the policy off and on, also ends production grants from a removed or
+/// demoted manager; a manager gives them again in one step. Grants are never revoked while the policy stays as it is.
+pub async fn revoke_unmanaged_production_grants(
+    c: &mut PgConnection,
+    source: Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    environment: Option<Uuid>,
+) -> Result<usize, ApiError> {
+    if !enabled(c, PolicyKey::ProtectProduction).await? {
+        return Ok(0);
+    }
+    // (grant, agent, project, giver, is a scope grant) into production environments, service agents only.
+    let rows: Vec<(Uuid, Uuid, Uuid, Uuid, bool)> = sql::query_as(
+        "SELECT g.id, g.agent_id, s.project_id, g.created_by, false FROM agent_grants g \
+         JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
+         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL \
+         UNION ALL \
+         SELECT g.id, g.agent_id, g.project_id, g.created_by, true FROM agent_scope_grants g \
+         JOIN environments e ON e.org_id = g.org_id AND e.id = g.environment_id \
+         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL",
+    )
+    .bind(environment)
+    .fetch_all(&mut *c)
+    .await?;
+    let mut scopes: BTreeMap<Uuid, Option<(Caller, ProjectScope)>> = BTreeMap::new();
+    let mut revoked = 0;
+    for (grant_id, agent_id, project_id, giver, scope_grant) in rows {
+        if agent_person(c, agent_id).await?.is_some() {
+            continue;
+        }
+        if let std::collections::btree_map::Entry::Vacant(e) = scopes.entry(giver) {
+            let found = match person_caller(c, org_id, giver).await? {
+                Some(caller) => {
+                    let scope = Access::for_caller(source.clone(), caller).scope(c).await?;
+                    Some((caller, scope))
+                }
+                None => None,
+            };
+            e.insert(found);
+        }
+        let manages = scopes[&giver]
+            .as_ref()
+            .is_some_and(|(caller, scope)| manages_production(caller, scope, project_id));
+        if manages {
+            continue;
+        }
+        let delete = if scope_grant {
+            sql::query("DELETE FROM agent_scope_grants WHERE id = $1")
+        } else {
+            sql::query("DELETE FROM agent_grants WHERE id = $1")
+        };
+        delete.bind(grant_id).execute(&mut *c).await?;
+        audit::append(
+            c,
+            org_id,
+            &audit::grant_revoked(POLICY_ACTOR, grant_id, agent_id),
+        )
+        .await?;
+        revoked += 1;
+    }
+    Ok(revoked)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

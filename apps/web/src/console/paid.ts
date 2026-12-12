@@ -25,6 +25,16 @@ export interface Paid {
    * while no billing is connected; without it a real workspace's plan cannot be changed from the open console.
    */
   changePlan?: (plan: PlanId) => Promise<Entitlements>;
+  /**
+   * A notice shown above every page, such as a licence that ends soon or has lapsed. It draws nothing when there is
+   * nothing to say, and decides from the viewer's role whether to say it.
+   */
+  Banner?: ComponentType<{ isAdmin: boolean; owner: boolean }>;
+  /**
+   * Hold owners whose holds the Banner already explains ("billing"): the open console's hold notice leaves holds with
+   * these key owners out, so a held workspace never reads the same thing twice.
+   */
+  holdOwners?: string[];
 }
 
 /** A user or group given a role in a new project. `key` is the user's email or the group's id. */
@@ -59,4 +69,6 @@ export function registerPaid(more: Partial<Paid>) {
   if (more.plans) paid.plans = more.plans;
   if (more.projectAccess) paid.projectAccess = more.projectAccess;
   if (more.changePlan) paid.changePlan = more.changePlan;
+  if (more.Banner) paid.Banner = more.Banner;
+  if (more.holdOwners) paid.holdOwners = [...(paid.holdOwners ?? []), ...more.holdOwners];
 }

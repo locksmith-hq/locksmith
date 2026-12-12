@@ -5,7 +5,6 @@ import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { CodeBlock, CodeBlockContent, CodeBlockHeader, CodeBlockTitle } from "@locksmith-hq/ui/code-block";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@locksmith-hq/ui/command";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import {
   Field,
@@ -63,15 +62,18 @@ import {
   HEADER_AUTH,
   secretsOf,
   sourceLabel,
+  isInternalHost,
   specOf,
   uniqueName,
   useBindings,
   withAuth,
 } from "./bindings-data";
 import { type Secret, label, useReqs, useSecrets } from "./gateway-data";
+import { SecretPicker } from "./secret-picker";
 import "./gateway.css";
 
-const ORDER: BindingKind[] = ["http", "mcp", "git", "aws"];
+// MCP servers are connected on their own page (MCP servers), with rules per tool: the API refuses a new `mcp` binding.
+const ORDER: BindingKind[] = ["http", "git", "aws"];
 const KIND_ICON = KIND_ICONS as Record<BindingKind, KindIconComponent>;
 const KIND_ABOUT: Record<BindingKind, string> = {
   http: "Any https API, like Stripe or Jira.",
@@ -79,23 +81,6 @@ const KIND_ABOUT: Record<BindingKind, string> = {
   git: "Clone, fetch or push repositories.",
   aws: "Short-lived credentials from a role.",
 };
-
-/** The secret as one row: icon, name and where it lives. */
-function SecretRow({ s }: { s: Secret }) {
-  return (
-    <>
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-        <KeyRound className="size-4" />
-      </span>
-      <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="mono truncate text-sm font-medium">{s.name}</span>
-        <span className="truncate text-xs text-muted-foreground">
-          {s.project} · {s.env}
-        </span>
-      </span>
-    </>
-  );
-}
 
 /** A binding's kind as one row, for editing, where the kind cannot change. */
 function KindRow({ kind, where }: { kind: BindingKind; where?: string }) {
@@ -462,45 +447,16 @@ function BindingPanel({
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
             <Field data-invalid={!!err("secret") || undefined}>
               <FieldLabel id="binding-secret">Secret</FieldLabel>
-              {secret ? (
-                <Item variant="outline" className="flex-nowrap gap-3 px-3 py-2.5">
-                  <SecretRow s={secret} />
-                  <ItemActions>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        set({ secretId: "" });
-                        setGuess(null);
-                      }}
-                      aria-label={`Change secret: ${secret.name}`}
-                    >
-                      Change
-                    </Button>
-                  </ItemActions>
-                </Item>
-              ) : (
-                <Command label="Search secrets" className="h-auto border shadow-none">
-                  <CommandInput autoFocus placeholder="Search secrets" />
-                  <CommandList className="max-h-72">
-                    <CommandEmpty>No secret matches.</CommandEmpty>
-                    <CommandGroup>
-                      {offered.map((s) => (
-                        <CommandItem
-                          key={s.id}
-                          value={s.id}
-                          keywords={[s.name, s.project, s.env]}
-                          onSelect={() => pick(s)}
-                          className="gap-3"
-                        >
-                          <SecretRow s={s} />
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
-              )}
+              <SecretPicker
+                chosen={secret}
+                offered={offered}
+                onPick={pick}
+                onClear={() => {
+                  set({ secretId: "" });
+                  setGuess(null);
+                }}
+                autoFocus
+              />
               {err("secret") ? (
                 <FieldError>{err("secret")}</FieldError>
               ) : (
@@ -537,6 +493,10 @@ function BindingPanel({
                         icon: KIND_ICON[id],
                       }))}
                     />
+                    <FieldDescription>
+                      An MCP server? Connect it under <a href="#/access/mcp-servers">MCP servers</a>, where you choose
+                      which agents may use which tools.
+                    </FieldDescription>
                   </FieldSet>
                 )}
 
@@ -783,7 +743,12 @@ function BindingPanel({
                         Off: the gateway signs each call. On: the agent gets credentials that expire within the hour.
                       </FieldDescription>
                     </FieldContent>
-                    <Switch id="binding-vend" checked={f.vend} onCheckedChange={(vend) => set({ vend })} />
+                    <Switch
+                      data-plain=""
+                      id="binding-vend"
+                      checked={f.vend}
+                      onCheckedChange={(vend) => set({ vend })}
+                    />
                   </Field>
                 )}
 
@@ -1094,8 +1059,8 @@ function Bindings({ say }: PageProps) {
       )}
       {domains.length === 0 ? (
         <Empty icon="http">
-          <b>No bindings yet.</b> They appear as secrets are saved and used. Add one by hand for a Git host, AWS role or
-          MCP server, or to choose the address yourself.
+          <b>No bindings yet.</b> They appear as secrets are saved and used. Add one by hand for a Git host or AWS role,
+          or to choose the address yourself. MCP servers have their own page.
         </Empty>
       ) : (
         <div className="table-wrap">
@@ -1140,7 +1105,28 @@ function Bindings({ say }: PageProps) {
                         }}
                       >
                         <span className="mono strong whitespace-nowrap">{d.label}</span>
-                        <Kinds kinds={d.kinds} />
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <Kinds kinds={d.kinds} />
+                          {isInternalHost(d.label) && (
+                            <Badge variant="secondary" title="A host on your own network">
+                              Internal
+                            </Badge>
+                          )}
+                          {[...new Set(d.bindings.map((b) => b.source ?? "manual"))].map((src) => (
+                            <Badge
+                              key={src}
+                              variant={src === "first_use" ? "outline" : "secondary"}
+                              className={src === "first_use" ? "text-(--warning-text)" : undefined}
+                              title={
+                                src === "first_use"
+                                  ? "Bound to the host an agent called first. Check that it is the service you meant."
+                                  : undefined
+                              }
+                            >
+                              {sourceLabel(src)}
+                            </Badge>
+                          ))}
+                        </span>
                       </button>
                     </TableCell>
                     <TableCell>

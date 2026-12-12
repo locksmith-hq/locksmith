@@ -455,12 +455,13 @@ pub async fn authorize(
                 audit::append(c, org_id, &audit::agent_created(org.actor(), agent_id)).await?;
                 for secret_id in &ids {
                     let grant_id: Uuid = sql::query_scalar(
-                        "INSERT INTO agent_grants (org_id, agent_id, secret_id, mode) \
-                         VALUES ($1, $2, $3, 'relay') RETURNING id",
+                        "INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, created_by) \
+                         VALUES ($1, $2, $3, 'relay', $4) RETURNING id",
                     )
                     .bind(org_id)
                     .bind(agent_id)
                     .bind(secret_id)
+                    .bind(org.user)
                     .fetch_one(&mut *c)
                     .await?;
                     let event = audit::grant_created(
@@ -690,6 +691,16 @@ async fn exchange(
                 let challenge: String = row.try_get("code_challenge")?;
                 if !clients::pkce_matches(verifier.expose_secret(), &challenge) {
                     return Err(TokenError::Grant("code_verifier does not match"));
+                }
+                // Only once the code and its verifier are proven: no agent signs in to a
+                // workspace whose holds stop agents, and the refusal rolls back, so the code
+                // stays unused. A forged code learns nothing about the workspace's holds.
+                if crate::holds::active(&mut *c, org_id)
+                    .await?
+                    .stopping(crate::holds::stop::AGENTS)
+                    .is_some()
+                {
+                    return Err(super::agents::held_error().into());
                 }
                 let agent_id: Uuid = row.try_get("agent_id")?;
                 let (secret, hash) = agents::new_enrollment(org_id, agent_id).await?;

@@ -58,6 +58,8 @@ pub struct Embedded {
     /// Makes environment seal keys in this process. Used instead of the HTTP client to the
     /// core; `LOCKSMITH_CORE_URL` is then not read.
     pub seal_keys: Option<Arc<dyn SealKeySource>>,
+    /// Makes certificate authority keys in this process. Used instead of the HTTP client to the core.
+    pub ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
     /// Polled for as long as the API serves. It is dropped at shutdown; if it ends first, the
     /// API shuts down and [`run_with`] answers with a failure.
     pub companion: Option<Companion>,
@@ -100,6 +102,7 @@ where
         Err(e) => {
             tracing_subscriber::fmt()
                 .with_env_filter(env_filter())
+                .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
                 .init();
             tracing::error!(error = %e, "invalid configuration");
             return ExitCode::FAILURE;
@@ -251,6 +254,14 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        // Certificate authorities sign after the root at the gateway, the only service that unwraps their keys.
+        match crate::pki::GatewayCaSigner::new(url, token) {
+            Ok(g) => state = state.with_ca_signer(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
         match crate::sync_run::GatewaySyncRunner::new(url, token) {
             Ok(g) => state = state.with_sync_runner(Arc::new(g)),
             Err(e) => {
@@ -376,6 +387,20 @@ where
     let Ok(embedded) = embed().await else {
         return ExitCode::FAILURE;
     };
+    match (embedded.ca_keys, &config.core) {
+        (Some(keys), _) => state = state.with_ca_keys(keys),
+        (None, Some(core)) => match crate::pki::CoreCaKeys::new(core) {
+            Ok(keys) => state = state.with_ca_keys(Arc::new(keys)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid core configuration");
+                return ExitCode::FAILURE;
+            }
+        },
+        (None, None) => tracing::info!(
+            "{} is not set: no certificate authority can be made",
+            config::ENV_CORE_URL
+        ),
+    }
     match (embedded.seal_keys, &config.core) {
         (Some(keys), core) => {
             tracing::info!("seal keys are made by the core in this process");
@@ -467,6 +492,11 @@ where
             }
         })
     };
+    // Syncs with auto_sync run by themselves after a change (only where a gateway is connected to run them).
+    let auto_syncs = state.sync_runner().cloned().map(|runner| {
+        let ready = readiness.clone();
+        crate::sync_auto::AutoSync::new(database.clone(), runner).spawn(move || ready.is_migrated())
+    });
     let router = build(state);
 
     let listener = match tokio::net::TcpListener::bind(config.bind).await {
@@ -524,6 +554,9 @@ where
     }
     probe.abort();
     notifications.abort();
+    if let Some(job) = auto_syncs {
+        job.abort();
+    }
     if let Some(task) = setup_announce {
         task.abort();
     }

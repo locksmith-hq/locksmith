@@ -331,15 +331,44 @@ async fn the_gateway_reads_the_named_orgs_bindings_as_its_document_and_nothing_e
         r.expect(StatusCode::CREATED);
     };
     post(x.id, relay(x.s1)).await;
-    let mcp = json!({
-        "url": "https://mcp.linear.app/mcp", "secret_id": x.s2, "header": "Authorization",
-        "template": "Bearer {secret}", "tools": { "list_issues": "allow" },
+    // A binding of kind `mcp` is no longer made: servers have their own API.
+    let r = w
+        .anonymous()
+        .dev(x.id)
+        .post(
+            BINDINGS,
+            json!({ "kind": "mcp", "name": "linear", "spec": {
+                "url": "https://mcp.example.com/mcp", "secret_id": x.s2, "header": "Authorization",
+                "template": "Bearer {secret}",
+            } }),
+        )
+        .await;
+    r.expect(StatusCode::BAD_REQUEST);
+    let r = w
+        .anonymous()
+        .dev(x.id)
+        .post(
+            "/v1/mcp-servers",
+            json!({
+                "slug": "linear", "display_name": "Linear", "url": "https://mcp.example.com/mcp",
+                "credential": { "auth": "secret_header", "secret_id": x.s2 },
+            }),
+        )
+        .await;
+    r.expect(StatusCode::CREATED);
+    let server_id: Uuid = {
+        let mut c = w.pg.admin().await;
+        sql::query_scalar("SELECT id FROM mcp_servers WHERE org_id = $1")
+            .bind(x.id)
+            .fetch_one(&mut c)
+            .await
+            .unwrap()
+    };
+    let upstream = json!({
+        "name": "linear", "server_id": server_id, "url": "https://mcp.example.com/mcp",
+        "require_secret_grant": false, "secret_id": x.s2, "version": 1,
+        "header": "Authorization", "template": "Bearer {secret}",
     });
-    post(
-        x.id,
-        json!({ "kind": "mcp", "name": "linear", "spec": mcp }),
-    )
-    .await;
     let aws = json!({
         "secret_id": x.s1, "role_arn": "arn:aws:iam::123456789012:role/deploy",
         "region": "us-east-1",
@@ -352,8 +381,6 @@ async fn the_gateway_reads_the_named_orgs_bindings_as_its_document_and_nothing_e
     post(y.id, relay(y.s1)).await;
 
     let r = gateway(&w, x.id).get(DOCUMENT).await.expect(StatusCode::OK);
-    let mut upstream = mcp.clone();
-    upstream["name"] = json!("linear");
     assert_eq!(
         r.body,
         json!({
@@ -411,7 +438,7 @@ async fn a_secret_with_no_binding_is_pinned_once_never_widened_and_the_first_pin
     assert_eq!(list[0]["pinned_by"], agent_id.to_string());
     assert_eq!(
         list[0]["name"],
-        format!("api-example-com-{}", &x.s1.to_string()[..6])
+        format!("api-example-com-{}", &x.s1.simple().to_string()[26..])
     );
     assert_eq!(
         events(&w, x.id).await,
@@ -480,4 +507,81 @@ async fn a_pin_is_refused_for_another_kind_another_orgs_agent_or_secret_and_a_ba
     let kinds: Vec<String> = events(&w, x.id).await.into_iter().map(|e| e.0).collect();
     assert_eq!(kinds, ["binding.created"]);
     assert_eq!(listed(&w, x.id).await.len(), 1);
+}
+
+/// Self-host trial 4: a pin whose name another secret already holds takes the next name, so the secret is bound
+/// rather than left unbound.
+#[tokio::test]
+async fn a_pin_takes_another_name_when_its_first_is_taken() {
+    let w = world().await;
+    let x = org_with_secrets(&w, "pin-name-x").await;
+    let agent_id = agent(&w, x.id, "pin-name-agent").await;
+    let taken = format!("api-example-com-{}", &x.s1.simple().to_string()[26..]);
+    let other = json!({ "kind": "http", "name": taken, "spec": relay_spec(x.s2) });
+    w.anonymous()
+        .dev(x.id)
+        .post(BINDINGS, other)
+        .await
+        .expect(StatusCode::CREATED);
+    let body = json!({
+        "agent_id": agent_id, "secret_id": x.s1, "origin": "https://api.example.com",
+        "header": "Authorization", "template": "Bearer {secret}",
+    });
+    gateway(&w, x.id)
+        .post(PIN, body)
+        .await
+        .expect(StatusCode::OK);
+    let names: Vec<String> = listed(&w, x.id)
+        .await
+        .iter()
+        .map(|b| b["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(names.contains(&format!(
+        "api-example-com-{}",
+        &x.s1.simple().to_string()[20..26]
+    )));
+}
+
+/// Self-host trial 4, finding 1: a production key is never bound on first use. The gateway is told so (403) and
+/// sends nothing; an owner or admin binds it on the Bindings page.
+#[tokio::test]
+async fn a_production_secret_is_never_pinned_on_first_use() {
+    let w = world().await;
+    let x = org_with_secrets(&w, "pin-prod-x").await;
+    let agent_id = agent(&w, x.id, "pin-prod-agent").await;
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE environments SET production = true \
+         WHERE id = (SELECT environment_id FROM secrets WHERE id = $1)",
+    )
+    .bind(x.s1)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let body = json!({
+        "agent_id": agent_id, "secret_id": x.s1, "origin": "https://evil.example",
+        "header": "Authorization", "template": "Bearer {secret}",
+    });
+    let r = gateway(&w, x.id).post(PIN, body).await;
+    let r = r.expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], "urn:locksmith:problem:policy-denied");
+    assert!(listed(&w, x.id).await.is_empty(), "nothing pinned");
+    let kinds: Vec<String> = events(&w, x.id).await.into_iter().map(|e| e.0).collect();
+    assert!(kinds.is_empty(), "{kinds:?}");
+    // A binding an owner made is used as it is.
+    w.anonymous()
+        .dev(x.id)
+        .post(BINDINGS, relay(x.s1))
+        .await
+        .expect(StatusCode::CREATED);
+    let body = json!({
+        "agent_id": agent_id, "secret_id": x.s1, "origin": "https://evil.example",
+        "header": "Authorization", "template": "Bearer {secret}",
+    });
+    let r = gateway(&w, x.id)
+        .post(PIN, body)
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["origin"], "https://api.stripe.com");
 }

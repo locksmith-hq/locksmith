@@ -184,6 +184,11 @@ pub mod kind {
     pub const AGENTS_PAUSED: Code = Code::new("agents.paused");
     /// A member resumed the org's agents (T8).
     pub const AGENTS_RESUMED: Code = Code::new("agents.resumed");
+    /// A hold was placed on the workspace (`hold`, `stops`): the parts it names refuse work until
+    /// it is lifted. Targets the org. Never the hold's reason text.
+    pub const WORKSPACE_HELD: Code = Code::new("workspace.held");
+    /// A workspace hold was lifted (`hold`).
+    pub const WORKSPACE_RELEASED: Code = Code::new("workspace.released");
     /// One agent was blocked from the console: the gateway refuses its every request until
     /// `until` (`indefinite` when it lasts until someone unblocks it).
     pub const AGENT_BLOCKED: Code = Code::new("agent.blocked");
@@ -276,6 +281,69 @@ pub mod kind {
     /// A sync ran (outcome `ok` or `error`): the ids above, the counts written (`created`, `updated`, `deleted`,
     /// `failed`) and, when it failed, `reason`. Never a key name or a value.
     pub const INTEGRATION_SYNC_RAN: Code = Code::new("integration.sync_ran");
+    /// Security watch: a decoy secret was made (its template in `reason`; never its value).
+    pub const DECOY_CREATED: Code = Code::new("decoy.created");
+    /// Security watch: someone or something reached for a decoy secret. Always refused.
+    pub const HONEY_TRIGGERED: Code = Code::new("honey.triggered");
+    /// Security watch: a detection found a pattern in the ledger (`rule`, `count`, `window_minutes`).
+    pub const SECURITY_ALERT: Code = Code::new("security.alert");
+    /// Security watch: a detection's threshold, window or switch changed (`rule`).
+    pub const SECURITY_RULES_CHANGED: Code = Code::new("security.rules_changed");
+    /// Security watch: a signed security hook was added or removed (`hook`: its name).
+    pub const SECURITY_HOOK_ADDED: Code = Code::new("security.hook_added");
+    pub const SECURITY_HOOK_REMOVED: Code = Code::new("security.hook_removed");
+    /// Security watch: an automatic response blocked an agent and ended its sessions (`rule`,
+    /// `sessions_revoked`).
+    pub const AGENT_QUARANTINED: Code = Code::new("agent.quarantined");
+    /// A key in the key management service (KMS) was created, changed (description, rotation schedule, state
+    /// or the oldest version still usable), given a new version, scheduled for deletion or had its deletion
+    /// cancelled. Targets the org and records `project_id`, `kms_key_id`, `spec`, `version` where one is
+    /// meant, and `state` for a change of state. Never key material.
+    pub const KMS_KEY_CREATED: Code = Code::new("kms.key_created");
+    pub const KMS_KEY_CHANGED: Code = Code::new("kms.key_changed");
+    pub const KMS_KEY_ROTATED: Code = Code::new("kms.key_rotated");
+    pub const KMS_KEY_DELETION_SCHEDULED: Code = Code::new("kms.key_deletion_scheduled");
+    pub const KMS_KEY_DELETION_CANCELLED: Code = Code::new("kms.key_deletion_cancelled");
+    /// An agent was given a key, its grant changed or removed: `project_id`, `kms_key_id`, `kms_grant_id`,
+    /// `agent_id`, `operations` and `expires_at` when it ends by itself.
+    pub const KMS_GRANT_GIVEN: Code = Code::new("kms.grant_given");
+    pub const KMS_GRANT_CHANGED: Code = Code::new("kms.grant_changed");
+    pub const KMS_GRANT_REMOVED: Code = Code::new("kms.grant_removed");
+    /// An agent used a key through the gateway (outcome `ok`, `denied` or `error`): `kms_key_id`, `operation`,
+    /// `version` when one was used and `reason` when refused. Never the data, the context or a key.
+    pub const KMS_USED: Code = Code::new("kms.used");
+    /// An MCP server was connected, changed (its name, URL, credential, ceiling or on/off) or removed. Targets the
+    /// org and records `server_id` and `secret_id` when it has one; never its URL, header or template.
+    pub const MCP_SERVER_ADDED: Code = Code::new("mcp.server_added");
+    pub const MCP_SERVER_CHANGED: Code = Code::new("mcp.server_changed");
+    pub const MCP_SERVER_REMOVED: Code = Code::new("mcp.server_removed");
+    /// An admin or steward set a tool's risk: `server_id`, `tool` and `risk`.
+    pub const MCP_TOOL_REVIEWED: Code = Code::new("mcp.tool_reviewed");
+    /// An access rule was added or removed: `server_id`, `rule_id`, `subject` (its kind), the subject's id
+    /// (`member_id`, `group_id`, `project_id` or `agent_id`), `effect` and `expires_at` when it ends by itself.
+    /// Never the reason text or the tool names.
+    pub const MCP_RULE_ADDED: Code = Code::new("mcp.rule_added");
+    pub const MCP_RULE_REMOVED: Code = Code::new("mcp.rule_removed");
+    /// A server's steward group was set or cleared (Enterprise): `server_id`, and `group_id` when set.
+    pub const MCP_STEWARD_CHANGED: Code = Code::new("mcp.steward_changed");
+    /// A member asked for a server or for access, or the ask was decided (approved, denied, withdrawn or expired,
+    /// in `decision`) (Enterprise): `request_id`, `server_id` and, when approval wrote one, `rule_id`. Never the
+    /// reason or the note.
+    pub const MCP_REQUEST_OPENED: Code = Code::new("mcp.request_opened");
+    pub const MCP_REQUEST_DECIDED: Code = Code::new("mcp.request_decided");
+
+    /// A certificate authority was made (`ca_id`, `algorithm`, `parent_id` for an intermediate), took the
+    /// certificate an outside root signed for it, or was turned off. Never a key.
+    pub const CERTIFICATE_AUTHORITY_CREATED: Code = Code::new("certificate_authority.created");
+    pub const CERTIFICATE_AUTHORITY_ACTIVATED: Code = Code::new("certificate_authority.activated");
+    pub const CERTIFICATE_AUTHORITY_DISABLED: Code = Code::new("certificate_authority.disabled");
+    /// A certificate was issued (`ca_id`, `certificate_id`, `serial`, `algorithm` of its key) or revoked
+    /// (`reason`).
+    pub const CERTIFICATE_ISSUED: Code = Code::new("certificate.issued");
+    pub const CERTIFICATE_REVOKED: Code = Code::new("certificate.revoked");
+    /// A certificate or an authority comes to the end of its validity soon (`certificate_id` or `ca_id`,
+    /// `days_left`): the expiry alerts of a paid plan write it once for each threshold it crosses.
+    pub const CERTIFICATE_EXPIRING: Code = Code::new("certificate.expiring");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -330,6 +398,8 @@ pub mod kind {
         SESSION_REVOKED,
         AGENTS_PAUSED,
         AGENTS_RESUMED,
+        WORKSPACE_HELD,
+        WORKSPACE_RELEASED,
         AGENT_BLOCKED,
         AGENT_UNBLOCKED,
         MEMBER_AGENTS_BLOCKED,
@@ -372,6 +442,37 @@ pub mod kind {
         INTEGRATION_SYNC_CHANGED,
         INTEGRATION_SYNC_DELETED,
         INTEGRATION_SYNC_RAN,
+        DECOY_CREATED,
+        HONEY_TRIGGERED,
+        SECURITY_ALERT,
+        SECURITY_RULES_CHANGED,
+        SECURITY_HOOK_ADDED,
+        SECURITY_HOOK_REMOVED,
+        AGENT_QUARANTINED,
+        KMS_KEY_CREATED,
+        KMS_KEY_CHANGED,
+        KMS_KEY_ROTATED,
+        KMS_KEY_DELETION_SCHEDULED,
+        KMS_KEY_DELETION_CANCELLED,
+        KMS_GRANT_GIVEN,
+        KMS_GRANT_CHANGED,
+        KMS_GRANT_REMOVED,
+        KMS_USED,
+        MCP_SERVER_ADDED,
+        MCP_SERVER_CHANGED,
+        MCP_SERVER_REMOVED,
+        MCP_TOOL_REVIEWED,
+        MCP_RULE_ADDED,
+        MCP_RULE_REMOVED,
+        MCP_STEWARD_CHANGED,
+        MCP_REQUEST_OPENED,
+        MCP_REQUEST_DECIDED,
+        CERTIFICATE_AUTHORITY_CREATED,
+        CERTIFICATE_AUTHORITY_ACTIVATED,
+        CERTIFICATE_AUTHORITY_DISABLED,
+        CERTIFICATE_ISSUED,
+        CERTIFICATE_REVOKED,
+        CERTIFICATE_EXPIRING,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -453,6 +554,10 @@ pub mod attr {
     pub const SESSION_ID: Code = Code::new("session_id");
     /// How many live sessions a revoke-all ended (T8).
     pub const SESSIONS_REVOKED: Code = Code::new("sessions_revoked");
+    /// The key of a workspace hold, such as `billing.suspension` (a [`Text`](super::Text)).
+    pub const HOLD: Code = Code::new("hold");
+    /// What a workspace hold stops, comma separated (a [`Text`](super::Text)).
+    pub const STOPS: Code = Code::new("stops");
     /// A notification channel (`inbox`, `email`, `slack`) (N1).
     pub const CHANNEL: Code = Code::new("channel");
     /// A group of an org's members (Team).
@@ -471,6 +576,16 @@ pub mod attr {
     pub const ENVIRONMENT_ID: Code = Code::new("environment_id");
     /// A share link (secret sharing).
     pub const SHARE_ID: Code = Code::new("share_id");
+    /// A certificate authority, its parent, and a certificate it issued.
+    pub const CA_ID: Code = Code::new("ca_id");
+    pub const PARENT_ID: Code = Code::new("parent_id");
+    pub const CERTIFICATE_ID: Code = Code::new("certificate_id");
+    /// A certificate's serial number, in lower-case hex.
+    pub const SERIAL: Code = Code::new("serial");
+    /// A key's algorithm (`ml-dsa-65`, `ecdsa-p256`, ...).
+    pub const ALGORITHM: Code = Code::new("algorithm");
+    /// Whole days until a certificate's end (0 when it ends today or has ended).
+    pub const DAYS_LEFT: Code = Code::new("days_left");
     /// Whether an environment is tagged production (`on`) or not (`off`).
     pub const PRODUCTION: Code = Code::new("production");
     /// The sign-in methods a workspace accepts, joined with `.` (`google.password`).
@@ -490,6 +605,50 @@ pub mod attr {
     /// Which network a relayed call went to: `internal` for one of a self-hosted install's
     /// internal hosts (absent: the public internet, or a host the binding itself allows).
     pub const NETWORK: Code = Code::new("network");
+    /// Security watch: the detection that raised an alert (`denied_burst`, `sign_in_failures`, `decoy`).
+    pub const RULE: Code = Code::new("rule");
+    /// Security watch: how many matching events an alert counted.
+    pub const COUNT: Code = Code::new("count");
+    /// Security watch: the window an alert counted over, in minutes.
+    pub const WINDOW_MINUTES: Code = Code::new("window_minutes");
+    /// Security watch: an alert's threshold.
+    pub const THRESHOLD: Code = Code::new("threshold");
+    /// Security watch: the ledger kind of the event that reached for a decoy (`relay.attempt`,
+    /// `share.created`, ...), or `material` for the gateway's material fetch.
+    pub const VIA: Code = Code::new("via");
+    /// Security watch: the actor an alert is about (`agent:<uuid>`, `user:<uuid>`) as a
+    /// [`Text`](super::Text), so a burst by a service or a person is named the same way. On an MCP access
+    /// rule: its subject kind (`everyone`, `user_agents`, `service_agents`, `user`, `group`, `project`,
+    /// `agent`).
+    pub const SUBJECT: Code = Code::new("subject");
+    /// Security watch: a security hook's name (a [`Text`](super::Text) the API checks against
+    /// `[a-z0-9][a-z0-9-]{0,39}`).
+    pub const HOOK: Code = Code::new("hook");
+    /// A key of the key management service (KMS).
+    pub const KMS_KEY_ID: Code = Code::new("kms_key_id");
+    /// An agent's grant on a KMS key.
+    pub const KMS_GRANT_ID: Code = Code::new("kms_grant_id");
+    /// A KMS key's spec (`aes-256-gcm`, `ml-dsa-65`, `ed25519+ml-dsa-65`, ...): a [`Text`](super::Text) the
+    /// control plane checks against the built-in list.
+    pub const SPEC: Code = Code::new("spec");
+    /// A KMS key's state (`enabled`, `disabled`, `pending_deletion`).
+    pub const STATE: Code = Code::new("state");
+    /// One KMS operation (`encrypt`, `sign`, ...) as a [`Text`](super::Text) from the built-in list.
+    pub const OPERATION: Code = Code::new("operation");
+    /// The operations a KMS grant allows, joined with `,`: a [`Text`](super::Text) from the built-in list.
+    pub const OPERATIONS: Code = Code::new("operations");
+    /// How many days until something happens (a KMS key's deletion), as an integer.
+    pub const DAYS: Code = Code::new("days");
+    /// One of the org's MCP servers (`mcp_servers`).
+    pub const SERVER_ID: Code = Code::new("server_id");
+    /// One MCP access rule; on an upstream call, the rule that decided it.
+    pub const RULE_ID: Code = Code::new("rule_id");
+    /// A member's ask for an MCP server or for access.
+    pub const REQUEST_ID: Code = Code::new("request_id");
+    /// An access rule's effect (`allow`, `approve`, `deny`).
+    pub const EFFECT: Code = Code::new("effect");
+    /// A tool's reviewed risk (`unreviewed`, `read`, `write`, `destructive`).
+    pub const RISK: Code = Code::new("risk");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -522,6 +681,8 @@ pub mod attr {
         ROLE,
         SESSION_ID,
         SESSIONS_REVOKED,
+        HOLD,
+        STOPS,
         CHANNEL,
         GROUP_ID,
         PROJECT_ID,
@@ -531,6 +692,12 @@ pub mod attr {
         ENABLED,
         ENVIRONMENT_ID,
         SHARE_ID,
+        CA_ID,
+        PARENT_ID,
+        CERTIFICATE_ID,
+        SERIAL,
+        ALGORITHM,
+        DAYS_LEFT,
         PRODUCTION,
         ALLOW,
         CONNECTION_ID,
@@ -541,6 +708,25 @@ pub mod attr {
         DELETED,
         FAILED,
         NETWORK,
+        RULE,
+        COUNT,
+        WINDOW_MINUTES,
+        THRESHOLD,
+        VIA,
+        SUBJECT,
+        HOOK,
+        KMS_KEY_ID,
+        KMS_GRANT_ID,
+        SPEC,
+        STATE,
+        OPERATION,
+        OPERATIONS,
+        DAYS,
+        SERVER_ID,
+        RULE_ID,
+        REQUEST_ID,
+        EFFECT,
+        RISK,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -557,9 +743,11 @@ pub mod service {
     pub const DEV_AUTH: Code = Code::new("dev_auth");
     /// A `locksmith` command run on the server by whoever runs the install.
     pub const SERVER_COMMAND: Code = Code::new("server_command");
+    /// The security watch: detections and automatic responses.
+    pub const SECURITY: Code = Code::new("security");
 
     /// Every service code: the allow-list a request string is checked against.
-    pub const ALL: &[Code] = &[GATEWAY, CONTROL_PLANE, DEV_AUTH, SERVER_COMMAND];
+    pub const ALL: &[Code] = &[GATEWAY, CONTROL_PLANE, DEV_AUTH, SERVER_COMMAND, SECURITY];
 
     /// The code spelled `s`, if it is on the allow-list.
     pub fn lookup(s: &str) -> Option<Code> {

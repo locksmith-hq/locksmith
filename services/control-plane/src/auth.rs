@@ -141,6 +141,12 @@ fn selected_org(parts: &Parts) -> Result<Option<String>, ApiError> {
 #[derive(Debug)]
 pub struct Unauthenticated;
 
+impl From<Unauthenticated> for ApiError {
+    fn from(_: Unauthenticated) -> Self {
+        ApiError::unauthenticated()
+    }
+}
+
 impl IntoResponse for Unauthenticated {
     fn into_response(self) -> Response {
         ApiError::unauthenticated().into_response()
@@ -150,10 +156,27 @@ impl IntoResponse for Unauthenticated {
 impl FromRequestParts<AppState> for OrgBinding {
     type Rejection = ApiError;
 
+    /// The org, then the workspace-hold check ([`crate::holds::gate`]) for what the request does.
     async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        let org = Self::resolve(parts, state).await?;
+        crate::holds::gate(state, org.org_id, &parts.method, request_path(parts)).await?;
+        Ok(org)
+    }
+}
+
+/// The request's path as the client sent it, before any nesting stripped a prefix.
+fn request_path(parts: &Parts) -> &str {
+    parts
+        .extensions
+        .get::<axum::extract::OriginalUri>()
+        .map_or(parts.uri.path(), |u| u.0.path())
+}
+
+impl OrgBinding {
+    async fn resolve(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         // A bearer token is a human credential: it is verified, and a bad one is never
         // downgraded to the dev header. Without human auth configured it is refused too.
         if let Some(value) = parts.headers.get(header::AUTHORIZATION) {
@@ -307,12 +330,20 @@ pub(crate) async fn sign_in_gate(
     org_id: Uuid,
     rules: users::SignInRules,
 ) -> Result<(), ApiError> {
-    if !SignInMethod::of(&identity.login_provider).allowed_by(&rules) {
+    let verdict = state
+        .sign_in_policy()
+        .verdict(state.db(), identity, user, org_id)
+        .await?;
+    let method_ok = verdict
+        .method
+        .unwrap_or_else(|| SignInMethod::of(&identity.login_provider).allowed_by(&rules));
+    if !method_ok {
         return Err(ApiError::sign_in_method_not_allowed(
             &SignInMethod::allowed_names(&rules),
         ));
     }
-    if rules.require_email_code || user.email_code_on {
+    let workspace_code = verdict.email_code.unwrap_or(rules.require_email_code);
+    if workspace_code || user.email_code_on {
         let key = crate::second_step::SignInKey::of(identity);
         if !crate::second_step::is_proven(state.db(), user.org_id, user.user_id, key).await?
             && (user.email_code_on
@@ -332,7 +363,7 @@ async fn human_login(
     authorization: &[u8],
 ) -> Result<(human::HumanIdentity, users::ResolvedUser), ApiError> {
     let identity = human_identity(state, authorization).await?;
-    let user = users::resolve_with(state.db(), &identity, state.admission()).await?;
+    let user = crate::sign_in_policy::resolve(state, &identity, state.admission()).await?;
     Ok((identity, user))
 }
 
@@ -446,12 +477,21 @@ pub struct ServiceOrgBinding {
 }
 
 impl FromRequestParts<AppState> for ServiceOrgBinding {
-    type Rejection = Unauthenticated;
+    type Rejection = ApiError;
 
+    /// The org, then the workspace-hold check ([`crate::holds::gate`]) for what the service asks.
     async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        let org = Self::resolve(parts, state).await?;
+        crate::holds::gate(state, org.org_id, &parts.method, request_path(parts)).await?;
+        Ok(org)
+    }
+}
+
+impl ServiceOrgBinding {
+    async fn resolve(parts: &mut Parts, state: &AppState) -> Result<Self, Unauthenticated> {
         let expected = state.service_token().ok_or(Unauthenticated)?;
         let presented = parts
             .headers

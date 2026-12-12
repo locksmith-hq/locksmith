@@ -154,12 +154,17 @@ pub struct AppState {
     issuer_admin: Option<Arc<IssuerAdmin>>,
     web_origins: Vec<HeaderValue>,
     project_access: Arc<dyn ProjectAccessSource>,
+    sign_in_policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
+    ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
+    ca_signer: Option<Arc<dyn crate::pki::CaSigner>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
+    holds: crate::holds::HoldGate,
+    flags: Arc<dyn ls_flags::FlagReader>,
 }
 
 impl AppState {
@@ -179,17 +184,42 @@ impl AppState {
             issuer_admin: None,
             web_origins: Vec::new(),
             project_access: Arc::new(OpenAccess),
+            sign_in_policy: Arc::new(crate::sign_in_policy::OpenSignIn),
             seal_keys: None,
             share_rewrap: None,
+            ca_keys: None,
+            ca_signer: None,
             sync_runner: None,
             agent_oauth: None,
             mailer: None,
             single: None,
+            holds: crate::holds::HoldGate::default(),
+            flags: Arc::new(ls_flags::Flags::code_defaults()),
         }
     }
 
     /// Revoke the person's consent at the issuer after a hub MCP client revoke (M1 task 4.2).
     /// Without one that step is skipped.
+    /// Keep `routes` open while a workspace hold stops `changes` ([`crate::holds`]): a paid
+    /// build's own routes that lift a hold, such as paying an overdue bill.
+    pub fn with_hold_exempt(
+        mut self,
+        routes: impl IntoIterator<Item = crate::holds::Exempt>,
+    ) -> Self {
+        self.holds = self.holds.exempting(routes);
+        self
+    }
+
+    /// The workspace-hold check and its cache.
+    pub fn hold_gate(&self) -> &crate::holds::HoldGate {
+        &self.holds
+    }
+
+    /// Read `org_id`'s holds again on the next request, after placing or lifting one.
+    pub fn forget_holds(&self, org_id: uuid::Uuid) {
+        self.holds.forget(org_id);
+    }
+
     /// The web console's origins (already validated by the configuration) that CORS allows.
     pub fn with_web_origins(mut self, origins: &[String]) -> Self {
         self.web_origins = origins
@@ -299,6 +329,21 @@ impl AppState {
         self
     }
 
+    /// Take paid sign-in rules (single sign-on connections) from `policy`. Without one, a workspace's own sign-in
+    /// rules decide alone.
+    pub fn with_sign_in_policy(
+        mut self,
+        policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
+    ) -> Self {
+        self.sign_in_policy = policy;
+        self
+    }
+
+    /// The installed sign-in policy.
+    pub fn sign_in_policy(&self) -> Arc<dyn crate::sign_in_policy::SignInPolicy> {
+        Arc::clone(&self.sign_in_policy)
+    }
+
     /// The project access seam, bound to this request's caller.
     pub fn access(&self, org: OrgBinding) -> Access {
         Access::new(Arc::clone(&self.project_access), org)
@@ -327,6 +372,27 @@ impl AppState {
 
     pub fn share_rewrap(&self) -> Option<&Arc<dyn ShareRewrap>> {
         self.share_rewrap.as_ref()
+    }
+
+    /// Where certificate authority keys are made (the core). Without one, making an authority answers `503`.
+    pub fn with_ca_keys(mut self, source: Arc<dyn crate::pki::CaKeySource>) -> Self {
+        self.ca_keys = Some(source);
+        self
+    }
+
+    pub fn ca_keys(&self) -> Option<&Arc<dyn crate::pki::CaKeySource>> {
+        self.ca_keys.as_ref()
+    }
+
+    /// Where certificate authorities sign after the root (the gateway). Without one, making an intermediate,
+    /// issuing a certificate and signing a revocation list answer `503`.
+    pub fn with_ca_signer(mut self, signer: Arc<dyn crate::pki::CaSigner>) -> Self {
+        self.ca_signer = Some(signer);
+        self
+    }
+
+    pub fn ca_signer(&self) -> Option<&Arc<dyn crate::pki::CaSigner>> {
+        self.ca_signer.as_ref()
     }
 
     /// Where syncs to other systems run (the gateway). Without one, running a sync answers `503`.
@@ -360,6 +426,18 @@ impl AppState {
     pub fn with_mailer(mut self, mailer: Arc<dyn Mailer>) -> Self {
         self.mailer = Some(mailer);
         self
+    }
+
+    /// Read release toggles from `flags` (a hosted build's store). Without one, every flag answers with the
+    /// default written in the code.
+    pub fn with_flags(mut self, flags: Arc<dyn ls_flags::FlagReader>) -> Self {
+        self.flags = flags;
+        self
+    }
+
+    /// The release toggles.
+    pub fn flags(&self) -> &Arc<dyn ls_flags::FlagReader> {
+        &self.flags
     }
 
     /// The mail transport, if one is configured.

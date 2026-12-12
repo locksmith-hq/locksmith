@@ -151,6 +151,8 @@ pub struct Relay {
     tokens: crate::http_auth::TokenCache,
     /// The install's internal hosts: reachable through a binding, never through a first-use pin.
     internal_hosts: Arc<InternalHosts>,
+    /// Locksmith KMS keys (`/v1/kms/keys/...`); `None`: those routes answer `503`.
+    kms: Option<Arc<dyn crate::kms::KmsSource>>,
 }
 
 impl Relay {
@@ -174,6 +176,7 @@ impl Relay {
             options,
             git: crate::git::GitState::default(),
             aws: crate::aws::AwsOptions::default(),
+            kms: None,
             short_lived: crate::short_lived::ShortLivedStore::default(),
             revoked_agents: None,
             pinner: None,
@@ -240,6 +243,16 @@ impl Relay {
                 true
             }
         }
+    }
+
+    /// Serve Locksmith KMS keys from `source` (the control plane in production).
+    pub fn with_kms(mut self, source: Arc<dyn crate::kms::KmsSource>) -> Self {
+        self.kms = Some(source);
+        self
+    }
+
+    pub(crate) fn kms(&self) -> Option<&Arc<dyn crate::kms::KmsSource>> {
+        self.kms.as_ref()
     }
 
     /// Replace the AWS route's options (D2): the STS endpoint override for tests and Floci.
@@ -357,6 +370,7 @@ pub(crate) fn auth_refused(e: crate::auth::AuthError, request_id: &str) -> Respo
         crate::auth::AuthError::Blocked => {
             error(StatusCode::FORBIDDEN, "agent_blocked", request_id)
         }
+        crate::auth::AuthError::Held => error(StatusCode::FORBIDDEN, "workspace_held", request_id),
         _ => error(StatusCode::UNAUTHORIZED, "unauthenticated", request_id),
     }
 }
@@ -692,6 +706,11 @@ async fn handle_scoped(
     request_id: String,
     body: Bytes,
 ) -> Response {
+    // A hold that stops the relay (a reached quota) refuses before anything is read or billed.
+    if let Err(e) = relay.auth.check_relay().await {
+        tracing::info!(request_id = %request_id, reason = e.as_str(), "relay refused by a hold");
+        return auth_refused(e, &request_id);
+    }
     let body = with_newest_version(&relay, &agent, body).await;
     let req = match parse(&body, relay.options.max_request_body) {
         Ok(req) => req,
@@ -832,6 +851,14 @@ async fn pin_first_use(relay: &Relay, agent_id: Uuid, candidate: &Binding) -> Re
             Ok(())
         }
         Ok(_) | Err(crate::pin::PinError::Refused) => Err(denied()),
+        Err(crate::pin::PinError::Production) => {
+            tracing::info!("first-use pin refused: the secret is in production");
+            Err(Failure::new(
+                Outcome::Denied,
+                StatusCode::FORBIDDEN,
+                "binding_required",
+            ))
+        }
         Err(crate::pin::PinError::Unavailable) => {
             tracing::warn!("first-use pin not written");
             Err(Failure::new(
@@ -2499,6 +2526,9 @@ mod tests {
         let (status, text) = body(auth_refused(AuthError::Paused, "r")).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(text.contains("\"agents_paused\""));
+        let (status, text) = body(auth_refused(AuthError::Held, "r")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(text.contains("\"workspace_held\""));
         for e in [
             AuthError::Revoked,
             AuthError::AccessUnavailable,
@@ -3504,6 +3534,8 @@ mod tests {
         /// Another origin: someone else's pin won.
         Other,
         Refused,
+        /// A production secret: only an owner or admin binds it.
+        Production,
         Unavailable,
     }
 
@@ -3542,6 +3574,7 @@ mod tests {
                     ..candidate.clone()
                 }),
                 PinAnswer::Refused => Err(crate::pin::PinError::Refused),
+                PinAnswer::Production => Err(crate::pin::PinError::Production),
                 PinAnswer::Unavailable => Err(crate::pin::PinError::Unavailable),
             };
             Box::pin(async move { out })
@@ -3746,6 +3779,11 @@ mod tests {
         for (answer, want, slug) in [
             (PinAnswer::Other, StatusCode::FORBIDDEN, "\"denied\""),
             (PinAnswer::Refused, StatusCode::FORBIDDEN, "\"denied\""),
+            (
+                PinAnswer::Production,
+                StatusCode::FORBIDDEN,
+                "binding_required",
+            ),
             (
                 PinAnswer::Unavailable,
                 StatusCode::SERVICE_UNAVAILABLE,

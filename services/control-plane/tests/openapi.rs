@@ -287,13 +287,20 @@ fn no_secret_field_in_any_response_schema() {
         ("PasswordResetLink", "token"),
     ];
     // Names that match the patterns below but carry no credential.
-    const BENIGN: [(&str, &str); 6] = [
+    // A workspace hold's `key` names who owns the hold (`billing.suspension`), never a secret.
+    const BENIGN: [(&str, &str); 10] = [
+        ("Hold", "key"),
+        ("AccessHold", "key"),
         ("OAuthMetadata", "id_token_signing_alg_values_supported"),
         ("AgentToken", "token_type"),
         ("OAuthToken", "token_type"),
         ("OAuthMetadata", "token_endpoint"),
         ("OAuthMetadata", "token_endpoint_auth_methods_supported"),
         ("RegisteredClient", "token_endpoint_auth_method"),
+        // Whether an MCP server moved from an old binding still asks for a relay grant on its secret.
+        ("McpServer", "require_secret_grant"),
+        // Which version of the secret the gateway sends: a number, never the secret.
+        ("McpServer", "secret_version"),
     ];
     const FORBIDDEN: [&str; 9] = [
         "value",

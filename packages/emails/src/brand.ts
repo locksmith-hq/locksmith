@@ -11,6 +11,7 @@
 // their own, leave background images alone. So one image reads the same in light and dark everywhere.
 import { Body, Button, Container, Head, Html, Img, Preview, Section, Text } from "@react-email/components";
 import { createElement as h, type CSSProperties, type ReactNode } from "react";
+import { ICON_SIZE, shieldPng } from "./icon.js";
 import { LOGO } from "./logo.js";
 
 /** The design system's tokens (design-system/ui/styles/tokens.css) that email uses. A test keeps them equal. */
@@ -234,7 +235,24 @@ export function Layout({ preview, tag, footer, children }: LayoutProps) {
 }
 
 /** The small line over a title: what kind of message this is. */
-export function Eyebrow({ tone = "brand", children }: { tone?: Tone | undefined; children?: ReactNode }) {
+/** The PNG of the shield in a tone's solid colour, for an eyebrow's icon. */
+export const shieldImage = (tone: Tone): InlineImage => ({
+  filename: `shield-${tone}.png`,
+  contentType: "image/png",
+  content: shieldPng(c[SOLID[tone]]),
+  contentId: `locksmith-shield-${tone}`,
+});
+
+export function Eyebrow({
+  tone = "brand",
+  icon = null,
+  children,
+}: {
+  tone?: Tone | undefined;
+  /** A small picture before the words, sent inline as `cid:locksmith-<icon>-<tone>`. */
+  icon?: "shield" | null | undefined;
+  children?: ReactNode;
+}) {
   return h(
     Text,
     {
@@ -250,6 +268,15 @@ export function Eyebrow({ tone = "brand", children }: { tone?: Tone | undefined;
         color: c[TONE[tone]],
       },
     },
+    icon
+      ? h(Img, {
+          src: `cid:locksmith-${icon}-${tone}`,
+          width: ICON_SIZE,
+          height: ICON_SIZE,
+          alt: "",
+          style: { display: "inline-block", verticalAlign: "-2px", marginRight: 6 },
+        })
+      : null,
     children,
   );
 }

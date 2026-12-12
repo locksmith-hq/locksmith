@@ -79,7 +79,7 @@ describe("client", () => {
 });
 
 describe("generated schema", () => {
-  it("has no drift against the OpenAPI spec", () => {
+  it("has no drift against the OpenAPI spec", { timeout: 30_000 }, () => {
     const dir = mkdtempSync(join(tmpdir(), "sdk-gen-"));
     const out = join(dir, "schema.d.ts");
     const bin = new URL("../node_modules/.bin/openapi-typescript", import.meta.url).pathname;

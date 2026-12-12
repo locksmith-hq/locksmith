@@ -1,5 +1,5 @@
 // Sample data for the console. Nothing here is read from a control plane.
-import type { AgentProfile } from "@locksmith/control-plane-client";
+import type { AgentProfile, WorkspaceHold } from "@locksmith/control-plane-client";
 import type { IconName } from "./kit";
 import { NOW } from "./time";
 
@@ -7,6 +7,8 @@ import { NOW } from "./time";
 export const live = { on: false };
 /** Whether every agent of the workspace is paused (T8): read from the API when connected; sample data starts unpaused. */
 export const agentPause = { on: false };
+/** The holds on the workspace (billing, an admin, a security quarantine, a quota): read from the API; none on sample data. */
+export const holds: { items: WorkspaceHold[] } = { items: [] };
 
 /** A built-in policy the workspace enforces (owner decisions GP-1 to GP-7). Every policy ships on. */
 export interface PolicyState {
@@ -480,7 +482,7 @@ export const products: Product[] = [
     icon: "doc",
     tint: "b",
     group: "Products",
-    blurb: "Issue, renew and revoke X.509 certificates for TLS, mTLS and code signing from your own authorities.",
+    blurb: "Run your own certificate authorities, and issue and revoke certificates for TLS and mTLS.",
   },
   {
     id: "keys",
@@ -599,11 +601,41 @@ export const signInRules = {
 };
 
 export const members: Member[] = [
-  { name: "Tomer Levy", email: "tomer@acme.example", role: "Owner", team: "Platform", seen: NOW - 2 * m },
-  { name: "Dana Okafor", email: "dana@acme.example", role: "Admin", team: "Billing", seen: NOW - 44 * m },
-  { name: "Ravi Menon", email: "ravi@acme.example", role: "Member", team: "Platform", seen: NOW - 3 * h },
-  { name: "Lea Fischer", email: "lea@acme.example", role: "Member", team: "Billing", seen: NOW - 2 * d },
-  { name: "Sam Ito", email: "sam@acme.example", role: "Member", team: "Platform", seen: NOW - 6 * d },
+  {
+    name: "Tomer Levy",
+    email: "tomer@acme.example",
+    role: "Owner",
+    team: "Platform",
+    seen: NOW - 2 * m,
+  },
+  {
+    name: "Dana Okafor",
+    email: "dana@acme.example",
+    role: "Admin",
+    team: "Billing",
+    seen: NOW - 44 * m,
+  },
+  {
+    name: "Ravi Menon",
+    email: "ravi@acme.example",
+    role: "Member",
+    team: "Platform",
+    seen: NOW - 3 * h,
+  },
+  {
+    name: "Lea Fischer",
+    email: "lea@acme.example",
+    role: "Member",
+    team: "Billing",
+    seen: NOW - 2 * d,
+  },
+  {
+    name: "Sam Ito",
+    email: "sam@acme.example",
+    role: "Member",
+    team: "Platform",
+    seen: NOW - 6 * d,
+  },
 ];
 
 const keyOf = (project: string, env: string, name: string) =>
@@ -664,6 +696,13 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["platforms", "Agent platforms", "run"],
     ["grants", "Grants", "key"],
     ["bindings", "Bindings", "relay"],
+    ["mcp-servers", "MCP servers", "s_terminal"],
+    // Owners and admins only (navModel): every agent on every server.
+    ["mcp-access", "Access map", "grid"],
+    ["mcp-mine", "My access", "key"],
+    ["mcp-activity", "Tool calls", "doc"],
+    // Listed only in a build that has the requests inbox (navModel's `mcpRequests`).
+    ["mcp-requests", "Requests", "token"],
     ["activity", "Activity", "doc"],
     ["settings", "Settings", "s_window"],
   ],
@@ -675,6 +714,7 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["rotation", "Rotation", "rotate", "Lifecycle"],
     ["syncs", "Syncs", "relay", "Lifecycle"],
     ["access", "Agent access", "s_terminal", "Access"],
+    ["mcp", "MCP tools", "token", "Access"],
     ["members", "Members", "sessions", "Access"],
     ["machines", "Machines", "run", "Access"],
     ["approvals", "Approvals", "token", "Access"],
@@ -691,10 +731,11 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["sharing", "Secret sharing", "arrow"],
   ],
   certs: [
+    ["overview", "Overview", "grid"],
     ["certificates", "Certificates", "doc"],
     ["authorities", "Authorities", "shield"],
-    ["templates", "Profiles", "grid"],
-    ["settings", "Settings", "s_window"],
+    ["alerts", "Expiry alerts", "s_window"],
+    ["outside-roots", "Outside roots", "arrow"],
   ],
   keys: [
     ["keys", "Keys", "lock"],
@@ -710,10 +751,14 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["settings", "Settings", "s_window"],
   ],
   scan: [
-    ["findings", "Findings", "alert"],
-    ["sources", "Sources", "git"],
-    ["rules", "Rules", "shield"],
-    ["settings", "Settings", "s_window"],
+    ["overview", "Overview", "grid", "Watch"],
+    ["decoys", "Decoys", "key", "Watch"],
+    ["detections", "Detections", "alert", "Watch"],
+    ["webhooks", "Webhooks", "relay", "Watch"],
+    ["findings", "Findings", "alert", "Scanning"],
+    ["sources", "Sources", "git", "Scanning"],
+    ["rules", "Rules", "shield", "Scanning"],
+    ["settings", "Settings", "s_window", "Scanning"],
   ],
 };
 
@@ -793,6 +838,14 @@ export const about: Record<string, string> = {
   "secrets/syncs": "Push secrets to where your apps run: CI, cloud secret stores and hosting platforms.",
   "secrets/machines": "CI jobs and workloads that are not AI agents: tokens and workload identity.",
   "secrets/approvals": "Requests waiting for a yes: an agent asking to use a secret for a limited time.",
+  "scan/overview":
+    "Decoys planted, recent security alerts, which detections are on, and the health of the signed audit ledger.",
+  "scan/decoys":
+    "Fake secrets that look real. Anything that reads, shares, syncs or changes one is refused and raises an alert.",
+  "scan/detections":
+    "What raises a security alert: a decoy touched, an agent refused again and again, sign-in codes being guessed.",
+  "scan/webhooks":
+    "Send security alerts to your own HTTPS endpoints, each signed with Ed25519 and the post-quantum ML-DSA-65.",
 };
 
 // Organization roles and what each may do. Built-in roles are fixed; custom ones can be edited.
@@ -820,7 +873,11 @@ export const roles: Role[] = [
   { name: "Member", builtIn: true, can: ["sm.share", "gw.revoke"] },
 ];
 export const groups = [
-  { name: "Platform", projects: "acme-api, acme-web", about: "Runs the API and the web app" },
+  {
+    name: "Platform",
+    projects: "acme-api, acme-web",
+    about: "Runs the API and the web app",
+  },
   { name: "Billing", projects: "billing", about: "Owns invoices and payouts" },
 ];
 
@@ -939,7 +996,9 @@ export const connections: Connection[] = [
 export function renameProject(from: string, to: string) {
   const p = projects.find((x) => x.id === from);
   if (p) p.id = to;
-  for (const list of [secrets, sessions, personGrants, shares] as { project?: string }[][])
+  for (const list of [secrets, sessions, personGrants, shares] as {
+    project?: string;
+  }[][])
     for (const x of list) if (x.project === from) x.project = to;
   for (const x of shares) if (x.secret?.project === from) x.secret.project = to;
   if (projectMembers[from]) {

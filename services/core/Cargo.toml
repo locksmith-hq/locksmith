@@ -46,6 +46,7 @@ uuid = { workspace = true, features = ["serde"] }
 ls-envelope = { path = "../../crates/ls-envelope" }
 base64 = "0.22"
 ls-crypto = { path = "../../crates/ls-crypto" }
+ls-pki = { path = "../../crates/ls-pki" }
 # Same version ls-envelope uses; only for random handles and DEK ids.
 getrandom = "0.2"
 time = { version = "0.3.55", features = ["parsing", "formatting"] }
@@ -65,6 +66,7 @@ ed25519-dalek = { version = "3.0.0", features = ["zeroize"] }
 sha2 = "0.10"
 
 [dev-dependencies]
+der = "0.8"
 # Signs the external OIDC test tokens of the workload tests.
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 ls-pg-test = { path = "../../crates/ls-pg-test" }

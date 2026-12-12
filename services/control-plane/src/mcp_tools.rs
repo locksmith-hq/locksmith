@@ -186,7 +186,7 @@ pub async fn call(
 /// email code is refused (`403` second-step-required) until this sign-in has entered one in the console. The MCP
 /// token comes from the same sign-in at the issuer, so the console's proof covers it.
 pub async fn caller(state: &AppState, principal: &McpPrincipal) -> Result<ResolvedUser, ApiError> {
-    let user = users::resolve_with(state.db(), &principal.0, state.admission()).await?;
+    let user = crate::sign_in_policy::resolve(state, &principal.0, state.admission()).await?;
     let (_, rules) = users::access_in(state.db(), user.user_id, user.org_id).await?;
     crate::auth::sign_in_gate(state, &principal.0, &user, user.org_id, rules)
         .await

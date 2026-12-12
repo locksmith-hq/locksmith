@@ -58,6 +58,7 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
   const entries = useRef<Entry[]>([]);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
+  const [notes, setNotes] = useState<string[]>([]);
   const [replace, setReplace] = useState(false);
   const [error, setError] = useState<string>();
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -67,6 +68,7 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
     if (text.current) text.current.value = "";
     setRows(null);
     setProblems([]);
+    setNotes([]);
     setReplace(false);
     setError(undefined);
     setProgress(null);
@@ -91,6 +93,7 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
     entries.current = parsed.entries;
     setError(undefined);
     setProblems(parsed.problems);
+    setNotes(parsed.notes);
     setRows(planImport(parsed.entries, new Set(existing.keys())));
   };
 
@@ -192,9 +195,21 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
                 </p>
                 {(counts.exists ?? 0) + (counts.replace ?? 0) > 0 && (
                   <label className="flex items-center gap-3 text-sm">
-                    <Switch checked={replace} onCheckedChange={setReplace} disabled={!!progress} />
+                    <Switch data-plain="" checked={replace} onCheckedChange={setReplace} disabled={!!progress} />
                     Replace secrets that already exist (adds a new version)
                   </label>
+                )}
+                {notes.length > 0 && (
+                  <Alert>
+                    <AlertTitle>Check before you import</AlertTitle>
+                    <AlertDescription>
+                      <ul className="m-0 grid gap-1 pl-4">
+                        {notes.slice(0, 20).map((n) => (
+                          <li key={n}>{n}</li>
+                        ))}
+                      </ul>
+                    </AlertDescription>
+                  </Alert>
                 )}
                 {problems.length > 0 && (
                   <Alert>

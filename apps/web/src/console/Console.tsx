@@ -38,27 +38,30 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Fragment, useContext, useEffect, useState } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
+import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
+import { providerIcon } from "@locksmith/integrations";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin";
-import { selfHosted } from "./runtimeSettings";
+import { orgNoun, selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { pageKey } from "./page-key";
 import { Dashboard } from "./Dashboard";
-import { current, navModel, scopeHref } from "./nav";
+import { current, navModel, pageRedirect, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
-import { Head, Icon, Logo, Switch, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
+import { Head, Icon, agentLogoOf, Logo, Switch, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
 import { Loader as KitLoader } from "@locksmith-hq/ui/loader";
 import * as seed from "./data";
 import { signOut } from "./auth";
 import { isLive, pollingAllowed, send, signInCodes, startWorkspace, switchOrg, warmSeal, write } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { paid, type AccessPick } from "./paid";
+import { shownHolds } from "./holds";
 import { ProjectEnvironments } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
@@ -112,6 +115,8 @@ import {
 } from "@locksmith-hq/ui/dropdown-menu";
 import type { AgentProfile } from "@locksmith/control-plane-client";
 import { liveReady, pageFor, withoutSampleOnly } from "./pages";
+import { LiveIntegrations } from "./pages/integrations";
+import { AgentMcpAccessSection } from "./pages/mcp-access";
 import { useSecrets } from "./pages/gateway-data";
 import { useNotices } from "./pages/platform-store";
 import { AnnouncementMenu } from "./Announcements";
@@ -196,6 +201,23 @@ const LEVEL = {
 } as const;
 
 /** The bell in the top bar: the newest notifications at a glance. The full text is one click away, in the center. */
+function HoldNotice() {
+  const shown = shownHolds(seed.holds.items, paid.holdOwners);
+  if (!shown.length) return null;
+  return (
+    <Alert className="mb-6 *:[svg]:text-(--warning-text)" role="status">
+      <Icon name="alert" />
+      <AlertDescription>
+        {shown.map((h) => (
+          <p key={h.key} className="m-0">
+            {h.reason}
+          </p>
+        ))}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 function NoticeMenu() {
   const [notices, setNotices] = useNotices();
   const [open, setOpen] = useState(false);
@@ -818,8 +840,14 @@ export function Console() {
     isAdmin,
     // A self-hosted install has no bill: its billing page is the licence page, when the build has one.
     billing: !selfHosted() || !!paid.billing,
+    mcpRequests: "mcp/requests" in paid.pages,
   });
   const here = current(nav, route);
+  // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
+  const toTab = pageRedirect(nav, route);
+  useEffect(() => {
+    if (toTab) location.replace(toTab);
+  }, [toTab]);
   // The project the pages that are not addressed by project (Home, Sessions, Grants, Activity) show, if not all.
   const inScope = scope === "all" ? undefined : scope;
   // Picking a scope keeps the open page (and its tab, where the new scope has it); see scopeHref.
@@ -846,6 +874,8 @@ export function Console() {
       .querySelector('.page-tabs [data-slot="tabs-trigger"][data-state="active"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [where]);
+  // User Management's rows (users and open invites) once the page has changed them, so the sidebar count follows.
+  const [memberCount, setMemberCount] = useState<number>();
   const countOf = (product: string, pg: string) =>
     product === "access" && pg === "sessions"
       ? live.filter((x) => inProjectScope(x, inScope)).length
@@ -853,7 +883,7 @@ export function Console() {
         ? secrets.filter((x) => (scope === "all" ? visible.some((p) => p.id === x.project) : x.project === scope))
             .length
         : product === "workspace" && pg === "members"
-          ? seed.members.length
+          ? (memberCount ?? seed.members.length)
           : undefined;
   const count = (n?: number) =>
     n !== undefined && <span className="count ml-auto text-xs font-medium text-muted-foreground">{n}</span>;
@@ -1194,6 +1224,10 @@ export function Console() {
           </header>
           <TabBusy value={loaded.where !== where}>
             <main className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
+              {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
+              {paid.Banner && <paid.Banner isAdmin={isAdmin} owner={viewer.role === "Owner"} />}
+              {/* Why changes are stopped, when a hold stops them (a quarantine, a quota, an admin). */}
+              <HoldNotice />
               {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
               {here && tabs.length > 0 && (
                 <>
@@ -1204,8 +1238,10 @@ export function Console() {
                         {tabs.map((t) => (
                           <TabsTrigger key={t.id} value={t.id} asChild>
                             <a href={t.href}>
-                              {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets". */}
-                              {t.label === here.page.label ? `All ${t.label.toLowerCase()}` : t.label}
+                              {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets" (an acronym keeps its case: "All MCP servers"). */}
+                              {t.label === here.page.label
+                                ? `All ${t.label.replace(/^[A-Z][a-z]/, (c) => c.toLowerCase())}`
+                                : t.label}
                             </a>
                           </TabsTrigger>
                         ))}
@@ -1217,7 +1253,8 @@ export function Console() {
               <UnderTabs.Provider value={here && tabs.length > 0 ? [here.page.label, here.section.label] : null}>
                 {loaded.whole !== whole ? (
                   <Loader />
-                ) : gate && (lacks(planOf[at]!, gate) || !pageFor(`secrets/${route[2]}`)) ? (
+                ) : gate &&
+                  (lacks(planOf[at]!, gate) || !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
                   <section>
                     <Locked feature={gate} />
                   </section>
@@ -1248,7 +1285,8 @@ export function Console() {
                   ) : tab === "settings" ? (
                     <GatewaySettings db={db} owner={viewer.role === "Owner"} />
                   ) : (
-                    <Soon id="access" tab={tab} sub={route[2]} say={say} />
+                    // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
+                    <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
                   )
                 ) : HubPage ? (
                   <HubPage sub={route[1]} say={say} />
@@ -1291,9 +1329,13 @@ export function Console() {
                 ) : page === "environments" ? (
                   <Environments env={route[1]} secrets={db.secrets} />
                 ) : page === "settings" ? (
-                  <Settings key={ws.name} ws={ws} say={say} canManage={isAdmin} />
+                  <Settings key={ws.name} ws={ws} say={say} canManage={isAdmin} canLoosen={viewer.role === "Owner"} />
                 ) : page === "integrations" ? (
-                  <Integrations say={say} />
+                  seed.live.on ? (
+                    <LiveIntegrations />
+                  ) : (
+                    <Integrations say={say} />
+                  )
                 ) : page === "sharing" ? (
                   <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
                 ) : page === "sm" && route[1] === "activity" ? (
@@ -1319,7 +1361,7 @@ export function Console() {
                     viewerEmail={viewer.email}
                   />
                 ) : page === "members" ? (
-                  <Members acl={acl} tab={route[1]} />
+                  <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
                 ) : page === "account" ? (
                   <Account appearance={appearance} setAppearance={setAppearance} say={say} />
                 ) : page === "app" ? (
@@ -1393,7 +1435,7 @@ function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
         title={org ? `${name} home` : "Your home"}
         sub={
           org
-            ? "What your agents and secrets are doing across the organization."
+            ? `What your agents and secrets are doing across the ${orgNoun()}.`
             : "What your agents and secrets are doing. Only you can see this workspace."
         }
       />
@@ -1456,6 +1498,12 @@ function Soon({
   );
 }
 
+/** The brand mark of a secrets-sync provider ("GitLab", "Vercel"), or null for a system without one. */
+function SyncProviderMark({ name, size }: { name: string; size: number }) {
+  const icon = providerIcon(name);
+  return icon ? <BrandIcon svg={icon.svg} mono={icon.mono} size={size} className="flex-none" /> : null;
+}
+
 function Integrations({ say }: { say: (note: string) => void }) {
   const [rows, setRows] = useState(seed.connections);
   const [kind, setKind] = useState<seed.Kind | "All">("All");
@@ -1514,7 +1562,12 @@ function Integrations({ say }: { say: (note: string) => void }) {
                 System
                 <Dropdown name="provider" key={newKind}>
                   {seed.providers[newKind].map((p) => (
-                    <Option key={p}>{p}</Option>
+                    <Option key={p} value={p}>
+                      <span className="flex items-center gap-2">
+                        <SyncProviderMark name={p} size={16} />
+                        {p}
+                      </span>
+                    </Option>
                   ))}
                 </Dropdown>
               </Label>
@@ -1565,7 +1618,11 @@ function Integrations({ say }: { say: (note: string) => void }) {
               className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
             >
               <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
-                {c.icon === "s_claude" ? (
+                {providerIcon(c.provider) ? (
+                  <span className="inline-flex text-foreground">
+                    <SyncProviderMark name={c.provider} size={18} />
+                  </span>
+                ) : c.icon === "s_claude" ? (
                   <span className="inline-flex self-center text-[#D97757]">
                     <Icon name="s_claude" />
                   </span>
@@ -1628,10 +1685,11 @@ function Integrations({ say }: { say: (note: string) => void }) {
   );
 }
 
-function Members({ acl, tab }: { acl: Acl; tab?: string }) {
+function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: number) => void }) {
   const at = tab === "groups" || tab === "roles" ? tab : "users";
   const roles = seed.roles;
   const [users, setUsers] = useState(() => seed.members.map((m, i) => ({ ...m, i, invited: m.invited ?? false })));
+  useEffect(() => onCount?.(users.length), [users.length, onCount]);
   const [inviting, setInviting] = useState(false);
   // A new invite's link, held only while its panel is open. On sample data there is none.
   const [link, setLink] = useState<{ email: string; url: string; emailed: boolean } | null>(null);
@@ -1666,7 +1724,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
   const owner = acl.viewer.role === "Owner";
   const grantable = roles.filter((r) => owner || r.name !== "Owner");
   const mayManage = (u: (typeof users)[number]) => manager && u.i !== 0 && (owner || u.role !== "Owner");
-  const joined = users.filter((u) => !u.invited).length;
+  const joined = users.length; // users and open invites, as the list shows them
   const invite = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -1700,7 +1758,7 @@ function Members({ acl, tab }: { acl: Acl; tab?: string }) {
     <section>
       <Head
         title="User Management"
-        sub={`Who is in this ${selfHosted() ? "workspace" : "organization"}, what their role lets them do, and which projects they can open.`}
+        sub={`Who is in this ${orgNoun()}, what their role lets them do, and which projects they can open.`}
       >
         {at === "users" && manager && (
           <Button
@@ -2321,7 +2379,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
           </EmptyState>
         ) : (
           <EmptyState kind="no-access" title="You are not in any project yet">
-            Ask an organization admin to add you to one.
+            Ask {orgNoun() === "workspace" ? "a workspace" : "an organization"} admin to add you to one.
           </EmptyState>
         )
       ) : (
@@ -2819,7 +2877,7 @@ function Projects({
         title={all ? "Projects" : "Secret Management"}
         sub={
           acl.isAdmin
-            ? "A project groups the secrets of one codebase, split by environment. As an organization admin you see every project."
+            ? `A project groups the secrets of one codebase, split by environment. As ${orgNoun() === "workspace" ? "a workspace" : "an organization"} admin you see every project.`
             : `A project groups the secrets of one codebase, split by environment. You see the ${plural(mine.length, "project")} you were added to.`
         }
       >
@@ -2870,7 +2928,7 @@ function Projects({
           </EmptyState>
         ) : (
           <EmptyState kind="no-access" title="You are not in any project yet">
-            Ask an organization admin to add you to one.
+            Ask {orgNoun() === "workspace" ? "a workspace" : "an organization"} admin to add you to one.
           </EmptyState>
         ))}
       {mine.length > 0 && (
@@ -3099,6 +3157,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
               }}
             >
               <span className={p.prod.includes(v) ? "text-(--warning-text)" : undefined}>{v}</span>
+              <span className="n">{db.secrets.filter((s) => s.project === id && s.env === v).length}</span>
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
@@ -3146,6 +3205,14 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           Add secret
         </Button>
       </div>
+      {/* A disabled button shows no tooltip, so the reason is written out. */}
+      {(role === "Viewer" || prodLocked) && (
+        <p className="small mb-3 text-muted-foreground" role="note">
+          {role === "Viewer"
+            ? "You can view this project's secrets but not add or import them: viewers only read."
+            : `${env} is a production environment, so adding and importing need production access. The workspace owner or the project's admin can give it to you.`}
+        </p>
+      )}
 
       <ImportSecrets
         open={importing}
@@ -4040,11 +4107,7 @@ function Agents({ db }: { db: Db }) {
                     aria-haspopup="dialog"
                     onClick={() => setOpen(a.name)}
                   >
-                    <AgentLogo
-                      logo={a.profile?.logo ?? a.profile?.product ?? (a.icon === "s_claude" ? "claude" : null)}
-                      name={a.name}
-                      type={a.profile?.type ?? "service"}
-                    />
+                    <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "service"} />
                     <span className="grid min-w-0 gap-0.5">
                       <span className="flex min-w-0 items-center gap-2">
                         <AgentName
@@ -4084,12 +4147,7 @@ function Agents({ db }: { db: Db }) {
             <>
               <SheetHeader className="border-b border-border">
                 <div className="flex min-w-0 items-center gap-3">
-                  <AgentLogo
-                    logo={a.profile?.logo ?? a.profile?.product ?? (a.icon === "s_claude" ? "claude" : null)}
-                    name={a.name}
-                    type={a.profile?.type ?? "service"}
-                    size={40}
-                  />
+                  <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "service"} size={40} />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <SheetTitle className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                       <AgentName name={a.name} agent={a} />
@@ -4127,6 +4185,7 @@ function Agents({ db }: { db: Db }) {
                 </dl>
                 <AgentGrants db={db} agent={a.name} />
                 <AgentSessions db={db} agent={a.name} />
+                <AgentMcpAccessSection agent={a.name} />
               </SheetBody>
               <SheetFooter className="mt-auto flex-row flex-wrap items-center gap-2 border-t border-border">
                 <AgentBlockButton

@@ -45,6 +45,8 @@ export interface NavInput {
   isAdmin: boolean;
   /** Whether Administration has a Plan and billing page (not on a self-hosted install, which has no bill). */
   billing?: boolean;
+  /** Whether MCP servers has a Requests tab: only in a build that has the requests inbox (see paid.ts). */
+  mcpRequests?: boolean;
 }
 
 /** How a product's sections group into pages: page id, label, and its section ids in tab order. */
@@ -54,13 +56,14 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
     ["agents", "Agents", ["agents", "platforms"]],
     ["grants", "Grants", ["grants"]],
     ["bindings", "Bindings", ["bindings"]],
+    ["mcp-servers", "MCP servers", ["mcp-servers", "mcp-access", "mcp-mine", "mcp-activity", "mcp-requests"]],
     ["settings", "Settings", ["settings"]],
   ],
   secrets: [
     ["secrets", "Secrets", ["secrets", "history", "activity"]],
     ["lifecycle", "Lifecycle", ["rotation", "syncs", "dynamic"]],
     ["sharing", "Secret sharing", ["sharing"]],
-    ["access", "Access", ["access", "members", "machines", "approvals"]],
+    ["access", "Access", ["access", "mcp", "members", "machines", "approvals"]],
   ],
   "secrets-lobby": [
     ["secrets", "Secrets", ["secrets", "overview", "activity"]],
@@ -88,7 +91,15 @@ const pagesOf = (space: string, spaces: Spaces, href: (t: string) => string, kee
     .filter((p) => p.sections.length > 0);
 };
 
-export function navModel({ spaces, products, project, projectAdmin, isAdmin, billing = true }: NavInput): Nav {
+export function navModel({
+  spaces,
+  products,
+  project,
+  projectAdmin,
+  isAdmin,
+  billing = true,
+  mcpRequests = false,
+}: NavInput): Nav {
   const product = (p: NavInput["products"][number]): NavProduct => {
     const pages =
       p.id === "access"
@@ -96,7 +107,7 @@ export function navModel({ spaces, products, project, projectAdmin, isAdmin, bil
             "access",
             spaces,
             (t) => `#/access/${t}`,
-            () => true,
+            (t) => (t !== "mcp-requests" || mcpRequests) && (t !== "mcp-access" || isAdmin),
           )
         : p.id === "secrets"
           ? project
@@ -188,6 +199,23 @@ export function current(nav: Nav, route: string[]): Here | undefined {
     const section = page?.sections[0];
     if (section && parts(section.href).slice(0, -1).join("/") === path.join("/")) return { product, page, section };
   }
+  return undefined;
+}
+
+/**
+ * Where a page's own address goes when it is not a section's (#/secrets/<project>/lifecycle): the page's first tab.
+ * Undefined when the route leads nowhere of the kind.
+ */
+export function pageRedirect(nav: Nav, route: string[]): string | undefined {
+  const last = route[route.length - 1];
+  if (!last || current(nav, route)) return undefined;
+  const parent = route.slice(0, -1).join("/");
+  for (const product of [...nav.products, nav.workspace])
+    for (const page of product.pages) {
+      const first = page.sections[0];
+      if (page.id === last && first && first.href.slice(2).split("/").slice(0, -1).join("/") === parent)
+        return first.href;
+    }
   return undefined;
 }
 

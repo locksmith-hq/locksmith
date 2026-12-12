@@ -20,11 +20,15 @@ pub(crate) mod default_environments;
 mod entitlements;
 pub(crate) mod environments;
 pub mod extract;
+mod flags;
 mod gateway_bindings;
 pub(crate) mod grant_batch;
-mod integrations;
+mod holds;
+pub(crate) mod integrations;
 mod internal;
+pub(crate) mod kms;
 mod mcp;
+pub mod mcp_servers;
 mod me;
 mod members;
 mod notifications;
@@ -32,6 +36,7 @@ mod oauth;
 mod oauth_wag;
 mod orgs;
 mod password_reset;
+pub mod pki;
 pub(crate) mod policies;
 pub(crate) mod projects;
 mod reseal;
@@ -43,6 +48,8 @@ mod setup;
 mod shares;
 mod sign_in_code;
 pub(crate) mod versions;
+/// Seals a value as a secret version: a paid build plants decoys with it.
+pub use versions::seal_and_wrap;
 mod workload_identities;
 mod workload_tokens;
 
@@ -105,6 +112,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             default_environments::put
         ))
         .routes(routes!(entitlements::get))
+        .routes(routes!(flags::list))
         .routes(routes!(agent_profiles::list))
         .routes(routes!(announcements::list))
         .routes(routes!(announcements::seen))
@@ -122,6 +130,9 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(agent_control::revoke_all))
         .routes(routes!(agent_control::revoke))
         .routes(routes!(agent_control::pause, agent_control::set_pause))
+        .routes(routes!(holds::list))
+        .routes(routes!(holds::place, holds::lift))
+        .routes(routes!(holds::internal))
         .routes(routes!(agent_control::block, agent_control::unblock))
         .routes(routes!(
             agent_control::block_member,
@@ -131,6 +142,23 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(gateway_bindings::replace, gateway_bindings::delete))
         .routes(routes!(gateway_bindings::document))
         .routes(routes!(gateway_bindings::pin))
+        .routes(routes!(mcp_servers::catalog))
+        .routes(routes!(mcp_servers::list, mcp_servers::create))
+        .routes(routes!(
+            mcp_servers::get_one,
+            mcp_servers::update,
+            mcp_servers::delete
+        ))
+        .routes(routes!(mcp_servers::set_icon))
+        .routes(routes!(mcp_servers::tools))
+        .routes(routes!(mcp_servers::review))
+        .routes(routes!(mcp_servers::rules, mcp_servers::create_rule))
+        .routes(routes!(mcp_servers::delete_rule))
+        .routes(routes!(mcp_servers::check))
+        .routes(routes!(mcp_servers::agent_access))
+        .routes(routes!(mcp_servers::access_map))
+        .routes(routes!(mcp_servers::rules_across))
+        .routes(routes!(mcp_servers::decisions))
         .routes(routes!(projects::roles))
         .routes(routes!(projects::create, projects::list))
         .routes(routes!(
@@ -205,6 +233,15 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp::update_tool))
         .routes(routes!(mcp::list_clients))
         .routes(routes!(mcp::revoke_client))
+        .routes(routes!(pki::list_authorities, pki::create_authority))
+        .routes(routes!(pki::get_authority))
+        .routes(routes!(pki::authority_chain))
+        .routes(routes!(pki::disable_authority))
+        .routes(routes!(pki::crl))
+        .routes(routes!(pki::issue))
+        .routes(routes!(pki::list_certificates))
+        .routes(routes!(pki::get_certificate))
+        .routes(routes!(pki::revoke))
         .routes(routes!(shares::list, shares::create))
         .routes(routes!(shares::revoke))
         .routes(routes!(shares::open))
@@ -224,7 +261,20 @@ pub fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(integrations::run_sync))
         .routes(routes!(integrations::sync_spec))
+        .routes(routes!(kms::create_key))
+        .routes(routes!(kms::list_keys))
+        .routes(routes!(kms::get_key, kms::update_key))
+        .routes(routes!(kms::rotate_key))
+        .routes(routes!(kms::schedule_deletion, kms::cancel_deletion))
+        .routes(routes!(kms::list_versions))
+        .routes(routes!(kms::public_key))
+        .routes(routes!(kms::verify))
+        .routes(routes!(kms::list_grants, kms::create_grant))
+        .routes(routes!(kms::update_grant, kms::delete_grant))
+        .routes(routes!(kms::internal_material))
+        .routes(routes!(kms::internal_use))
         .routes(routes!(internal::material))
+        .routes(routes!(pki::issuance))
         .routes(routes!(reseal::pending))
         .routes(routes!(reseal::key))
         .routes(routes!(reseal::store))

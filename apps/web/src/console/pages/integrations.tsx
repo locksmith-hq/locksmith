@@ -1,0 +1,117 @@
+// Administration > Integrations on a real workspace: every project's connections to other systems in one list. A
+// connection belongs to its project (its sign-in secret is one of the project's secrets), so it is made and changed on
+// that project's Syncs page; this page shows them all and links there. Projects the viewer does not manage are left
+// out: the API refuses their connections.
+import { Badge } from "@locksmith-hq/ui/badge";
+import { Button } from "@locksmith-hq/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
+import type { Connection, IntegrationProvider } from "@locksmith/control-plane-client";
+import { useEffect, useState } from "react";
+import { projects } from "../data";
+import { send } from "../live";
+import { Empty, Head, Icon, plural } from "../kit";
+
+type Row = Connection & { project: string };
+
+/** The settings of a connection that are addresses (a self-managed instance), shown under its name. */
+const urls = (c: Connection) => Object.values(c.config).filter((v) => /^https?:\/\//.test(v));
+
+export function LiveIntegrations() {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [providers, setProviders] = useState<IntegrationProvider[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [managed, setManaged] = useState<string[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    const each = projects.map((p) =>
+      send((r) => r.listConnections(p.id)).then(
+        (cs) => ({ project: p.id, items: cs ?? [] }),
+        () => null,
+      ),
+    );
+    Promise.all([send((r) => r.listIntegrationProviders()).catch(() => []), Promise.all(each)]).then(([pr, lists]) => {
+      if (!live) return;
+      setProviders(pr ?? []);
+      const mine = lists.filter((l): l is { project: string; items: Connection[] } => l !== null);
+      setManaged(mine.map((l) => l.project));
+      setRows(
+        mine
+          .flatMap((l) => l.items.map((c) => ({ ...c, project: l.project })))
+          .sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name)),
+      );
+      setLoaded(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const providerName = (id: string) => providers.find((x) => x.id === id)?.name ?? id;
+  const first = managed[0];
+
+  return (
+    <section>
+      <Head
+        title="Integrations"
+        sub="Every project's connections to other systems. A connection signs in with one of its project's secrets, so it is added on that project's Syncs page."
+      >
+        {first && (
+          <Button asChild>
+            <a href={`#/secrets/${first}/syncs`}>
+              <Icon name="plus" />
+              Add connection
+            </a>
+          </Button>
+        )}
+      </Head>
+      {loaded && rows.length === 0 ? (
+        <Empty icon="relay">
+          <b>No connections yet.</b>{" "}
+          {managed.length === 0
+            ? "Connections are made by a project's admins, on the project's Syncs page."
+            : "Open a project's Syncs page and connect a system there."}
+        </Empty>
+      ) : (
+        <Table aria-label="Connections">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Connection</TableHead>
+              <TableHead>Project</TableHead>
+              <TableHead>Syncs</TableHead>
+              <TableHead className="text-right">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((c) => (
+              <TableRow key={c.id}>
+                <TableCell>
+                  <div className="grid gap-0.5">
+                    <span>
+                      <span className="font-medium">{c.name}</span>{" "}
+                      <Badge variant="outline">{providerName(c.provider)}</Badge>
+                    </span>
+                    {urls(c).length > 0 && (
+                      <span className="mono text-xs text-muted-foreground">{urls(c).join(", ")}</span>
+                    )}
+                  </div>
+                </TableCell>
+                <TableCell>{c.project}</TableCell>
+                <TableCell>{c.syncs ? plural(c.syncs, "sync") : "Not used yet"}</TableCell>
+                <TableCell className="text-right">
+                  <Button variant="outline" size="sm" asChild>
+                    <a href={`#/secrets/${c.project}/syncs`} aria-label={`Open ${c.name} in ${c.project}'s syncs`}>
+                      Open syncs
+                    </a>
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </section>
+  );
+}

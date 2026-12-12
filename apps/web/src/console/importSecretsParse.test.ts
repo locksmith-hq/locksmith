@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import { detectFormat, parseDotenv, parseSecrets, planImport, secretName } from "./importSecretsParse";
 
 describe("parseDotenv", () => {
@@ -109,4 +109,24 @@ describe("planImport", () => {
     ]);
     expect(secretName(" a.b ")).toBe("A_B");
   });
+});
+
+test("notes say that variables are not expanded, nested values become JSON text, and same-name keys keep the last", () => {
+  const env = parseSecrets("REGION=eu\nEXPANDED=\"${REGION}-suffix\"\nLITERAL='$HOME'\napi_key=a\nAPI_KEY=b\n");
+  expect(env.notes).toEqual([
+    "EXPANDED refers to another variable ($NAME). Values are saved exactly as written: variables are not expanded.",
+    "api_key, API_KEY all become API_KEY; only the last one (line 5) is imported.",
+  ]);
+  expect(env.entries.find((e) => e.source === "EXPANDED")!.value).toBe("${REGION}-suffix");
+  const json = parseSecrets('{"DB": {"host": "h"}, "LIST": [1], "PLAIN": "x"}');
+  expect(json.notes).toEqual(["DB, LIST hold a nested object or list, saved as one secret of JSON text."]);
+});
+
+test("a YAML alias bomb says why it was not read", () => {
+  const bomb = ["a: &a [x, x, x, x, x, x, x, x, x]", "b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a]"];
+  bomb.push("c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b]", "d: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c]");
+  bomb.push("e: [*d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d, *d]");
+  const parsed = parseSecrets(bomb.join("\n"), "x.yaml");
+  expect(parsed.entries).toEqual([]);
+  expect(parsed.problems[0]).toMatch(/aliases \(\*name\) too many times/);
 });

@@ -41,6 +41,8 @@ example `https://git.corp.example`). Nothing else changes for agents.
   loopback and link-local as above). Public addresses need no entry, and a wide entry such as `0.0.0.0/0` is refused.
 - A secret with no binding is never sent to an internal service on its first use: internal services are reached only
   through a binding someone saved.
+- A sync reaches a listed internal host only when a workspace owner or admin saved its connection's settings (the
+  instance address). If someone else changes them, the sync is refused until an owner or admin saves them again.
 
 The gateway looks up a host name once per call, checks every address it gets back, and connects only to those
 addresses, so a second DNS answer cannot send the call somewhere else.

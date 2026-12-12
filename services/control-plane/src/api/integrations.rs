@@ -34,18 +34,20 @@ use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors, Write
 use super::{created, utc};
 use crate::app::AppState;
 use crate::audit::{self, IntegrationFacts, RunCounts};
-use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::auth::{OrgBinding, OrgRole, ServiceOrgBinding};
+use crate::db::Database;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::policy;
 use crate::problem::{ApiError, Kind};
 use crate::project_access::Access;
-use crate::sync_run::RunReport;
+use crate::sync_run::{RunError, RunReport};
+use ls_audit::Actor;
 
 const MAX_NAME_CHARS: usize = 100;
 const MAX_FIELD_CHARS: usize = 2000;
 const MAX_AFFIX_CHARS: usize = 64;
 /// How long the gateway may take to read a run's spec after the run started.
-const RUN_WINDOW_SECS: f64 = 120.0;
+pub(crate) const RUN_WINDOW_SECS: f64 = 120.0;
 /// Most entries a sync's report keeps by name.
 const MAX_REPORT_NAMES: usize = 200;
 
@@ -398,6 +400,39 @@ fn from_json<T: for<'de> Deserialize<'de> + Default>(v: Option<String>) -> T {
         .unwrap_or_default()
 }
 
+/// A provider's self-managed instance, when the connection names one: the first `config:<field>` of its egress list
+/// that holds a URL other than the field's default (a GitLab on the company's own host, not gitlab.com).
+fn instance_url(m: &Manifest, config: &BTreeMap<String, String>) -> Option<String> {
+    m.egress.iter().find_map(|e| {
+        let field = e.strip_prefix("config:")?;
+        let value = config.get(field)?;
+        let default = m
+            .config
+            .iter()
+            .find(|f| f.name == field)
+            .and_then(|f| f.default.as_deref());
+        (Some(value.as_str()) != default).then(|| value.clone())
+    })
+}
+
+/// Point the catalog bindings of the connection's sign-in secrets at its self-managed instance
+/// ([`gateway_bindings::follow_instance`]).
+async fn follow_instance(
+    c: &mut PgConnection,
+    org: OrgBinding,
+    m: &Manifest,
+    config: &BTreeMap<String, String>,
+    creds: &BTreeMap<String, CredentialRef>,
+) -> Result<(), ApiError> {
+    let Some(instance) = instance_url(m, config) else {
+        return Ok(());
+    };
+    for id in creds.values().filter_map(|cr| cr.secret_id) {
+        super::gateway_bindings::follow_instance(c, org, id, &instance).await?;
+    }
+    Ok(())
+}
+
 // ---- connections ----
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -536,6 +571,12 @@ pub async fn list_connections(
     Ok(Json(ConnectionList { items }))
 }
 
+/// Whether this caller decides where secrets go: an owner or admin of the workspace (or the dev
+/// header, which stands for one).
+fn decides_targets(org: OrgBinding) -> bool {
+    org.user.is_none() || matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin))
+}
+
 #[utoipa::path(
     post,
     path = "/v1/connections",
@@ -558,7 +599,8 @@ pub async fn create_connection(
     let name = check_name(&input.name)?;
     let config = check_plain(&m.config, &input.config, "config")?;
     let creds = check_credentials(&m, &input.auth_method, &input.credentials)?;
-    let (config, creds_json) = (to_json(&config)?, to_json(&creds)?);
+    let (config_json, creds_json) = (to_json(&config)?, to_json(&creds)?);
+    let binder = org;
     let org_id = org.org_id;
     let actor = org.actor();
     let me = org.user;
@@ -571,19 +613,22 @@ pub async fn create_connection(
                 check_credential_secrets(c, input.project_id, &creds).await?;
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO integration_connections \
-                         (org_id, project_id, name, provider, auth_method, config, credentials, created_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8) RETURNING id",
+                         (org_id, project_id, name, provider, auth_method, config, credentials, created_by, \
+                          target_by_admin) \
+                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9) RETURNING id",
                 )
                 .bind(org_id)
                 .bind(input.project_id)
                 .bind(&name)
                 .bind(&input.provider)
                 .bind(&input.auth_method)
-                .bind(&config)
+                .bind(&config_json)
                 .bind(&creds_json)
                 .bind(me)
+                .bind(decides_targets(binder))
                 .fetch_one(&mut *c)
                 .await?;
+                follow_instance(c, binder, &m, &config, &creds).await?;
                 let conn = read_connection(c, id).await?;
                 audit::append(
                     c,
@@ -624,6 +669,7 @@ pub async fn update_connection(
 ) -> Result<Json<Connection>, ApiError> {
     let org_id = org.org_id;
     let actor = org.actor();
+    let binder = org;
     let access = state.access(org);
     let conn = state
         .db()
@@ -646,15 +692,20 @@ pub async fn update_connection(
                 };
                 check_credential_secrets(c, current.project_id, &creds).await?;
                 sql::query(
-                    "UPDATE integration_connections SET name = $2, config = $3::jsonb, credentials = $4::jsonb, updated_at = now() \
+                    "UPDATE integration_connections SET name = $2, config = $3::jsonb, credentials = $4::jsonb, \
+                         target_by_admin = CASE WHEN $5::boolean IS NULL THEN target_by_admin ELSE $5 END, \
+                         updated_at = now() \
                      WHERE id = $1",
                 )
                 .bind(connection_id)
                 .bind(&name)
                 .bind(to_json(&config)?)
                 .bind(to_json(&creds)?)
+                // A change of settings (where the connection points) takes the role of whoever made it.
+                .bind(input.config.as_ref().map(|_| decides_targets(binder)))
                 .execute(&mut *c)
                 .await?;
+                follow_instance(c, binder, &m, &config, &creds).await?;
                 // New sign-in or settings: every sync of the connection should run again.
                 sql::query("UPDATE integration_syncs SET stale = true WHERE connection_id = $1")
                     .bind(connection_id)
@@ -780,6 +831,13 @@ pub struct Sync {
     /// The last run's counts and the names it could not write.
     #[schema(value_type = Option<Object>)]
     pub last_report: Option<Value>,
+    /// Runs in a row that failed (0 after one that worked, or after a change).
+    pub attempts: i32,
+    /// When it runs by itself next: a short while after a change, or the next try after a failure that may pass.
+    /// Unset when nothing is planned (it is up to date, `auto_sync` is off, or it stopped retrying).
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub next_run_at: Option<OffsetDateTime>,
     /// How many entries this sync manages on the other side.
     pub managed: i64,
     #[serde(with = "time::serde::rfc3339")]
@@ -872,7 +930,10 @@ fn check_settings(m: &Manifest, o: &SyncSettings) -> Result<(), ApiError> {
 
 const SYNC_COLS: &str = "y.id, y.project_id, y.environment_id, y.connection_id, y.name, c.provider, \
      y.scope::text AS scope, y.options::text AS options, y.auto_sync, y.state, y.stale, y.last_run_at, y.last_error, \
-     y.last_report::text AS last_report, \
+     y.last_report::text AS last_report, y.attempts, \
+     CASE WHEN NOT y.auto_sync THEN NULL \
+          WHEN y.stale THEN y.stale_since + make_interval(secs => 10) \
+          ELSE y.retry_at END AS next_run_at, \
      jsonb_array_length(y.managed)::bigint AS managed, y.created_at, y.updated_at \
      FROM integration_syncs y JOIN integration_connections c ON c.org_id = y.org_id AND c.id = y.connection_id";
 
@@ -896,6 +957,10 @@ fn sync_row(r: &PgRow) -> sql::Result<Sync> {
         last_report: r
             .try_get::<Option<String>, _>("last_report")?
             .and_then(|t| serde_json::from_str(&t).ok()),
+        attempts: r.try_get("attempts")?,
+        next_run_at: r
+            .try_get::<Option<OffsetDateTime>, _>("next_run_at")?
+            .map(|t| t.to_offset(time::UtcOffset::UTC)),
         managed: r.try_get("managed")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
@@ -1211,16 +1276,7 @@ pub async fn run_sync(
             Box::pin(async move {
                 let sync = read_sync(c, sync_id).await?;
                 require_manager(c, &access, sync.project_id).await?;
-                let n = sql::query(
-                    "UPDATE integration_syncs SET state = 'running', stale = false, last_run_at = now() \
-                     WHERE id = $1 AND (state <> 'running' OR last_run_at < now() - make_interval(secs => $2))",
-                )
-                .bind(sync_id)
-                .bind(RUN_WINDOW_SECS)
-                .execute(&mut *c)
-                .await?
-                .rows_affected();
-                if n == 0 {
+                if !begin_run(c, sync_id).await? {
                     return Err(ApiError::conflict("this sync is already running"));
                 }
                 Ok::<_, ApiError>(sync_facts(org_id, &sync))
@@ -1232,57 +1288,128 @@ pub async fn run_sync(
     let outcome = runner.run(org_id, sync_id).await;
 
     // 3. Record the result.
-    let sync = state
-        .db()
-        .with_org(org_id, move |c| {
-            Box::pin(async move {
-                let (state_code, error, report, managed): (&str, Option<String>, Option<String>, Option<String>) =
-                    match &outcome {
-                        Ok(r) => (
-                            if r.error.is_some() || !r.failed.is_empty() {
-                                "failed"
-                            } else {
-                                "ok"
-                            },
-                            r.error
-                                .clone()
-                                .or_else(|| (!r.failed.is_empty()).then(|| "some_keys_failed".to_owned())),
-                            Some(stored_report(r).to_string()),
-                            r.error.is_none().then(|| serde_json::json!(r.managed).to_string()),
-                        ),
-                        Err(e) => {
-                            tracing::warn!(reason = e.reason(), sync.id = %sync_id, "sync run failed");
-                            ("failed", Some(e.reason().to_owned()), None, None)
-                        }
-                    };
-                sql::query(
-                    "UPDATE integration_syncs SET state = $2, last_error = $3, \
-                         last_report = coalesce($4::jsonb, last_report), managed = coalesce($5::jsonb, managed) \
-                     WHERE id = $1",
-                )
-                .bind(sync_id)
-                .bind(state_code)
-                .bind(&error)
-                .bind(&report)
-                .bind(&managed)
-                .execute(&mut *c)
-                .await?;
-                let counts = match &outcome {
-                    Ok(r) => RunCounts {
-                        created: r.created.into(),
-                        updated: r.updated.into(),
-                        deleted: r.deleted.into(),
-                        failed: r.failed.len().try_into().unwrap_or(i64::MAX),
-                    },
-                    Err(_) => RunCounts::default(),
-                };
-                let failure = error.as_deref().map(static_code);
-                audit::append(c, org_id, &audit::integration_sync_ran(actor, &facts, counts, failure)).await?;
-                read_sync(c, sync_id).await
-            })
-        })
-        .await?;
+    let sync = finish_run(state.db(), org_id, sync_id, actor, facts, outcome).await?;
     Ok(Json(sync))
+}
+
+/// Marks a sync running unless a run started within the window still holds it. `false` when it is held.
+pub(crate) async fn begin_run(c: &mut PgConnection, sync_id: Uuid) -> Result<bool, sql::Error> {
+    let n = sql::query(
+        "UPDATE integration_syncs SET state = 'running', stale = false, last_run_at = now(), retry_at = NULL \
+         WHERE id = $1 AND (state <> 'running' OR last_run_at < now() - make_interval(secs => $2))",
+    )
+    .bind(sync_id)
+    .bind(RUN_WINDOW_SECS)
+    .execute(&mut *c)
+    .await?
+    .rows_affected();
+    Ok(n == 1)
+}
+
+/// Failed runs in a row after which a sync stops trying by itself (it waits for a change or a person).
+pub const MAX_AUTO_ATTEMPTS: i32 = 6;
+
+/// Seconds before the next automatic try after `attempts` failed runs in a row: 30 s, then 1, 2, 4 and 8 minutes.
+pub fn retry_after_secs(attempts: i32) -> f64 {
+    30.0 * f64::from(1u32 << (attempts.clamp(1, 16) - 1))
+}
+
+/// Codes of failures that may pass by themselves, so an automatic retry may help.
+fn passing(code: &str) -> bool {
+    matches!(
+        code,
+        "transient" | "rate_limited" | "gateway_unavailable" | "gateway_malformed"
+    )
+}
+
+/// Whether a run's outcome is worth trying again by itself.
+fn worth_retrying(outcome: &Result<RunReport, RunError>) -> bool {
+    match outcome {
+        Err(e) => passing(e.reason()),
+        Ok(r) => match &r.error {
+            Some(code) => passing(code),
+            None => r.failed.iter().any(|f| passing(&f.reason)),
+        },
+    }
+}
+
+/// Records how a run went: its state, error code and report on the sync, the next automatic try when the failure may
+/// pass, and one ledger event. Used by a person's run and by the automatic one.
+pub(crate) async fn finish_run(
+    db: &Database,
+    org_id: Uuid,
+    sync_id: Uuid,
+    actor: Actor,
+    facts: IntegrationFacts,
+    outcome: Result<RunReport, RunError>,
+) -> Result<Sync, ApiError> {
+    db.with_org(org_id, move |c| {
+        Box::pin(async move {
+            let (state_code, error, report, managed): (&str, Option<String>, Option<String>, Option<String>) =
+                match &outcome {
+                    Ok(r) => (
+                        if r.error.is_some() || !r.failed.is_empty() {
+                            "failed"
+                        } else {
+                            "ok"
+                        },
+                        r.error
+                            .clone()
+                            .or_else(|| (!r.failed.is_empty()).then(|| "some_keys_failed".to_owned())),
+                        Some(stored_report(r).to_string()),
+                        r.error.is_none().then(|| serde_json::json!(r.managed).to_string()),
+                    ),
+                    Err(e) => {
+                        tracing::warn!(reason = e.reason(), sync.id = %sync_id, "sync run failed");
+                        ("failed", Some(e.reason().to_owned()), None, None)
+                    }
+                };
+            let failed = state_code == "failed";
+            let retry = failed && worth_retrying(&outcome);
+            // `retry_at` is always set here, so the job hears of the sync again (its trigger watches the column).
+            sql::query(
+                "UPDATE integration_syncs SET state = $2, last_error = $3, \
+                     last_report = coalesce($4::jsonb, last_report), managed = coalesce($5::jsonb, managed), \
+                     attempts = CASE WHEN $6 THEN attempts + 1 ELSE 0 END, \
+                     retry_at = CASE WHEN $7 AND auto_sync AND attempts + 1 < $8 \
+                                     THEN now() + make_interval(secs => $9 * power(2, least(attempts, 15))) END \
+                 WHERE id = $1",
+            )
+            .bind(sync_id)
+            .bind(state_code)
+            .bind(&error)
+            .bind(&report)
+            .bind(&managed)
+            .bind(failed)
+            .bind(retry)
+            .bind(MAX_AUTO_ATTEMPTS)
+            .bind(retry_after_secs(1))
+            .execute(&mut *c)
+            .await?;
+            let counts = match &outcome {
+                Ok(r) => RunCounts {
+                    created: r.created.into(),
+                    updated: r.updated.into(),
+                    deleted: r.deleted.into(),
+                    failed: r.failed.len().try_into().unwrap_or(i64::MAX),
+                },
+                Err(_) => RunCounts::default(),
+            };
+            let failure = error.as_deref().map(static_code);
+            audit::append(c, org_id, &audit::integration_sync_ran(actor, &facts, counts, failure)).await?;
+            read_sync(c, sync_id).await
+        })
+    })
+    .await
+}
+
+/// What the automatic job needs to run a sync and record it: the facts the ledger takes.
+pub(crate) async fn facts_of(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    sync_id: Uuid,
+) -> Result<IntegrationFacts, ApiError> {
+    Ok(sync_facts(org_id, &read_sync(c, sync_id).await?))
 }
 
 /// The ledger takes static codes only: the known failure codes, anything else `error`.
@@ -1335,6 +1462,9 @@ pub struct SpecSecret {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SyncSpec {
     pub sync_id: Uuid,
+    /// The sync's and its workspace's public ids, for the gateway's log (never a uuid there).
+    pub sync_public_id: String,
+    pub org_public_id: String,
     pub provider: String,
     pub auth_method: String,
     pub config: BTreeMap<String, String>,
@@ -1347,6 +1477,9 @@ pub struct SyncSpec {
     pub entries: Vec<SpecSecret>,
     /// Remote names the sync wrote before.
     pub managed: Vec<String>,
+    /// An owner or admin set where the connection points, so the gateway may reach a host on the
+    /// install's internal list for it (as it does for a binding an owner or admin saved).
+    pub internal_allowed: bool,
 }
 
 #[utoipa::path(
@@ -1376,13 +1509,15 @@ pub async fn sync_spec(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT y.environment_id, y.scope::text AS scope, y.options::text AS options, \
+                    "SELECT y.environment_id, y.public_id AS sync_public_id, o.public_id AS org_public_id, \
+                         y.scope::text AS scope, y.options::text AS options, \
                          y.managed::text AS managed, c.provider, c.auth_method, c.config::text AS config, \
-                         c.credentials::text AS credentials, e.name AS environment_name, p.name AS project_name \
+                         c.credentials::text AS credentials, c.target_by_admin, e.name AS environment_name, p.name AS project_name \
                      FROM integration_syncs y \
                      JOIN integration_connections c ON c.org_id = y.org_id AND c.id = y.connection_id \
                      JOIN environments e ON e.org_id = y.org_id AND e.id = y.environment_id \
                      JOIN projects p ON p.org_id = y.org_id AND p.id = y.project_id \
+                     JOIN orgs o ON o.id = y.org_id \
                      WHERE y.id = $1 AND y.org_id = $2 AND y.state = 'running' \
                        AND y.last_run_at > now() - make_interval(secs => $3)",
                 )
@@ -1398,7 +1533,7 @@ pub async fn sync_spec(
                 let versions: Vec<(Uuid, i32)> = sql::query_as(
                     "SELECT s.id, max(v.version) FROM secrets s \
                      JOIN secret_versions v ON v.org_id = s.org_id AND v.secret_id = s.id \
-                     WHERE s.id = ANY($1) GROUP BY s.id",
+                     WHERE s.id = ANY($1) AND s.kind <> 'honey' GROUP BY s.id",
                 )
                 .bind(&cred_ids)
                 .fetch_all(&mut *c)
@@ -1430,11 +1565,13 @@ pub async fn sync_spec(
                         (None, None) => {}
                     }
                 }
-                // Every secret of the environment with a value, except the connection's own sign-in secrets.
+                // Every secret of the environment with a value, except the connection's own sign-in secrets and
+                // decoys: a decoy is never pushed to a provider, and the gateway's fetch of it would trip it. (A decoy
+                // picked as a sign-in secret reads as having no value, above.)
                 let secrets: Vec<(String, Uuid, i32)> = sql::query_as(
                     "SELECT s.name, s.id, max(v.version) FROM secrets s \
                      JOIN secret_versions v ON v.org_id = s.org_id AND v.secret_id = s.id \
-                     WHERE s.environment_id = $1 AND NOT (s.id = ANY($2)) \
+                     WHERE s.environment_id = $1 AND NOT (s.id = ANY($2)) AND s.kind <> 'honey' \
                      GROUP BY s.id, s.name ORDER BY s.name",
                 )
                 .bind(environment_id)
@@ -1443,6 +1580,8 @@ pub async fn sync_spec(
                 .await?;
                 Ok::<_, ApiError>(SyncSpec {
                     sync_id,
+                    sync_public_id: row.try_get("sync_public_id")?,
+                    org_public_id: row.try_get("org_public_id")?,
                     provider: row.try_get("provider")?,
                     auth_method: row.try_get("auth_method")?,
                     config: from_json(row.try_get("config")?),
@@ -1451,6 +1590,7 @@ pub async fn sync_spec(
                     options: from_json(row.try_get("options")?),
                     environment_name: row.try_get("environment_name")?,
                     project_name: row.try_get("project_name")?,
+                    internal_allowed: row.try_get("target_by_admin")?,
                     entries: secrets
                         .into_iter()
                         .filter_map(|(name, secret_id, v)| {
@@ -1466,13 +1606,25 @@ pub async fn sync_spec(
             })
         })
         .await?;
-    tracing::info!(sync.id = %sync_id, entries = spec.entries.len(), "sync spec served");
+    tracing::info!(
+        sync.id = %spec.sync_public_id,
+        entries = spec.entries.len(),
+        "sync spec served"
+    );
     Ok(Json(spec))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_retries_wait_longer_each_time() {
+        let waits: Vec<f64> = (1..MAX_AUTO_ATTEMPTS).map(retry_after_secs).collect();
+        assert_eq!(waits, [30.0, 60.0, 120.0, 240.0, 480.0]);
+        assert!(passing("transient") && passing("rate_limited") && passing("gateway_unavailable"));
+        assert!(!passing("auth") && !passing("not_found") && !passing("invalid"));
+    }
 
     const MANIFEST: &str = r#"
 id = "demo"

@@ -59,7 +59,7 @@ import { PageHeader } from "@locksmith-hq/ui/page-header";
 import { Switch as KitSwitch } from "@locksmith-hq/ui/switch";
 
 export { agents, members, projects, secrets } from "./data";
-export { DAY, HOUR, MIN, NOW, ago, inTime, plural } from "./time";
+export { DAY, HOUR, MIN, NOW, ago, inTime, localDateTime, localDay, monthlyReset, plural } from "./time";
 
 // The console names its icons by what they stand for; each maps to one lucide icon.
 const ICONS = {
@@ -211,8 +211,8 @@ export function createStore<T>(initial: T) {
       subs.delete(f);
     };
   };
-  // `.set` is for code outside React: live.ts fills a store before the first render.
-  return Object.assign(() => [useSyncExternalStore(subscribe, () => state), set] as const, { set });
+  // `.set` and `.get` are for code outside React: live.ts fills a store before the first render.
+  return Object.assign(() => [useSyncExternalStore(subscribe, () => state), set] as const, { set, get: () => state });
 }
 
 /** Trail above a detail page: `<Crumbs trail={[["Certificates", "#/app/certs/certificates"], ["api.acme.example"]]} />`. */
@@ -270,3 +270,13 @@ export function SectionHead({
     </div>
   );
 }
+
+/**
+ * The logo an agent shows: its profile's logo or client, else Claude's mark for an agent from before profiles. An
+ * agent with a profile and no known client (a service agent, say) gets the neutral icon of its type.
+ */
+export const agentLogoOf = (a?: {
+  icon?: string;
+  profile?: { logo?: string | null; product?: string | null } | null;
+}): string | null =>
+  a?.profile?.logo ?? a?.profile?.product ?? (!a?.profile && a?.icon === "s_claude" ? "claude" : null);

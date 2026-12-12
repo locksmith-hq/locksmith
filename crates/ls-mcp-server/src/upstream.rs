@@ -37,9 +37,15 @@ impl ToolDecision {
 
 /// One tool of an upstream catalogue, as far as a policy may look at it. The hints are the
 /// upstream's own claim (`readOnlyHint`, `destructiveHint`); a policy must not trust them alone.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The description itself never reaches a policy: only its SHA-256, so a remote evaluator can
+/// tell when it changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CatalogueEntry {
     pub name: String,
+    /// The tool's display title, if the upstream gave one.
+    pub title: Option<String>,
+    /// SHA-256 of the tool's description, lowercase hex; `None` when it has none.
+    pub description_sha256: Option<String>,
     pub read_only_hint: Option<bool>,
     pub destructive_hint: Option<bool>,
 }
@@ -72,10 +78,53 @@ impl std::error::Error for PolicyError {}
 pub type PolicyFuture<'a> =
     Pin<Box<dyn Future<Output = Result<HashMap<String, ToolDecision>, PolicyError>> + Send + 'a>>;
 
+/// One tool's decision and, when the evaluator knows it, the rule that made it (an opaque id the
+/// proxy only records).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verdict {
+    pub decision: ToolDecision,
+    pub rule_id: Option<String>,
+}
+
+/// A whole catalogue's answer: whether the agent reaches the upstream at all, and each tool's
+/// verdict. An unreachable upstream lists nothing and refuses every call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decisions {
+    pub reachable: bool,
+    pub tools: HashMap<String, Verdict>,
+}
+
+/// The future of [`ToolPolicy::decide_detailed`].
+pub type DecisionsFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Decisions, PolicyError>> + Send + 'a>>;
+
 /// Decides every tool of a catalogue in one call (one round trip for a remote evaluator). A tool
 /// missing from the answer is treated as hidden by the caller.
 pub trait ToolPolicy: Send + Sync {
     fn decide<'a>(&'a self, query: &'a ToolQuery) -> PolicyFuture<'a>;
+
+    /// [`Self::decide`] with reachability and the deciding rules. The default answers from
+    /// `decide`: reachable, and no rule.
+    fn decide_detailed<'a>(&'a self, query: &'a ToolQuery) -> DecisionsFuture<'a> {
+        Box::pin(async move {
+            let tools = self.decide(query).await?;
+            Ok(Decisions {
+                reachable: true,
+                tools: tools
+                    .into_iter()
+                    .map(|(name, decision)| {
+                        (
+                            name,
+                            Verdict {
+                                decision,
+                                rule_id: None,
+                            },
+                        )
+                    })
+                    .collect(),
+            })
+        })
+    }
 }
 
 /// The MCP tool-name rule the proxy applies to upstream tools: `[A-Za-z0-9_.-]{1,128}`.
@@ -144,7 +193,7 @@ mod tests {
             catalogue: vec![CatalogueEntry {
                 name: "list_issues".into(),
                 read_only_hint: Some(true),
-                destructive_hint: None,
+                ..CatalogueEntry::default()
             }],
         }
     }
@@ -157,11 +206,22 @@ mod tests {
         )]))));
         let got = ok.decide(&query()).await.unwrap();
         assert_eq!(got["list_issues"], ToolDecision::Allow);
+        // The detailed answer defaults to reachable, with no rule.
+        let detailed = ok.decide_detailed(&query()).await.unwrap();
+        assert!(detailed.reachable);
+        assert_eq!(
+            detailed.tools["list_issues"],
+            Verdict {
+                decision: ToolDecision::Allow,
+                rule_id: None
+            }
+        );
 
         let err: std::sync::Arc<dyn ToolPolicy> = std::sync::Arc::new(Fixed(Err(PolicyError {
             code: "unavailable",
         })));
         let e = err.decide(&query()).await.unwrap_err();
         assert_eq!(e.to_string(), "tool policy unavailable: unavailable");
+        assert!(err.decide_detailed(&query()).await.is_err());
     }
 }

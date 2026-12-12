@@ -2,6 +2,7 @@ import { describe, expect, it, test } from "vitest";
 import {
   type Binding,
   authOf,
+  isInternalHost,
   blankFields,
   domainFields,
   domainOf,
@@ -348,4 +349,20 @@ describe("domains", () => {
     const [a] = domainsOf([aws]);
     expect(domainUsage(a!, () => "", reqs, now)).toBeNull();
   });
+});
+
+test("hosts on a private network are marked internal", () => {
+  for (const h of [
+    "10.1.2.3",
+    "192.168.0.10:8443",
+    "172.20.0.5",
+    "gitlab",
+    "vault.corp",
+    "git.internal",
+    "localhost",
+    "[fd00::1]",
+  ])
+    expect(isInternalHost(h), h).toBe(true);
+  for (const h of ["api.stripe.com", "8.8.8.8", "172.32.0.1", "gitlab.example.com"])
+    expect(isInternalHost(h), h).toBe(false);
 });

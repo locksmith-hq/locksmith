@@ -189,11 +189,13 @@ async fn run(
 ) -> Result<Answer, HopError> {
     // 1-2. Egress before the material: exact origin, address guard, pinned client.
     let url = Url::parse(&upstream.url).map_err(|_| HopError::Denied)?;
+    let credential = upstream.credential();
     let binding = Binding {
-        secret_id: upstream.secret_id,
+        // An upstream with no credential: the egress check needs no secret.
+        secret_id: credential.map_or(uuid::Uuid::nil(), |c| c.secret_id),
         origin: url.origin().ascii_serialization(),
-        header: upstream.header.clone(),
-        template: upstream.template.clone(),
+        header: credential.map_or_else(String::new, |c| c.header.to_owned()),
+        template: credential.map_or_else(String::new, |c| c.template.to_owned()),
         allow_private_hosts: upstream.allow_private_hosts,
         ..Binding::default()
     };
@@ -213,31 +215,40 @@ async fn run(
     let client = target
         .client(deps.connect_timeout, TIMEOUT)
         .map_err(|_| HopError::Internal)?;
-    let header_name =
-        HeaderName::from_bytes(upstream.header.as_bytes()).map_err(|_| HopError::SecretUnusable)?;
 
-    // 3. Decrypt, render, drop (zeroize) the plaintext.
-    let value = deps
-        .decryptor
-        .decrypt(upstream.secret_id, upstream.version)
-        .await
-        .map_err(|_| HopError::SecretUnavailable)?;
-    let header_value =
-        crate::relay::render(&upstream.template, value.expose()).ok_or(HopError::SecretUnusable)?;
-    // Encoded forms of values shorter than this are not matched by ls-redact, so an echo could
-    // not be caught: refuse rather than forward unscannable (fail closed, as the relay).
-    if value.expose().len() < MIN_ENCODED_LEN {
-        return Err(HopError::RedactionFailed);
-    }
-    let redactor = Redactor::new(&[Secret::new(crate::relay::REDACTION_LABEL, value.expose())]);
-    drop(value);
+    // 3. Decrypt, render, drop (zeroize) the plaintext. A server with no credential (`auth:
+    // none`) gets no header and has nothing to redact.
+    let (headers, redactor) = match credential {
+        None => (HashMap::new(), None),
+        Some(c) => {
+            let header_name = HeaderName::from_bytes(c.header.as_bytes())
+                .map_err(|_| HopError::SecretUnusable)?;
+            let value = deps
+                .decryptor
+                .decrypt(c.secret_id, c.version)
+                .await
+                .map_err(|_| HopError::SecretUnavailable)?;
+            let header_value =
+                crate::relay::render(c.template, value.expose()).ok_or(HopError::SecretUnusable)?;
+            // Encoded forms of values shorter than this are not matched by ls-redact, so an echo
+            // could not be caught: refuse rather than forward unscannable (fail closed, as the
+            // relay).
+            if value.expose().len() < MIN_ENCODED_LEN {
+                return Err(HopError::RedactionFailed);
+            }
+            let redactor =
+                Redactor::new(&[Secret::new(crate::relay::REDACTION_LABEL, value.expose())]);
+            drop(value);
+            (HashMap::from([(header_name, header_value)]), Some(redactor))
+        }
+    };
 
     // 4. One exchange; the transport, and the header with it, is dropped when it ends.
     let mut config = StreamableHttpClientTransportConfig::with_uri(target.url().as_str());
     config.retry_config = Arc::new(NeverRetry::default());
     config.allow_stateless = true;
     let config = config
-        .custom_headers(HashMap::from([(header_name, header_value)]))
+        .custom_headers(headers)
         .max_json_response_size(MAX_MESSAGE)
         .max_sse_event_size(MAX_MESSAGE)
         .reinit_on_expired_session(false);
@@ -273,7 +284,10 @@ async fn run(
     let answer = tokio::time::timeout(TIMEOUT, exchange)
         .await
         .unwrap_or(Err(HopError::Timeout))?;
-    redact(&redactor, answer)
+    match redactor {
+        Some(redactor) => redact(&redactor, answer),
+        None => Ok(answer),
+    }
 }
 
 /// Every upstream message passes through the redactor (design decision 11): the answer is

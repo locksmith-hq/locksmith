@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Switch } from "@locksmith-hq/ui/switch";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { NotificationChannels, NotificationRule, NotifyKind } from "@locksmith/control-plane-client";
 import { live } from "../data";
 import { remote, write } from "../live";
@@ -125,7 +125,47 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
       (m) => say(m),
     );
 
-  const row = (x: Notice) => {
+  // Repeats of one notice on one day (the same agent blocked again and again) show as one row with a count, which
+  // opens to every one of them.
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const groups = (list: Notice[]) => {
+    const by = new Map<string, Notice[]>();
+    for (const x of list) by.set(x.title, [...(by.get(x.title) ?? []), x]);
+    return [...by.values()];
+  };
+  const markAll = (xs: Notice[]) => {
+    for (const x of xs) if (!x.read) setRead(x.id, true);
+  };
+  const group = (xs: Notice[]) => {
+    const [first, ...rest] = xs as [Notice, ...Notice[]];
+    if (rest.length === 0) return row(first);
+    const key = `${dayOf(first.at)}|${first.title}`;
+    const shownAll = open.has(key);
+    const toggle = () =>
+      setOpen((o) => {
+        const n = new Set(o);
+        if (n.has(key)) n.delete(key);
+        else n.add(key);
+        return n;
+      });
+    return (
+      <Fragment key={key}>
+        {row(first, {
+          count: xs.length,
+          unread: xs.filter((x) => !x.read).length,
+          more: (
+            <Button variant="ghost" size="sm" type="button" aria-expanded={shownAll} onClick={toggle}>
+              {shownAll ? "Hide repeats" : `Show all ${xs.length}`}
+            </Button>
+          ),
+          readAll: () => markAll(xs),
+        })}
+        {shownAll && rest.map((x) => row(x))}
+      </Fragment>
+    );
+  };
+
+  const row = (x: Notice, many?: { count: number; unread: number; more: ReactNode; readAll: () => void }) => {
     const meta = META[x.id] ?? FALLBACK;
     return (
       <li
@@ -140,7 +180,8 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
           <a className="pf-title" href={`#/notifications/${x.id}`}>
             {x.title}
           </a>
-          {!x.read && <span className="pf-flag">Unread</span>}
+          {many && <span className="pf-flag">{many.count} times</span>}
+          {(many ? many.unread > 0 : !x.read) && <span className="pf-flag">Unread</span>}
           {x.level === "urgent" && (
             <span className="pf-flag" data-l="urgent">
               Urgent
@@ -153,7 +194,7 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
           )}
           <p>{x.body}</p>
           <p className="pf-when">
-            {x.product} · {ago(x.at)}
+            {x.product} · {many ? `last ${ago(x.at)}` : ago(x.at)}
           </p>
         </div>
         <span className="pf-acts">
@@ -162,8 +203,14 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
               <a href={x.href}>{meta.action}</a>
             </Button>
           )}
+          {many?.more}
+          {many && many.unread > 0 && (
+            <Button variant="ghost" size="sm" type="button" onClick={many.readAll}>
+              Mark all read
+            </Button>
+          )}
           {/* Connected, read is for good: the API keeps no "mark unread". */}
-          {!(live.on && x.read) && (
+          {!many && !(live.on && x.read) && (
             <Button variant="ghost" size="sm" type="button" onClick={() => setRead(x.id, !x.read)}>
               {x.read ? "Mark unread" : "Mark read"}
             </Button>
@@ -223,7 +270,7 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
           <div key={d}>
             <h2 className="pf-day">{d}</h2>
             <ul className="list m-0 list-none rounded-[14px] border border-border bg-card p-0 shadow-xs pf-list">
-              {shown.filter((x) => dayOf(x.at) === d).map(row)}
+              {groups(shown.filter((x) => dayOf(x.at) === d)).map(group)}
             </ul>
           </div>
         ))
@@ -465,6 +512,18 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     label: "Git request blocked",
     about: "The gateway refused a git call.",
   },
+  {
+    kind: "workspace.held",
+    product: "Organization",
+    label: "Workspace on hold",
+    about: "Billing, security or a quota stopped part or all of the workspace.",
+  },
+  {
+    kind: "workspace.released",
+    product: "Organization",
+    label: "Workspace hold lifted",
+    about: "What a hold stopped works again.",
+  },
   { kind: "honey.triggered", product: "Security", label: "Honey token used", about: "Someone used a decoy secret." },
   {
     kind: "auth.sign_in_pass.given",
@@ -515,6 +574,7 @@ function LiveRules({ unread, say }: { unread: number; say: PageProps["say"] }) {
               }
             >
               <Switch
+                data-plain=""
                 aria-label="Email alerts"
                 checked={!!email?.enabled}
                 disabled={!email?.available}

@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "a0-spikes"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "aes-gcm 0.10.3",
  "hex",
@@ -1464,7 +1464,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6a996a108feb8b427a6e12fcf6af4aa83409b79d72c15337d7741368131ee004"
 dependencies = [
  "const-oid",
+ "der_derive",
+ "flagset",
  "pem-rfc7468",
+ "time",
  "zeroize",
 ]
 
@@ -1480,6 +1483,17 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "rusticata-macros",
+]
+
+[[package]]
+name = "der_derive"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59600e2c2d636fde9b65e99cc6445ac770c63d3628195ff39932b8d6d7409903"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1818,6 +1832,12 @@ name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
+
+[[package]]
+name = "flagset"
+version = "0.4.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7ac824320a75a52197e8f2d787f6a38b6718bb6897a35142d749af3c0e8f4fe"
 
 [[package]]
 name = "flate2"
@@ -3054,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "locksmith-audit"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -3072,7 +3092,7 @@ dependencies = [
 
 [[package]]
 name = "locksmith-mcp"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "ls-connector",
  "ls-ipc",
@@ -3083,7 +3103,7 @@ dependencies = [
 
 [[package]]
 name = "locksmithd"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "getrandom 0.2.17",
  "libc",
@@ -3109,7 +3129,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "ls-agent-token"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -3126,7 +3146,7 @@ dependencies = [
 
 [[package]]
 name = "ls-audit"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -3144,7 +3164,7 @@ dependencies = [
 
 [[package]]
 name = "ls-broker"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "getrandom 0.2.17",
  "inventory",
@@ -3156,7 +3176,7 @@ dependencies = [
 
 [[package]]
 name = "ls-connector"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "base64 0.22.1",
  "ls-core",
@@ -3173,10 +3193,11 @@ dependencies = [
 
 [[package]]
 name = "ls-control-plane"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "der",
  "ed25519-dalek",
  "hex",
  "http",
@@ -3190,10 +3211,13 @@ dependencies = [
  "ls-crypto",
  "ls-entitlements",
  "ls-envelope",
+ "ls-flags",
  "ls-http",
+ "ls-kms",
  "ls-mcp-server",
  "ls-oidc-verify",
  "ls-pg-test",
+ "ls-pki",
  "ls-providers",
  "ls-proxy",
  "ls-service",
@@ -3213,6 +3237,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "similar",
+ "spki",
  "sqlx-core",
  "sqlx-postgres",
  "subtle",
@@ -3235,14 +3260,15 @@ dependencies = [
 
 [[package]]
 name = "ls-core"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 
 [[package]]
 name = "ls-core-service"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "der",
  "ed25519-dalek",
  "getrandom 0.2.17",
  "http",
@@ -3255,6 +3281,7 @@ dependencies = [
  "ls-envelope",
  "ls-oidc-verify",
  "ls-pg-test",
+ "ls-pki",
  "opentelemetry",
  "opentelemetry-appender-tracing",
  "opentelemetry-otlp",
@@ -3282,7 +3309,7 @@ dependencies = [
 
 [[package]]
 name = "ls-crypto"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
@@ -3299,7 +3326,7 @@ dependencies = [
 
 [[package]]
 name = "ls-diag"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "inventory",
  "ls-core",
@@ -3310,7 +3337,7 @@ dependencies = [
 
 [[package]]
 name = "ls-e2e"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "base64 0.22.1",
  "jsonwebtoken",
@@ -3331,11 +3358,11 @@ dependencies = [
 
 [[package]]
 name = "ls-entitlements"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 
 [[package]]
 name = "ls-envelope"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
@@ -3359,8 +3386,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ls-flags"
+version = "0.1.0-beta.6"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ls-gateway"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3373,8 +3409,10 @@ dependencies = [
  "ls-control-plane",
  "ls-envelope",
  "ls-http",
+ "ls-kms",
  "ls-mcp-server",
  "ls-pg-test",
+ "ls-pki",
  "ls-providers",
  "ls-proxy",
  "ls-redact",
@@ -3405,7 +3443,7 @@ dependencies = [
 
 [[package]]
 name = "ls-hooks"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "regex",
  "serde_json",
@@ -3415,7 +3453,7 @@ dependencies = [
 
 [[package]]
 name = "ls-http"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "reqwest",
  "rustls",
@@ -3426,7 +3464,7 @@ dependencies = [
 
 [[package]]
 name = "ls-ipc"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "ciborium",
  "ls-core",
@@ -3439,8 +3477,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ls-kms"
+version = "0.1.0-beta.6"
+dependencies = [
+ "ed25519-dalek",
+ "getrandom 0.2.17",
+ "hex",
+ "hmac 0.12.1",
+ "hpke",
+ "ls-crypto",
+ "ml-dsa",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "zeroize",
+]
+
+[[package]]
 name = "ls-mcp-server"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "rmcp",
  "serde",
@@ -3450,7 +3506,7 @@ dependencies = [
 
 [[package]]
 name = "ls-oidc-verify"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "base64 0.22.1",
  "http",
@@ -3471,7 +3527,7 @@ dependencies = [
 
 [[package]]
 name = "ls-pg-test"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "sqlx-core",
  "sqlx-postgres",
@@ -3480,8 +3536,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "ls-pki"
+version = "0.1.0-beta.6"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "const-oid",
+ "der",
+ "getrandom 0.2.17",
+ "hex",
+ "ml-dsa",
+ "p256",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "spki",
+ "time",
+ "uuid",
+ "x509-cert",
+ "x509-parser",
+ "zeroize",
+]
+
+[[package]]
 name = "ls-platform"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "core-foundation 0.10.1",
  "futures-lite",
@@ -3495,7 +3575,7 @@ dependencies = [
 
 [[package]]
 name = "ls-providers"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3517,7 +3597,7 @@ dependencies = [
 
 [[package]]
 name = "ls-proxy"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "base64 0.22.1",
  "brotli",
@@ -3543,7 +3623,7 @@ dependencies = [
 
 [[package]]
 name = "ls-redact"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "aho-corasick",
  "base64 0.22.1",
@@ -3560,7 +3640,7 @@ dependencies = [
 
 [[package]]
 name = "ls-seal-wasm"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "getrandom 0.2.17",
  "ls-envelope",
@@ -3569,7 +3649,7 @@ dependencies = [
 
 [[package]]
 name = "ls-server"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3583,6 +3663,7 @@ dependencies = [
  "ls-envelope",
  "ls-gateway",
  "ls-pg-test",
+ "ls-pki",
  "secrecy",
  "serde",
  "serde_json",
@@ -3598,7 +3679,7 @@ dependencies = [
 
 [[package]]
 name = "ls-service"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "axum",
  "opentelemetry",
@@ -3614,14 +3695,14 @@ dependencies = [
 
 [[package]]
 name = "ls-tenant-lint"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "ls-update"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "hex",
  "inventory",
@@ -3637,7 +3718,7 @@ dependencies = [
 
 [[package]]
 name = "ls-vault"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "ciborium",
  "getrandom 0.2.17",
@@ -5768,7 +5849,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "smith-cli"
-version = "0.1.0-beta.5"
+version = "0.1.0-beta.6"
 dependencies = [
  "clap",
  "clap_complete",
@@ -6256,6 +6337,27 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
+name = "tls_codec"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0de2e01245e2bb89d6f05801c564fa27624dbd7b1846859876c7dad82e90bf6b"
+dependencies = [
+ "tls_codec_derive",
+ "zeroize",
+]
+
+[[package]]
+name = "tls_codec_derive"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d2e76690929402faae40aebdda620a2c0e25dd6d3b9afe48867dfd95991f4bd"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "tokio"
@@ -7436,6 +7538,18 @@ dependencies = [
  "curve25519-dalek",
  "rand_core 0.10.1",
  "zeroize",
+]
+
+[[package]]
+name = "x509-cert"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9f58ad685a2945c7c063f5d69b5c27105d75bb85c740380d8fc64e79a098417"
+dependencies = [
+ "const-oid",
+ "der",
+ "spki",
+ "tls_codec",
 ]
 
 [[package]]

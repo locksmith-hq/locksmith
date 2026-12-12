@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use axum::http::StatusCode;
 use common::people::World;
 use ls_control_plane::auth::ServiceToken;
+use ls_control_plane::db::PoolSettings;
 use ls_control_plane::db::sql;
+use ls_control_plane::sync_auto::{AutoSync, MAX_AUTO_ATTEMPTS};
 use ls_control_plane::sync_run::{FailedKey, RunError, RunFuture, RunReport, SyncRunner};
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -22,12 +24,17 @@ const TOKEN: &str = "test-only-gateway-service-token-0123456789";
 struct FakeGateway {
     asked: Mutex<Vec<(Uuid, Uuid)>>,
     next: Mutex<Option<Result<RunReport, RunError>>>,
+    /// When set, a run never answers, as if the process stopped mid-run.
+    hang: std::sync::atomic::AtomicBool,
 }
 
 impl SyncRunner for FakeGateway {
     fn run(&self, org_id: Uuid, sync_id: Uuid) -> RunFuture<'_> {
         Box::pin(async move {
             self.asked.lock().unwrap().push((org_id, sync_id));
+            if self.hang.load(std::sync::atomic::Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
             match self.next.lock().unwrap().take() {
                 Some(Ok(mut r)) => {
                     r.sync_id = sync_id;
@@ -428,6 +435,28 @@ async fn the_gateway_reads_a_sync_only_while_it_runs_and_never_its_sign_in_secre
         .execute(&mut c)
         .await
         .unwrap();
+    // A decoy in the environment is never pushed to a provider (the gateway's fetch would trip it).
+    let decoy: Uuid = sql::query_scalar(
+        "INSERT INTO secrets (org_id, project_id, environment_id, name, kind) \
+         VALUES ($1, $2, $3, 'AWS_ACCESS_KEY_ID', 'honey') RETURNING id",
+    )
+    .bind(s.org)
+    .bind(s.project)
+    .bind(s.env)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    sql::query(
+        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
+         VALUES ($1, $2, 1, $3, $4, 'gateway:v1')",
+    )
+    .bind(s.org)
+    .bind(decoy)
+    .bind(vec![1u8; 60])
+    .bind(vec![9u8; 80])
+    .execute(&mut c)
+    .await
+    .unwrap();
     let spec = as_gateway(s.org)
         .get(&uri)
         .await
@@ -451,6 +480,38 @@ async fn the_gateway_reads_a_sync_only_while_it_runs_and_never_its_sign_in_secre
         .map(|x| x["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["DATABASE_URL"]);
+    // An owner or admin (here the dev header) pointed the connection: internal hosts may be reached.
+    assert_eq!(spec["internal_allowed"], true);
+
+    // A member cannot change where it points at all (open build); a project admin of a paid build who
+    // is not a workspace owner or admin can, and that clears the mark, as here.
+    let mia = s.w.person("mia").await;
+    s.w.plant(s.org, mia.id, "member").await;
+    let public = s.w.public_id("integration_connections", conn).await;
+    s.w.as_("mia")
+        .org(s.org)
+        .patch(
+            &format!("/v1/connections/{public}"),
+            json!({ "config": {} }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    sql::query("UPDATE integration_connections SET target_by_admin = false WHERE id = $1")
+        .bind(conn)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    sql::query("UPDATE integration_syncs SET state = 'running', last_run_at = now() WHERE id = $1")
+        .bind(sync)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let spec = as_gateway(s.org)
+        .get(&uri)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(spec["internal_allowed"], false);
 
     // Another org, or no token: nothing.
     as_gateway(s.other)
@@ -462,4 +523,372 @@ async fn the_gateway_reads_a_sync_only_while_it_runs_and_never_its_sign_in_secre
         .get(&uri)
         .await
         .expect(StatusCode::UNAUTHORIZED);
+}
+
+/// Moves a sync's waits into the past, as if time had passed.
+async fn time_passes(s: &Setup, sync: Uuid) {
+    let mut c = s.w.pg.admin().await;
+    sql::query(
+        "UPDATE integration_syncs SET stale_since = stale_since - interval '1 hour', \
+         retry_at = retry_at - interval '1 hour', last_run_at = last_run_at - interval '1 hour' WHERE id = $1",
+    )
+    .bind(sync)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sql::query("UPDATE integration_sync_jobs SET due_at = now() - interval '1 second' WHERE due_at IS NOT NULL")
+        .execute(&mut c)
+        .await
+        .unwrap();
+}
+
+async fn read(s: &Setup, sync: Uuid) -> Value {
+    let list =
+        s.w.anonymous()
+            .dev(s.org)
+            .get(&format!("/v1/projects/{}/syncs", s.project))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    // One sync per test.
+    let items = list["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let _ = sync;
+    items[0].clone()
+}
+
+impl Setup {
+    fn auto(&self) -> AutoSync {
+        let runner: Arc<dyn SyncRunner> = self.gw.clone();
+        AutoSync::new(self.w.pg.app_db(PoolSettings::default()), runner)
+    }
+
+    fn answer(&self, next: Result<RunReport, RunError>) {
+        *self.gw.next.lock().unwrap() = Some(next);
+    }
+
+    fn runs(&self) -> usize {
+        self.gw.asked.lock().unwrap().len()
+    }
+}
+
+fn transient() -> Result<RunReport, RunError> {
+    Ok(RunReport {
+        error: Some("transient".into()),
+        ..RunReport::default()
+    })
+}
+
+fn worked() -> Result<RunReport, RunError> {
+    Ok(RunReport {
+        created: 1,
+        managed: vec!["DATABASE_URL".into()],
+        ..RunReport::default()
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_runs_the_sync_by_itself_and_a_passing_failure_is_retried_with_a_growing_wait() {
+    let s = setup("int-auto").await;
+    let auto = s.auto();
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+
+    // A new sync is stale and waits a short while before its first run, so a burst of edits makes one run.
+    let fresh = read(&s, sync).await;
+    assert_eq!(fresh["auto_sync"], true);
+    assert!(fresh["next_run_at"].is_string());
+    assert_eq!(auto.run_pass().await.orgs, 1);
+    assert_eq!(s.runs(), 0, "nothing runs before the wait is over");
+
+    // Once it is over, the job runs it through the gateway. The other system did not answer: it will try again.
+    time_passes(&s, sync).await;
+    s.answer(transient());
+    let pass = auto.run_pass().await;
+    assert_eq!((pass.ok, pass.failed), (0, 1));
+    assert_eq!(s.gw.asked.lock().unwrap().as_slice(), [(s.org, sync)]);
+    let y = read(&s, sync).await;
+    assert_eq!(y["state"], "failed");
+    assert_eq!(y["last_error"], "transient");
+    assert_eq!(y["stale"], false);
+    assert_eq!(y["attempts"], 1);
+    let next = time::OffsetDateTime::parse(
+        y["next_run_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    let wait = next - time::OffsetDateTime::now_utc();
+    assert!(
+        wait > time::Duration::seconds(20) && wait <= time::Duration::seconds(31),
+        "first retry in about 30 s, not {wait}"
+    );
+
+    // Not before its time.
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 1);
+
+    // Then it works, and the count starts over.
+    time_passes(&s, sync).await;
+    s.answer(worked());
+    assert_eq!(auto.run_pass().await.ok, 1);
+    let y = read(&s, sync).await;
+    assert_eq!(y["state"], "ok");
+    assert_eq!(y["attempts"], 0);
+    assert!(y["next_run_at"].is_null());
+    assert_eq!(y["managed"], 1);
+
+    // Up to date: nothing more runs.
+    time_passes(&s, sync).await;
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 2);
+
+    // A new value of the environment makes it run again by itself.
+    let mut c = s.w.pg.admin().await;
+    sql::query(
+        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
+         VALUES ($1, $2, 2, $3, $4, 'gateway:v1')",
+    )
+    .bind(s.org)
+    .bind(s.value_secret)
+    .bind(vec![2u8; 60])
+    .bind(vec![9u8; 80])
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let y = read(&s, sync).await;
+    assert_eq!(y["stale"], true);
+    assert!(y["next_run_at"].is_string());
+
+    // A refused sign-in will not pass by itself: no retry, the sync waits for a fix.
+    time_passes(&s, sync).await;
+    s.answer(Ok(RunReport {
+        error: Some("auth".into()),
+        ..RunReport::default()
+    }));
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 3);
+    let y = read(&s, sync).await;
+    assert_eq!(y["last_error"], "auth");
+    assert_eq!(y["attempts"], 1);
+    assert!(y["next_run_at"].is_null());
+    time_passes(&s, sync).await;
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 3);
+
+    // Retries stop after the last allowed attempt.
+    sql::query(
+        "UPDATE integration_syncs SET attempts = $2, retry_at = now() - interval '1 second' WHERE id = $1",
+    )
+    .bind(sync)
+    .bind(MAX_AUTO_ATTEMPTS - 1)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    time_passes(&s, sync).await;
+    s.answer(Err(RunError::Unavailable));
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 4);
+    let y = read(&s, sync).await;
+    assert_eq!(y["last_error"], "gateway_unavailable");
+    assert_eq!(y["attempts"], MAX_AUTO_ATTEMPTS);
+    assert!(y["next_run_at"].is_null(), "it stops retrying");
+    time_passes(&s, sync).await;
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 4);
+
+    // The automatic runs are in the ledger as the control plane's, with no key name.
+    let ledger = s.w.ledger(s.org).await;
+    let ran: Vec<_> = ledger
+        .iter()
+        .filter(|e| e.0 == "integration.sync_ran")
+        .collect();
+    assert_eq!(ran.len(), 4);
+    assert!(
+        ran.iter().all(|e| e.1 == "service:control_plane"),
+        "{ran:?}"
+    );
+    assert!(ledger.iter().all(|e| !e.3.contains("DATABASE_URL")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_with_auto_sync_off_waits_for_a_person_and_a_running_sync_is_not_started_twice() {
+    let s = setup("int-auto-off").await;
+    let auto = s.auto();
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+    let off =
+        s.w.anonymous()
+            .dev(s.org)
+            .patch(&format!("/v1/syncs/{sync}"), json!({ "auto_sync": false }))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    assert_eq!(off["stale"], true);
+    assert!(off["next_run_at"].is_null());
+    time_passes(&s, sync).await;
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 0);
+
+    // Back on; a run in progress (a person's) keeps it, and the job leaves it alone.
+    s.w.anonymous()
+        .dev(s.org)
+        .patch(&format!("/v1/syncs/{sync}"), json!({ "auto_sync": true }))
+        .await
+        .expect(StatusCode::OK);
+    let mut c = s.w.pg.admin().await;
+    sql::query("UPDATE integration_syncs SET state = 'running', last_run_at = now() WHERE id = $1")
+        .bind(sync)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    sql::query("UPDATE integration_syncs SET stale = true WHERE id = $1")
+        .bind(sync)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    time_passes(&s, sync).await;
+    // The person's run started just now: still in its window.
+    sql::query("UPDATE integration_syncs SET last_run_at = now() WHERE id = $1")
+        .bind(sync)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 0);
+
+    // Another org's job never runs this org's syncs, and the job row shows no names or settings.
+    let other_ran =
+        s.gw.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(o, _)| *o == s.other);
+    assert!(!other_ran);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_organization_sends_nothing_and_a_run_that_never_finished_is_started_again() {
+    let s = setup("int-auto-lease").await;
+    let auto = s.auto();
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+
+    // The process stops in the middle of an automatic run: nothing records it.
+    s.gw.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+    time_passes(&s, sync).await;
+    let stopped = tokio::time::timeout(std::time::Duration::from_secs(2), auto.run_pass()).await;
+    assert!(stopped.is_err(), "the run hangs");
+    s.gw.hang.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(s.runs(), 1);
+    let y = read(&s, sync).await;
+    assert_eq!(y["state"], "running");
+
+    // Within its run window, the job leaves it alone.
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 1);
+
+    // Once the window has passed, the change is sent after all.
+    time_passes(&s, sync).await;
+    s.answer(worked());
+    assert_eq!(auto.run_pass().await.ok, 1);
+    assert_eq!(s.runs(), 2);
+    assert_eq!(read(&s, sync).await["state"], "ok");
+
+    // A secret changes, then the organization is deleted before the sync is due: nothing is sent.
+    let mut c = s.w.pg.admin().await;
+    sql::query(
+        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
+         VALUES ($1, $2, 2, $3, $4, 'gateway:v1')",
+    )
+    .bind(s.org)
+    .bind(s.value_secret)
+    .bind(vec![2u8; 60])
+    .bind(vec![9u8; 80])
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sql::query("UPDATE orgs SET deleted_at = now() WHERE id = $1")
+        .bind(s.org)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    time_passes(&s, sync).await;
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 2, "no run in a deleted organization");
+    let due: Option<time::OffsetDateTime> =
+        sql::query_scalar("SELECT due_at FROM integration_sync_jobs WHERE org_id = $1")
+            .bind(s.org)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert!(due.is_none(), "its job stops asking");
+}
+
+/// Self-host trial 4, finding 13: a GitLab connection to the company's own instance moves its sign-in secret's catalog
+/// binding (gitlab.com) to that instance, so an agent granted the token reaches the company's GitLab. gitlab.com itself
+/// changes nothing, and a binding a person set is left alone.
+#[tokio::test]
+async fn a_self_managed_connection_moves_its_sign_in_secrets_catalog_binding() {
+    let s = setup("int-follow").await;
+    let mut c = s.w.pg.admin().await;
+    let spec = json!({
+        "secret_id": s.token_secret.to_string(), "origin": "https://gitlab.com",
+        "header": "PRIVATE-TOKEN", "template": "{secret}",
+    });
+    sql::query(
+        "INSERT INTO gateway_binding_defs (org_id, kind, name, spec, source) \
+         VALUES ($1, 'http', 'gitlab-abc123', $2::jsonb, 'catalog')",
+    )
+    .bind(s.org)
+    .bind(spec.to_string())
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let binding = async || {
+        let r = s.w.anonymous().dev(s.org).get("/v1/gateway-bindings").await;
+        r.expect(StatusCode::OK).body["items"][0].clone()
+    };
+    let gitlab = |url: &str| {
+        json!({
+            "project_id": s.project,
+            "name": format!("GitLab {url}"),
+            "provider": "gitlab",
+            "auth_method": "api-key",
+            "config": { "instance_url": url },
+            "credentials": { "token": { "secret_id": s.token_secret } },
+        })
+    };
+    let r =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/connections", gitlab("https://gitlab.com"))
+            .await;
+    r.expect(StatusCode::CREATED);
+    assert_eq!(binding().await["spec"]["origin"], "https://gitlab.com");
+    assert_eq!(binding().await["source"], "catalog");
+
+    let r =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/connections", gitlab("https://git.corp.example"))
+            .await;
+    r.expect(StatusCode::CREATED);
+    let moved = binding().await;
+    assert_eq!(moved["spec"]["origin"], "https://git.corp.example");
+    assert_eq!(moved["spec"]["header"], "PRIVATE-TOKEN");
+    assert_eq!(moved["source"], "manual");
+    let kinds: Vec<_> = s.w.ledger(s.org).await.into_iter().map(|e| e.0).collect();
+    assert!(kinds.iter().any(|k| k == "binding.updated"), "{kinds:?}");
+
+    // Now the person's: another instance does not move it again.
+    let r =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/connections", gitlab("https://git2.corp.example"))
+            .await;
+    r.expect(StatusCode::CREATED);
+    assert_eq!(
+        binding().await["spec"]["origin"],
+        "https://git.corp.example"
+    );
 }

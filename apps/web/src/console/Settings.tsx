@@ -15,26 +15,32 @@ import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { parseProviders } from "./auth";
 import { selfHosted, setting } from "./runtimeSettings";
-import { FEATURES, GateBadge, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
+import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
 import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
+import { paid } from "./paid";
 import "./settings.css";
 
 const START = { name: "", password: true, google: true, github: true, emailCode: false };
 type S = typeof START;
 type Flag = { [K in keyof S]: S[K] extends boolean ? K : never }[keyof S];
 
-// A setting that not every plan has: its switch or button when the plan includes it, and the way to get it
-// when it does not. The row is always shown, so people can see the feature exists.
-function Paid({ feature, action }: { feature: Feature; action: string }) {
+// A setting that not every plan has: its setup when the plan includes it, and the way to get it when it does not.
+// The row is always shown, so people can see the feature exists. A paid build brings the setup as the page
+// "settings/<feature>"; until one does, the row says the feature comes in a later version instead of offering a
+// button that does nothing.
+export function Paid({ feature, action }: { feature: Feature; action: string }) {
   const f = FEATURES[feature];
   const sales = salesLink();
   if (!useLocked(feature)) {
-    return (
-      <Button variant="outline" size="sm" type="button">
-        {action}
-      </Button>
+    const Setup = paid.pages[`settings/${feature}`];
+    return Setup ? (
+      <Setup action={action} />
+    ) : (
+      <span className="text-muted-foreground text-sm">Coming in a later version</span>
     );
   }
+  // A self-hosted install has no plans to buy: the title's badge says Enterprise, and the control is the licence page.
+  if (selfHosted()) return <LicenceLink />;
   return f.plan !== "Enterprise" && offersUpgrade() ? (
     <Button asChild variant="outline" size="sm">
       <a href="#/upgrade">Upgrade</a>
@@ -65,10 +71,13 @@ export function Settings({
   ws,
   say,
   canManage = true,
+  canLoosen = true,
 }: {
   ws: seed.Workspace;
   say: (note: string) => void;
   canManage?: boolean;
+  /** Owners only: turning the code off or letting a sign-in method back in (admins only tighten the rules). */
+  canLoosen?: boolean;
 }) {
   const { name, org } = ws;
   const r = seed.signInRules;
@@ -142,8 +151,11 @@ export function Settings({
   // Only the sign-in ways this console offers (a self-hosted install's sign-in has only email unless it set up more).
   const providers = parseProviders(setting("VITE_OIDC_PROVIDERS"));
   const offered = (p: "google" | "github") => !providers || providers.includes(p);
+  // An admin may switch a method off or require the code, never the other way round (the API refuses it).
+  const locked = (k: Flag) => !canLoosen && (k === "emailCode" ? saved.emailCode : !saved[k]);
+  const anyLocked = (["password", "google", "github", "emailCode"] as const).some(locked);
   const toggle = (k: Flag, label: string, off = false) => (
-    <Switch label={label} checked={s[k]} disabled={fixed || off} onChange={(on) => set(k, on)} />
+    <Switch label={label} checked={s[k]} disabled={fixed || off || locked(k)} onChange={(on) => set(k, on)} />
   );
   const noSignIn = !s.password && !s.google && !s.github;
   const rulesChanged = (["password", "google", "github", "emailCode"] as const).some((k) => s[k] !== saved[k]);
@@ -195,7 +207,7 @@ export function Settings({
       <Card variant="panel" className="panel block" role="region" aria-labelledby="set-general">
         <h2 id="set-general">General</h2>
         <SettingRow
-          title={org ? "Organization name" : "Workspace name"}
+          title={org && !selfHosted() ? "Organization name" : "Workspace name"}
           about={
             selfHosted()
               ? "Shown in the selector at the top right."
@@ -254,6 +266,9 @@ export function Settings({
               : "Only owners and admins change how people sign in."}
           </p>
         )}
+        {!fixed && anyLocked && (
+          <p className="text-muted-foreground">Only owners turn the code off or let a sign-in method back in.</p>
+        )}
         <SettingRow title="Email and password">{toggle("password", "Allow email and password")}</SettingRow>
         {offered("google") && <SettingRow title="Google">{toggle("google", "Allow Google sign-in")}</SettingRow>}
         {offered("github") && <SettingRow title="GitHub">{toggle("github", "Allow GitHub sign-in")}</SettingRow>}
@@ -309,7 +324,7 @@ export function Settings({
       {/* A self-hosted install is its one workspace: there is nothing to delete it from. */}
       {!selfHosted() && (
         <Card variant="panel" className="panel danger-zone block" role="region" aria-labelledby="set-danger">
-          <h2 id="set-danger">Delete {org ? "this organization" : "this workspace"}</h2>
+          <h2 id="set-danger">Delete {org && !selfHosted() ? "this organization" : "this workspace"}</h2>
           <p className="text-muted-foreground">
             {seed.live.on
               ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets, and your personal workspace cannot be deleted.`

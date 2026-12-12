@@ -839,3 +839,115 @@ async fn a_batch_follows_the_grant_rules_and_is_all_or_nothing() {
     .await
     .expect(StatusCode::NOT_FOUND);
 }
+
+/// Grants a member gave a service agent outside production end when their environment becomes production, or when
+/// protect_production is switched on (security review 2026-12-11, M1). A manager's grants stay.
+#[tokio::test]
+async fn production_tagged_later_ends_the_grants_only_managers_could_give() {
+    let t = Team::new(false).await;
+    let ci = t.service_agent("ci").await;
+    let lint = t.service_agent("lint").await;
+    let env = |e: Uuid| format!("/v1/projects/{}/environments/{e}", t.project);
+    // Bob's own agent: person agents follow their person (sync_agent), so the tag revoke leaves them alone.
+    let bobs = t.connect("bob").await;
+    // Revokes by the policy service of service-agent grants (sync_agent logs its person-agent revokes as policy too).
+    let policy_revokes = || async {
+        t.w.ledger(t.org)
+            .await
+            .into_iter()
+            .filter(|e| {
+                e.0 == "grant.revoked"
+                    && e.1 == "service:policy"
+                    && !e.3.contains(&bobs.to_string())
+            })
+            .count()
+    };
+
+    // Bob, a member, gives the agent one key and then the whole development environment; Olga, the owner, gives it
+    // the same key again, which makes the key grant hers.
+    t.give_many(
+        "bob",
+        json!({ "agents": [ci], "targets": [{ "project_id": t.project, "environment_id": t.dev_env, "secret_id": t.api_key }] }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    t.give_many(
+        "bob",
+        json!({ "agents": [ci], "targets": [{ "project_id": t.project, "environment_id": t.dev_env }] }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    t.give_many(
+        "olga",
+        json!({ "agents": [ci], "targets": [{ "project_id": t.project, "environment_id": t.dev_env, "secret_id": t.api_key }] }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    // Bob also gives a second agent one key, which no manager gives again.
+    t.give_many(
+        "bob",
+        json!({ "agents": [lint], "targets": [{ "project_id": t.project, "environment_id": t.dev_env, "secret_id": t.db_url }] }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    assert_eq!(t.gateway_sees(ci).await, sorted(vec![t.api_key, t.db_url]));
+    assert_eq!(t.gateway_sees(lint).await, vec![t.db_url]);
+    assert_eq!(
+        t.gateway_sees(bobs).await,
+        sorted(vec![t.api_key, t.db_url])
+    );
+
+    t.w.as_("olga")
+        .org(t.org)
+        .patch(&env(t.dev_env), json!({ "production": true }))
+        .await
+        .expect(StatusCode::OK);
+    // Olga tags development production: Bob's environment grant and his key grant end, hers stays.
+    assert_eq!(t.gateway_sees(ci).await, vec![t.api_key]);
+    assert!(
+        t.gateway_sees(lint).await.is_empty(),
+        "a member's key grant ends too"
+    );
+    assert_eq!(
+        policy_revokes().await,
+        2,
+        "each revoke is in Activity, by the policy service"
+    );
+    assert!(
+        t.gateway_sees(bobs).await.is_empty(),
+        "Bob's own agent loses production through its person, not this revoke"
+    );
+
+    // With protect_production off, Bob may give a production key; switching it back on ends that grant.
+    let deploy = t.service_agent("deploy").await;
+    let policy = |on: bool| {
+        let t = &t;
+        async move {
+            t.w.as_("olga")
+                .org(t.org)
+                .put("/v1/policies/protect_production", json!({ "enabled": on }))
+                .await
+                .expect(StatusCode::OK);
+        }
+    };
+    policy(false).await;
+    t.give_many(
+        "bob",
+        json!({ "agents": [deploy], "targets": [{ "project_id": t.project, "environment_id": t.prod_env, "secret_id": t.prod_key }] }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    assert_eq!(t.gateway_sees(deploy).await, vec![t.prod_key]);
+    policy(true).await;
+    assert!(t.gateway_sees(deploy).await.is_empty());
+    assert_eq!(
+        policy_revokes().await,
+        3,
+        "turning the policy on logs its revoke too"
+    );
+    assert_eq!(
+        t.gateway_sees(ci).await,
+        vec![t.api_key],
+        "a manager's grant stays"
+    );
+}

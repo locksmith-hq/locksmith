@@ -67,7 +67,11 @@ export const SECTIONS: NavSection[] = [
       },
       {
         title: "Relays",
-        items: [{ route: "/agent-gateway/http-relay/" }, { route: "/agent-gateway/git-databases-and-aws/" }],
+        items: [
+          { route: "/agent-gateway/http-relay/" },
+          { route: "/agent-gateway/mcp-servers/" },
+          { route: "/agent-gateway/git-databases-and-aws/" },
+        ],
       },
       {
         title: "Control",
@@ -94,6 +98,7 @@ export const SECTIONS: NavSection[] = [
           { route: "/self-hosting/settings/" },
           { route: "/self-hosting/reverse-proxy/" },
           { route: "/self-hosting/internal-services/" },
+          { route: "/self-hosting/enterprise/" },
         ],
       },
       {

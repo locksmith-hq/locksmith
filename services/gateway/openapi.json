@@ -215,6 +215,96 @@
         "minItems": 2,
         "type": "array"
       },
+      "KmsRequest": {
+        "additionalProperties": false,
+        "description": "Inputs for one KMS operation, each base64. Which ones an operation needs: `encrypt` plaintext; `decrypt` and `re_encrypt` ciphertext; `sign` and `generate_mac` message; `verify` message and signature; `verify_mac` message and mac; `generate_data_key` none. `context` is optional and must be sent again to decrypt.",
+        "properties": {
+          "ciphertext": {
+            "contentEncoding": "base64",
+            "description": "A ciphertext this key made (`decrypt`, `re_encrypt`).",
+            "type": "string"
+          },
+          "context": {
+            "contentEncoding": "base64",
+            "description": "Encryption context bound to the ciphertext.",
+            "type": "string"
+          },
+          "mac": {
+            "contentEncoding": "base64",
+            "description": "MAC to check (`verify_mac`).",
+            "type": "string"
+          },
+          "message": {
+            "contentEncoding": "base64",
+            "description": "Message to sign or MAC, or to check (`sign`, `verify`, `generate_mac`, `verify_mac`).",
+            "type": "string"
+          },
+          "new_context": {
+            "contentEncoding": "base64",
+            "description": "For `re_encrypt`: the context of the new ciphertext (default: `context`).",
+            "type": "string"
+          },
+          "plaintext": {
+            "contentEncoding": "base64",
+            "description": "Data to encrypt (`encrypt`).",
+            "type": "string"
+          },
+          "signature": {
+            "contentEncoding": "base64",
+            "description": "Signature to check (`verify`).",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "KmsResult": {
+        "description": "The result. Fields present depend on the operation: `encrypt` and `re_encrypt` ciphertext; `decrypt` plaintext; `generate_data_key` plaintext and ciphertext; `sign` signature; `generate_mac` mac; `verify` and `verify_mac` valid.",
+        "properties": {
+          "ciphertext": {
+            "contentEncoding": "base64",
+            "description": "The new ciphertext.",
+            "type": "string"
+          },
+          "key_version": {
+            "description": "The key version used.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mac": {
+            "contentEncoding": "base64",
+            "description": "The MAC.",
+            "type": "string"
+          },
+          "plaintext": {
+            "contentEncoding": "base64",
+            "description": "The plaintext, or the new data key.",
+            "type": "string"
+          },
+          "signature": {
+            "contentEncoding": "base64",
+            "description": "The signature.",
+            "type": "string"
+          },
+          "source_key_version": {
+            "description": "For `re_encrypt`: the version of the ciphertext sent.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "valid": {
+            "description": "Whether the signature or MAC checks out.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "RelayRequest": {
         "additionalProperties": false,
         "properties": {
@@ -454,6 +544,98 @@
           }
         ],
         "summary": "The calling agent's unexpired grants (names and ids, never a value)",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/v1/kms/keys/{key_id}/{operation}": {
+      "post": {
+        "operationId": "kms_operation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "operation",
+            "required": true,
+            "schema": {
+              "enum": [
+                "encrypt",
+                "decrypt",
+                "generate_data_key",
+                "re_encrypt",
+                "sign",
+                "verify",
+                "generate_mac",
+                "verify_mac"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KmsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsResult"
+                }
+              }
+            },
+            "description": "The operation ran. Answers are `Cache-Control: no-store`."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "agent_token": []
+          }
+        ],
+        "summary": "Use a Locksmith KMS key the agent has a grant on, without ever holding the key",
         "tags": [
           "agent"
         ]

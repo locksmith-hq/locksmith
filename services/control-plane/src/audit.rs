@@ -16,6 +16,10 @@ use crate::db::sql::{self, PgConnection};
 /// The actor of admin requests while the org binding is the dev-only header: it names no user.
 /// T1 replaces this with `Actor::User` from the verified session.
 pub const DEV_AUTH_ACTOR: Actor = Actor::Service(Code::new("dev_auth"));
+/// The actor of a scheduled KMS key rotation, which no person started.
+pub const KMS_ROTATION_ACTOR: Actor = Actor::Service(Code::new("kms_rotation"));
+/// The actor that places and lifts the workspace hold for the monthly KMS operations limit.
+pub const KMS_LIMIT_ACTOR: Actor = Actor::Service(Code::new("kms_limit"));
 
 /// Append `event` to `org_id`'s chain inside the caller's transaction (already bound to
 /// `org_id`). Holds the org's head row lock until that transaction ends.
@@ -230,6 +234,25 @@ pub fn agents_paused(actor: Actor, org_id: Uuid, paused: bool) -> Event {
     admin(kind, actor, Target::Org(org_id), Attrs::new())
 }
 
+/// `workspace.held` or `workspace.released`: a hold on the workspace changed ([`crate::holds`]).
+/// Records the hold's key and, when placed, what it stops; never its reason text.
+pub fn workspace_hold(
+    actor: Actor,
+    org_id: Uuid,
+    key: ls_audit::Text,
+    stops: Option<ls_audit::Text>,
+) -> Event {
+    let mut attrs = Attrs::new().text(attr::HOLD, key);
+    let kind = match stops {
+        Some(stops) => {
+            attrs = attrs.text(attr::STOPS, stops);
+            kind::WORKSPACE_HELD
+        }
+        None => kind::WORKSPACE_RELEASED,
+    };
+    admin(kind, actor, Target::Org(org_id), attrs)
+}
+
 /// `agent.blocked` or `agent.unblocked`.
 pub fn agent_blocked(actor: Actor, agent_id: Uuid, blocked: bool) -> Event {
     let kind = if blocked {
@@ -299,6 +322,75 @@ pub fn binding_changed(
         .text(attr::BINDING_KIND, binding_kind);
     if let Some(secret_id) = secret_id {
         attrs = attrs.id(attr::SECRET_ID, secret_id);
+    }
+    admin(kind, actor, Target::Org(org_id), attrs)
+}
+
+/// An MCP server change (`mcp.server_added`, `mcp.server_changed`, `mcp.server_removed`,
+/// `mcp.steward_changed`): the org and the server's id. Never its URL, header or template.
+pub fn mcp_server_changed(kind: Code, actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().id(attr::SERVER_ID, server_id),
+    )
+}
+
+/// `mcp.tool_reviewed`: who set which tool's risk.
+pub fn mcp_tool_reviewed(
+    actor: Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    tool: ls_audit::Text,
+    risk: ls_audit::Text,
+) -> Event {
+    admin(
+        kind::MCP_TOOL_REVIEWED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::SERVER_ID, server_id)
+            .text(attr::TOOL, tool)
+            .text(attr::RISK, risk),
+    )
+}
+
+/// An access rule added or removed (`mcp.rule_added`, `mcp.rule_removed`): the server, the rule,
+/// whom it is for and its effect.
+pub fn mcp_rule_changed(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    rule_id: Uuid,
+    subject: ls_audit::Text,
+    effect: ls_audit::Text,
+) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::SERVER_ID, server_id)
+            .id(attr::RULE_ID, rule_id)
+            .text(attr::SUBJECT, subject)
+            .text(attr::EFFECT, effect),
+    )
+}
+
+/// A request opened or decided (`mcp.request_opened`, `mcp.request_decided`): the request, and
+/// the server when it names one.
+pub fn mcp_request_changed(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    request_id: Uuid,
+    server_id: Option<Uuid>,
+) -> Event {
+    let mut attrs = Attrs::new().id(attr::REQUEST_ID, request_id);
+    if let Some(server_id) = server_id {
+        attrs = attrs.id(attr::SERVER_ID, server_id);
     }
     admin(kind, actor, Target::Org(org_id), attrs)
 }
@@ -1047,4 +1139,114 @@ mod tests {
         assert_eq!(host("not a url"), None);
         assert_eq!(host(""), None);
     }
+}
+
+/// What a certificate authority event records: ids and the key's algorithm, never a name or a key.
+#[derive(Debug, Clone, Copy)]
+pub struct AuthorityFacts {
+    pub org_id: Uuid,
+    pub ca_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub algorithm: ls_pki::Algorithm,
+}
+
+fn authority(kind: Code, actor: Actor, f: &AuthorityFacts) -> Event {
+    let mut attrs = Attrs::new().id(attr::CA_ID, f.ca_id);
+    if let Ok(alg) = ls_audit::Text::parse(f.algorithm.key()) {
+        attrs = attrs.text(attr::ALGORITHM, alg);
+    }
+    if let Some(parent) = f.parent_id {
+        attrs = attrs.id(attr::PARENT_ID, parent);
+    }
+    admin(kind, actor, Target::Org(f.org_id), attrs)
+}
+
+/// `certificate_authority.created`: a root, an intermediate (`parent_id`) or an authority an outside root certifies.
+pub fn authority_created(actor: Actor, f: &AuthorityFacts) -> Event {
+    authority(kind::CERTIFICATE_AUTHORITY_CREATED, actor, f)
+}
+
+/// `certificate_authority.activated`: an authority an outside root certifies took its certificate.
+pub fn authority_activated(actor: Actor, f: &AuthorityFacts) -> Event {
+    authority(kind::CERTIFICATE_AUTHORITY_ACTIVATED, actor, f)
+}
+
+/// `certificate_authority.disabled`: it issues nothing more. An intermediate also goes on its parent's
+/// revocation list, with its `reason`.
+pub fn authority_disabled(
+    actor: Actor,
+    f: &AuthorityFacts,
+    reason: Option<ls_pki::crl::Reason>,
+) -> Event {
+    let mut e = authority(kind::CERTIFICATE_AUTHORITY_DISABLED, actor, f);
+    if let Some(r) = reason
+        && let Ok(r) = ls_audit::Text::parse(r.key())
+    {
+        e.attrs = e.attrs.text(attr::REASON, r);
+    }
+    e
+}
+
+fn certificate(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    ca_id: Uuid,
+    id: Uuid,
+    serial: &str,
+    attrs: Attrs,
+) -> Event {
+    let mut attrs = attrs.id(attr::CA_ID, ca_id).id(attr::CERTIFICATE_ID, id);
+    if let Ok(s) = ls_audit::Text::parse(serial) {
+        attrs = attrs.text(attr::SERIAL, s);
+    }
+    admin(kind, actor, Target::Org(org_id), attrs)
+}
+
+/// `certificate.issued`: the serial and the algorithm of the certificate's key. Never its names.
+pub fn certificate_issued(
+    actor: Actor,
+    org_id: Uuid,
+    ca_id: Uuid,
+    id: Uuid,
+    serial: &str,
+    key_type: &str,
+) -> Event {
+    let mut attrs = Attrs::new();
+    if let Ok(k) = ls_audit::Text::parse(key_type) {
+        attrs = attrs.text(attr::ALGORITHM, k);
+    }
+    certificate(
+        kind::CERTIFICATE_ISSUED,
+        actor,
+        org_id,
+        ca_id,
+        id,
+        serial,
+        attrs,
+    )
+}
+
+/// `certificate.revoked`, with the reason (`key_compromise`, ...).
+pub fn certificate_revoked(
+    actor: Actor,
+    org_id: Uuid,
+    ca_id: Uuid,
+    id: Uuid,
+    serial: &str,
+    reason: ls_pki::crl::Reason,
+) -> Event {
+    let mut attrs = Attrs::new();
+    if let Ok(r) = ls_audit::Text::parse(reason.key()) {
+        attrs = attrs.text(attr::REASON, r);
+    }
+    certificate(
+        kind::CERTIFICATE_REVOKED,
+        actor,
+        org_id,
+        ca_id,
+        id,
+        serial,
+        attrs,
+    )
 }

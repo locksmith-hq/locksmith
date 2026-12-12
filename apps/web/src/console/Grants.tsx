@@ -62,7 +62,8 @@ import {
   type PersonGrant,
   type Secret,
 } from "./data";
-import { DAY, HOUR, Head, Icon, NOW, ago, inTime, plural, warn } from "./kit";
+import { domainOf, secretsOf, useBindings } from "./pages/bindings-data";
+import { DAY, HOUR, Head, Icon, agentLogoOf, NOW, ago, inTime, plural, warn } from "./kit";
 import { send } from "./live";
 import { personOf } from "./Sessions";
 import { useScope } from "./scope";
@@ -128,6 +129,10 @@ function agentFromHash(): string | null {
  * environment alone; without one, every project's.
  */
 export function Grants({ db: whole }: { db: GrantsDb }) {
+  const [bindings] = useBindings();
+  const hostsOf = (secretId: string) => [
+    ...new Set(bindings.filter((b) => secretsOf(b).includes(secretId)).map((b) => domainOf(b).label)),
+  ];
   const { project } = useScope();
   const db = useMemo(
     () => (project ? { ...whole, secrets: whole.secrets.filter((s) => s.project === project) } : whole),
@@ -249,12 +254,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
       id: r.id,
       agent: (
         <a href={agentHref(r.g.agent)} className="flex min-w-0 items-center gap-2.5 text-foreground no-underline">
-          <AgentLogo
-            logo={p?.logo ?? p?.product ?? (r.agent?.icon === "s_claude" ? "claude" : null)}
-            name={r.g.agent}
-            type={p?.type ?? "service"}
-            size={28}
-          />
+          <AgentLogo logo={agentLogoOf(r.agent)} name={r.g.agent} type={p?.type ?? "service"} size={28} />
           <span className="grid min-w-0 gap-0.5">
             <span className="truncate font-semibold" title={r.g.agent}>
               {label.name}
@@ -276,12 +276,23 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
           </span>
         </span>
       ),
+      // Where the gateway sends this key: the hosts of its bindings. None: the gateway sends it nowhere yet.
+      host: (() => {
+        const hosts = hostsOf(r.s.id);
+        return hosts.length === 0 ? (
+          <span className="small text-muted-foreground">Not bound yet</span>
+        ) : (
+          <span className="mono small truncate" title={hosts.join(", ")}>
+            {hosts.length === 1 ? hosts[0] : `${hosts[0]} +${hosts.length - 1}`}
+          </span>
+        );
+      })(),
       // A person's agent holds what its person may use now (GP-2); a service agent holds what it was given.
       access: (
         <span className="grid justify-items-start gap-0.5">
           <Badge variant="secondary">{r.access}</Badge>
           <span className="small text-muted-foreground">
-            {r.agent?.profile?.type === "person" ? "From the user's access" : "Given"}
+            {r.agent?.profile?.type === "person" ? "Through its user's access" : "Given to this agent"}
           </span>
         </span>
       ),
@@ -454,7 +465,8 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
                       return r && `${r.s.project}/${r.s.env}/${r.s.name}`;
                     },
                   },
-                  { key: "access", label: "Access" },
+                  { key: "host", label: "Sent to" },
+                  { key: "access", label: "How" },
                   { key: "given", label: "Given", sortable: true, sortBy: (row) => rowOf(row)?.g.given ?? 0 },
                   {
                     key: "expires",
@@ -626,12 +638,7 @@ function ScopeGrants({
       id: g.id,
       agent: (
         <a href={agentHref(g.agent)} className="flex min-w-0 items-center gap-2.5 text-foreground no-underline">
-          <AgentLogo
-            logo={p?.logo ?? p?.product ?? (agent?.icon === "s_claude" ? "claude" : null)}
-            name={g.agent}
-            type={p?.type ?? "service"}
-            size={28}
-          />
+          <AgentLogo logo={agentLogoOf(agent)} name={g.agent} type={p?.type ?? "service"} size={28} />
           <span className="truncate font-semibold" title={g.agent}>
             {agentLabel(g.agent).name}
           </span>
@@ -958,12 +965,7 @@ function RecipientRow({ r }: { r: Recipient }) {
       {r.kind === "user" ? (
         <PictureAvatar name={r.title} src={r.avatar} />
       ) : (
-        <AgentLogo
-          logo={p?.logo ?? p?.product ?? (r.agent?.icon === "s_claude" ? "claude" : null)}
-          name={r.id}
-          type={p?.type ?? "service"}
-          size={32}
-        />
+        <AgentLogo logo={agentLogoOf(r.agent)} name={r.id} type={p?.type ?? "service"} size={32} />
       )}
       <span className="grid min-w-0 flex-1 gap-0.5">
         <span className="truncate font-semibold text-foreground">{r.title}</span>

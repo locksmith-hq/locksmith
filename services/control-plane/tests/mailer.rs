@@ -29,10 +29,15 @@ fn mail() -> OutboundMail {
         }),
         object_name: None,
         count: None,
+        secret_name: None,
+        host: None,
+        reason: None,
+        hold: None,
+        stops: None,
         occurred_at: "2026-12-03T10:00:00.000Z".into(),
         link: "/access/agents".into(),
     };
-    let m = email::render(&payload, "Acme", Some("https://console.example.test"));
+    let m = email::render(&payload, "Acme", None, Some("https://console.example.test"));
     OutboundMail {
         to: "owner@acme.test".into(),
         subject: m.subject,

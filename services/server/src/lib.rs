@@ -14,6 +14,7 @@
 //! is set, on a loopback address, behind the same service token as `locksmith-core`.
 
 pub mod app_role;
+pub mod ca_keys;
 pub mod cli;
 pub mod config;
 pub mod console;
@@ -89,6 +90,9 @@ pub async fn start_core(settings: CoreSettings) -> Result<StartedCore, StartFail
         }
         StartFailed
     })?;
+    let ca_keys = state
+        .ca_keys()
+        .map(|keys| Arc::new(ca_keys::InProcessCaKeys::new(keys)) as Arc<_>);
     let provisioner = state.seal_keys();
     let seal_verifying_key = provisioner.as_ref().map(|p| p.verifying_key());
     let seal_keys = match provisioner {
@@ -109,6 +113,7 @@ pub async fn start_core(settings: CoreSettings) -> Result<StartedCore, StartFail
         return Ok(StartedCore {
             embedded: Embedded {
                 seal_keys,
+                ca_keys,
                 companion: None,
             },
             listening: None,
@@ -127,6 +132,7 @@ pub async fn start_core(settings: CoreSettings) -> Result<StartedCore, StartFail
     Ok(StartedCore {
         embedded: Embedded {
             seal_keys,
+            ca_keys,
             companion: Some(Box::pin(ls_core_service::server::serve(listener, state))),
         },
         listening: Some(addr),

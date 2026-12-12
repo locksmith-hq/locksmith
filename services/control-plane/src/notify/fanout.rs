@@ -54,7 +54,7 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         return Ok(0);
     };
     let events = sql::query(
-        "SELECT seq, kind, actor, target, attrs::text AS attrs, at FROM audit_events \
+        "SELECT seq, kind, actor, target, outcome, attrs::text AS attrs, at FROM audit_events \
          WHERE org_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
     )
     .bind(org_id)
@@ -104,6 +104,12 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         let Some(kind) = Kind::parse(ev.try_get("kind")?) else {
             continue;
         };
+        // The owners' own agent pause is told as `agents.paused`/`agents.resumed`.
+        if matches!(kind, Kind::WorkspaceHeld | Kind::WorkspaceReleased)
+            && hold_attr(ev.try_get("attrs")?).as_deref() == Some(crate::holds::key::ADMIN_AGENTS)
+        {
+            continue;
+        }
         let mut recipients: BTreeMap<Uuid, Vec<Channel>> = BTreeMap::new();
         for rule in rules.iter().filter(|r| r.kind == kind.as_str()) {
             // Slack waits for a sealed webhook (N1 group 7).
@@ -197,6 +203,81 @@ fn id_attr(attrs: &str, key: &str) -> Option<Uuid> {
     Uuid::try_parse(v.get(key)?.get("id")?.as_str()?).ok()
 }
 
+/// The detections a paid build may name in `security.alert`; any other `rule` is dropped.
+const ALERT_RULES: &[&str] = &["denied_burst", "sign_in_failures"];
+
+/// A `text` attribute (`{"<key>": {"text": "..."}}`), or `None`.
+fn text_attr(attrs: &str, key: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
+    Some(v.get(key)?.get("text")?.as_str()?.to_owned())
+}
+
+/// A `code` attribute (`{"<key>": {"code": "..."}}`), or `None`.
+fn code_attr(attrs: &str, key: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
+    Some(v.get(key)?.get("code")?.as_str()?.to_owned())
+}
+
+/// A `host` or `text` attribute (`{"<key>": {"host": "api.example.com"}}`), or `None`, if it reads
+/// as a host name: letters, digits, dots, hyphens, colons and brackets only.
+fn host_attr(attrs: &str, key: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
+    let inner = v.get(key)?;
+    let host = inner.get("host").or_else(|| inner.get("text"))?.as_str()?;
+    let plain = (1..=253).contains(&host.len())
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'));
+    plain.then(|| host.to_ascii_lowercase())
+}
+
+/// A hold's key (`{"hold": {"text": "billing.suspension"}}`), if it is a valid key.
+fn hold_attr(attrs: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
+    let key = v
+        .get(ls_audit::attr::HOLD.as_str())?
+        .get("text")?
+        .as_str()?;
+    crate::holds::valid_key(key).then(|| key.to_owned())
+}
+
+/// What a hold stops (`{"stops": {"text": "changes,agents"}}`): the stops the core knows.
+fn stops_attr(attrs: &str) -> Option<Vec<String>> {
+    let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
+    let stops = v
+        .get(ls_audit::attr::STOPS.as_str())?
+        .get("text")?
+        .as_str()?;
+    Some(
+        stops
+            .split(',')
+            .filter(|s| {
+                use crate::holds::stop;
+                [stop::CHANGES, stop::AGENTS, stop::RELAY].contains(s)
+            })
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// A secret as `environment / NAME`, or `None` when it is gone.
+async fn secret_name(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<Option<String>, sql::Error> {
+    let row: Option<(String, String)> = sql::query_as(
+        "SELECT e.name, s.name FROM secrets s \
+         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+         WHERE s.org_id = $1 AND s.id = $2",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_optional(c)
+    .await?;
+    Ok(row.map(|(env, name)| format!("{env} / {name}")))
+}
+
 /// A member's email, visible while they are a member of the bound org (migration 0025).
 async fn member_email(c: &mut PgConnection, id: Uuid) -> Result<Option<String>, sql::Error> {
     Ok(
@@ -227,22 +308,79 @@ async fn payload(
             Some(member) => member_email(&mut *c, member).await?,
             None => None,
         }
+    } else if kind == Kind::SecurityAlert {
+        // Who the alert is about: an agent by name, a person by email.
+        match parse_ref(text_attr(ev.try_get("attrs")?, "subject").as_deref()) {
+            Some((k, id)) if k == "user" => match Uuid::try_parse(&id) {
+                Ok(user) => member_email(&mut *c, user).await?,
+                Err(_) => None,
+            },
+            Some((k, id)) => object_name(&mut *c, org_id, &k, &id).await?,
+            None => None,
+        }
+    } else if kind == Kind::HoneyTriggered {
+        // The decoy, by name.
+        match &target {
+            Some((k, id)) if k == "secret" => match Uuid::try_parse(id) {
+                Ok(secret) => secret_name(&mut *c, org_id, secret).await?,
+                Err(_) => None,
+            },
+            _ => None,
+        }
     } else {
-        match target {
-            Some((kind, id)) => object_name(&mut *c, org_id, &kind, &id).await?,
+        match &target {
+            Some((kind, id)) => object_name(&mut *c, org_id, kind, id).await?,
             None => None,
         }
     };
-    let count = if kind == Kind::SessionRevoked {
-        int_attr(ev.try_get("attrs")?, "sessions_revoked")
+    let count = match kind {
+        Kind::SessionRevoked => int_attr(ev.try_get("attrs")?, "sessions_revoked"),
+        Kind::SecurityAlert => int_attr(ev.try_get("attrs")?, "count"),
+        _ => None,
+    };
+    // Gateway events: which secret (by name), the host the gateway recorded, and why it refused.
+    let gateway = matches!(
+        kind,
+        Kind::RelayDenied | Kind::GitDenied | Kind::BindingPinned
+    );
+    let (secret, host, reason) = if gateway {
+        let attrs: &str = ev.try_get("attrs")?;
+        let secret_id = id_attr(attrs, "secret_id").or_else(|| match &target {
+            Some((kind, id)) if kind == "secret" => Uuid::try_parse(id).ok(),
+            _ => None,
+        });
+        let secret = match secret_id {
+            Some(id) => secret_name(&mut *c, org_id, id).await?,
+            None => None,
+        };
+        let reason = (kind != Kind::BindingPinned)
+            .then(|| ev.try_get::<String, _>("outcome").ok())
+            .flatten();
+        (secret, host_attr(attrs, "host"), reason)
+    } else if kind == Kind::SecurityAlert {
+        // The rule, as a code the words switch on.
+        let rule =
+            code_attr(ev.try_get("attrs")?, "rule").filter(|r| ALERT_RULES.contains(&r.as_str()));
+        (None, None, rule)
     } else {
-        None
+        (None, None, None)
+    };
+    let (hold, stops) = if matches!(kind, Kind::WorkspaceHeld | Kind::WorkspaceReleased) {
+        let attrs: &str = ev.try_get("attrs")?;
+        (hold_attr(attrs), stops_attr(attrs))
+    } else {
+        (None, None)
     };
     Ok(Payload {
         kind,
         actor,
         object_name,
         count,
+        secret_name: secret,
+        host,
+        reason,
+        hold,
+        stops,
         occurred_at: iso_millis(ev.try_get::<OffsetDateTime, _>("at")?),
         link: kind.link().to_owned(),
     })

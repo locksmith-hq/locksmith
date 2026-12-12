@@ -3,6 +3,7 @@
 // value is ever typed here; the gateway opens them when a sync runs. Only those who manage the project see this page.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
+import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
@@ -19,6 +20,7 @@ import {
 import { Switch } from "@locksmith-hq/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import type { Connection, IntegrationProvider, Sync } from "@locksmith/control-plane-client";
+import { providerIcon } from "@locksmith/integrations";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { send } from "../live";
@@ -44,13 +46,56 @@ const ERRORS: Record<string, string> = {
   invalid: "The other system refused a key or a value.",
   transient: "The other system did not answer. Run it again.",
   unsupported: "This system cannot be synced to yet.",
-  egress_denied: "That address is not one Locksmith may send secrets to.",
+  egress_denied:
+    "The other system's address is private or internal. On a self-hosted install, list its host in LOCKSMITH_INTERNAL_HOSTS and have a workspace owner or admin save the connection; otherwise use its public address.",
   decrypt: "A value could not be opened. Save it again, then run the sync.",
   some_keys_failed: "Some keys could not be written; the others were.",
   gateway_unavailable: "The gateway did not answer. Run it again.",
+  gateway_malformed: "The gateway gave an answer Locksmith could not read. Run it again.",
+  gateway_setup: "Locksmith is not set up to reach the gateway. Ask whoever runs it to set the gateway address.",
 };
 
 const errorText = (code: string | null | undefined) => (code ? (ERRORS[code] ?? `It failed (${code}).`) : "");
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/**
+ * What happens next on its own: a sync with automatic runs on runs a few seconds after a secret changes, and after a
+ * failure that may pass it tries again with a growing wait. Empty when nothing is due.
+ */
+export function autoLine(y: Pick<Sync, "auto_sync" | "stale" | "state" | "attempts" | "next_run_at">): string {
+  if (!y.auto_sync) return y.stale ? "Automatic runs are off. Press Run now to send the changes." : "";
+  if (y.state === "running") return "";
+  if (y.stale) return "Syncs by itself in a few seconds.";
+  if (y.state === "failed" && y.next_run_at)
+    return `Tries again at ${clock(y.next_run_at)} (failed ${plural(y.attempts, "time")}).`;
+  if (y.state === "failed") return "Stopped trying. It runs again after the next change, or when you press Run now.";
+  return "";
+}
+
+/**
+ * A provider's brand mark, or a neutral glyph for a provider without one. Decorative: its name is always beside it.
+ * One-colour marks are drawn in the text colour, so they read in light and dark themes.
+ */
+export function ProviderMark({ id }: { id: string }) {
+  const icon = providerIcon(id);
+  return icon ? (
+    <BrandIcon svg={icon.svg} mono={icon.mono} size={16} className="flex-none" data-provider={id} />
+  ) : (
+    <Icon name="relay" />
+  );
+}
+
+/** A run's counts as a short phrase: "3 added, 1 changed, 5 unchanged", or "nothing to change". */
+export function runSummary(r: { created?: number; updated?: number; deleted?: number; unchanged?: number }): string {
+  const parts = [
+    r.created ? `${r.created} added` : "",
+    r.updated ? `${r.updated} changed` : "",
+    r.deleted ? `${r.deleted} removed` : "",
+    r.unchanged ? `${r.unchanged} unchanged` : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join(", ") : "nothing to change";
+}
 
 /** One field of a provider's form: a plain input, or a choice. */
 function PlainField({ f, prefix }: { f: ProviderField; prefix: string }) {
@@ -161,7 +206,10 @@ function ConnectSheet({
               >
                 {usable.map((p) => (
                   <Option key={p.id} value={p.id}>
-                    {p.name}
+                    <span className="flex items-center gap-2">
+                      <ProviderMark id={p.id} />
+                      {p.name}
+                    </span>
                   </Option>
                 ))}
               </Dropdown>
@@ -261,6 +309,7 @@ function SyncSheet({
   const conn = connections.find((c) => c.id === connId);
   const provider = providers.find((p) => p.id === conn?.provider);
   const [keep, setKeep] = useState(false);
+  const [auto, setAuto] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submit = (e: FormEvent<HTMLFormElement>) => {
@@ -281,6 +330,7 @@ function SyncSheet({
           existing: "skip",
           deletion: keep ? "keep" : "delete-managed",
         },
+        auto_sync: auto,
       }),
     ).then(
       (y) => y && onMade(y),
@@ -297,8 +347,8 @@ function SyncSheet({
           <SheetHeader>
             <SheetTitle>Add a sync</SheetTitle>
             <SheetDescription>
-              Copy one environment to a place in a connected system. Locksmith only writes there; it never reads values
-              back.
+              Copy one environment to a place in a connected system. Locksmith reads the values there only to skip the
+              ones that did not change; they stay in the gateway and are never stored.
             </SheetDescription>
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
@@ -345,10 +395,15 @@ function SyncSheet({
               </FieldDescription>
             </Field>
             <Field orientation="horizontal">
-              <Switch id="sync-keep" checked={keep} onCheckedChange={setKeep} />
+              <Switch data-plain="" id="sync-keep" checked={keep} onCheckedChange={setKeep} />
               <FieldLabel htmlFor="sync-keep">Keep keys there when they are removed here</FieldLabel>
             </Field>
             <FieldDescription>Keys already there that this sync did not write are left alone.</FieldDescription>
+            <Field orientation="horizontal">
+              <Switch id="sync-auto" checked={auto} onCheckedChange={setAuto} />
+              <FieldLabel htmlFor="sync-auto">Sync by itself when a secret changes</FieldLabel>
+            </Field>
+            <FieldDescription>Off: nothing is sent until someone presses Run now.</FieldDescription>
             {error && (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>
@@ -377,6 +432,8 @@ export function LiveSyncs({ project, say }: PageProps) {
   const [syncs, setSyncs] = useState<LiveSync[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState("");
+  // Managing syncs needs the project's admin (or a workspace owner or admin): anyone else gets a 403 and a note.
+  const [denied, setDenied] = useState(false);
   const [sheet, setSheet] = useState<"connect" | "sync" | null>(null);
   const [running, setRunning] = useState<string | null>(null);
   const [removing, setRemoving] = useState<{ kind: "sync"; y: LiveSync } | { kind: "connection"; c: Connection }>();
@@ -393,8 +450,9 @@ export function LiveSyncs({ project, say }: PageProps) {
         setSyncs(ys ?? []);
         setLoaded(true);
       },
-      (e: Error) => {
-        setFailed(e.message);
+      (e: Error & { status?: number; problem?: { status?: number } }) => {
+        if ((e.status ?? e.problem?.status) === 403) setDenied(true);
+        else setFailed(e.message);
         setLoaded(true);
       },
     );
@@ -405,6 +463,26 @@ export function LiveSyncs({ project, say }: PageProps) {
   const count = (env: string) => secrets.filter((x) => x.project === p && x.env === env).length;
   const place = (y: LiveSync) => Object.values(y.scope).join(" / ");
 
+  const setAuto = (y: LiveSync, on: boolean) => {
+    send((r) => r.setAutoSync(p, y.id, on)).then(
+      (done) => done && setSyncs((all) => all.map((x) => (x.id === done.id ? done : x))),
+      (e: Error) => say(e.message),
+    );
+  };
+
+  // While a sync waits for its automatic run, look again now and then so its result shows without a reload.
+  const due = syncs.some((y) => y.auto_sync && (y.stale || y.state === "running" || y.next_run_at));
+  useEffect(() => {
+    if (!due) return;
+    const t = setInterval(() => {
+      send((r) => r.listSyncs(p)).then(
+        (ys) => ys && setSyncs(ys),
+        () => {},
+      );
+    }, 10_000);
+    return () => clearInterval(t);
+  }, [due, p]);
+
   const run = (y: LiveSync) => {
     setRunning(y.id);
     send((r) => r.runSync(p, y.id)).then(
@@ -413,6 +491,8 @@ export function LiveSyncs({ project, say }: PageProps) {
         if (!done) return;
         setSyncs((all) => all.map((x) => (x.id === done.id ? done : x)));
         say(done.state === "ok" ? `Synced ${y.env} to ${providerName(y.provider)}` : errorText(done.last_error));
+        // The connection's sync count and the sync's own row come from the same answer.
+        load();
       },
       (e: Error) => {
         setRunning(null);
@@ -421,11 +501,22 @@ export function LiveSyncs({ project, say }: PageProps) {
     );
   };
 
+  if (denied)
+    return (
+      <section>
+        <Head title="Syncs" sub="Copy this project's environments to where your apps run." />
+        <Empty icon="lock">
+          <b>Only the project's admins manage syncs.</b> Workspace owners and admins can too. Ask one of them to add a
+          sync or to run one; the secrets you can open are unchanged.
+        </Empty>
+      </section>
+    );
+
   return (
     <section>
       <Head
         title="Syncs"
-        sub={`Copy ${p}'s environments to where your apps run. Locksmith writes; it never reads back.`}
+        sub="Copy this project's environments to where your apps run. Only the values that changed are written."
       >
         <Button type="button" variant="outline" onClick={() => setSheet("connect")}>
           <Icon name="plus" />
@@ -463,13 +554,18 @@ export function LiveSyncs({ project, say }: PageProps) {
           <TableBody>
             {syncs.map((y) => {
               const st = STATE[y.state] ?? STATE.pending!;
-              const report = y.last_report as { created?: number; updated?: number; deleted?: number } | null;
+              const report = y.last_report as {
+                created?: number;
+                updated?: number;
+                deleted?: number;
+                unchanged?: number;
+              } | null;
               return (
                 <TableRow key={y.id}>
                   <TableCell>
                     <div className="grid gap-0.5">
                       <span className="flex items-center gap-1.5 font-medium">
-                        {y.env} <Icon name="arrow" /> {providerName(y.provider)}
+                        {y.env} <Icon name="arrow" /> <ProviderMark id={y.provider} /> {providerName(y.provider)}
                         <span className="mono text-muted-foreground">{place(y)}</span>
                       </span>
                       <span className="text-xs text-muted-foreground">
@@ -486,16 +582,21 @@ export function LiveSyncs({ project, say }: PageProps) {
                       {y.state === "failed" && (
                         <span className="text-xs text-(--destructive-text)">{errorText(y.last_error)}</span>
                       )}
+                      {autoLine(y) && <span className="text-xs text-muted-foreground">{autoLine(y)}</span>}
                     </div>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     {y.last_run_at ? ago(Date.parse(y.last_run_at)) : "Never"}
-                    {report && (report.created || report.updated || report.deleted)
-                      ? ` · ${report.created ?? 0} added, ${report.updated ?? 0} changed, ${report.deleted ?? 0} removed`
-                      : ""}
+                    {report ? ` · ${runSummary(report)}` : ""}
                   </TableCell>
                   <TableCell className="text-right">
-                    <span className="inline-flex gap-1">
+                    <span className="inline-flex items-center gap-1">
+                      <Switch
+                        checked={y.auto_sync}
+                        aria-label={`Sync ${y.name} by itself when a secret changes`}
+                        title="Sync by itself when a secret changes"
+                        onCheckedChange={(on) => setAuto(y, on)}
+                      />
                       <Button
                         variant="outline"
                         size="sm"
@@ -543,8 +644,20 @@ export function LiveSyncs({ project, say }: PageProps) {
               {connections.map((c) => (
                 <TableRow key={c.id}>
                   <TableCell>
-                    <span className="font-medium">{c.name}</span>{" "}
-                    <span className="text-muted-foreground">{providerName(c.provider)}</span>
+                    <div className="grid gap-0.5">
+                      <span className="flex items-center gap-2">
+                        <ProviderMark id={c.provider} />
+                        <span className="font-medium">{c.name}</span>{" "}
+                        <span className="text-muted-foreground">{providerName(c.provider)}</span>
+                      </span>
+                      {Object.values(c.config).some((v) => /^https?:\/\//.test(v)) && (
+                        <span className="mono text-xs text-muted-foreground">
+                          {Object.values(c.config)
+                            .filter((v) => /^https?:\/\//.test(v))
+                            .join(", ")}
+                        </span>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell className="mono text-sm">
                     {Object.values(c.credentials)
@@ -593,6 +706,7 @@ export function LiveSyncs({ project, say }: PageProps) {
           onClose={() => setSheet(null)}
           onMade={(y) => {
             setSyncs((all) => [...all, y]);
+            setConnections((all) => all.map((c) => (c.id === y.connection_id ? { ...c, syncs: c.syncs + 1 } : c)));
             setSheet(null);
             say("Added the sync. Running it now.");
             run(y);
@@ -612,6 +726,9 @@ export function LiveSyncs({ project, say }: PageProps) {
               send((x) => x.deleteSync(r.y.id)).then(
                 () => {
                   setSyncs((all) => all.filter((y) => y.id !== r.y.id));
+                  setConnections((all) =>
+                    all.map((c) => (c.id === r.y.connection_id ? { ...c, syncs: Math.max(0, c.syncs - 1) } : c)),
+                  );
                   say("Removed the sync");
                 },
                 (e: Error) => say(e.message),

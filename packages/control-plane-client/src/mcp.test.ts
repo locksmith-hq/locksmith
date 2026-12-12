@@ -97,3 +97,64 @@ test("a relative base URL fetches the path on the page's own origin", async () =
   await createClient("org1").listMcpClients();
   expect(f.mock.calls[0]?.[0]).toBe("/v1/mcp/clients");
 });
+
+test("MCP servers: tools, a risk review, a rule and an access check reach their routes", async () => {
+  const f = vi
+    .fn()
+    .mockReturnValueOnce(json({ items: [{ name: "get_issue", risk: "unreviewed" }] }))
+    .mockReturnValueOnce(json({ name: "get_issue", risk: "read" }))
+    .mockReturnValueOnce(json({ id: "r1", subject_kind: "everyone" }, 201))
+    .mockReturnValueOnce(json({ reachable: true, tools: [{ name: "get_issue", decision: "approve" }] }))
+    .mockReturnValueOnce(Promise.resolve(new Response(null, { status: 204 })));
+  vi.stubGlobal("fetch", f);
+  const c = createClient("org1", B);
+  expect((await c.listMcpServerTools("s1"))[0]?.name).toBe("get_issue");
+  await c.reviewMcpTool("s1", "get_issue", "read");
+  await c.createMcpRule("s1", { subject_kind: "everyone", tools: "all", effect: "allow" });
+  expect((await c.checkMcpAccess("s1", "a1")).tools[0]?.decision).toBe("approve");
+  await c.deleteMcpRule("s1", "r1");
+  const calls = f.mock.calls.map(([url, init]) => `${(init as RequestInit).method} ${String(url).slice(B.length)}`);
+  expect(calls).toEqual([
+    "GET /v1/mcp-servers/s1/tools",
+    "PUT /v1/mcp-servers/s1/tools/get_issue/risk",
+    "POST /v1/mcp-servers/s1/rules",
+    "GET /v1/mcp-servers/s1/check?agent_id=a1",
+    "DELETE /v1/mcp-servers/s1/rules/r1",
+  ]);
+  expect(JSON.parse((f.mock.calls[1]![1] as RequestInit).body as string)).toEqual({ risk: "read" });
+});
+
+test("MCP access across servers: an agent, a map and the rules naming a project or me reach their routes", async () => {
+  const f = vi
+    .fn()
+    .mockReturnValueOnce(json({ agent_id: "a1", servers: [] }))
+    .mockReturnValueOnce(json({ servers: [], agents: [], cells: [], truncated: false }))
+    .mockReturnValueOnce(json({ servers: [], agents: [], cells: [], truncated: false }))
+    .mockReturnValueOnce(json({ items: [{ id: "r1" }] }))
+    .mockReturnValueOnce(json({ items: [] }));
+  vi.stubGlobal("fetch", f);
+  const c = createClient("org1", B);
+  expect((await c.getAgentMcpAccess("a1")).agent_id).toBe("a1");
+  expect((await c.getMcpAccessMap()).truncated).toBe(false);
+  await c.getMcpAccessMap({ projectId: "p1" });
+  expect((await c.listMcpRulesNaming({ projectId: "p1" }))[0]?.id).toBe("r1");
+  await c.listMcpRulesNaming({ mine: true });
+  const calls = f.mock.calls.map(([url, init]) => `${(init as RequestInit).method} ${String(url).slice(B.length)}`);
+  expect(calls).toEqual([
+    "GET /v1/mcp-access/agents/a1",
+    "GET /v1/mcp-access/map",
+    "GET /v1/mcp-access/map?project_id=p1",
+    "GET /v1/mcp-rules?project_id=p1",
+    "GET /v1/mcp-rules?mine=true",
+  ]);
+});
+
+test("setMcpServerIcon PUTs the logo, or null to remove it", async () => {
+  const f = vi.fn().mockReturnValue(json({ id: "mcs_1", icon: null }));
+  vi.stubGlobal("fetch", f);
+  await createClient("org1", B).setMcpServerIcon("mcs_1", null);
+  const [url, init] = f.mock.calls[0] as [string, RequestInit];
+  expect(url).toBe(`${B}/v1/mcp-servers/mcs_1/icon`);
+  expect(init.method).toBe("PUT");
+  expect(init.body).toBe(JSON.stringify({ icon: null }));
+});

@@ -29,6 +29,8 @@ pub enum Kind {
     PlanLimit,
     /// A workspace policy refuses it (GP-1): the detail names the policy and who can allow it.
     PolicyDenied,
+    /// The workspace is on hold ([`crate::holds`]): the detail is the hold's reason.
+    WorkspaceHeld,
     /// The workspace, or the user, asks for a code sent by email and this sign-in has not entered
     /// one yet.
     SecondStepRequired,
@@ -58,6 +60,7 @@ impl Kind {
             | Kind::PolicyDenied
             | Kind::SecondStepRequired
             | Kind::SignInMethodNotAllowed => StatusCode::FORBIDDEN,
+            Kind::WorkspaceHeld => StatusCode::LOCKED,
             Kind::NotFound => StatusCode::NOT_FOUND,
             Kind::Conflict => StatusCode::CONFLICT,
             Kind::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
@@ -81,6 +84,7 @@ impl Kind {
             Kind::PlanFeature => "plan-feature",
             Kind::PlanLimit => "plan-limit",
             Kind::PolicyDenied => "policy-denied",
+            Kind::WorkspaceHeld => "workspace-held",
             Kind::SecondStepRequired => "second-step-required",
             Kind::SignInMethodNotAllowed => "sign-in-method-not-allowed",
             Kind::NotFound => "not-found",
@@ -105,6 +109,7 @@ impl Kind {
             Kind::PlanFeature => "Not included in this plan",
             Kind::PlanLimit => "Plan limit reached",
             Kind::PolicyDenied => "Refused by a workspace policy",
+            Kind::WorkspaceHeld => "Workspace on hold",
             Kind::SecondStepRequired => "Sign-in code required",
             Kind::SignInMethodNotAllowed => "Sign-in method not allowed",
             Kind::NotFound => "Resource not found",

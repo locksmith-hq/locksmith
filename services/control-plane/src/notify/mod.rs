@@ -46,6 +46,9 @@ pub enum Kind {
     /// The gateway bound a secret to the first host an agent sent it to (GW-2).
     #[serde(rename = "binding.pinned")]
     BindingPinned,
+    /// A detection of the security watch saw a burst of refusals or failed sign-ins.
+    #[serde(rename = "security.alert")]
+    SecurityAlert,
     /// A hold stopped part or all of the workspace (crate::holds), from any source but the
     /// owners' own agent pause, which has `agents.paused`.
     #[serde(rename = "workspace.held")]
@@ -59,7 +62,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -70,6 +73,7 @@ impl Kind {
         Self::SessionRevoked,
         Self::SignInPassGiven,
         Self::BindingPinned,
+        Self::SecurityAlert,
         Self::WorkspaceHeld,
         Self::WorkspaceReleased,
         Self::Test,
@@ -87,6 +91,7 @@ impl Kind {
             Self::SessionRevoked => "session.revoked",
             Self::SignInPassGiven => "auth.sign_in_pass.given",
             Self::BindingPinned => "binding.pinned",
+            Self::SecurityAlert => "security.alert",
             Self::WorkspaceHeld => "workspace.held",
             Self::WorkspaceReleased => "workspace.released",
             Self::Test => "notification.test",
@@ -105,7 +110,8 @@ impl Kind {
             Self::GrantRevoked => "/access/grants",
             Self::RelayDenied | Self::GitDenied => "/access/activity/blocked",
             Self::BindingPinned => "/access/bindings",
-            Self::HoneyTriggered => "/access/activity",
+            Self::HoneyTriggered => "/app/scan/decoys",
+            Self::SecurityAlert => "/app/scan/detections",
             Self::SignInPassGiven => "/members",
             // The console names a hold where every page shows it; the overview is its home.
             Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
@@ -384,6 +390,40 @@ pub fn describe(p: &Payload) -> Described {
             "This is the test you asked for. Security alerts for this workspace will reach this address.".into(),
             Level::Info,
             "Organization",
+        ),
+        Kind::SecurityAlert if p.reason.as_deref() == Some("sign_in_failures") => words(
+            format!(
+                "Repeated failed sign-ins for {}",
+                p.object_name.as_deref().unwrap_or("your account")
+            ),
+            format!(
+                "{} sign-in codes for this account were used up by wrong guesses in a short time. If it was not you, someone may be trying to sign in as you: keep your email account safe and tell a workspace owner.",
+                p.count.unwrap_or(0)
+            ),
+            Level::Urgent,
+            "Security",
+        ),
+        Kind::SecurityAlert if p.reason.as_deref() == Some("denied_burst") => words(
+            format!(
+                "{} keeps being refused",
+                p.object_name.as_deref().unwrap_or("An agent")
+            ),
+            format!(
+                "Locksmith refused {} of its requests in a short time. It may be probing for secrets it has no grant to. No secret left Locksmith; check what it was asked to do, and block it if that is not expected.",
+                p.count.unwrap_or(0)
+            ),
+            Level::Urgent,
+            "Security",
+        ),
+        // A rule this build has no words for: say what is known and send them to the page.
+        Kind::SecurityAlert => words(
+            match p.object_name.as_deref() {
+                Some(name) => format!("Security alert about {name}"),
+                None => "Security alert".into(),
+            },
+            "A security rule saw unusual activity in this workspace. Open the security page to see what happened.".into(),
+            Level::Urgent,
+            "Security",
         ),
         Kind::HoneyTriggered => words(
             "A honey token was used".into(),

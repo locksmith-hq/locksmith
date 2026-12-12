@@ -102,6 +102,31 @@ pub async fn material(
         .filter(|v| *v >= 1)
         .ok_or_else(ApiError::not_found)?;
     let org_id = org.org_id;
+    // Security watch: a decoy's material is never served. The trip commits before the refusal.
+    let decoy = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                if !crate::security::decoy::is_decoy(c, secret_id).await? {
+                    return Ok::<_, sql::Error>(false);
+                }
+                crate::security::decoy::trip(
+                    c,
+                    org_id,
+                    ls_audit::Actor::Service(ls_audit::service::GATEWAY),
+                    secret_id,
+                    ls_audit::Code::new("material"),
+                    false,
+                )
+                .await?;
+                Ok(true)
+            })
+        })
+        .await?;
+    if decoy {
+        tracing::warn!(secret.id = %secret_id, "decoy material refused");
+        return Err(ApiError::forbidden());
+    }
     let material = state
         .db()
         .with_org(org_id, move |c| {
@@ -799,12 +824,21 @@ pub async fn append_event(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 tag_event(c, org_id, agent_id, jti, Some(used), &mut event).await?;
-                match attempt_id {
+                let appended = match attempt_id {
                     Some(a) => crate::audit::append_outcome_once(c, org_id, a, &event).await,
                     None => crate::audit::append(c, org_id, &event)
                         .await
                         .map(crate::audit::Once::Appended),
+                }?;
+                // Security watch: an agent reached for a decoy. The gateway's material fetch is
+                // refused next; this names the agent, in the same transaction as its event.
+                if let Some(secret) = used_secret
+                    && crate::security::decoy::is_decoy(c, secret).await?
+                {
+                    crate::security::decoy::trip(c, org_id, event.actor, secret, event.kind, true)
+                        .await?;
                 }
+                Ok::<_, sql::Error>(appended)
             })
         })
         .await

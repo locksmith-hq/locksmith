@@ -47,6 +47,8 @@ mod setup;
 mod shares;
 mod sign_in_code;
 pub(crate) mod versions;
+/// Seals a value as a secret version: a paid build plants decoys with it.
+pub use versions::seal_and_wrap;
 mod workload_identities;
 mod workload_tokens;
 

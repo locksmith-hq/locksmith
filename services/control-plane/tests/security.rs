@@ -1,0 +1,354 @@
+//! Decoy secrets are never served, and security alerts read well, against a real Postgres as the app
+//! role (row-level security applies; testcontainers, needs Docker). Planting decoys and the
+//! detections are paid features: here a decoy is planted the way a paid build stores one, and an alert
+//! is written to the ledger the way a paid build writes one.
+
+mod common;
+
+use std::sync::Arc;
+
+use axum::http::StatusCode;
+use common::people::{Person, World};
+use ls_audit::{Actor, Attrs, Code, Event, Target, attr, kind, outcome};
+use ls_control_plane::audit;
+use ls_control_plane::auth::ServiceToken;
+use ls_control_plane::db::sql;
+use ls_control_plane::kms::DekWrapper;
+use ls_envelope::{
+    Binding, DataKey, Header, KeyWrapper, Purpose, SecretKey32, WrapError, WrapKeyId, WrappedDek,
+};
+use secrecy::SecretString;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+// Test-only token value.
+const TOKEN: &str = "test-only-gateway-service-token-0123456789";
+
+/// A KMS that wraps into a well-formed blob it cannot unwrap.
+struct FakeKms;
+
+impl KeyWrapper for FakeKms {
+    fn wrap(
+        &self,
+        _dek: &DataKey,
+        binding: &Binding,
+    ) -> impl Future<Output = Result<WrappedDek, WrapError>> + Send {
+        assert_eq!(binding.purpose, Purpose::DekWrap);
+        let key = WrapKeyId::new("gateway", 1).unwrap();
+        let mut blob = Header::v1(key.to_key_id()).encode().to_vec();
+        blob.extend_from_slice(&[0x5a; 60]);
+        async move { WrappedDek::from_bytes(blob) }
+    }
+
+    async fn unwrap(
+        &self,
+        _wrapped: &WrappedDek,
+        _binding: &Binding,
+    ) -> Result<SecretKey32, WrapError> {
+        Err(WrapError::Denied)
+    }
+}
+
+struct Setup {
+    w: World,
+    bob: Person,
+    agent: Uuid,
+    project: Uuid,
+    env: Uuid,
+    /// A real (standard) secret with one version.
+    real: Uuid,
+}
+
+async fn setup() -> Setup {
+    let kms: Arc<dyn DekWrapper> = Arc::new(FakeKms);
+    let w = World::start_with(|s| {
+        s.with_kms(kms)
+            .with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
+    })
+    .await;
+    let bob = w.person("bob").await;
+    let (agent, project, env, real) = (
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+    );
+    w.exec(
+        "INSERT INTO agents (org_id, id, name, enrollment_hash) \
+         VALUES ($1, $2, 'deploy-bot', '$argon2id$stub')",
+        &[bob.org, agent],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO projects (org_id, id, name) VALUES ($1, $2, 'payments')",
+        &[bob.org, project],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO environments (org_id, project_id, id, name) VALUES ($1, $2, $3, 'development')",
+        &[bob.org, project, env],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO secrets (org_id, project_id, environment_id, id, name) \
+         VALUES ($1, $2, $3, $4, 'STRIPE_KEY')",
+        &[bob.org, project, env, real],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
+         VALUES ($1, $2, 1, decode(repeat('01', 48), 'hex'), decode(repeat('09', 80), 'hex'), 'gateway:v1')",
+        &[bob.org, real],
+    )
+    .await;
+    Setup {
+        w,
+        bob,
+        agent,
+        project,
+        env,
+        real,
+    }
+}
+
+async fn ledger(w: &World, org: Uuid, event: Event) {
+    w.pg.app_db(Default::default())
+        .with_org(org, move |c| {
+            Box::pin(async move { audit::append(c, org, &event).await.map(|_| ()) })
+        })
+        .await
+        .map_err(|e: sql::Error| e)
+        .unwrap();
+}
+
+async fn inbox(w: &World) -> Value {
+    w.as_("bob")
+        .get("/v1/notifications")
+        .await
+        .expect(StatusCode::OK)
+        .body
+}
+
+fn of_kind<'a>(page: &'a Value, kind: &str) -> Vec<&'a Value> {
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == kind)
+        .collect()
+}
+
+fn count(ledger: &[(String, String, Option<String>, String)], kind: &str) -> usize {
+    ledger.iter().filter(|e| e.0 == kind).count()
+}
+
+/// A decoy as a paid build stores one: a honey secret with one sealed version.
+async fn plant(s: &Setup, name: &str, template: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    s.w.pg
+        .app_db(Default::default())
+        .with_org(s.bob.org, {
+            let (org, project, env, name, template) = (
+                s.bob.org,
+                s.project,
+                s.env,
+                name.to_owned(),
+                template.to_owned(),
+            );
+            move |c| {
+                Box::pin(async move {
+                    sql::query(
+                        "INSERT INTO secrets (org_id, project_id, environment_id, id, name, kind, honey_template) \
+                         VALUES ($1, $2, $3, $4, $5, 'honey', $6)",
+                    )
+                    .bind(org)
+                    .bind(project)
+                    .bind(env)
+                    .bind(id)
+                    .bind(name)
+                    .bind(template)
+                    .execute(&mut *c)
+                    .await?;
+                    sql::query(
+                        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
+                         VALUES ($1, $2, 1, decode(repeat('02', 48), 'hex'), decode(repeat('09', 80), 'hex'), 'gateway:v1')",
+                    )
+                    .bind(org)
+                    .bind(id)
+                    .execute(&mut *c)
+                    .await?;
+                    Ok::<_, sql::Error>(())
+                })
+            }
+        })
+        .await
+        .unwrap();
+    id
+}
+
+async fn internal_get(w: &World, org: Uuid, uri: &str) -> common::people::Reply {
+    w.anonymous()
+        .header("authorization", &format!("Bearer {TOKEN}"))
+        .header("x-locksmith-org", &org.to_string())
+        .get(uri)
+        .await
+}
+
+async fn internal_post(w: &World, org: Uuid, uri: &str, body: Value) -> common::people::Reply {
+    w.anonymous()
+        .header("authorization", &format!("Bearer {TOKEN}"))
+        .header("x-locksmith-org", &org.to_string())
+        .post(uri, body)
+        .await
+}
+
+#[tokio::test]
+async fn an_agent_reaching_for_a_decoy_is_refused_named_and_reported_once() {
+    let s = setup().await;
+    let decoy = plant(&s, "GITHUB_TOKEN", "github_pat").await;
+    let attempt = json!({
+        "kind": "relay.attempt", "outcome": "pending",
+        "agent_id": s.agent, "secret_id": decoy, "version": 1,
+        "method": "GET", "host": "api.github.com",
+    });
+    internal_post(
+        &s.w,
+        s.bob.org,
+        "/internal/v1/audit/events",
+        attempt.clone(),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let material = format!("/internal/v1/secrets/{decoy}/versions/1/material");
+    let r = internal_get(&s.w, s.bob.org, &material).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(r.body.get("ciphertext").is_none());
+
+    let l = s.w.ledger(s.bob.org).await;
+    let trips: Vec<_> = l.iter().filter(|e| e.0 == "honey.triggered").collect();
+    assert_eq!(
+        trips.len(),
+        1,
+        "the material refusal does not report it twice"
+    );
+    assert_eq!(trips[0].1, format!("agent:{}", s.agent));
+    assert_eq!(
+        trips[0].2.as_deref(),
+        Some(format!("secret:{decoy}").as_str())
+    );
+    assert!(trips[0].3.contains("relay.attempt"));
+
+    // A retry loop is one trip.
+    internal_post(&s.w, s.bob.org, "/internal/v1/audit/events", attempt)
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(count(&s.w.ledger(s.bob.org).await, "honey.triggered"), 1);
+
+    // A real secret's material is still served.
+    let real = format!("/internal/v1/secrets/{}/versions/1/material", s.real);
+    internal_get(&s.w, s.bob.org, &real)
+        .await
+        .expect(StatusCode::OK);
+
+    // The owner hears about it, by the decoy's name and the agent's.
+    let page = inbox(&s.w).await;
+    let honey = of_kind(&page, "honey.triggered");
+    assert_eq!(honey.len(), 1);
+    assert_eq!(honey[0]["payload"]["link"], "/app/scan/decoys");
+    let body = honey[0]["body"].as_str().unwrap();
+    assert!(
+        body.starts_with("deploy-bot used a decoy secret (development / GITHUB_TOKEN)."),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_material_fetch_alone_trips_as_the_gateway() {
+    let s = setup().await;
+    let decoy = plant(&s, "SLACK_BOT_TOKEN", "slack_token").await;
+    let material = format!("/internal/v1/secrets/{decoy}/versions/1/material");
+    for _ in 0..3 {
+        let r = internal_get(&s.w, s.bob.org, &material).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    }
+    let l = s.w.ledger(s.bob.org).await;
+    let trips: Vec<_> = l.iter().filter(|e| e.0 == "honey.triggered").collect();
+    assert_eq!(trips.len(), 1);
+    assert_eq!(trips[0].1, "service:gateway");
+    assert!(trips[0].3.contains("material"));
+}
+
+fn alert(org: Uuid, rule: &'static str, subject: &str, count: i64) -> Event {
+    let target = match subject.split_once(':') {
+        Some(("agent", id)) => Target::Agent(id.parse().unwrap()),
+        _ => Target::Org(org),
+    };
+    Event {
+        kind: kind::SECURITY_ALERT,
+        actor: Actor::Service(ls_audit::service::SECURITY),
+        target: Some(target),
+        outcome: outcome::OK,
+        attrs: Attrs::new()
+            .code(attr::RULE, Code::new(rule))
+            .int(attr::COUNT, count)
+            .int(attr::THRESHOLD, 2)
+            .int(attr::WINDOW_MINUTES, 10)
+            .text(attr::SUBJECT, ls_audit::Text::parse(subject).unwrap()),
+    }
+}
+
+#[tokio::test]
+async fn a_security_alert_reaches_the_owner_by_name_and_says_what_to_do() {
+    let s = setup().await;
+    let agent = format!("agent:{}", s.agent);
+    ledger(
+        &s.w,
+        s.bob.org,
+        alert(s.bob.org, "denied_burst", &agent, 12),
+    )
+    .await;
+    let person = format!("user:{}", s.bob.id);
+    ledger(
+        &s.w,
+        s.bob.org,
+        alert(s.bob.org, "sign_in_failures", &person, 2),
+    )
+    .await;
+    // A rule the open build does not know is still notified, without its words.
+    ledger(&s.w, s.bob.org, alert(s.bob.org, "made_up", &agent, 3)).await;
+
+    let page = inbox(&s.w).await;
+    let alerts = of_kind(&page, "security.alert");
+    assert_eq!(alerts.len(), 3, "{page}");
+    let titles: Vec<&str> = alerts
+        .iter()
+        .map(|a| a["title"].as_str().unwrap())
+        .collect();
+    assert!(
+        titles.contains(&"deploy-bot keeps being refused"),
+        "{titles:?}"
+    );
+    assert!(
+        titles.contains(&"Repeated failed sign-ins for bob@acme.test"),
+        "{titles:?}"
+    );
+    assert!(
+        titles.contains(&"Security alert about deploy-bot"),
+        "{titles:?}"
+    );
+    for a in &alerts {
+        assert_eq!(a["payload"]["link"], "/app/scan/detections");
+        assert_eq!(a["level"], "urgent");
+    }
+    let burst = alerts
+        .iter()
+        .find(|a| a["title"] == "deploy-bot keeps being refused")
+        .unwrap();
+    assert!(
+        burst["body"]
+            .as_str()
+            .unwrap()
+            .starts_with("Locksmith refused 12 of its requests in a short time."),
+        "{burst}"
+    );
+}

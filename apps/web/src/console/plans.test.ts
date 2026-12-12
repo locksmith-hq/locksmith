@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { lacks, livePlan, offersUpgrade, salesLink, setLivePlan } from "./plans";
+import { gateOf, lacks, livePlan, offersUpgrade, salesLink, setLivePlan } from "./plans";
 
 const entitlements = (id: string, features: string[]) => ({
   plan: { id },
@@ -44,5 +44,17 @@ describe("plan changes and sales contact", () => {
     expect(salesLink({})).toBeUndefined();
     expect(salesLink({ VITE_SALES_URL: "javascript:alert(1)" })).toBeUndefined();
     expect(salesLink({ VITE_SALES_URL: "https://acme.example/contact" })).toBe("https://acme.example/contact");
+  });
+});
+
+describe("gateOf", () => {
+  it("gates the security pages at the address the console uses for them", () => {
+    expect(gateOf(["app", "scan", "overview"])).toBe("security");
+    expect(gateOf(["app", "scan", "decoys"])).toBe("security");
+    expect(gateOf(["app", "scan", "detections"])).toBe("security");
+    expect(gateOf(["app", "scan", "webhooks"])).toBe("securityResponse");
+    expect(gateOf(["app", "scan", "findings"])).toBeUndefined();
+    expect(gateOf(["app", "keys", "overview"])).toBeUndefined();
+    expect(gateOf(["secrets", "acme-api", "rotation"])).toBe("rotation");
   });
 });

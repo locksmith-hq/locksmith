@@ -84,6 +84,10 @@ pub struct Me {
     pub avatar: Option<String>,
     /// How the user signed in for this request's token.
     pub login: LoginMethod,
+    /// The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails
+    /// show times in it. Null until a console saves one, and emails then show GMT.
+    #[schema(required = true)]
+    pub time_zone: Option<String>,
     /// The user asks for a code by email at every sign-in (`PUT /v1/me/sign-in-code/setting`).
     pub ask_every_sign_in: bool,
     /// The issuer that vouched for the user (its URL).
@@ -93,7 +97,7 @@ pub struct Me {
     pub created_at: OffsetDateTime,
 }
 
-/// Body of `PATCH /v1/me`. Only the display name can change.
+/// Body of `PATCH /v1/me`: the display name and the time zone. Fields left out stay.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PatchMe {
@@ -102,6 +106,12 @@ pub struct PatchMe {
     #[serde(default, deserialize_with = "sent")]
     #[schema(value_type = Option<String>)]
     pub display_name: Option<Option<String>>,
+    /// The browser's IANA time zone (`Asia/Jerusalem`), which emails then show times in, or null to
+    /// go back to GMT. A console sends it when the browser's zone differs from the saved one. Left
+    /// out, it stays.
+    #[serde(default, deserialize_with = "sent")]
+    #[schema(value_type = Option<String>)]
+    pub time_zone: Option<Option<String>>,
     /// Refused with `403`: the email comes from the sign-in provider and cannot be changed here.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
@@ -171,12 +181,14 @@ async fn profile_row(
         bool,
         Option<String>,
         Option<String>,
+        Option<String>,
         OffsetDateTime,
     ),
     ApiError,
 > {
     let r = sql::query(
-        "SELECT public_id, email, email_verified, display_name, avatar, created_at FROM users WHERE id = $1",
+        "SELECT public_id, email, email_verified, display_name, avatar, time_zone, created_at \
+         FROM users WHERE id = $1",
     )
     .bind(user_id)
     .fetch_optional(c)
@@ -188,6 +200,7 @@ async fn profile_row(
         r.try_get("email_verified")?,
         r.try_get("display_name")?,
         r.try_get("avatar")?,
+        r.try_get("time_zone")?,
         utc(&r, "created_at")?,
     ))
 }
@@ -195,7 +208,10 @@ async fn profile_row(
 /// What one transaction does to the row before it is read back.
 enum Change {
     None,
-    DisplayName(Option<String>),
+    Profile {
+        display_name: Option<Option<String>>,
+        time_zone: Option<Option<String>>,
+    },
     Avatar(Option<String>),
 }
 
@@ -209,7 +225,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         email_code_on,
         ..
     } = s;
-    let (public_id, email, email_verified, display_name, avatar, created_at) = state
+    let (public_id, email, email_verified, display_name, avatar, time_zone, created_at) = state
         .db()
         .with_login(&issuer, &subject, None, move |c| {
             Box::pin(async move {
@@ -217,12 +233,24 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
                 bind_org(c, org_id).await?;
                 match change {
                     Change::None => {}
-                    Change::DisplayName(name) => {
-                        sql::query("UPDATE users SET display_name = $2 WHERE id = $1")
-                            .bind(user_id)
-                            .bind(name)
-                            .execute(&mut *c)
-                            .await?;
+                    Change::Profile {
+                        display_name,
+                        time_zone,
+                    } => {
+                        if let Some(name) = display_name {
+                            sql::query("UPDATE users SET display_name = $2 WHERE id = $1")
+                                .bind(user_id)
+                                .bind(name)
+                                .execute(&mut *c)
+                                .await?;
+                        }
+                        if let Some(zone) = time_zone {
+                            sql::query("UPDATE users SET time_zone = $2 WHERE id = $1")
+                                .bind(user_id)
+                                .bind(zone)
+                                .execute(&mut *c)
+                                .await?;
+                        }
                     }
                     Change::Avatar(avatar) => {
                         sql::query("UPDATE users SET avatar = $2 WHERE id = $1")
@@ -242,6 +270,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         email_verified,
         display_name,
         avatar,
+        time_zone,
         login: LoginMethod::from(&login_provider),
         ask_every_sign_in: email_code_on,
         issuer,
@@ -265,14 +294,14 @@ pub async fn get(
     run(&state, session, Change::None).await
 }
 
-/// `PATCH /v1/me`: change the display name. An `email` is refused with `403`: it comes from the
+/// `PATCH /v1/me`: change the display name or the time zone. An `email` is refused with `403`: it comes from the
 /// sign-in provider.
 #[utoipa::path(
     patch,
     path = "/v1/me",
     operation_id = "patch_me",
     tag = "me",
-    summary = "Change the signed-in user's display name",
+    summary = "Change the signed-in user's display name or time zone",
     request_body = PatchMe,
     responses((status = 200, description = "OK", body = Me), WriteErrors),
 )]
@@ -287,9 +316,9 @@ pub async fn patch(
             "Your email comes from how you sign in and cannot be changed here",
         ));
     }
-    let change = match input.display_name {
-        None => Change::None,
-        Some(None) => Change::DisplayName(None),
+    let display_name = match input.display_name {
+        None => None,
+        Some(None) => Some(None),
         Some(Some(name)) => {
             let name = name.trim().to_owned();
             if name.is_empty() || name.chars().count() > MAX_DISPLAY_NAME_CHARS {
@@ -302,7 +331,22 @@ pub async fn patch(
                     "`display_name` cannot hold control characters",
                 ));
             }
-            Change::DisplayName(Some(name))
+            Some(Some(name))
+        }
+    };
+    let time_zone = match input.time_zone {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(raw)) => Some(Some(crate::caller::timezone(&raw).ok_or_else(|| {
+            ApiError::validation("`time_zone` is not a time zone Locksmith knows")
+        })?)),
+    };
+    let change = if display_name.is_none() && time_zone.is_none() {
+        Change::None
+    } else {
+        Change::Profile {
+            display_name,
+            time_zone,
         }
     };
     run(&state, session, change).await

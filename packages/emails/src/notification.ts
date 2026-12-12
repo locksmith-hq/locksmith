@@ -15,6 +15,8 @@ export interface NotificationEmailProps {
   workspace: string;
   /** The product area, above the title. */
   product: string;
+  /** A small picture before the product: the shield beside "Security". */
+  icon?: "shield" | null;
   tone: NotificationTone;
   title: string;
   /** One or two sentences; also the line an inbox shows next to the subject. */
@@ -31,7 +33,7 @@ export function NotificationEmail(p: NotificationEmailProps) {
   return h(
     Layout,
     { preview: p.body, tag: p.workspace, footer: p.footer },
-    h(Eyebrow, { tone: p.tone }, p.product),
+    h(Eyebrow, { tone: p.tone, icon: p.icon ?? null }, p.product),
     h(Title, null, p.title),
     h(Paragraph, null, p.body),
     h(Details, { rows: p.rows }),

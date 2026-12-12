@@ -377,6 +377,16 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_servers",
         include_str!("../migrations/0074_mcp_servers.sql"),
     ),
+    (
+        75,
+        "security_alerts",
+        include_str!("../migrations/0075_security_alerts.sql"),
+    ),
+    (
+        76,
+        "user_time_zones",
+        include_str!("../migrations/0076_user_time_zones.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

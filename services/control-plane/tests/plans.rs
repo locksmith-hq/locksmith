@@ -85,7 +85,7 @@ async fn the_catalog_is_seeded_and_a_workspace_with_no_plan_is_on_free_with_no_l
     assert_eq!(e["features"], json!([]));
     assert_eq!((&e["seats"], &e["ends_at"]), (&Value::Null, &Value::Null));
     let limits = e["limits"].as_object().unwrap();
-    assert_eq!(limits.len(), 9);
+    assert_eq!(limits.len(), 10);
     assert!(limits.values().all(Value::is_null));
     assert_eq!(
         e["usage"],

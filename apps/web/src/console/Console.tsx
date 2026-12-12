@@ -1253,7 +1253,8 @@ export function Console() {
               <UnderTabs.Provider value={here && tabs.length > 0 ? [here.page.label, here.section.label] : null}>
                 {loaded.whole !== whole ? (
                   <Loader />
-                ) : gate && (lacks(planOf[at]!, gate) || !pageFor(`secrets/${route[2]}`)) ? (
+                ) : gate &&
+                  (lacks(planOf[at]!, gate) || !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
                   <section>
                     <Locked feature={gate} />
                   </section>

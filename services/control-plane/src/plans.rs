@@ -63,6 +63,8 @@ pub struct Limits {
     #[schema(required = true)]
     pub audit_days: Option<i64>,
     #[schema(required = true)]
+    pub decoys: Option<i64>,
+    #[schema(required = true)]
     pub kms_keys: Option<i64>,
     #[schema(required = true)]
     pub kms_operations_per_month: Option<i64>,
@@ -78,6 +80,7 @@ impl Limits {
             Limit::WorkloadIdentities => self.workload_identities,
             Limit::RelayedRequestsPerMonth => self.relayed_requests_per_month,
             Limit::AuditDays => self.audit_days,
+            Limit::Decoys => self.decoys,
             Limit::KmsKeys => self.kms_keys,
             Limit::KmsOperationsPerMonth => self.kms_operations_per_month,
         }
@@ -92,6 +95,7 @@ impl Limits {
             Limit::WorkloadIdentities => &mut self.workload_identities,
             Limit::RelayedRequestsPerMonth => &mut self.relayed_requests_per_month,
             Limit::AuditDays => &mut self.audit_days,
+            Limit::Decoys => &mut self.decoys,
             Limit::KmsKeys => &mut self.kms_keys,
             Limit::KmsOperationsPerMonth => &mut self.kms_operations_per_month,
         }
@@ -163,6 +167,8 @@ pub enum Counted {
     EnvironmentsIn(Uuid),
     Agents,
     WorkloadIdentities,
+    /// Decoy secrets in the workspace.
+    Decoys,
     /// Keys in the key management service.
     KmsKeys,
 }
@@ -175,6 +181,7 @@ impl Counted {
             Counted::EnvironmentsIn(_) => Limit::EnvironmentsPerProject,
             Counted::Agents => Limit::Agents,
             Counted::WorkloadIdentities => Limit::WorkloadIdentities,
+            Counted::Decoys => Limit::Decoys,
             Counted::KmsKeys => Limit::KmsKeys,
         }
     }
@@ -274,6 +281,11 @@ pub async fn used(c: &mut PgConnection, what: Counted) -> Result<i64, ApiError> 
                 .fetch_one(c)
                 .await?
         }
+        Counted::Decoys => {
+            sql::query_scalar("SELECT count(*) FROM secrets WHERE kind = 'honey'")
+                .fetch_one(c)
+                .await?
+        }
         // A key waiting to be deleted still counts until it is gone for good: it can come back.
         Counted::KmsKeys => {
             sql::query_scalar(
@@ -321,6 +333,7 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
         Limit::WorkloadIdentities => ("workload identity", "workload identities"),
         Limit::RelayedRequestsPerMonth => ("relayed request a month", "relayed requests a month"),
         Limit::AuditDays => ("day of audit history", "days of audit history"),
+        Limit::Decoys => ("decoy secret", "decoy secrets"),
         Limit::KmsKeys => ("key", "keys"),
         Limit::KmsOperationsPerMonth => ("key operation a month", "key operations a month"),
     };

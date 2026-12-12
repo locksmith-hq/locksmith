@@ -685,6 +685,26 @@ async fn a_first_use_pin_and_a_blocked_relay_name_the_secret_the_host_and_the_re
     assert_eq!(blocked["payload"]["reason"], "denied_address");
 }
 
+#[tokio::test]
+async fn an_email_shows_the_time_in_the_owners_saved_zone() {
+    let Setup { w, outbox, bob, .. } = setup().await;
+    w.as_("bob")
+        .patch(
+            "/v1/me",
+            serde_json::json!({ "time_zone": "Asia/Jerusalem" }),
+        )
+        .await
+        .expect(StatusCode::OK);
+
+    ledger(&w, bob.org, paused(&bob, bob.org)).await;
+    assert!(has_kind(&inbox(&w, "bob").await, "agents.paused"));
+
+    let mail = outbox.sent().pop().unwrap();
+    // December in Israel is standard time.
+    assert!(mail.text.contains(" IST\n"), "{}", mail.text);
+    assert!(!mail.text.contains(" GMT\n"), "{}", mail.text);
+}
+
 /// Workspace holds: owners are told in their inbox when any hold stops the workspace and when it
 /// lifts, named for the service that placed it; the owners' own agent pause keeps `agents.paused`
 /// and is not told twice.

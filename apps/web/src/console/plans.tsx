@@ -106,6 +106,20 @@ export const FEATURES = {
     title: "Audit streaming",
     about: "Send every audit event to your own SIEM as it happens. Audit file export is in every plan.",
   },
+  security: {
+    plan: "Team",
+    key: "security_watch",
+    title: "Security watch",
+    about:
+      "Decoy secrets that raise an alert the moment anything touches them, an alert when someone guesses a person's sign-in codes, and the security page.",
+  },
+  securityResponse: {
+    plan: "Enterprise",
+    key: "security_response",
+    title: "Security response",
+    about:
+      "Spot agents probing for secrets, tune every detection, send security events to signed webhooks, and quarantine an agent the moment it touches a decoy.",
+  },
 } as const satisfies Record<string, { plan: PlanId; key: string; title: string; about: string }>;
 export type Feature = keyof typeof FEATURES;
 
@@ -226,5 +240,9 @@ export function gateOf(route: string[]): Feature | undefined {
   if (page === "secrets" && tab === "rotation") return "rotation";
   if (page === "secrets" && tab === "dynamic") return "dynamic";
   if (page === "secrets" && tab === "approvals") return "approvals";
+  // Products other than Secrets live under #/app/{product}/{tab}.
+  const app = page === "app" ? route[1] : undefined;
+  if (app === "scan" && tab === "webhooks") return "securityResponse";
+  if (app === "scan" && tab && ["overview", "decoys", "detections"].includes(tab)) return "security";
   return undefined;
 }

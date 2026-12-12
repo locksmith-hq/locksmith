@@ -435,6 +435,28 @@ async fn the_gateway_reads_a_sync_only_while_it_runs_and_never_its_sign_in_secre
         .execute(&mut c)
         .await
         .unwrap();
+    // A decoy in the environment is never pushed to a provider (the gateway's fetch would trip it).
+    let decoy: Uuid = sql::query_scalar(
+        "INSERT INTO secrets (org_id, project_id, environment_id, name, kind) \
+         VALUES ($1, $2, $3, 'AWS_ACCESS_KEY_ID', 'honey') RETURNING id",
+    )
+    .bind(s.org)
+    .bind(s.project)
+    .bind(s.env)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    sql::query(
+        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
+         VALUES ($1, $2, 1, $3, $4, 'gateway:v1')",
+    )
+    .bind(s.org)
+    .bind(decoy)
+    .bind(vec![1u8; 60])
+    .bind(vec![9u8; 80])
+    .execute(&mut c)
+    .await
+    .unwrap();
     let spec = as_gateway(s.org)
         .get(&uri)
         .await

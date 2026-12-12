@@ -50,6 +50,7 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `DATABASE_OWNER_URL` *secret* | *compose*: the `postgres` service | Postgres URL of the database's owner. The server applies migrations with it at start and gives the request role (`locksmith_app`) a password of its own. |
 | `DATABASE_URL` *secret* | built from `DATABASE_OWNER_URL` and `LOCKSMITH_APP_DB_PASSWORD` | Postgres URL the server uses for requests, as `locksmith_app`. Set it only when you manage that role's password yourself; the server then leaves the password alone. |
 | `LOCKSMITH_MIGRATE_ON_START` | `1` | `1` applies pending migrations at start. `0` skips them and needs no owner URL; then run `locksmith migrate` yourself before starting a new version. |
+| `LOCKSMITH_DB_ON_DEMAND` | `0` | `1` leaves the database alone while nobody uses the server: the readiness check (after its first success), notifications, automatic syncs and audit checkpoints run only within two minutes of a request that used it. Use it with a database that pauses when idle, such as Aurora Serverless. |
 | `LOCKSMITH_BIND` | *image*: `0.0.0.0:8080` | Address and port the console and API listen on inside the container. |
 | `LOCKSMITH_DATA_DIR` | *image*: `/data` | Where the install keeps the keys it makes (`<dir>/keys`). Mount a volume here and back it up. |
 | `LOCKSMITH_INSTALL` | `single` (with `locksmith serve`) | `single`: one workspace, a setup link while nobody has signed in, and invite-only sign-up after that. Leave it unset. |

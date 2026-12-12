@@ -135,6 +135,13 @@ export const settings = [
       "`1` applies pending migrations at start. `0` skips them and needs no owner URL; then run `locksmith migrate` yourself before starting a new version.",
   },
   {
+    name: "LOCKSMITH_DB_ON_DEMAND",
+    group: "server",
+    default: "`0`",
+    meaning:
+      "`1` leaves the database alone while nobody uses the server: the readiness check (after its first success), notifications, automatic syncs and audit checkpoints run only within two minutes of a request that used it. Use it with a database that pauses when idle, such as Aurora Serverless.",
+  },
+  {
     name: "LOCKSMITH_BIND",
     group: "server",
     default: "*image*: `0.0.0.0:8080`",

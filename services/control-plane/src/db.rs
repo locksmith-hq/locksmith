@@ -12,8 +12,8 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use secrecy::{ExposeSecret, SecretString};
 use sqlx_postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
@@ -75,6 +75,42 @@ impl Default for PoolSettings {
 #[derive(Clone)]
 pub struct Database {
     pool: PgPool,
+    /// When a request last used the database; shared by every clone.
+    used: Arc<LastUse>,
+    /// A background job's handle ([`Database::for_background`]): its transactions are not a use.
+    background: bool,
+}
+
+/// When request code last opened a transaction, as milliseconds since the pool was built (0: never).
+struct LastUse {
+    start: Instant,
+    at_ms: AtomicU64,
+}
+
+impl LastUse {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            at_ms: AtomicU64::new(0),
+        }
+    }
+
+    fn mark(&self) {
+        // At least 1, so a use in the first millisecond is not taken for "never".
+        let ms = u64::try_from(self.start.elapsed().as_millis())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        self.at_ms.store(ms, Ordering::Release);
+    }
+
+    fn within(&self, window: Duration) -> bool {
+        let at = self.at_ms.load(Ordering::Acquire);
+        if at == 0 {
+            return false;
+        }
+        let now = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        now.saturating_sub(at) <= u64::try_from(window.as_millis()).unwrap_or(u64::MAX)
+    }
 }
 
 impl Database {
@@ -85,7 +121,26 @@ impl Database {
             .max_connections(settings.max_connections)
             .acquire_timeout(settings.acquire_timeout)
             .connect_lazy_with(options);
-        Self { pool }
+        Self {
+            pool,
+            used: Arc::new(LastUse::new()),
+            background: false,
+        }
+    }
+
+    /// The same pool for a background job (the notification pass, automatic syncs): its transactions do not count
+    /// as a use in [`Database::used_within`], so a job that runs because the database was used cannot keep it in use.
+    pub fn for_background(&self) -> Self {
+        Self {
+            background: true,
+            ..self.clone()
+        }
+    }
+
+    /// Whether request code opened a transaction in the last `window`. With an on-demand database
+    /// (`LOCKSMITH_DB_ON_DEMAND=1`) background jobs run only then, so nothing but a request wakes a paused database.
+    pub fn used_within(&self, window: Duration) -> bool {
+        self.used.within(window)
     }
 
     /// Run `f` in one transaction bound to `org_id`. Row-level security then limits every
@@ -182,6 +237,9 @@ impl Database {
         E: From<sql::Error>,
         F: for<'c> FnOnce(&'c mut PgConnection) -> TxFuture<'c, T, E>,
     {
+        if !self.background {
+            self.used.mark();
+        }
         let mut tx = self.pool.begin().await.inspect_err(|_| mark_error())?;
         if let Some(scope) = scope {
             if let Some(user_id) = scope.member {
@@ -255,18 +313,32 @@ impl Database {
 
     /// Start a background task that checks every `every` whether Postgres answers, and feeds
     /// the result into `readiness`. The task ends when the returned handle is aborted.
+    ///
+    /// With `on_demand`, a check runs only when a request used the database in the last [`ON_DEMAND_WINDOW`]: a
+    /// paused serverless database is never woken by the probe, and readiness keeps the last answer until then.
     pub fn spawn_readiness_probe(
         &self,
         readiness: Arc<DbReadiness>,
         every: Duration,
+        on_demand: bool,
     ) -> tokio::task::JoinHandle<()> {
         let pool = self.pool.clone();
+        let used = self.used.clone();
         tokio::spawn(async move {
+            // The first probe always runs (a start has usually just migrated, so the database is awake), so `/readyz`
+            // turns ready without waiting for a request. After that an on-demand probe runs only while requests use
+            // the database, and an idle one keeps its last answer.
+            let mut probed = false;
             loop {
+                if on_demand && probed && !used.within(ON_DEMAND_WINDOW) {
+                    tokio::time::sleep(every).await;
+                    continue;
+                }
                 let ok = tokio::time::timeout(PROBE_TIMEOUT, sql::query("SELECT 1").execute(&pool))
                     .await
                     .is_ok_and(|r| r.is_ok());
                 readiness.reachable.store(ok, Ordering::Release);
+                probed = probed || ok;
                 tokio::time::sleep(every).await;
             }
         })
@@ -350,6 +422,9 @@ fn mark_error() {
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// How often the readiness probe runs. With [`PROBE_TIMEOUT`], an outage shows within 5 s.
 pub const PROBE_INTERVAL: Duration = Duration::from_secs(1);
+/// With an on-demand database, how recent a request's use must be for background work (the readiness probe, the
+/// notification pass, automatic syncs) to touch the database.
+pub const ON_DEMAND_WINDOW: Duration = Duration::from_secs(120);
 
 /// Readiness backed by the database: ready once migrations are applied and while the last
 /// probe reached Postgres.
@@ -381,5 +456,66 @@ impl DbReadiness {
 impl Readiness for DbReadiness {
     fn is_ready(&self) -> bool {
         self.is_migrated() && self.is_reachable()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_use_counts_only_within_its_window() {
+        let used = LastUse::new();
+        assert!(!used.within(Duration::from_secs(3600)), "never used");
+        used.mark();
+        assert!(used.within(ON_DEMAND_WINDOW));
+
+        // A use made at the first millisecond of a clock started twice the window ago is past it.
+        let start = Instant::now()
+            .checked_sub(ON_DEMAND_WINDOW * 2)
+            .expect("the monotonic clock runs longer than four minutes");
+        let old = LastUse {
+            start,
+            at_ms: AtomicU64::new(1),
+        };
+        assert!(!old.within(ON_DEMAND_WINDOW));
+    }
+
+    fn unreachable() -> Database {
+        let url: SecretString = "postgres://nobody@127.0.0.1:1/none".to_owned().into();
+        Database::connect_lazy(
+            connect_options(&url).unwrap(),
+            PoolSettings {
+                acquire_timeout: Duration::from_millis(200),
+                ..PoolSettings::default()
+            },
+        )
+    }
+
+    async fn touch(db: &Database) {
+        let _: Result<(), sql::Error> = db
+            .without_org(|c| {
+                Box::pin(async move { sql::query("SELECT 1").execute(c).await.map(|_| ()) })
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn background_work_is_not_a_use_and_request_work_is() {
+        let db = unreachable();
+        touch(&db.for_background()).await;
+        assert!(
+            !db.used_within(ON_DEMAND_WINDOW),
+            "a background job does not count"
+        );
+        touch(&db).await;
+        assert!(
+            db.used_within(ON_DEMAND_WINDOW),
+            "request work counts, even when it fails"
+        );
+        assert!(
+            db.for_background().used_within(ON_DEMAND_WINDOW),
+            "both handles share one record"
+        );
     }
 }

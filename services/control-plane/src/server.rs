@@ -468,6 +468,11 @@ where
             }
         })
     };
+    // Syncs with auto_sync run by themselves after a change (only where a gateway is connected to run them).
+    let auto_syncs = state.sync_runner().cloned().map(|runner| {
+        let ready = readiness.clone();
+        crate::sync_auto::AutoSync::new(database.clone(), runner).spawn(move || ready.is_migrated())
+    });
     let router = build(state);
 
     let listener = match tokio::net::TcpListener::bind(config.bind).await {
@@ -525,6 +530,9 @@ where
     }
     probe.abort();
     notifications.abort();
+    if let Some(job) = auto_syncs {
+        job.abort();
+    }
     if let Some(task) = setup_announce {
         task.abort();
     }

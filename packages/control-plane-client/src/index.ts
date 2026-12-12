@@ -104,6 +104,8 @@ export type NewSync = components["schemas"]["NewSync"];
 export type SyncUpdate = components["schemas"]["SyncUpdate"];
 /** The bound workspace's plan, its paid features, its limits (null is unlimited) and what it uses (T12). */
 export type Entitlements = Json<paths["/v1/entitlements"]["get"]["responses"][200]>;
+/** Release toggles, evaluated, by key. A `null` result means "use the default written in the code". */
+export type Flags = Json<paths["/v1/flags"]["get"]["responses"][200]>;
 export type DefaultEnvironment = Json<
   paths["/v1/orgs/current/default-environments"]["get"]["responses"][200]
 >["items"][number];
@@ -353,6 +355,8 @@ export interface Client {
   projectRoles(): Promise<ProjectRoles>;
   /** What the bound workspace's plan allows. Never gates reading or writing a secret. */
   entitlements(): Promise<Entitlements>;
+  /** Release toggles. Empty on a build with no flag store: every flag uses its code default. */
+  flags(): Promise<Flags>;
   listDefaultEnvironments(): Promise<DefaultEnvironment[]>;
   /** The workspace's built-in policies, each with whether it is on. */
   listPolicies(): Promise<Policy[]>;
@@ -628,6 +632,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       ),
     projectRoles: () => run(c.GET("/v1/orgs/current/project-roles")),
     entitlements: () => run(c.GET("/v1/entitlements")),
+    flags: () => run(c.GET("/v1/flags")),
     listDefaultEnvironments: async () => (await run(c.GET("/v1/orgs/current/default-environments"))).items,
     listPolicies: async () => (await run(c.GET("/v1/policies"))).items,
     setPolicy: (key, enabled) => run(c.PUT("/v1/policies/{key}", { params: { path: { key } }, body: { enabled } })),

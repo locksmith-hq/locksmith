@@ -151,6 +151,8 @@ pub struct Relay {
     tokens: crate::http_auth::TokenCache,
     /// The install's internal hosts: reachable through a binding, never through a first-use pin.
     internal_hosts: Arc<InternalHosts>,
+    /// Locksmith KMS keys (`/v1/kms/keys/...`); `None`: those routes answer `503`.
+    kms: Option<Arc<dyn crate::kms::KmsSource>>,
 }
 
 impl Relay {
@@ -174,6 +176,7 @@ impl Relay {
             options,
             git: crate::git::GitState::default(),
             aws: crate::aws::AwsOptions::default(),
+            kms: None,
             short_lived: crate::short_lived::ShortLivedStore::default(),
             revoked_agents: None,
             pinner: None,
@@ -240,6 +243,16 @@ impl Relay {
                 true
             }
         }
+    }
+
+    /// Serve Locksmith KMS keys from `source` (the control plane in production).
+    pub fn with_kms(mut self, source: Arc<dyn crate::kms::KmsSource>) -> Self {
+        self.kms = Some(source);
+        self
+    }
+
+    pub(crate) fn kms(&self) -> Option<&Arc<dyn crate::kms::KmsSource>> {
+        self.kms.as_ref()
     }
 
     /// Replace the AWS route's options (D2): the STS endpoint override for tests and Floci.

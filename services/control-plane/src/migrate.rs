@@ -368,6 +368,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0072_workspace_hold_notifications.sql"),
     ),
     (
+        73,
+        "kms keys",
+        include_str!("../migrations/0073_kms_keys.sql"),
+    ),
+    (
         74,
         "mcp_servers",
         include_str!("../migrations/0074_mcp_servers.sql"),

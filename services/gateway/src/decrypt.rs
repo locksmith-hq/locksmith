@@ -576,6 +576,16 @@ impl Decryptor {
         }
     }
 
+    /// The org whose secrets (and KMS keys) this decryptor opens.
+    pub(crate) fn org_id(&self) -> Uuid {
+        self.org_id
+    }
+
+    /// The gateway's unwrapper: also unwraps KMS key versions ([`crate::kms`]).
+    pub(crate) fn unwrapper(&self) -> &dyn Unwrapper {
+        self.unwrapper.as_ref()
+    }
+
     pub fn cache(&self) -> &Arc<DekCache> {
         &self.cache
     }

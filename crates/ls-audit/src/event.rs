@@ -281,6 +281,23 @@ pub mod kind {
     /// A sync ran (outcome `ok` or `error`): the ids above, the counts written (`created`, `updated`, `deleted`,
     /// `failed`) and, when it failed, `reason`. Never a key name or a value.
     pub const INTEGRATION_SYNC_RAN: Code = Code::new("integration.sync_ran");
+    /// A key in the key management service (KMS) was created, changed (description, rotation schedule, state
+    /// or the oldest version still usable), given a new version, scheduled for deletion or had its deletion
+    /// cancelled. Targets the org and records `project_id`, `kms_key_id`, `spec`, `version` where one is
+    /// meant, and `state` for a change of state. Never key material.
+    pub const KMS_KEY_CREATED: Code = Code::new("kms.key_created");
+    pub const KMS_KEY_CHANGED: Code = Code::new("kms.key_changed");
+    pub const KMS_KEY_ROTATED: Code = Code::new("kms.key_rotated");
+    pub const KMS_KEY_DELETION_SCHEDULED: Code = Code::new("kms.key_deletion_scheduled");
+    pub const KMS_KEY_DELETION_CANCELLED: Code = Code::new("kms.key_deletion_cancelled");
+    /// An agent was given a key, its grant changed or removed: `project_id`, `kms_key_id`, `kms_grant_id`,
+    /// `agent_id`, `operations` and `expires_at` when it ends by itself.
+    pub const KMS_GRANT_GIVEN: Code = Code::new("kms.grant_given");
+    pub const KMS_GRANT_CHANGED: Code = Code::new("kms.grant_changed");
+    pub const KMS_GRANT_REMOVED: Code = Code::new("kms.grant_removed");
+    /// An agent used a key through the gateway (outcome `ok`, `denied` or `error`): `kms_key_id`, `operation`,
+    /// `version` when one was used and `reason` when refused. Never the data, the context or a key.
+    pub const KMS_USED: Code = Code::new("kms.used");
     /// An MCP server was connected, changed (its name, URL, credential, ceiling or on/off) or removed. Targets the
     /// org and records `server_id` and `secret_id` when it has one; never its URL, header or template.
     pub const MCP_SERVER_ADDED: Code = Code::new("mcp.server_added");
@@ -398,6 +415,15 @@ pub mod kind {
         INTEGRATION_SYNC_CHANGED,
         INTEGRATION_SYNC_DELETED,
         INTEGRATION_SYNC_RAN,
+        KMS_KEY_CREATED,
+        KMS_KEY_CHANGED,
+        KMS_KEY_ROTATED,
+        KMS_KEY_DELETION_SCHEDULED,
+        KMS_KEY_DELETION_CANCELLED,
+        KMS_GRANT_GIVEN,
+        KMS_GRANT_CHANGED,
+        KMS_GRANT_REMOVED,
+        KMS_USED,
         MCP_SERVER_ADDED,
         MCP_SERVER_CHANGED,
         MCP_SERVER_REMOVED,
@@ -529,6 +555,21 @@ pub mod attr {
     /// Which network a relayed call went to: `internal` for one of a self-hosted install's
     /// internal hosts (absent: the public internet, or a host the binding itself allows).
     pub const NETWORK: Code = Code::new("network");
+    /// A key of the key management service (KMS).
+    pub const KMS_KEY_ID: Code = Code::new("kms_key_id");
+    /// An agent's grant on a KMS key.
+    pub const KMS_GRANT_ID: Code = Code::new("kms_grant_id");
+    /// A KMS key's spec (`aes-256-gcm`, `ml-dsa-65`, `ed25519+ml-dsa-65`, ...): a [`Text`](super::Text) the
+    /// control plane checks against the built-in list.
+    pub const SPEC: Code = Code::new("spec");
+    /// A KMS key's state (`enabled`, `disabled`, `pending_deletion`).
+    pub const STATE: Code = Code::new("state");
+    /// One KMS operation (`encrypt`, `sign`, ...) as a [`Text`](super::Text) from the built-in list.
+    pub const OPERATION: Code = Code::new("operation");
+    /// The operations a KMS grant allows, joined with `,`: a [`Text`](super::Text) from the built-in list.
+    pub const OPERATIONS: Code = Code::new("operations");
+    /// How many days until something happens (a KMS key's deletion), as an integer.
+    pub const DAYS: Code = Code::new("days");
     /// One of the org's MCP servers (`mcp_servers`).
     pub const SERVER_ID: Code = Code::new("server_id");
     /// One MCP access rule; on an upstream call, the rule that decided it.
@@ -595,6 +636,13 @@ pub mod attr {
         DELETED,
         FAILED,
         NETWORK,
+        KMS_KEY_ID,
+        KMS_GRANT_ID,
+        SPEC,
+        STATE,
+        OPERATION,
+        OPERATIONS,
+        DAYS,
         SERVER_ID,
         RULE_ID,
         REQUEST_ID,

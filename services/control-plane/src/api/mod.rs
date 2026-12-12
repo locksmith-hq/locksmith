@@ -26,6 +26,7 @@ pub(crate) mod grant_batch;
 mod holds;
 pub(crate) mod integrations;
 mod internal;
+pub(crate) mod kms;
 mod mcp;
 pub mod mcp_servers;
 mod me;
@@ -248,6 +249,18 @@ pub fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(integrations::run_sync))
         .routes(routes!(integrations::sync_spec))
+        .routes(routes!(kms::create_key))
+        .routes(routes!(kms::list_keys))
+        .routes(routes!(kms::get_key, kms::update_key))
+        .routes(routes!(kms::rotate_key))
+        .routes(routes!(kms::schedule_deletion, kms::cancel_deletion))
+        .routes(routes!(kms::list_versions))
+        .routes(routes!(kms::public_key))
+        .routes(routes!(kms::verify))
+        .routes(routes!(kms::list_grants, kms::create_grant))
+        .routes(routes!(kms::update_grant, kms::delete_grant))
+        .routes(routes!(kms::internal_material))
+        .routes(routes!(kms::internal_use))
         .routes(routes!(internal::material))
         .routes(routes!(reseal::pending))
         .routes(routes!(reseal::key))

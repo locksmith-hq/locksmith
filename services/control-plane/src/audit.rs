@@ -16,6 +16,10 @@ use crate::db::sql::{self, PgConnection};
 /// The actor of admin requests while the org binding is the dev-only header: it names no user.
 /// T1 replaces this with `Actor::User` from the verified session.
 pub const DEV_AUTH_ACTOR: Actor = Actor::Service(Code::new("dev_auth"));
+/// The actor of a scheduled KMS key rotation, which no person started.
+pub const KMS_ROTATION_ACTOR: Actor = Actor::Service(Code::new("kms_rotation"));
+/// The actor that places and lifts the workspace hold for the monthly KMS operations limit.
+pub const KMS_LIMIT_ACTOR: Actor = Actor::Service(Code::new("kms_limit"));
 
 /// Append `event` to `org_id`'s chain inside the caller's transaction (already bound to
 /// `org_id`). Holds the org's head row lock until that transaction ends.

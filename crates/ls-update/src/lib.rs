@@ -126,7 +126,7 @@ impl Source {
                 .map_err(net)?;
                 if !resp.status().is_success() {
                     return Err(Error::Network(format!(
-                        "GitHub release lookup: HTTP {} (private repo needs GH_TOKEN)",
+                        "GitHub release lookup: HTTP {} (if rate-limited, export GH_TOKEN)",
                         resp.status()
                     )));
                 }
@@ -305,7 +305,7 @@ fn update_reachable() -> ls_diag::Outcome {
         Ok(_) => ls_diag::Outcome::ok(format!("update source reachable ({src})")),
         Err(e) => ls_diag::Outcome::warn(
             format!("update source unreachable: {e}"),
-            "check network; for the private repo export GH_TOKEN (e.g. GH_TOKEN=$(gh auth token))",
+            "check network; if GitHub rate-limits you, export GH_TOKEN (e.g. GH_TOKEN=$(gh auth token))",
         ),
     }
 }

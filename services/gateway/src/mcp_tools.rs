@@ -245,7 +245,9 @@ async fn relay_http_request(
         .get("secret_id")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    if let Some(named) = named {
+    // A hold that stops the relay refuses before any grant is read: the relay answers it below.
+    let relay_held = relay.auth().check_relay().await.is_err();
+    if let Some(named) = named.filter(|_| !relay_held) {
         let is_uuid = Uuid::parse_str(&named).is_ok();
         let no_version = args.get("version").is_none_or(Value::is_null);
         // A uuid with a version goes to the relay as it is: it records its own refusal.

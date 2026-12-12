@@ -1752,7 +1752,7 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(
         r.body,
-        json!({"agents_paused": false, "revoked_jtis": [], "blocked_agents": []})
+        json!({"agents_paused": false, "revoked_jtis": [], "blocked_agents": [], "holds": []})
     );
 
     // A revoked session is listed by its jti and stays revoked across heartbeats; a pause shows.
@@ -1764,11 +1764,15 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     .execute(&mut c)
     .await
     .unwrap();
-    sqlx_core::query::query("UPDATE orgs SET agents_paused = true WHERE id = $1")
-        .bind(a)
-        .execute(&mut c)
-        .await
-        .unwrap();
+    // The owners' pause is the workspace's `admin.agents` hold.
+    sqlx_core::query::query(
+        "INSERT INTO workspace_holds (org_id, key, stops, reason, placed_by) \
+         VALUES ($1, 'admin.agents', ARRAY['agents'], 'Paused', 'service:control_plane')",
+    )
+    .bind(a)
+    .execute(&mut c)
+    .await
+    .unwrap();
     // A block that is still running is listed; one that has ended is not.
     sqlx_core::query::query("UPDATE agents SET blocked_until = 'infinity' WHERE id = $1")
         .bind(agent)
@@ -1785,14 +1789,10 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
             .any(|(_, k, _, revoked)| k == "mcp" && *revoked)
     );
     let r = access(a).await;
-    assert_eq!(
-        r.body,
-        json!({
-            "agents_paused": true,
-            "revoked_jtis": [jti.to_string()],
-            "blocked_agents": [agent.to_string()]
-        })
-    );
+    assert_eq!(r.body["agents_paused"], true, "{}", r.raw);
+    assert_eq!(r.body["revoked_jtis"], json!([jti.to_string()]));
+    assert_eq!(r.body["blocked_agents"], json!([agent.to_string()]));
+    assert_eq!(r.body["holds"][0]["key"], "admin.agents");
     let mut c = f.pg.admin().await;
     sqlx_core::query::query(
         "UPDATE agents SET blocked_until = now() - interval '1 second' WHERE id = $1",
@@ -1807,7 +1807,7 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     let r = access(b).await;
     assert_eq!(
         r.body,
-        json!({"agents_paused": false, "revoked_jtis": [], "blocked_agents": []})
+        json!({"agents_paused": false, "revoked_jtis": [], "blocked_agents": [], "holds": []})
     );
 }
 

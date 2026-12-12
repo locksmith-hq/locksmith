@@ -421,6 +421,16 @@ pub async fn gate(
         return Ok(());
     }
     let gate = state.hold_gate();
+    // A write no core stop can refuse (the ledger, sign-in, revoking, a paid build's exempt
+    // routes) never reads the holds: it works even when the database is slow or down.
+    let open = if internal {
+        !agents_internal(path) && changes_internal_exempt(path)
+    } else {
+        changes_exempt(method, path) || gate.exempted(method, path)
+    };
+    if open {
+        return Ok(());
+    }
     let holds = gate.holds(state, org_id).await?;
     if holds.is_empty() {
         return Ok(());
@@ -433,15 +443,10 @@ pub async fn gate(
     if safe(method) {
         return Ok(());
     }
-    if let Some(h) = holds.stopping(stop::CHANGES) {
-        let open = if internal {
-            changes_internal_exempt(path)
-        } else {
-            changes_exempt(method, path) || gate.exempted(method, path)
-        };
-        if !open {
-            return Err(refused(h));
-        }
+    if let Some(h) = holds.stopping(stop::CHANGES)
+        && !(internal && changes_internal_exempt(path))
+    {
+        return Err(refused(h));
     }
     Ok(())
 }

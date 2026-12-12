@@ -81,8 +81,11 @@ pub trait SignInPolicy: Send + Sync {
         Box::pin(async { Ok(SignInVerdict::default()) })
     }
 
-    /// Why an invite to `email` (lower case) may not be made in `org_id`, or `None` to allow it. Asked inside the
-    /// invite's transaction, bound to `org_id`, after the open checks. A refusal is a `409` with this text.
+    /// Why an invite to `email` (lower case) may not be made or accepted in `org_id`, or `None` to allow it. Asked
+    /// inside the transaction, bound to `org_id`, after the open checks, both when the invite is made and when
+    /// `POST /v1/invites/accept` takes it, so an invite made before the address became managed is refused too. A
+    /// refusal is a `409` with this text. A self-hosted install also accepts an invite at its person's first sign-in,
+    /// which does not ask: a paid build that starts managing an address revokes its open invites.
     fn invite_refusal<'a>(
         &'a self,
         _c: &'a mut PgConnection,

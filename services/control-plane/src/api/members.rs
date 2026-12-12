@@ -921,6 +921,8 @@ pub async fn accept(
         Err(refused) => return Err(refused),
     };
     let me = org.user.ok_or_else(ApiError::unauthenticated)?;
+    let policy = state.sign_in_policy();
+    let bound = org.org_id;
     let accepted = state
         .db()
         .with_org(org, move |c| {
@@ -1000,6 +1002,13 @@ pub async fn accept(
                 if single_workspace && crate::install::workspace_in(c).await? != Some(invite_org) {
                     return Err(ApiError::not_found());
                 }
+                // An invite made before a company's directory began managing the address is refused too.
+                // It reads the invite's workspace, so the transaction is bound to it while it asks, then back.
+                bind_org(c, invite_org).await?;
+                if let Some(why) = policy.invite_refusal(c, invite_org, &invited).await? {
+                    return Err(ApiError::conflict(why));
+                }
+                bind_org(c, bound).await?;
                 let role = role_col(&invite, "role")?;
                 // The membership goes in while the invite is still open: that is what its
                 // insert policy checks.

@@ -5400,6 +5400,11 @@ export interface components {
             version: number;
         };
         Sync: {
+            /**
+             * Format: int32
+             * @description Runs in a row that failed (0 after one that worked, or after a change).
+             */
+            attempts: number;
             /** @description Run by itself when a value of the environment changes. */
             auto_sync: boolean;
             connection_id: string;
@@ -5419,6 +5424,12 @@ export interface components {
              */
             managed: number;
             name: string;
+            /**
+             * Format: date-time
+             * @description When it runs by itself next: a short while after a change, or the next try after a failure that may pass.
+             *     Unset when nothing is planned (it is up to date, `auto_sync` is off, or it stopped retrying).
+             */
+            next_run_at?: string | null;
             options: components["schemas"]["SyncSettings"];
             project_id: string;
             provider: string;

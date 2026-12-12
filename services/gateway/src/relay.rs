@@ -706,6 +706,11 @@ async fn handle_scoped(
     request_id: String,
     body: Bytes,
 ) -> Response {
+    // A hold that stops the relay (a reached quota) refuses before anything is read or billed.
+    if let Err(e) = relay.auth.check_relay().await {
+        tracing::info!(request_id = %request_id, reason = e.as_str(), "relay refused by a hold");
+        return auth_refused(e, &request_id);
+    }
     let body = with_newest_version(&relay, &agent, body).await;
     let req = match parse(&body, relay.options.max_request_body) {
         Ok(req) => req,

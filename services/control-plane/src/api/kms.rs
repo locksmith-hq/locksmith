@@ -1841,7 +1841,7 @@ mod tests {
 
     #[test]
     fn operation_names_match_the_migration() {
-        let sql = include_str!("../../migrations/0072_kms_keys.sql");
+        let sql = include_str!("../../migrations/0073_kms_keys.sql");
         for op in Operation::ALL {
             assert!(
                 sql.contains(&format!("'{}'", op.as_str())),

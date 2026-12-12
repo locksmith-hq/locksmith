@@ -402,6 +402,12 @@ impl ServerHandler for UpstreamMcp {
                 return Err(unknown_tool());
             }
         }
+        // A hold that stops the relay (a reached quota) refuses before the key is used.
+        self.relay
+            .auth()
+            .check_relay()
+            .await
+            .map_err(|e| McpError::invalid_request(e.as_str(), None))?;
         // The pending event first: without it nothing is forwarded.
         let attempt = audit.begin(&tool).await?;
         let result = hop::call_tool(&self.deps(), &self.upstream, agent, request).await;

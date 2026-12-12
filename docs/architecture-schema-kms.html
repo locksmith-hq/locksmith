@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>KMS keys: post-quantum keys agents use but never hold</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code> (0072). Every row carries <code>org_id</code> under forced row-level security. A key version stores only its seed, wrapped by the key service; the control plane wraps and <code>crates/ls-kms</code> in the gateway unwraps and runs encrypt, decrypt, sign, verify and MAC operations. A grant names the operations one agent may run on one key. <code>kms_usage</code> counts each month's operations for a plan cap; reaching it places the workspace hold <code>kms.ops</code> (<code>workspace_holds</code>, on the plans diagram).</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code> (0073). Every row carries <code>org_id</code> under forced row-level security. A key version stores only its seed, wrapped by the key service; the control plane wraps and <code>crates/ls-kms</code> in the gateway unwraps and runs encrypt, decrypt, sign, verify and MAC operations. A grant names the operations one agent may run on one key. <code>kms_usage</code> counts each month's operations for a plan cap; reaching it places the workspace hold <code>kms.ops</code> (<code>workspace_holds</code>, on the plans diagram).</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

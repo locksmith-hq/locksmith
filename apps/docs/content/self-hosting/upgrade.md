@@ -5,7 +5,8 @@ nav: Upgrade
 
 # Upgrade
 
-Each release publishes both images and a `compose.yaml` pinned to them. The server applies database migrations when
+Each release publishes both images and a `compose.yaml` pinned to them. On Kubernetes, see
+[Kubernetes (Helm)](kubernetes.md#upgrade). The server applies database migrations when
 it starts, so an upgrade is a pull and a restart.
 
 1. [Back up](backup.md) the database and the `data` volume.
@@ -30,6 +31,21 @@ it starts, so an upgrade is a pull and a restart.
 The server migrates the database before it serves requests, and the gateway waits until the server is healthy. If a
 migration fails, the server does not become healthy and its log repeats why (`docker compose logs locksmith` shows
 `waiting for the database (migrations failed: ...)`). Restore your backup to go back to the old release.
+
+## Know when a release is out
+
+Owners and admins see a notice at the top of the console when a newer release is out, with a link to its release notes.
+Dismissed, it stays hidden until the next release.
+
+To know, the server reads the public list of Locksmith releases from GitHub (`api.github.com`) a few minutes after it
+starts and then once a day. That request is an anonymous `GET` of a public page: it carries no install id, no
+version, no counts and nothing from your data. The console never reaches the internet for it; it asks your server.
+The server also writes one log line when it first sees a newer release.
+
+To turn it off, set `LOCKSMITH_UPDATE_CHECK=0` on the `locksmith` service (in `compose.override.yaml`), or
+`updateCheck: false` with Helm. Behind an egress proxy, set `HTTPS_PROXY` (and `NO_PROXY` if needed) on the `locksmith`
+service: the update check is the one request of the server that uses it. An install that cannot reach GitHub needs
+nothing: the check fails quietly (logged at `debug`) and shows nothing. Watch the [releases page](https://github.com/locksmith-hq/locksmith/releases) instead.
 
 ## Pin the images by digest
 

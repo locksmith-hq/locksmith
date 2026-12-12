@@ -90,7 +90,11 @@ export const SECTIONS: NavSection[] = [
     groups: [
       {
         title: "Self-hosting",
-        items: [{ route: "/self-hosting/" }, { route: "/self-hosting/quick-start/" }],
+        items: [
+          { route: "/self-hosting/" },
+          { route: "/self-hosting/quick-start/" },
+          { route: "/self-hosting/kubernetes/" },
+        ],
       },
       {
         title: "Configure",

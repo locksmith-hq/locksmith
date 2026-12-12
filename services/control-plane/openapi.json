@@ -2452,6 +2452,49 @@
         ],
         "type": "string"
       },
+      "InstallUpdate": {
+        "description": "The running version and the newest release after it.",
+        "properties": {
+          "checked_at": {
+            "description": "When the release list was last read; null before the first read (a few minutes after start).",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checking": {
+            "description": "`false` when this install does not check: the hosted service, or `LOCKSMITH_UPDATE_CHECK=0`.",
+            "type": "boolean"
+          },
+          "current": {
+            "description": "The version this server runs.",
+            "type": "string"
+          },
+          "latest": {
+            "description": "The newest release newer than `current`, without the leading `v`; null when there is none or nothing was\nread yet.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "That release's page, with its notes; null with `latest`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "current",
+          "checking",
+          "latest",
+          "url",
+          "checked_at"
+        ],
+        "type": "object"
+      },
       "Invite": {
         "description": "An invite as it is listed: never its token, nor the token's hash.",
         "properties": {
@@ -16117,6 +16160,73 @@
         "summary": "Give users and agents keys, whole environments or whole projects, in one call",
         "tags": [
           "grants"
+        ]
+      }
+    },
+    "/v1/install/update": {
+      "get": {
+        "description": "On a self-hosted install the server reads the public list of Locksmith releases once a day and sends nothing about the install. This answers what it last read. Owners and admins only.",
+        "operationId": "get_install_update",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallUpdate"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Whether a newer release is out (owners and admins)",
+        "tags": [
+          "orgs"
         ]
       }
     },

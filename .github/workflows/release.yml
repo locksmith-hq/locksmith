@@ -222,6 +222,26 @@ jobs:
           done
           cat images.txt
 
+      - uses: azure/setup-helm@v4
+
+      # The Helm chart at this version (version and appVersion both the release, so image.tag can stay empty), a
+      # release file and an OCI artifact at oci://ghcr.io/locksmith-hq/charts/locksmith. Its digest joins images.txt,
+      # so the cosign step below signs it with the images and the signed manifest lists it.
+      - name: Helm chart (package; push unless dry run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          helm package infra/helm/locksmith --version "$VERSION" --app-version "$VERSION" -d dist
+          if [ "$DRY_RUN" != true ]; then
+            printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+            out="$(helm push "dist/locksmith-$VERSION.tgz" "oci://$REGISTRY/charts" 2>&1)"
+            echo "$out"
+            digest="$(printf '%s\n' "$out" | awk '/^Digest:/{print $2}')"
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "helm push printed no digest" >&2; exit 1; }
+            echo "$REGISTRY/charts/locksmith@$digest" >> images.txt
+          fi
+
       - name: SBOM (CycloneDX, source tree at this ref)
         run: syft scan dir:. -o cyclonedx-json=sbom.cdx.json
 
@@ -242,7 +262,7 @@ jobs:
       # Again, now with the other files a customer runs or reads, so the signed manifest covers them too.
       - name: Manifest with every release file
         run: |
-          args=(--file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json)
+          args=(--file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json --file "locksmith-$VERSION.tgz")
           [ "$DRY_RUN" = true ] || args+=(--file images.txt)
           scripts/make-manifest.sh "$VERSION" dist "${args[@]}"
 

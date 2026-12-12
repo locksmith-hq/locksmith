@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/verify-release.sh against a dist/ built the way release.yml's sign job builds it
-# (stub binaries, make-manifest, throwaway minisign key, formula, compose bundle, image digests) and a stub cosign.
+# (stub binaries, make-manifest, throwaway minisign key, formula, compose bundle, Helm chart, image and chart digests)
+# and a stub cosign.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$here/.."
@@ -25,20 +26,27 @@ id=""; while [ $# -gt 0 ]; do [ "$1" = "--certificate-identity-regexp" ] && id="
 STUB
 chmod +x "$tmp/bin/cosign"
 
+# A chart packaged as `helm package --version V --app-version A` writes it (only Chart.yaml is read).
+chart() {
+  local c="$tmp/chart-src"; rm -rf "$c"; mkdir -p "$c/locksmith"
+  printf 'apiVersion: v2\nappVersion: %s\nname: locksmith\nversion: %s\n' "$3" "$2" > "$c/locksmith/Chart.yaml"
+  tar -czf "$1/locksmith-$V.tgz" -C "$c" locksmith
+}
 sign() { minisign -S -s "$tmp/sec" -m "$1/manifest.json" -x "$1/manifest.json.minisig" </dev/null >/dev/null 2>&1; }
 # Mirrors the sign job: build manifest (with SBOM and images), minisign, cosign bundle, formula, bundle.
 mk() {
   local d="$1"; rm -rf "$d"; mkdir -p "$d"
   for t in $T; do echo "bin $t" > "$d/smith-$t"; done
   echo '{"bomFormat":"CycloneDX","specVersion":"1.5"}' > "$tmp/sbom.json"
-  printf 'ghcr.io/locksmith-hq/locksmith@%s\nghcr.io/locksmith-hq/locksmith-keycloak@%s\n' \
-    "$(digest a)" "$(digest b)" > "$tmp/images.txt"
+  printf 'ghcr.io/locksmith-hq/locksmith@%s\nghcr.io/locksmith-hq/locksmith-keycloak@%s\nghcr.io/locksmith-hq/charts/locksmith@%s\n' \
+    "$(digest a)" "$(digest b)" "$(digest c)" > "$tmp/images.txt"
+  chart "$d" "$V" "$V"
   "$here/make-manifest.sh" "$V" "$d" --sbom "$tmp/sbom.json" --images "$tmp/images.txt" >/dev/null
   "$here/gen-formula.sh" "$d" > "$d/smith.rb"
   sed "s/__LOCKSMITH_VERSION__/$V/g" "$root/infra/docker/compose.yaml" > "$d/compose.yaml"
   cp "$root/infra/docker/.env.example" "$d/env.example"
   "$here/make-manifest.sh" "$V" "$d" --file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json \
-    --file images.txt >/dev/null
+    --file images.txt --file "locksmith-$V.tgz" >/dev/null
   sign "$d"
   echo bundle > "$d/manifest.json.bundle"
 }
@@ -54,7 +62,7 @@ rejects() { # label dir [extra args]
 mk "$tmp/good"
 out="$(run "$tmp/good" --pubkey "$tmp/pubkey.txt" --identity-regexp '^want$')" || fail "good release rejected: $out"
 grep -q '^FAIL' <<< "$out" && fail "FAIL line on a good release: $out"
-[ "$(grep -c '^OK' <<< "$out")" -eq 19 ] || fail "expected 19 OK lines: $out"
+[ "$(grep -c '^OK' <<< "$out")" -eq 22 ] || fail "expected 22 OK lines: $out"
 
 # full minisign .pub file works as --pubkey too
 run "$tmp/good" --pubkey "$tmp/pub" --identity-regexp '^want$' >/dev/null || fail "full .pub file rejected"
@@ -77,6 +85,12 @@ mk "$tmp/t10"; sed -i '/locksmith-keycloak/d' "$tmp/t10/images.txt"; rejects "im
 mk "$tmp/t11"; rm "$tmp/t11/images.txt"; rejects "missing images.txt" "$tmp/t11"
 run "$tmp/t11" --pubkey "$tmp/pubkey.txt" --identity-regexp '^want$' --no-images >/dev/null || fail "--no-images dry run rejected"
 mk "$tmp/t12"; sed -i 's/sha256 "[0-9a-f]*"/sha256 "00"/' "$tmp/t12/smith.rb"; rejects "stale formula" "$tmp/t12"
+mk "$tmp/t13"; sed -i '/charts\/locksmith/d' "$tmp/t13/images.txt"; rejects "images.txt without the chart" "$tmp/t13"
+mk "$tmp/t14"; rm "$tmp/t14/locksmith-$V.tgz"; rejects "missing chart" "$tmp/t14"
+mk "$tmp/t15"; chart "$tmp/t15" "$V" latest
+"$here/make-manifest.sh" "$V" "$tmp/t15" --file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json \
+  --file images.txt --file "locksmith-$V.tgz" >/dev/null
+sign "$tmp/t15"; rejects "chart with another appVersion" "$tmp/t15"
 rejects "missing directory" "$tmp/nope"
 
 # no cosign: fails unless --skip-cosign (and that prints SKIP)

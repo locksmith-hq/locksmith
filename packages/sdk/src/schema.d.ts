@@ -1117,6 +1117,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/install/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether a newer release is out (owners and admins)
+         * @description On a self-hosted install the server reads the public list of Locksmith releases once a day and sends nothing about the install. This answers what it last read. Owners and admins only.
+         */
+        get: operations["get_install_update"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/providers": {
         parameters: {
             query?: never;
@@ -3875,6 +3895,25 @@ export interface components {
          * @enum {string}
          */
         HumanEventKind: "auth.sign_in" | "auth.sign_out" | "org.personal_created";
+        /** @description The running version and the newest release after it. */
+        InstallUpdate: {
+            /**
+             * Format: date-time
+             * @description When the release list was last read; null before the first read (a few minutes after start).
+             */
+            checked_at: string | null;
+            /** @description `false` when this install does not check: the hosted service, or `LOCKSMITH_UPDATE_CHECK=0`. */
+            checking: boolean;
+            /** @description The version this server runs. */
+            current: string;
+            /**
+             * @description The newest release newer than `current`, without the leading `v`; null when there is none or nothing was
+             *     read yet.
+             */
+            latest: string | null;
+            /** @description That release's page, with its notes; null with `latest`. */
+            url: string | null;
+        };
         /** @description An invite as it is listed: never its token, nor the token's hash. */
         Invite: {
             /** Format: date-time */
@@ -11239,6 +11278,62 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_install_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallUpdate"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -323,6 +323,13 @@ export const settings = [
     meaning: "An OpenTelemetry collector to send traces to. The gateway reads it too.",
   },
   {
+    name: "LOCKSMITH_UPDATE_CHECK",
+    group: "server",
+    default: "`1`",
+    meaning:
+      "`1`: once a day the server reads the public list of Locksmith releases from GitHub, and the console tells owners and admins when a newer one is out. The request is an anonymous `GET` that sends nothing about the install. `0` turns it off, for example on an install with no way out to the internet.",
+  },
+  {
     name: "RUST_LOG",
     group: "server",
     default: "`info`",

@@ -41,7 +41,8 @@ jobs:
           filters: .github/affected.yml
           predicate-quantifier: every
 
-  # The Helm chart: lint it and render it with the bundled database and with an external one, Ingress and SMTP.
+  # The Helm chart: lint it, render it with the bundled database and with an external one, Ingress and SMTP, and
+  # package it as the release does.
   chart:
     needs: changes
     if: needs.changes.outputs.image == 'true'
@@ -63,6 +64,17 @@ jobs:
           if helm template ls "$chart" > /dev/null 2>&1; then
             echo "the chart rendered without a database password" >&2; exit 1
           fi
+          # updateCheck=false turns the server's update check off.
+          helm template ls "$chart" --set postgresql.auth.password=ci0only --set updateCheck=false |
+            grep -A1 'name: LOCKSMITH_UPDATE_CHECK' | grep -q 'value: "0"'
+          helm template ls "$chart" --set postgresql.auth.password=ci0only |
+            grep -A1 'name: LOCKSMITH_UPDATE_CHECK' | grep -q 'value: "1"'
+          # The release packages it at the release's version (release.yml).
+          helm package "$chart" --version 1.2.3-beta.4 --app-version 1.2.3-beta.4 -d "$RUNNER_TEMP" > /dev/null
+          # verify-release.sh reads these two lines: fail here, not in a release, if Helm writes them differently.
+          meta="$(tar -xzOf "$RUNNER_TEMP/locksmith-1.2.3-beta.4.tgz" locksmith/Chart.yaml)"
+          grep -qx 'version: 1.2.3-beta.4' <<<"$meta"
+          grep -qE '^appVersion: "?1.2.3-beta.4"?$' <<<"$meta"
 
   image:
     needs: changes

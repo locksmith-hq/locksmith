@@ -58,6 +58,8 @@ spec:
               value: http://127.0.0.1:8081
             - name: LOCKSMITH_WORKSPACE_NAME
               value: {{ .Values.workspaceName | quote }}
+            - name: LOCKSMITH_UPDATE_CHECK
+              value: {{ if eq (toString .Values.updateCheck) "false" }}"0"{{ else }}"1"{{ end }}
             # Sign-in: the browser reaches Keycloak at urls.auth, the server fetches its keys inside the cluster.
             - name: LOCKSMITH_OIDC_ISSUER
               value: {{ printf "%s/realms/locksmith" .Values.urls.auth | quote }}

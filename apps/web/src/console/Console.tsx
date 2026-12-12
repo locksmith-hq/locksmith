@@ -62,6 +62,7 @@ import { isLive, pollingAllowed, send, signInCodes, startWorkspace, switchOrg, w
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { paid, type AccessPick } from "./paid";
 import { shownHolds } from "./holds";
+import { UpdateNotice } from "./UpdateNotice";
 import { ProjectEnvironments } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
@@ -1228,6 +1229,8 @@ export function Console() {
               {paid.Banner && <paid.Banner isAdmin={isAdmin} owner={viewer.role === "Owner"} />}
               {/* Why changes are stopped, when a hold stops them (a quarantine, a quota, an admin). */}
               <HoldNotice />
+              {/* A self-hosted install's owners and admins: a newer release is out. */}
+              <UpdateNotice isAdmin={isAdmin} />
               {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
               {here && tabs.length > 0 && (
                 <>

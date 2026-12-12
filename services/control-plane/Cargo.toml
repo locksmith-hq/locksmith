@@ -96,6 +96,8 @@ lettre = { version = "0.11.25", default-features = false, features = ["builder",
 moka = { version = "0.12.16", default-features = false, features = ["sync"] }
 # Hashes in the audit API are shown as lowercase hex.
 hex = "0.4"
+# The update check of a self-hosted install compares release versions (update_check.rs).
+semver = "1"
 
 [features]
 # Only this crate's own integration tests turn it on (see `public_id_layer::back_to_uuids`).

@@ -465,6 +465,7 @@ where
         }
     }
     // A self-hosted install with one workspace: invite-only, and a setup link while nobody has signed in.
+    let mut update_check = None;
     let setup_announce = match &config.install {
         crate::install::Install::Shared => None,
         crate::install::Install::Single { workspace_name } => {
@@ -475,6 +476,16 @@ where
                 str::to_owned,
             );
             tracing::info!("one-workspace install: sign-up is invite-only");
+            if config.update_check {
+                if let Some(check) =
+                    crate::update_check::UpdateCheck::new(env!("CARGO_PKG_VERSION"))
+                {
+                    state = state.with_update_check(check.clone());
+                    update_check = Some(check.spawn());
+                }
+            } else {
+                tracing::info!("{}=0: no update check", config::ENV_UPDATE_CHECK);
+            }
             Some(tokio::spawn(crate::install::announce_setup(
                 database.for_background(),
                 readiness.clone(),
@@ -572,6 +583,9 @@ where
         job.abort();
     }
     if let Some(task) = setup_announce {
+        task.abort();
+    }
+    if let Some(task) = update_check {
         task.abort();
     }
     if let Some(job) = checkpoints {

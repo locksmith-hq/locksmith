@@ -1058,6 +1058,10 @@ export const remote = {
   async readNotices(id?: string) {
     await api!.markNotificationsRead(id);
   },
+  /** Whether a newer release is out, as this self-hosted server last read it (owners and admins). */
+  async installUpdate() {
+    return api!.getInstallUpdate();
+  },
   /** Marks every announcement published until now as seen by the signed-in user. */
   async seeAnnouncements() {
     return secs(await api!.markAnnouncementsSeen());

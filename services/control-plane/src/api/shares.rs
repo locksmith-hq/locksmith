@@ -462,6 +462,7 @@ pub async fn create(
             "Sharing a saved secret needs the gateway, and this server is not connected to one.",
         ));
     };
+    let actor = org.actor();
     let access = state.access(org);
     // 1. The pending share: the version's ciphertext as stored, no data key yet.
     let (id, facts) = state
@@ -482,6 +483,18 @@ pub async fn create(
                     return Err(ApiError::validation(
                         "this secret is in production: confirm it (`confirm_production`) to share it",
                     ));
+                }
+                // Security watch: sharing a decoy names who tried; the gateway then refuses its material.
+                if crate::security::decoy::is_decoy(c, target.secret_id).await? {
+                    crate::security::decoy::trip(
+                        c,
+                        org_id,
+                        actor,
+                        target.secret_id,
+                        ls_audit::kind::SHARE_CREATED,
+                        true,
+                    )
+                    .await?;
                 }
                 let row = sql::query(
                     "SELECT version, ciphertext FROM secret_versions \

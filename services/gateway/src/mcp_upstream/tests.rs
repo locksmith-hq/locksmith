@@ -77,9 +77,11 @@ fn upstream(name: &str, secret_id: Uuid) -> McpUpstream {
     McpUpstream {
         name: name.to_owned(),
         url: "https://upstream.test/mcp".to_owned(),
-        secret_id,
-        header: "Authorization".to_owned(),
-        template: "Bearer {secret}".to_owned(),
+        server_id: None,
+        require_secret_grant: false,
+        secret_id: Some(secret_id),
+        header: Some("Authorization".to_owned()),
+        template: Some("Bearer {secret}".to_owned()),
         default: ToolDecision::Hide,
         allow_private_hosts: false,
         version: 1,
@@ -100,6 +102,11 @@ fn harness() -> Harness {
 
 /// [`harness`] over the given grant source.
 fn harness_with(grants: StubGrants) -> Harness {
+    harness_full(grants, false)
+}
+
+/// [`harness_with`], serving without sessions when `stateless`.
+fn harness_full(grants: StubGrants, stateless: bool) -> Harness {
     let auth = Arc::new(AgentAuth::new(
         ORG,
         Arc::new(StubJwks::with(vec![signer().jwk().clone()])),
@@ -140,7 +147,7 @@ fn harness_with(grants: StubGrants) -> Harness {
     );
     let state = AppState::new(Arc::new(ReadyFlag::new(true)))
         .with_relay(Arc::new(relay))
-        .with_mcp(McpEndpoint::new(auth, &[HOST.to_owned()]));
+        .with_mcp(McpEndpoint::new(auth, &[HOST.to_owned()]).with_stateless(stateless));
     Harness {
         app: app::build(state),
         grants,
@@ -165,7 +172,7 @@ impl Answer {
     }
 
     /// The error body without its per-request id, which differs on every answer.
-    fn error_without_request_id(&self) -> Value {
+    pub(super) fn error_without_request_id(&self) -> Value {
         let mut v: Value = serde_json::from_str(&self.text).expect("JSON error body");
         let id = v
             .as_object_mut()
@@ -578,4 +585,68 @@ async fn mcp_upstream_list_fails_closed_when_grants_cannot_be_read() {
     let (status, body) = get_upstreams(&h.app, Some(&t)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(!body.contains("github"));
+}
+
+#[tokio::test]
+async fn mcp_upstream_stateless_answers_without_a_session_on_any_instance_and_holds_no_stream() {
+    let t = token(600);
+    let auth = format!("Bearer {t}");
+    let one = harness_full(StubGrants::default(), true);
+    one.grants.set(AGENT, vec![grant(SECRET, "relay", None)]);
+    let a = initialize(&one.app, GITHUB, &t).await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert!(
+        !a.headers.contains_key("mcp-session-id"),
+        "a session was issued"
+    );
+    assert_eq!(
+        a.message()["result"]["protocolVersion"],
+        "2025-06-18",
+        "{}",
+        a.text
+    );
+
+    // Another instance takes a later call with no session at all: it reaches the handler, which
+    // goes to the upstream (none runs in this harness), not a session error.
+    let other = harness_full(StubGrants::default(), true);
+    other.grants.set(AGENT, vec![grant(SECRET, "relay", None)]);
+    let a = send(
+        &other.app,
+        GITHUB,
+        Some(&auth),
+        HOST,
+        None,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert_eq!(a.message()["id"], 2, "{}", a.text);
+    assert_eq!(
+        a.message()["error"]["message"],
+        "upstream_unreachable",
+        "{}",
+        a.text
+    );
+    assert!(!a.text.contains(&t), "token echoed back");
+
+    // No standing GET stream to keep an instance running.
+    let resp = other
+        .app
+        .clone()
+        .oneshot(
+            Request::get(GITHUB)
+                .header(header::HOST, HOST)
+                .header(header::AUTHORIZATION, &auth)
+                .header(header::ACCEPT, "text/event-stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+    // Without the relay grant it is still the unknown-name answer.
+    let none = harness_full(StubGrants::default(), true);
+    let a = initialize(&none.app, GITHUB, &t).await;
+    assert_eq!(a.status, StatusCode::NOT_FOUND, "{}", a.text);
 }

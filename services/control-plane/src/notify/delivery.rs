@@ -46,6 +46,8 @@ struct Claimed {
     /// (migration 0025): the row then has no address.
     to: Option<String>,
     workspace: String,
+    /// The recipient's saved IANA zone, which the email shows times in (GMT when null).
+    time_zone: Option<String>,
 }
 
 /// One org's due email deliveries. Never fails: a failure is logged by name only.
@@ -88,7 +90,12 @@ async fn run(
             out.failed += 1;
             continue;
         };
-        let mail = email::render(payload, &row.workspace, console_url);
+        let mail = email::render(
+            payload,
+            &row.workspace,
+            row.time_zone.as_deref(),
+            console_url,
+        );
         let sent = mailer
             .send(&OutboundMail {
                 to,
@@ -96,7 +103,7 @@ async fn run(
                 html: mail.html,
                 text: mail.text,
                 idempotency_key: row.id.to_string(),
-                inline: email::inline_images(),
+                inline: mail.inline,
             })
             .await;
         match sent {
@@ -143,7 +150,7 @@ async fn claim(db: &Database, org_id: Uuid) -> Result<Vec<Claimed>, sql::Error> 
             }
             let rows = sql::query(
                 "SELECT d.id, d.attempts, n.payload::text AS payload, u.email, \
-                 coalesce(u.email_verified, false) AS verified, o.name AS workspace \
+                 coalesce(u.email_verified, false) AS verified, u.time_zone, o.name AS workspace \
                  FROM notification_deliveries d \
                  JOIN notifications n ON n.id = d.notification_id \
                  JOIN orgs o ON o.id = d.org_id \
@@ -168,6 +175,7 @@ async fn claim(db: &Database, org_id: Uuid) -> Result<Vec<Claimed>, sql::Error> 
                         payload: serde_json::from_str(r.try_get("payload")?).ok(),
                         to: email.filter(|e| verified && !e.is_empty()),
                         workspace: r.try_get("workspace")?,
+                        time_zone: r.try_get("time_zone")?,
                     })
                 })
                 .collect::<Result<Vec<_>, sql::Error>>()?;

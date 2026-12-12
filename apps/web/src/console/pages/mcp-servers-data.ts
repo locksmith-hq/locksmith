@@ -1,0 +1,528 @@
+// MCP servers (the gateway's access model): the upstream MCP servers the org connected, the risk a person gave each of
+// their tools, and the rules that say which agents may call which tools. Pure helpers and the sample data the console
+// shows without a control plane, so the shapes are tested without a page.
+import type {
+  McpAccessCheck,
+  McpCatalogEntry,
+  McpGrantMax,
+  McpRule,
+  McpServer,
+  McpServerPatch,
+  McpServerTool,
+  McpToolRisk,
+  NewMcpRule,
+  NewMcpServer,
+} from "@locksmith/control-plane-client";
+
+export type SubjectKind = McpRule["subject_kind"];
+export type Effect = McpRule["effect"];
+export type ToolsKind = McpRule["tools"];
+export type RuleRisk = NonNullable<McpRule["risk_max"]>;
+
+/** The problem type the API answers with when the plan lacks a feature (403). */
+export const PLAN_FEATURE = "urn:locksmith:problem:plan-feature";
+
+/** The problem type on an error from `send`, if the API sent one. */
+export const problemOf = (e: unknown): string | undefined =>
+  (e as { problem?: { type?: string } } | null)?.problem?.type;
+
+export const RISKS: { id: McpToolRisk; label: string; about: string }[] = [
+  { id: "unreviewed", label: "Not reviewed", about: "No rule that goes by risk covers it." },
+  { id: "read", label: "Read", about: "Only reads." },
+  { id: "write", label: "Write", about: "Creates or changes things." },
+  { id: "destructive", label: "Destructive", about: "Deletes, or cannot be undone." },
+];
+export const riskLabel = (r: McpToolRisk) => RISKS.find((x) => x.id === r)?.label ?? r;
+
+export const GRANT_MAX: { id: McpGrantMax; label: string }[] = [
+  { id: "none", label: "Nothing" },
+  { id: "read", label: "Read tools" },
+  { id: "write", label: "Read and write tools" },
+  { id: "destructive", label: "Every reviewed tool" },
+];
+export const grantMaxLabel = (g: McpGrantMax) => GRANT_MAX.find((x) => x.id === g)?.label ?? g;
+export const GRANT_MAX_ABOUT =
+  "The most a project's admins may allow their own project's agents on this server. Owners and admins are not limited.";
+
+export const EFFECTS: { id: Effect; label: string; about: string }[] = [
+  { id: "allow", label: "Allow", about: "Agents can call these tools." },
+  { id: "approve", label: "Needs approval", about: "Each call waits for a person to approve it." },
+  { id: "deny", label: "Deny", about: "Hidden and refused, whatever other rules say." },
+];
+export const effectLabel = (e: Effect) => EFFECTS.find((x) => x.id === e)?.label ?? e;
+
+/** Who a rule is for, most specific first: the order in which the gateway lets one level decide. */
+export const SUBJECTS: { id: SubjectKind; label: string; named: boolean }[] = [
+  { id: "agent", label: "An agent", named: true },
+  { id: "user", label: "A person's agents", named: true },
+  { id: "group", label: "A group's agents", named: true },
+  { id: "project", label: "A project's agents", named: true },
+  { id: "user_agents", label: "All agents people connected", named: false },
+  { id: "service_agents", label: "All service agents", named: false },
+  { id: "everyone", label: "Every agent", named: false },
+];
+const subjectNamed = (k: SubjectKind) => SUBJECTS.find((s) => s.id === k)?.named ?? false;
+
+/** A rule's subject in words. `name` turns an id into what the console shows (an email, an agent's name...). */
+export function subjectLabel(
+  r: Pick<McpRule, "subject_kind" | "subject_id">,
+  name: (kind: SubjectKind, id: string) => string = (_, id) => id,
+): string {
+  const id = r.subject_id ?? "";
+  switch (r.subject_kind) {
+    case "everyone":
+      return "Every agent";
+    case "user_agents":
+      return "All agents people connected";
+    case "service_agents":
+      return "All service agents";
+    case "user":
+      return `${name("user", id)}'s agents`;
+    case "group":
+      return `Group ${name("group", id)}`;
+    case "project":
+      return `Project ${name("project", id)}`;
+    case "agent":
+      return `Agent ${name("agent", id)}`;
+  }
+}
+
+/** Which tools a rule covers, in words. */
+export function toolsLabel(r: Pick<McpRule, "tools" | "risk_max" | "tool_names">): string {
+  if (r.tools === "all") return "All tools";
+  if (r.tools === "risk") return `Reviewed tools up to ${riskLabel(r.risk_max ?? "read").toLowerCase()}`;
+  const n = r.tool_names.length;
+  if (n <= 3) return r.tool_names.join(", ");
+  return `${r.tool_names.slice(0, 2).join(", ")} and ${n - 2} more`;
+}
+
+/** A rule in one line: "Needs approval: all tools". */
+export const ruleLabel = (r: Pick<McpRule, "effect" | "tools" | "risk_max" | "tool_names">) =>
+  `${effectLabel(r.effect)}: ${r.tools === "named" ? toolsLabel(r) : lowerFirst(toolsLabel(r))}`;
+
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+/** A subject inside a sentence ("…, for every agent"): names keep their case. */
+export const subjectInText = (
+  r: Pick<McpRule, "subject_kind" | "subject_id">,
+  name?: (kind: SubjectKind, id: string) => string,
+) => (r.subject_kind === "user" ? subjectLabel(r, name) : lowerFirst(subjectLabel(r, name)));
+
+export interface SubjectGroup {
+  key: string;
+  kind: SubjectKind;
+  id: string | null;
+  rules: McpRule[];
+}
+
+/** Rules grouped by who they are for, most specific subject first; within a subject, deny first, then newest. */
+export function rulesBySubject(rules: readonly McpRule[]): SubjectGroup[] {
+  const order = (k: SubjectKind) => SUBJECTS.findIndex((s) => s.id === k);
+  const effectOrder: Record<Effect, number> = { deny: 0, approve: 1, allow: 2 };
+  const by = new Map<string, SubjectGroup>();
+  for (const r of rules) {
+    const key = `${r.subject_kind}:${r.subject_id ?? ""}`;
+    const g = by.get(key) ?? { key, kind: r.subject_kind, id: r.subject_id, rules: [] };
+    g.rules.push(r);
+    by.set(key, g);
+  }
+  return [...by.values()]
+    .map((g) => ({
+      ...g,
+      rules: [...g.rules].sort(
+        (a, b) => effectOrder[a.effect] - effectOrder[b.effect] || b.created_at.localeCompare(a.created_at),
+      ),
+    }))
+    .sort((a, b) => order(a.kind) - order(b.kind) || (a.id ?? "").localeCompare(b.id ?? ""));
+}
+
+/** A rule's expiry has passed: the gateway ignores it. */
+export const expired = (r: Pick<McpRule, "expires_at">, nowMs = Date.now()) =>
+  r.expires_at !== null && Date.parse(r.expires_at) <= nowMs;
+
+/** What the server says about a tool, as hints: never a review. */
+export function hintsOf(t: Pick<McpServerTool, "read_only_hint" | "destructive_hint">): string[] {
+  const out: string[] = [];
+  if (t.read_only_hint) out.push("Says it only reads");
+  if (t.destructive_hint) out.push("Says it may destroy data");
+  return out;
+}
+
+/** Tools needing a person's eye first (not reviewed, or changed since), then by name. */
+export function toolsInReviewOrder(tools: readonly McpServerTool[]): McpServerTool[] {
+  const rank = (t: McpServerTool) => (t.risk === "unreviewed" ? 0 : 1);
+  return [...tools].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
+/** Why a tool is hidden, in words. */
+export function reasonLabel(reason: string | null): string {
+  if (reason === "server_off") return "The server is turned off.";
+  if (reason === "no_rule") return "No rule covers it.";
+  if (reason === "denied") return "A deny rule hides it.";
+  return reason ?? "";
+}
+
+export const decisionLabel = (d: McpAccessCheck["tools"][number]["decision"]) =>
+  d === "allow" ? "Allowed" : d === "approve" ? "Needs approval" : "Hidden";
+
+/** A slug for a server's address on the gateway (`/mcp/upstream/<slug>`): lower case, digits and dashes, 32 at most. */
+export function slugify(name: string, taken: readonly string[] = []): string {
+  const base =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 28)
+      .replace(/-+$/, "") || "server";
+  if (!taken.includes(base)) return base;
+  for (let i = 2; ; i++) if (!taken.includes(`${base}-${i}`)) return `${base}-${i}`;
+}
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+/** A custom server's address: https, with no credentials, query or fragment. */
+function urlProblem(url: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return "Enter the server's full address, starting with https://.";
+  }
+  if (u.protocol !== "https:") return "The address must start with https://.";
+  if (u.username || u.password) return "Leave the sign-in out of the address. Pick a secret below instead.";
+  if (u.search || u.hash) return "Leave out the part after ? or #.";
+  return undefined;
+}
+
+/** A header template must hold `{secret}` exactly once. */
+function templateProblem(template: string): string | undefined {
+  const n = template.split("{secret}").length - 1;
+  if (n === 0) return "Put {secret} where the key goes.";
+  if (n > 1) return "Use {secret} only once.";
+  return undefined;
+}
+
+/** The connect form, as typed. */
+export interface ServerForm {
+  catalogKey: string | null;
+  displayName: string;
+  slug: string;
+  url: string;
+  auth: McpServer["auth"];
+  secretId: string;
+  secretVersion: number | null;
+  header: string;
+  template: string;
+  grantMax: McpGrantMax;
+  /** A custom server's uploaded logo, as a data URL. A catalog server's logo comes with the console. */
+  icon: string | null;
+}
+
+export const formFromCatalog = (e: McpCatalogEntry | null, taken: readonly string[] = []): ServerForm => ({
+  catalogKey: e?.catalog_key ?? null,
+  displayName: e?.display_name ?? "",
+  slug: e ? slugify(e.catalog_key, taken) : "",
+  url: e?.url ?? "",
+  auth: e?.auth ?? "secret_header",
+  secretId: "",
+  secretVersion: null,
+  header: e?.header ?? "Authorization",
+  template: e?.template ?? "Bearer {secret}",
+  grantMax: "read",
+  icon: null,
+});
+
+export const formFromServer = (s: McpServer): ServerForm => ({
+  catalogKey: s.catalog_key,
+  displayName: s.display_name,
+  slug: s.slug,
+  url: s.url,
+  auth: s.auth,
+  secretId: s.secret_id ?? "",
+  secretVersion: s.secret_version,
+  header: s.header ?? "Authorization",
+  template: s.template ?? "Bearer {secret}",
+  grantMax: s.project_grant_max,
+  icon: s.icon,
+});
+
+export type FormField = "displayName" | "slug" | "url" | "secret" | "header" | "template";
+
+/** What is wrong with the form, by field. A catalog server's address and slug come from the catalog. */
+export function formProblems(f: ServerForm, editing = false): Partial<Record<FormField, string>> {
+  const out: Partial<Record<FormField, string>> = {};
+  if (!f.displayName.trim()) out.displayName = "Give it a name.";
+  if (!editing && !SLUG_RE.test(f.slug))
+    out.slug = "Lower-case letters, digits and dashes, up to 32, starting with a letter or digit.";
+  if (!f.catalogKey) {
+    const p = urlProblem(f.url);
+    if (p) out.url = p;
+  }
+  if (f.auth === "secret_header") {
+    if (!f.secretId) out.secret = "Pick the secret the gateway signs in with.";
+    if (!f.header.trim()) out.header = "Name the header.";
+    const t = templateProblem(f.template);
+    if (t) out.template = t;
+  }
+  return out;
+}
+
+const credentialOf = (f: ServerForm): NewMcpServer["credential"] =>
+  f.auth === "none"
+    ? { auth: "none" }
+    : {
+        auth: "secret_header",
+        secret_id: f.secretId,
+        ...(f.secretVersion ? { secret_version: f.secretVersion } : {}),
+        header: f.header.trim(),
+        template: f.template,
+      };
+
+/** The create body. A catalog server sends its key and no URL. */
+export const newServerBody = (f: ServerForm): NewMcpServer => ({
+  slug: f.slug,
+  display_name: f.displayName.trim(),
+  ...(f.catalogKey ? { catalog_key: f.catalogKey } : { url: f.url.trim(), ...(f.icon ? { icon: f.icon } : {}) }),
+  credential: credentialOf(f),
+  project_grant_max: f.grantMax,
+});
+
+/** Only what changed. The credential goes whole, or not at all. */
+export function serverPatch(old: McpServer, f: ServerForm): McpServerPatch {
+  const p: McpServerPatch = {};
+  if (f.displayName.trim() !== old.display_name) p.display_name = f.displayName.trim();
+  if (!old.catalog_key && f.url.trim() !== old.url) p.url = f.url.trim();
+  if (f.grantMax !== old.project_grant_max) p.project_grant_max = f.grantMax;
+  const was = formFromServer(old);
+  const credChanged =
+    f.auth !== old.auth ||
+    (f.auth === "secret_header" &&
+      (f.secretId !== was.secretId ||
+        f.secretVersion !== was.secretVersion ||
+        f.header.trim() !== was.header ||
+        f.template !== was.template));
+  if (credChanged) p.credential = credentialOf(f);
+  return p;
+}
+
+/** The add-rule form, as typed. */
+export interface RuleForm {
+  subjectKind: SubjectKind;
+  subjectId: string;
+  tools: ToolsKind;
+  riskMax: RuleRisk;
+  toolNames: string[];
+  effect: Effect;
+  /** `YYYY-MM-DD`, or empty for no expiry. */
+  expires: string;
+  reason: string;
+}
+
+export const blankRule = (): RuleForm => ({
+  subjectKind: "agent",
+  subjectId: "",
+  tools: "risk",
+  riskMax: "read",
+  toolNames: [],
+  effect: "allow",
+  expires: "",
+  reason: "",
+});
+
+type RuleField = "subject" | "tools" | "expires";
+
+const pad = (n: number) => String(n).padStart(2, "0");
+/** A day in the viewer's own time zone, from the browser, as YYYY-MM-DD: what a date field holds. */
+export const localDay = (d: Date = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/** The last second of a YYYY-MM-DD day in the viewer's own time zone, as the instant the API stores. */
+export function endOfLocalDay(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y!, m! - 1, d!, 23, 59, 59).toISOString();
+}
+
+export function ruleProblems(f: RuleForm, today = localDay()) {
+  const out: Partial<Record<RuleField, string>> = {};
+  if (subjectNamed(f.subjectKind) && !f.subjectId) out.subject = "Choose who the rule is for.";
+  if (f.tools === "named" && f.toolNames.length === 0) out.tools = "Pick at least one tool.";
+  if (f.expires && f.expires <= today) out.expires = "Pick a day after today.";
+  return out;
+}
+
+/** The create body; `idOf` turns the picked name into the API's id. The expiry is the end of the chosen day, local time. */
+export function newRuleBody(f: RuleForm, idOf: (kind: SubjectKind, key: string) => string = (_, k) => k): NewMcpRule {
+  return {
+    subject_kind: f.subjectKind,
+    ...(subjectNamed(f.subjectKind) ? { subject_id: idOf(f.subjectKind, f.subjectId) } : {}),
+    tools: f.tools,
+    ...(f.tools === "risk" ? { risk_max: f.riskMax } : {}),
+    ...(f.tools === "named" ? { tool_names: f.toolNames } : {}),
+    effect: f.effect,
+    ...(f.expires ? { expires_at: endOfLocalDay(f.expires) } : {}),
+    ...(f.reason.trim() ? { reason: f.reason.trim() } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Sample data, for the console without a control plane. It runs the same rules as the gateway, simplified.
+
+const T0 = "2026-12-01T09:00:00Z";
+/** The catalog as the control plane serves it (`mcp_catalog.rs`). */
+export const SAMPLE_CATALOG: McpCatalogEntry[] = [
+  {
+    catalog_key: "github",
+    display_name: "GitHub",
+    url: "https://api.githubcopilot.com/mcp/",
+    auth: "secret_header",
+    header: "Authorization",
+    template: "Bearer {secret}",
+    docs_url:
+      "https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp-in-your-ide/set-up-the-github-mcp-server",
+    credential_hint: "A GitHub personal access token",
+  },
+  {
+    catalog_key: "stripe",
+    display_name: "Stripe",
+    url: "https://mcp.stripe.com",
+    auth: "secret_header",
+    header: "Authorization",
+    template: "Bearer {secret}",
+    docs_url: "https://docs.stripe.com/mcp",
+    credential_hint: "A Stripe agent API key",
+  },
+];
+
+const tool = (name: string, risk: McpToolRisk, extra: Partial<McpServerTool> = {}): McpServerTool => ({
+  name,
+  title: null,
+  read_only_hint: risk === "read" ? true : null,
+  destructive_hint: risk === "destructive" ? true : null,
+  risk,
+  reviewed_by: risk === "unreviewed" ? null : "tomer@acme.example",
+  reviewed_at: risk === "unreviewed" ? null : T0,
+  first_seen: T0,
+  last_seen: "2026-12-10T12:00:00Z",
+  changed_at: null,
+  ...extra,
+});
+
+interface SampleState {
+  servers: McpServer[];
+  tools: Record<string, McpServerTool[]>;
+  rules: Record<string, McpRule[]>;
+}
+
+export function sampleState(secretId: string | null = null): SampleState {
+  const github: McpServer = {
+    id: "srv-github",
+    slug: "github",
+    display_name: "GitHub",
+    catalog_key: "github",
+    url: "https://api.githubcopilot.com/mcp/",
+    auth: "secret_header",
+    secret_id: secretId,
+    secret_version: 1,
+    header: "Authorization",
+    template: "Bearer {secret}",
+    require_secret_grant: false,
+    enabled: true,
+    project_grant_max: "read",
+    steward_group_id: null,
+    icon: null,
+    created_by: "tomer@acme.example",
+    created_at: T0,
+    updated_at: T0,
+  };
+  return {
+    servers: [github],
+    tools: {
+      [github.id]: [
+        tool("get_issue", "read"),
+        tool("list_pull_requests", "read"),
+        tool("create_issue", "write"),
+        tool("merge_pull_request", "write", { changed_at: "2026-12-09T10:00:00Z", risk: "unreviewed" }),
+        tool("delete_repository", "destructive"),
+        tool("run_workflow", "unreviewed", { read_only_hint: null }),
+      ],
+    },
+    rules: {
+      [github.id]: [
+        {
+          id: "rule-1",
+          server_id: github.id,
+          subject_kind: "everyone",
+          subject_id: null,
+          tools: "risk",
+          risk_max: "read",
+          tool_names: [],
+          effect: "allow",
+          expires_at: null,
+          reason: "Reading is fine for every agent.",
+          created_by: "tomer@acme.example",
+          created_at: T0,
+        },
+        {
+          id: "rule-2",
+          server_id: github.id,
+          subject_kind: "everyone",
+          subject_id: null,
+          tools: "named",
+          risk_max: null,
+          tool_names: ["delete_repository"],
+          effect: "deny",
+          expires_at: null,
+          reason: null,
+          created_by: "tomer@acme.example",
+          created_at: T0,
+        },
+      ],
+    },
+  };
+}
+
+const RANK: Record<McpToolRisk, number> = { unreviewed: 0, read: 1, write: 2, destructive: 3 };
+
+/** Whether a rule covers a tool. A risk rule never covers a tool nobody reviewed. */
+function covers(r: McpRule, t: McpServerTool): boolean {
+  if (r.tools === "all") return true;
+  if (r.tools === "named") return r.tool_names.includes(t.name);
+  return t.risk !== "unreviewed" && RANK[t.risk] <= RANK[r.risk_max ?? "read"];
+}
+
+/**
+ * The sample console's check for an agent: rules for that agent and every rule that names no one apply, so the page
+ * can show how a check reads. The control plane answers the real one, with people, groups and projects too.
+ */
+export function sampleCheck(
+  server: McpServer,
+  tools: readonly McpServerTool[],
+  rules: readonly McpRule[],
+  agent: string,
+  nowMs = Date.now(),
+): McpAccessCheck {
+  const level = (r: McpRule) => (r.subject_kind === "agent" ? 0 : r.subject_kind === "everyone" ? 2 : 1);
+  const applies = rules.filter(
+    (r) =>
+      !expired(r, nowMs) &&
+      ((r.subject_kind === "agent" && r.subject_id === agent) ||
+        r.subject_kind === "everyone" ||
+        r.subject_kind === "user_agents"),
+  );
+  const answers = tools.map((t) => {
+    if (!server.enabled) return { name: t.name, decision: "hide" as const, rule_id: null, reason: "server_off" };
+    const hit = applies.filter((r) => covers(r, t));
+    const deny = hit.find((r) => r.effect === "deny");
+    if (deny) return { name: t.name, decision: "hide" as const, rule_id: deny.id, reason: "denied" };
+    if (!hit.length) return { name: t.name, decision: "hide" as const, rule_id: null, reason: "no_rule" };
+    const top = Math.min(...hit.map(level));
+    const sel = (r: McpRule) => (r.tools === "named" ? 0 : r.tools === "risk" ? 1 : 2);
+    const best = hit
+      .filter((r) => level(r) === top)
+      .sort((a, b) => sel(a) - sel(b) || (a.effect === "approve" ? -1 : 0) - (b.effect === "approve" ? -1 : 0))[0]!;
+    return {
+      name: t.name,
+      decision: best.effect === "approve" ? ("approve" as const) : ("allow" as const),
+      rule_id: best.id,
+      reason: null,
+    };
+  });
+  return { reachable: server.enabled && answers.some((a) => a.decision !== "hide"), tools: answers };
+}

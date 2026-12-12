@@ -529,6 +529,7 @@ pub fn pass_mail(to: &str, member: Uuid) -> OutboundMail {
     let html = email::html(&Content {
         workspace: "Locksmith".to_owned(),
         product: "Sign-in pass".to_owned(),
+        icon: None,
         tone: Tone::Brand,
         title: title.clone(),
         body: body.clone(),
@@ -561,6 +562,7 @@ fn mail(to: &str, code: &str, id: Uuid) -> OutboundMail {
     let html = email::html(&Content {
         workspace: "Locksmith".to_owned(),
         product: "Security code".to_owned(),
+        icon: None,
         tone: Tone::Brand,
         title: title.clone(),
         body: body.clone(),

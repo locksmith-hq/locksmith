@@ -84,7 +84,7 @@ pub fn name(s: &str) -> Result<(), ApiError> {
 }
 
 /// The gateway's `valid_header_name`: ASCII letters, digits and hyphens.
-fn header(field: &str, s: &str) -> Result<(), ApiError> {
+pub(crate) fn header(field: &str, s: &str) -> Result<(), ApiError> {
     let ok =
         (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     if ok {
@@ -95,7 +95,7 @@ fn header(field: &str, s: &str) -> Result<(), ApiError> {
 }
 
 /// Exactly one `{secret}` and no control character.
-fn template(field: &str, s: &str) -> Result<(), ApiError> {
+pub(crate) fn template(field: &str, s: &str) -> Result<(), ApiError> {
     if s.is_empty() || s.chars().count() > 512 {
         return Err(invalid(field, "must be 1 to 512 characters"));
     }
@@ -116,7 +116,7 @@ fn version(field: &str, v: Option<u32>) -> Result<(), ApiError> {
 }
 
 /// A public `https` URL with a host and no credentials, query or fragment.
-fn https_url(s: &str) -> Option<url::Url> {
+pub fn https_url(s: &str) -> Option<url::Url> {
     let u = url::Url::parse(s).ok()?;
     let plain = u.scheme() == "https"
         && u.host_str().is_some_and(|h| !h.is_empty())

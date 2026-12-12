@@ -102,6 +102,31 @@ pub async fn material(
         .filter(|v| *v >= 1)
         .ok_or_else(ApiError::not_found)?;
     let org_id = org.org_id;
+    // Security watch: a decoy's material is never served. The trip commits before the refusal.
+    let decoy = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                if !crate::security::decoy::is_decoy(c, secret_id).await? {
+                    return Ok::<_, sql::Error>(false);
+                }
+                crate::security::decoy::trip(
+                    c,
+                    org_id,
+                    ls_audit::Actor::Service(ls_audit::service::GATEWAY),
+                    secret_id,
+                    ls_audit::Code::new("material"),
+                    false,
+                )
+                .await?;
+                Ok(true)
+            })
+        })
+        .await?;
+    if decoy {
+        tracing::warn!(secret.id = %secret_id, "decoy material refused");
+        return Err(ApiError::forbidden());
+    }
     let material = state
         .db()
         .with_org(org_id, move |c| {
@@ -799,12 +824,21 @@ pub async fn append_event(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 tag_event(c, org_id, agent_id, jti, Some(used), &mut event).await?;
-                match attempt_id {
+                let appended = match attempt_id {
                     Some(a) => crate::audit::append_outcome_once(c, org_id, a, &event).await,
                     None => crate::audit::append(c, org_id, &event)
                         .await
                         .map(crate::audit::Once::Appended),
+                }?;
+                // Security watch: an agent reached for a decoy. The gateway's material fetch is
+                // refused next; this names the agent, in the same transaction as its event.
+                if let Some(secret) = used_secret
+                    && crate::security::decoy::is_decoy(c, secret).await?
+                {
+                    crate::security::decoy::trip(c, org_id, event.actor, secret, event.kind, true)
+                        .await?;
                 }
+                Ok::<_, sql::Error>(appended)
             })
         })
         .await
@@ -1327,6 +1361,9 @@ pub struct NewMcpUpstreamCall {
     /// The verified agent token's `jti`, so the event is tagged with the session it belongs to
     /// (`session_id`). Never stored: the ledger gets the session's id only.
     pub token_jti: Option<Uuid>,
+    /// The MCP access rule that decided the call, when an org server's rules did.
+    #[serde(default)]
+    pub rule_id: Option<Uuid>,
 }
 
 /// Whether `name` is a configured upstream name: `[a-z0-9-]{1,32}`.
@@ -1397,6 +1434,9 @@ impl NewMcpUpstreamCall {
         }
         if let Some(a) = self.attempt_id {
             attrs = attrs.id(attr::ATTEMPT_ID, a);
+        }
+        if let Some(r) = self.rule_id {
+            attrs = attrs.id(attr::RULE_ID, r);
         }
         let event = Event {
             kind: match self.phase {
@@ -1673,4 +1713,34 @@ pub async fn revoked_agent_clients(
         })
         .await?;
     Ok(Json(RevokedAgentClientSet { items }))
+}
+
+#[cfg(test)]
+mod mcp_upstream_call_tests {
+    use super::*;
+
+    fn call(rule_id: Option<Uuid>) -> NewMcpUpstreamCall {
+        let mut body = serde_json::json!({
+            "phase": "call",
+            "agent_id": Uuid::from_u128(1),
+            "upstream": "docs",
+            "tool": "read",
+            "decision": "allow",
+            "outcome": "pending",
+        });
+        if let Some(r) = rule_id {
+            body["rule_id"] = r.to_string().into();
+        }
+        serde_json::from_value(body).unwrap()
+    }
+
+    #[test]
+    fn the_deciding_rule_is_recorded_when_sent() {
+        let rule = Uuid::from_u128(7);
+        let (event, _) = call(Some(rule)).into_event(Uuid::from_u128(2)).unwrap();
+        let attrs = event.attrs.stored().to_json();
+        assert_eq!(attrs["rule_id"]["id"], rule.to_string(), "{attrs}");
+        let (event, _) = call(None).into_event(Uuid::from_u128(2)).unwrap();
+        assert!(event.attrs.stored().to_json().get("rule_id").is_none());
+    }
 }

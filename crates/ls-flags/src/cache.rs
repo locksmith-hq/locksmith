@@ -1,8 +1,12 @@
 //! The in-memory copy every lookup reads, and its refresh.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+use serde_json::Value;
 
 use crate::eval::{Evaluation, FlagType, Reason, evaluate};
 use crate::flag::FlagSet;
@@ -179,6 +183,50 @@ impl<S: FlagSource> Flags<S> {
     }
 }
 
+/// [`Flags`] behind a trait object, for state that cannot be generic over the source (an API's shared
+/// state, say). Implemented for every [`Flags`].
+pub trait FlagReader: Send + Sync {
+    /// See [`Flags::refresh_if_due`].
+    fn refresh_if_due(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
+    /// Looks up `key` as JSON; see [`Flags::get`].
+    fn get_value(&self, key: &str, default: Value) -> Evaluation<Value>;
+    /// Every flag in the current set, evaluated with `null` as the default: a `null` value means "use the
+    /// default written in your code". Empty when there is no store or nothing was loaded.
+    fn all(&self) -> Vec<(String, Evaluation<Value>)>;
+}
+
+impl<S: FlagSource + 'static> FlagReader for Flags<S> {
+    fn refresh_if_due(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(Flags::refresh_if_due(self))
+    }
+
+    fn get_value(&self, key: &str, default: Value) -> Evaluation<Value> {
+        self.get(key, default)
+    }
+
+    /// Every key is evaluated against one snapshot, so a refresh that lands meanwhile never mixes two
+    /// versions in one answer.
+    fn all(&self) -> Vec<(String, Evaluation<Value>)> {
+        let (set, stale) = {
+            let state = self.lock();
+            (state.set.clone(), state.stale)
+        };
+        let Some(set) = set.filter(|s| !s.defaults_only) else {
+            return Vec::new();
+        };
+        set.flags
+            .keys()
+            .map(|key| {
+                let mut eval = evaluate(Some(&set), key, Value::Null);
+                if stale && eval.reason == Reason::Static {
+                    eval.reason = Reason::Stale;
+                }
+                (key.clone(), eval)
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,6 +397,29 @@ mod tests {
         hung.refresh_if_due_at(start + DEFAULT_REFRESH).await;
         assert!(later.elapsed() >= Duration::from_millis(20));
         assert!(!hung.get("x", false).value);
+    }
+
+    #[tokio::test]
+    async fn reader_lists_every_flag() {
+        let mut off = Flag::release("off", true);
+        off.state = FlagState::Disabled;
+        let set = FlagSet::from_flags(1, [Flag::release("on", true), off]).0;
+        let reader: Arc<dyn FlagReader> = Arc::new(Flags::new(StaticSource(set)));
+        assert!(reader.all().is_empty());
+        reader.refresh_if_due().await;
+        let all = reader.all();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].0, "off");
+        assert_eq!(all[0].1.value, Value::Null);
+        assert_eq!(all[0].1.reason, Reason::Disabled);
+        assert_eq!(all[1].1.value, Value::Bool(true));
+        assert_eq!(
+            reader.get_value("on", Value::Bool(false)).value,
+            Value::Bool(true)
+        );
+
+        let defaults: Arc<dyn FlagReader> = Arc::new(Flags::code_defaults());
+        assert!(defaults.all().is_empty());
     }
 
     #[tokio::test]

@@ -483,6 +483,7 @@ fn reset_mail(to: &str, console: &str, token: &str) -> OutboundMail {
     let html = email::html(&Content {
         workspace: "Locksmith".to_owned(),
         product: "Password reset".to_owned(),
+        icon: None,
         tone: Tone::Brand,
         title: title.clone(),
         body: body.clone(),
@@ -514,6 +515,7 @@ fn changed_mail(to: &str, user: Uuid) -> OutboundMail {
     let html = email::html(&Content {
         workspace: "Locksmith".to_owned(),
         product: "Password changed".to_owned(),
+        icon: None,
         tone: Tone::Brand,
         title: title.clone(),
         body: body.clone(),

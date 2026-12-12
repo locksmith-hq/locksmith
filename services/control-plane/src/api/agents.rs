@@ -666,6 +666,18 @@ pub(crate) async fn check_give_secret(
     if !policy::may_see(reach, &facts) {
         return Err(ApiError::not_found());
     }
+    // An MCP server's credential is reached through the server's rules. Only a server moved from an old binding
+    // still asks for a relay grant on its secret.
+    let server_secret: Option<bool> =
+        sql::query_scalar("SELECT require_secret_grant FROM mcp_servers WHERE secret_id = $1")
+            .bind(secret_id)
+            .fetch_optional(&mut *c)
+            .await?;
+    if server_secret == Some(false) {
+        return Err(ApiError::conflict(
+            "the secret is an MCP server's credential: give access on the server's rules",
+        ));
+    }
     let manages = policy::manages_production(caller, &reach.scope, project_id);
     if restricted && !manages {
         return Err(policy::grant_managers_only());
@@ -897,6 +909,8 @@ pub(super) enum Outcome {
     Malformed,
     UnknownAgent,
     WrongSecret,
+    /// A workspace hold stops agents ([`crate::holds`]).
+    Held,
     Database(Kind),
     Internal,
 }
@@ -908,6 +922,7 @@ impl Outcome {
             Outcome::Malformed => "malformed",
             Outcome::UnknownAgent => "unknown_agent",
             Outcome::WrongSecret => "wrong_secret",
+            Outcome::Held => "workspace_held",
             Outcome::Database(_) => "database_error",
             Outcome::Internal => "internal_error",
         }
@@ -930,6 +945,7 @@ impl Outcome {
             Outcome::Malformed | Outcome::UnknownAgent | Outcome::WrongSecret => {
                 ApiError::unauthenticated()
             }
+            Outcome::Held => held_error(),
             Outcome::Database(kind) => ApiError::bare(kind),
             Outcome::Internal => ApiError::bare(Kind::Internal),
         }
@@ -940,6 +956,14 @@ impl Outcome {
 /// (an unknown agent costs the same Argon2id work), then sign.
 async fn mint(state: &AppState, input: AgentTokenRequest) -> Result<MintedToken, Outcome> {
     mint_for(state, input.enrollment_secret).await
+}
+
+/// `423 workspace-held` for a token refused because a workspace hold stops agents.
+pub(super) fn held_error() -> ApiError {
+    ApiError::new(
+        Kind::WorkspaceHeld,
+        "This workspace is on hold, so its agents cannot sign in until it is lifted.",
+    )
 }
 
 /// [`mint`] for an enrollment secret presented any other way (the OAuth refresh grant).
@@ -977,6 +1001,17 @@ pub(super) async fn mint_for(
     })
     .await
     .map_err(|_| Outcome::Internal)?;
+    if verified {
+        // No token for an agent of a workspace whose holds stop agents.
+        let holds = state
+            .hold_gate()
+            .holds(state, org_id)
+            .await
+            .map_err(|e| Outcome::Database(e.kind))?;
+        if holds.stopping(crate::holds::stop::AGENTS).is_some() {
+            return Err(Outcome::Held);
+        }
+    }
     match (found, verified) {
         (_, true) => signer
             .mint(agent_id, org_id, OffsetDateTime::now_utc())

@@ -51,9 +51,11 @@ fn upstream_binding(
     McpUpstream {
         name: name.to_owned(),
         url: "https://upstream.test/mcp".to_owned(),
-        secret_id: Uuid::nil(),
-        header: "Authorization".to_owned(),
-        template: "Bearer {secret}".to_owned(),
+        server_id: None,
+        require_secret_grant: false,
+        secret_id: Some(Uuid::nil()),
+        header: Some("Authorization".to_owned()),
+        template: Some("Bearer {secret}".to_owned()),
         default,
         allow_private_hosts: false,
         version: 1,
@@ -70,8 +72,7 @@ fn query(upstream: &str, names: &[&str]) -> ToolQuery {
             .iter()
             .map(|n| CatalogueEntry {
                 name: (*n).to_owned(),
-                read_only_hint: None,
-                destructive_hint: None,
+                ..CatalogueEntry::default()
             })
             .collect(),
     }
@@ -364,7 +365,7 @@ impl Rig {
             ],
         );
         binding.url = format!("http://{addr}/mcp");
-        binding.secret_id = SECRET;
+        binding.secret_id = Some(SECRET);
         binding.allow_private_hosts = true;
         let auth = Arc::new(AgentAuth::new(
             ORG,

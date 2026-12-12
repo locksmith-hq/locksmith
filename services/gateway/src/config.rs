@@ -405,8 +405,17 @@ fn default_mcp_decision() -> ToolDecision {
 }
 
 /// One upstream MCP server the gateway proxies at `/mcp/upstream/{name}` (change m2-mcp-gateway).
-/// The credential is the secret `secret_id`, injected per request; it is never published in the
-/// inventory.
+/// The credential, when there is one, is the secret `secret_id`, injected per request; it is never
+/// published in the inventory.
+///
+/// Two shapes are accepted:
+/// - a config-file upstream (no `server_id`): the credential is required, the agent needs a relay
+///   grant on it, and `default` and `tools` decide each tool ([`StaticToolPolicy`]);
+/// - an org's MCP server, as the control plane serves it (`server_id` set): the credential is
+///   optional (`auth: none` has none), the relay grant is asked only with `require_secret_grant`,
+///   and the server's access rules decide each tool (`RulesToolPolicy`); `tools` must be empty.
+///
+/// [`StaticToolPolicy`]: crate::mcp_upstream::policy::StaticToolPolicy
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpUpstream {
@@ -415,12 +424,22 @@ pub struct McpUpstream {
     /// Exact Streamable HTTP endpoint: https, no credentials, query or fragment (http only with
     /// `allow_private_hosts`).
     pub url: String,
-    /// The agent needs an unexpired `relay` grant on this secret.
-    pub secret_id: Uuid,
-    pub header: String,
+    /// The org's MCP server this upstream is (the control plane's id); its rules decide the tools.
+    #[serde(default)]
+    pub server_id: Option<Uuid>,
+    /// Also require an unexpired `relay` grant on `secret_id` (servers moved from old bindings).
+    #[serde(default)]
+    pub require_secret_grant: bool,
+    /// The credential's secret. `secret_id`, `header` and `template` come all together or not at
+    /// all.
+    #[serde(default)]
+    pub secret_id: Option<Uuid>,
+    #[serde(default)]
+    pub header: Option<String>,
     /// Header value with exactly one `{secret}` placeholder.
-    pub template: String,
-    /// Decision for a tool without a rule in `tools`. Default `hide`.
+    #[serde(default)]
+    pub template: Option<String>,
+    /// Decision for a tool without a rule in `tools` (config-file upstreams). Default `hide`.
     #[serde(default = "default_mcp_decision")]
     pub default: ToolDecision,
     #[serde(default)]
@@ -428,9 +447,57 @@ pub struct McpUpstream {
     /// Secret version injected (MCP requests carry none, as `[[git_binding]]`). Default 1.
     #[serde(default = "default_pg_version")]
     pub version: u32,
-    /// Per-tool decisions; keys are exact, case-sensitive tool names.
+    /// Per-tool decisions (config-file upstreams); keys are exact, case-sensitive tool names.
     #[serde(default)]
     pub tools: BTreeMap<String, ToolDecision>,
+}
+
+/// The credential an upstream sends: which secret, and how it is rendered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct McpCredential<'a> {
+    pub secret_id: Uuid,
+    pub version: u32,
+    pub header: &'a str,
+    pub template: &'a str,
+}
+
+/// Who passes the `/mcp/upstream/{name}` gate before any tool is decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpGate {
+    /// An agent with an unexpired `relay` grant on this secret.
+    Grant(Uuid),
+    /// Every agent of the org: the server's rules decide.
+    Rules,
+    /// Nobody (a server that asks for a grant but has no secret to grant).
+    Closed,
+}
+
+impl McpUpstream {
+    /// The credential, when the upstream has one.
+    pub fn credential(&self) -> Option<McpCredential<'_>> {
+        match (self.secret_id, &self.header, &self.template) {
+            (Some(secret_id), Some(header), Some(template)) => Some(McpCredential {
+                secret_id,
+                version: self.version,
+                header,
+                template,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The gate in front of this upstream.
+    pub fn gate(&self) -> McpGate {
+        match (self.server_id, self.secret_id) {
+            // A config-file upstream always has a secret (validated).
+            (None, Some(secret)) => McpGate::Grant(secret),
+            (None, None) => McpGate::Closed,
+            (Some(_), secret) if self.require_secret_grant => {
+                secret.map_or(McpGate::Closed, McpGate::Grant)
+            }
+            (Some(_), _) => McpGate::Rules,
+        }
+    }
 }
 
 fn valid_mcp_name(name: &str) -> bool {
@@ -457,18 +524,31 @@ impl McpUpstream {
         {
             return Err("url");
         }
-        if !valid_header_name(&self.header) {
-            return Err("header");
-        }
-        if self.template.matches("{secret}").count() != 1
-            || self.template.chars().any(|c| c.is_control())
-        {
-            return Err("template");
+        match (&self.secret_id, &self.header, &self.template) {
+            (Some(_), Some(header), Some(template)) => {
+                if !valid_header_name(header) {
+                    return Err("header");
+                }
+                if template.matches("{secret}").count() != 1
+                    || template.chars().any(|c| c.is_control())
+                {
+                    return Err("template");
+                }
+            }
+            // No credential: only an org's server (its rules gate it), never a config file.
+            (None, None, None) if self.server_id.is_some() => {}
+            (None, _, _) => return Err("secret_id"),
+            (_, None, _) => return Err("header"),
+            (_, _, None) => return Err("template"),
         }
         if self.version == 0 {
             return Err("version");
         }
         if !self.tools.keys().all(|k| valid_tool_name(k)) {
+            return Err("tools");
+        }
+        // An org's server is decided by its rules alone.
+        if self.server_id.is_some() && !self.tools.is_empty() {
             return Err("tools");
         }
         Ok(())
@@ -596,7 +676,9 @@ impl Bindings {
             if !mcp_names.insert(m.name.as_str()) {
                 return Err(bad("name"));
             }
-            if !mcp_secrets.insert(m.secret_id) {
+            if let Some(secret) = m.secret_id
+                && !mcp_secrets.insert(secret)
+            {
                 return Err(bad("secret_id"));
             }
         }
@@ -654,7 +736,10 @@ impl Bindings {
             || self.git_for_secret(secret_id).is_some()
             || self.aws_for_secret(secret_id).is_some()
             || self.pg.iter().any(|b| b.secret_id == secret_id)
-            || self.mcp_upstreams.iter().any(|m| m.secret_id == secret_id)
+            || self
+                .mcp_upstreams
+                .iter()
+                .any(|m| m.secret_id == Some(secret_id))
     }
 
     /// The binding for `secret_id`, if any.
@@ -1513,6 +1598,123 @@ mod tests {
                 field: "secret_id"
             })
         );
+    }
+
+    fn org_doc(upstreams: serde_json::Value) -> Result<Bindings, ConfigError> {
+        let body = serde_json::json!({"org_id": ORG, "mcp_upstream": upstreams});
+        Bindings::from_control_plane(&serde_json::to_vec(&body).unwrap())
+    }
+
+    const SERVER: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000f1);
+
+    fn mcp_secret() -> Uuid {
+        MCP_SECRET.parse().unwrap()
+    }
+
+    #[test]
+    fn mcp_server_from_the_org_document_parses_with_and_without_a_credential() {
+        let b = org_doc(serde_json::json!([
+            {
+                "name": "github", "server_id": SERVER, "url": "https://api.githubcopilot.com/mcp/",
+                "require_secret_grant": true, "secret_id": MCP_SECRET, "version": 2,
+                "header": "Authorization", "template": "Bearer {secret}"
+            },
+            {
+                "name": "docs", "server_id": Uuid::from_u128(2), "url": "https://docs.example.com/mcp",
+                "require_secret_grant": false
+            }
+        ]))
+        .expect("valid");
+        let gh = &b.mcp_upstreams[0];
+        assert_eq!(gh.server_id, Some(SERVER));
+        assert!(gh.require_secret_grant);
+        let c = gh.credential().expect("credential");
+        assert_eq!(
+            (c.secret_id, c.version, c.header, c.template),
+            (mcp_secret(), 2, "Authorization", "Bearer {secret}")
+        );
+        assert_eq!(gh.gate(), McpGate::Grant(mcp_secret()));
+        assert!(b.binds(mcp_secret()));
+
+        // `auth: none`: no credential, the rules gate it.
+        let docs = &b.mcp_upstreams[1];
+        assert!(docs.credential().is_none());
+        assert!(!docs.require_secret_grant);
+        assert_eq!(docs.gate(), McpGate::Rules);
+        assert!(docs.tools.is_empty());
+
+        // `require_secret_grant` defaults to false; with a credential, the rules still gate it.
+        let b = org_doc(serde_json::json!([{
+            "name": "github", "server_id": SERVER, "url": "https://api.githubcopilot.com/mcp/",
+            "secret_id": MCP_SECRET, "header": "Authorization", "template": "Bearer {secret}"
+        }]))
+        .unwrap();
+        assert_eq!(b.mcp_upstreams[0].gate(), McpGate::Rules);
+        assert_eq!(b.mcp_upstreams[0].version, 1);
+    }
+
+    #[test]
+    fn mcp_server_needs_all_of_the_credential_or_none() {
+        let full = serde_json::json!({
+            "name": "github", "server_id": SERVER, "url": "https://api.githubcopilot.com/mcp/",
+            "require_secret_grant": false, "secret_id": MCP_SECRET,
+            "header": "Authorization", "template": "Bearer {secret}"
+        });
+        for (drop, field) in [
+            (vec!["secret_id"], "secret_id"),
+            (vec!["secret_id", "header"], "secret_id"),
+            (vec!["secret_id", "template"], "secret_id"),
+            (vec!["header"], "header"),
+            (vec!["header", "template"], "header"),
+            (vec!["template"], "template"),
+        ] {
+            let mut u = full.clone();
+            for k in &drop {
+                u.as_object_mut().unwrap().remove(*k);
+            }
+            assert_eq!(
+                org_doc(serde_json::json!([u])).err(),
+                mcp_bad(field),
+                "{drop:?}"
+            );
+        }
+        // A credential's header and template are still checked.
+        let mut u = full.clone();
+        u["template"] = "no placeholder".into();
+        assert_eq!(org_doc(serde_json::json!([u])).err(), mcp_bad("template"));
+        // An org's server is decided by its rules, never by a static table.
+        let mut u = full.clone();
+        u["tools"] = serde_json::json!({"list": "allow"});
+        assert_eq!(org_doc(serde_json::json!([u])).err(), mcp_bad("tools"));
+        // Unknown fields are refused.
+        let mut u = full.clone();
+        u["extra"] = 1.into();
+        assert_eq!(
+            org_doc(serde_json::json!([u])).err(),
+            Some(ConfigError::BindingsUnreadable)
+        );
+        // A server that asks for a grant but has no secret lets nobody in.
+        let b = org_doc(serde_json::json!([{
+            "name": "docs", "server_id": SERVER, "url": "https://docs.example.com/mcp",
+            "require_secret_grant": true
+        }]))
+        .unwrap();
+        assert_eq!(b.mcp_upstreams[0].gate(), McpGate::Closed);
+    }
+
+    #[test]
+    fn mcp_upstream_in_a_config_file_still_needs_its_credential() {
+        let none = format!(
+            "org_id = \"{ORG}\"\n[[mcp_upstream]]\nname = \"docs\"\nurl = \"https://docs.example.com/mcp\"\n"
+        );
+        assert_eq!(mcp_err(&none), mcp_bad("secret_id"));
+        let t = mcp_toml("").replace("header = \"Authorization\"\n", "");
+        assert_eq!(mcp_err(&t), mcp_bad("header"));
+        let t = mcp_toml("").replace("template = \"Bearer {secret}\"\n", "");
+        assert_eq!(mcp_err(&t), mcp_bad("template"));
+        let b = Bindings::parse(&mcp_toml("")).unwrap();
+        assert_eq!(b.mcp_upstreams[0].server_id, None);
+        assert_eq!(b.mcp_upstreams[0].gate(), McpGate::Grant(mcp_secret()));
     }
 
     #[test]

@@ -133,7 +133,7 @@ async fn require_secret(
 
 /// Seal `value` for (org, secret, version) and wrap its DEK. The DEK is dropped (zeroized)
 /// before this returns; the caller drops the value.
-async fn seal_and_wrap(
+pub async fn seal_and_wrap(
     kms: &dyn DekWrapper,
     org_id: Uuid,
     secret_id: Uuid,
@@ -163,7 +163,7 @@ async fn seal_and_wrap(
 }
 
 /// A KMS failure as a problem. `WrapError` carries no token, DEK or response body.
-fn kms_error(e: WrapError) -> ApiError {
+pub(crate) fn kms_error(e: WrapError) -> ApiError {
     match e {
         WrapError::Transport(_) => {
             tracing::warn!(error = %e, "KMS unavailable while wrapping a DEK");

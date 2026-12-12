@@ -59,7 +59,7 @@ import { PageHeader } from "@locksmith-hq/ui/page-header";
 import { Switch as KitSwitch } from "@locksmith-hq/ui/switch";
 
 export { agents, members, projects, secrets } from "./data";
-export { DAY, HOUR, MIN, NOW, ago, inTime, plural } from "./time";
+export { DAY, HOUR, MIN, NOW, ago, inTime, localDateTime, localDay, monthlyReset, plural } from "./time";
 
 // The console names its icons by what they stand for; each maps to one lucide icon.
 const ICONS = {

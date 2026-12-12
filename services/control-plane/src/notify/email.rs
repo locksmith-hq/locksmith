@@ -21,6 +21,8 @@ use super::{ActorType, Described, Kind, Level, Payload, describe};
 
 const TEMPLATE: &str = include_str!("email_template.json");
 const FOOTER: &str = "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console.";
+/// A sign-in alert goes to the person whose codes were guessed, owner or not.
+const SIGN_IN_FOOTER: &str = "You get this email because it is about your own Locksmith account. If you were not signing in, nothing is needed from Locksmith: keep your email account safe.";
 /// The longest subject, in characters.
 const SUBJECT_MAX: usize = 200;
 
@@ -55,6 +57,28 @@ struct Parts {
     middle: String,
     action: String,
     tail: String,
+    icons: Icons,
+}
+
+/// Per icon, what fills the icon slots in one tone, and the picture they name.
+#[derive(Deserialize)]
+struct Icons {
+    shield: IconParts,
+}
+
+#[derive(Deserialize)]
+struct IconParts {
+    preload: String,
+    html: String,
+    image: InlineImage,
+}
+
+/// A small picture before the product, above the title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Icon {
+    /// Beside "Security".
+    Shield,
 }
 
 fn template() -> &'static Template {
@@ -68,6 +92,27 @@ fn template() -> &'static Template {
 /// The logo, sent inline with every email (the HTML names it as `cid:`).
 pub fn inline_images() -> &'static [InlineImage] {
     &template().inline
+}
+
+/// The pictures one email names: the logo, and its icon in its tone when it has one.
+pub fn inline_images_for(c: &Content) -> &'static [InlineImage] {
+    static WITH_SHIELD: OnceLock<[Vec<InlineImage>; 3]> = OnceLock::new();
+    let Some(Icon::Shield) = c.icon else {
+        return inline_images();
+    };
+    let with = WITH_SHIELD.get_or_init(|| {
+        let t = template();
+        [&t.tones.brand, &t.tones.warning, &t.tones.urgent].map(|parts| {
+            let mut v = t.inline.clone();
+            v.push(parts.icons.shield.image.clone());
+            v
+        })
+    });
+    match c.tone {
+        Tone::Brand => &with[0],
+        Tone::Warning => &with[1],
+        Tone::Urgent => &with[2],
+    }
 }
 
 /// How loud the line above the title is.
@@ -94,6 +139,8 @@ impl From<Level> for Tone {
 pub struct Content {
     pub workspace: String,
     pub product: String,
+    #[serde(default)]
+    pub icon: Option<Icon>,
     pub tone: Tone,
     pub title: String,
     pub body: String,
@@ -174,6 +221,13 @@ pub fn html(c: &Content) -> String {
         Tone::Urgent => &t.tones.urgent,
     };
     let (line, pad) = preview(&c.body, &t.preview);
+    let (icon_preload, icon) = match c.icon {
+        Some(Icon::Shield) => (
+            parts.icons.shield.preload.as_str(),
+            parts.icons.shield.html.as_str(),
+        ),
+        None => ("", ""),
+    };
     let mut out = String::with_capacity(parts.head.len() + parts.tail.len() + 4096);
     fill(
         &mut out,
@@ -181,7 +235,9 @@ pub fn html(c: &Content) -> String {
         &[
             ("@@LS_PREVIEW_PAD@@", &pad),
             ("@@LS_PREVIEW@@", &line),
+            ("@@LS_ICON_PRELOAD@@", icon_preload),
             ("@@LS_WORKSPACE@@", &escape(&c.workspace)),
+            ("@@LS_ICON@@", icon),
             ("@@LS_PRODUCT@@", &escape(&c.product)),
             ("@@LS_TITLE@@", &escape(&c.title)),
             ("@@LS_BODY@@", &escape(&c.body)),
@@ -215,6 +271,8 @@ pub struct Rendered {
     pub subject: String,
     pub html: String,
     pub text: String,
+    /// The pictures the HTML names, sent inline with it.
+    pub inline: &'static [InlineImage],
 }
 
 /// A console address for a payload's route, or `None` when the deployment did not say where its
@@ -225,11 +283,15 @@ fn console_link(console_url: Option<&str>, route: &str) -> Option<String> {
     Some(format!("{base}/#{slash}{route}"))
 }
 
-/// A time as an email shows it: `Thu, 03 Dec 2026 10:00:00 GMT`.
-fn when(occurred_at: &str) -> String {
+/// A time as an email shows it: in the reader's saved time zone (`Thu, 03 Dec 2026 12:00:00 IST`)
+/// when they have one Locksmith knows, else `Thu, 03 Dec 2026 10:00:00 GMT`.
+fn when(occurred_at: &str, time_zone: Option<&str>) -> String {
     let Ok(at) = OffsetDateTime::parse(occurred_at, &Rfc3339) else {
         return occurred_at.to_owned();
     };
+    if let Some(local) = time_zone.and_then(|tz| in_zone(at, tz)) {
+        return local;
+    }
     let at = at.to_offset(time::UtcOffset::UTC);
     let weekday = &at.weekday().to_string()[..3];
     let month = &at.month().to_string()[..3];
@@ -243,10 +305,27 @@ fn when(occurred_at: &str) -> String {
     )
 }
 
+/// `at` in the named IANA zone, with the zone's abbreviation (or its UTC offset where it has none).
+fn in_zone(at: OffsetDateTime, tz: &str) -> Option<String> {
+    let zone = jiff::tz::TimeZone::get(tz).ok()?;
+    let ts = jiff::Timestamp::from_second(at.unix_timestamp()).ok()?;
+    Some(
+        ts.to_zoned_datetime(zone)
+            .strftime("%a, %d %b %Y %H:%M:%S %Z")
+            .to_string(),
+    )
+}
+
 /// The email for one notification, written from the allow-listed payload only (the same words
 /// as the inbox). `workspace` is the org's name, shown so a person in several workspaces knows
-/// which one.
-pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Rendered {
+/// which one. `time_zone` is the reader's saved IANA zone, which times are shown in (GMT without
+/// one).
+pub fn render(
+    p: &Payload,
+    workspace: &str,
+    time_zone: Option<&str>,
+    console_url: Option<&str>,
+) -> Rendered {
     let Described {
         title,
         body,
@@ -254,7 +333,7 @@ pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Render
         product,
     } = describe(p);
     let href = console_link(console_url, &p.link);
-    let when = when(&p.occurred_at);
+    let when = when(&p.occurred_at, time_zone);
     let by = p.actor.as_ref().map(|a| match a.kind {
         ActorType::Service => "Locksmith",
         _ => a.name.as_str(),
@@ -267,9 +346,20 @@ pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Render
         let label = match p.kind {
             Kind::HoneyTriggered => "Secret",
             Kind::SignInPassGiven => "User",
+            Kind::SecurityAlert if p.reason.as_deref() == Some("sign_in_failures") => "User",
             _ => "Agent",
         };
         rows.push((label.to_owned(), name.clone()));
+    }
+    if p.kind == Kind::SecurityAlert
+        && let Some(count) = p.count
+    {
+        let label = match p.reason.as_deref() {
+            Some("sign_in_failures") => "Codes used up",
+            Some("denied_burst") => "Requests refused",
+            _ => "Events",
+        };
+        rows.push((label.to_owned(), count.to_string()));
     }
     if let Some(secret) = &p.secret_name {
         rows.push(("Secret".to_owned(), secret.clone()));
@@ -297,22 +387,30 @@ pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Render
     if let Some(href) = &href {
         text.push_str(&format!("\nOpen in Locksmith: {href}\n"));
     }
-    text.push_str(&format!("\n--\n{FOOTER}\n"));
+    let footer = if p.kind == Kind::SecurityAlert && p.reason.as_deref() == Some("sign_in_failures")
+    {
+        SIGN_IN_FOOTER
+    } else {
+        FOOTER
+    };
+    text.push_str(&format!("\n--\n{footer}\n"));
 
-    let html = html(&Content {
+    let content = Content {
         workspace: workspace.to_owned(),
         product: product.to_owned(),
+        icon: (product == "Security").then_some(Icon::Shield),
         tone: level.into(),
         title,
         body,
         rows,
         href,
-        footer: FOOTER.to_owned(),
-    });
+        footer: footer.to_owned(),
+    };
     Rendered {
         subject,
-        html,
+        html: html(&content),
         text,
+        inline: inline_images_for(&content),
     }
 }
 
@@ -355,6 +453,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_security_email_shows_the_shield_and_sends_it_and_others_do_not() {
+        let alert = Payload {
+            kind: Kind::SecurityAlert,
+            actor: None,
+            object_name: Some("deploy-bot".into()),
+            count: Some(12),
+            secret_name: None,
+            host: None,
+            reason: Some("denied_burst".into()),
+            occurred_at: "2026-12-03T10:00:00.000Z".into(),
+            link: "/app/scan/detections".into(),
+            hold: None,
+            stops: None,
+        };
+        let mail = render(&alert, "Acme", None, None);
+        let shield = mail
+            .inline
+            .iter()
+            .find(|i| i.content_id.starts_with("locksmith-shield-"))
+            .expect("the shield travels with a security email");
+        assert!(shield.content.starts_with("iVBOR"));
+        assert!(mail.html.contains(&format!("cid:{}", shield.content_id)));
+        assert!(!mail.html.contains("@@LS_"));
+
+        let other = render(&paused(), "Acme", None, None);
+        let ids: Vec<&str> = other.inline.iter().map(|i| i.content_id.as_str()).collect();
+        assert_eq!(ids, ["locksmith-logo"]);
+        assert!(!other.html.contains("locksmith-shield"));
+        assert!(!other.html.contains("@@LS_"));
+    }
+
     fn paused() -> Payload {
         Payload {
             kind: Kind::AgentsPaused,
@@ -368,14 +498,56 @@ mod tests {
             secret_name: None,
             host: None,
             reason: None,
+            hold: None,
+            stops: None,
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: "/access/agents".into(),
         }
     }
 
     #[test]
+    fn a_sign_in_alert_counts_the_codes_and_speaks_to_the_person() {
+        let alert = Payload {
+            kind: Kind::SecurityAlert,
+            actor: None,
+            object_name: Some("dana@acme.test".into()),
+            count: Some(3),
+            secret_name: None,
+            host: None,
+            reason: Some("sign_in_failures".into()),
+            occurred_at: "2026-12-03T10:00:00.000Z".into(),
+            link: "/app/scan/detections".into(),
+            hold: None,
+            stops: None,
+        };
+        let mail = render(&alert, "Dana", None, None);
+        assert_eq!(
+            mail.subject,
+            "Action needed: Repeated failed sign-ins for dana@acme.test"
+        );
+        assert!(mail.html.contains("Codes used up"), "{}", mail.html);
+        assert!(mail.text.contains(SIGN_IN_FOOTER));
+        assert!(!mail.text.contains("you own this workspace"));
+
+        let burst = Payload {
+            reason: Some("denied_burst".into()),
+            object_name: Some("deploy-bot".into()),
+            count: Some(12),
+            ..alert
+        };
+        let mail = render(&burst, "Acme", None, None);
+        assert!(mail.html.contains("Requests refused"), "{}", mail.html);
+        assert!(mail.text.contains(FOOTER));
+    }
+
+    #[test]
     fn writes_the_subject_the_text_and_the_link() {
-        let mail = render(&paused(), "Acme", Some("https://console.example.test/"));
+        let mail = render(
+            &paused(),
+            "Acme",
+            None,
+            Some("https://console.example.test/"),
+        );
         assert_eq!(mail.subject, "Action needed: All agents are paused");
         assert_eq!(
             mail.text,
@@ -391,8 +563,29 @@ mod tests {
     }
 
     #[test]
+    fn times_are_shown_in_the_readers_saved_zone_and_gmt_without_one() {
+        let jerusalem = render(&paused(), "Acme", Some("Asia/Jerusalem"), None);
+        assert!(
+            jerusalem.text.contains("Thu, 03 Dec 2026 12:00:00 IST"),
+            "{}",
+            jerusalem.text
+        );
+        assert!(jerusalem.html.contains("12:00:00 IST"));
+        let ny = render(&paused(), "Acme", Some("America/New_York"), None);
+        assert!(
+            ny.text.contains("Thu, 03 Dec 2026 05:00:00 EST"),
+            "{}",
+            ny.text
+        );
+        for none in [None, Some("Mars/Olympus"), Some("")] {
+            let mail = render(&paused(), "Acme", none, None);
+            assert!(mail.text.contains("Thu, 03 Dec 2026 10:00:00 GMT"));
+        }
+    }
+
+    #[test]
     fn without_a_console_address_there_is_no_button() {
-        let mail = render(&paused(), "Acme", None);
+        let mail = render(&paused(), "Acme", None, None);
         assert!(!mail.html.contains("Open in Locksmith"));
         assert!(!mail.text.contains("Open in Locksmith"));
     }
@@ -402,25 +595,25 @@ mod tests {
         let mut p = paused();
         p.kind = Kind::SessionRevoked;
         p.object_name = Some("<img src=x>\r\nBcc: evil@example.test".into());
-        let mail = render(&p, "A & B", None);
+        let mail = render(&p, "A & B", None, None);
         assert!(!mail.subject.contains('\n') && !mail.subject.contains('\r'));
         assert!(mail.html.contains("&lt;img src=x&gt;"));
         assert!(!mail.html.contains("<img src=x>"));
         assert!(mail.html.contains("A &amp; B"));
         p.object_name = Some("n".repeat(500));
-        assert_eq!(render(&p, "Acme", None).subject.chars().count(), 200);
+        assert_eq!(render(&p, "Acme", None, None).subject.chars().count(), 200);
     }
 
     #[test]
     fn a_time_that_does_not_parse_is_shown_as_stored() {
         assert_eq!(
-            when("2026-12-06T23:59:59.999Z"),
+            when("2026-12-06T23:59:59.999Z", None),
             "Sun, 06 Dec 2026 23:59:59 GMT"
         );
         assert_eq!(
-            when("2026-12-03T12:00:00+02:00"),
+            when("2026-12-03T12:00:00+02:00", None),
             "Thu, 03 Dec 2026 10:00:00 GMT"
         );
-        assert_eq!(when("soon"), "soon");
+        assert_eq!(when("soon", None), "soon");
     }
 }

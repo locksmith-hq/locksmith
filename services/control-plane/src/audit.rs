@@ -16,6 +16,10 @@ use crate::db::sql::{self, PgConnection};
 /// The actor of admin requests while the org binding is the dev-only header: it names no user.
 /// T1 replaces this with `Actor::User` from the verified session.
 pub const DEV_AUTH_ACTOR: Actor = Actor::Service(Code::new("dev_auth"));
+/// The actor of a scheduled KMS key rotation, which no person started.
+pub const KMS_ROTATION_ACTOR: Actor = Actor::Service(Code::new("kms_rotation"));
+/// The actor that places and lifts the workspace hold for the monthly KMS operations limit.
+pub const KMS_LIMIT_ACTOR: Actor = Actor::Service(Code::new("kms_limit"));
 
 /// Append `event` to `org_id`'s chain inside the caller's transaction (already bound to
 /// `org_id`). Holds the org's head row lock until that transaction ends.
@@ -230,6 +234,25 @@ pub fn agents_paused(actor: Actor, org_id: Uuid, paused: bool) -> Event {
     admin(kind, actor, Target::Org(org_id), Attrs::new())
 }
 
+/// `workspace.held` or `workspace.released`: a hold on the workspace changed ([`crate::holds`]).
+/// Records the hold's key and, when placed, what it stops; never its reason text.
+pub fn workspace_hold(
+    actor: Actor,
+    org_id: Uuid,
+    key: ls_audit::Text,
+    stops: Option<ls_audit::Text>,
+) -> Event {
+    let mut attrs = Attrs::new().text(attr::HOLD, key);
+    let kind = match stops {
+        Some(stops) => {
+            attrs = attrs.text(attr::STOPS, stops);
+            kind::WORKSPACE_HELD
+        }
+        None => kind::WORKSPACE_RELEASED,
+    };
+    admin(kind, actor, Target::Org(org_id), attrs)
+}
+
 /// `agent.blocked` or `agent.unblocked`.
 pub fn agent_blocked(actor: Actor, agent_id: Uuid, blocked: bool) -> Event {
     let kind = if blocked {
@@ -299,6 +322,75 @@ pub fn binding_changed(
         .text(attr::BINDING_KIND, binding_kind);
     if let Some(secret_id) = secret_id {
         attrs = attrs.id(attr::SECRET_ID, secret_id);
+    }
+    admin(kind, actor, Target::Org(org_id), attrs)
+}
+
+/// An MCP server change (`mcp.server_added`, `mcp.server_changed`, `mcp.server_removed`,
+/// `mcp.steward_changed`): the org and the server's id. Never its URL, header or template.
+pub fn mcp_server_changed(kind: Code, actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().id(attr::SERVER_ID, server_id),
+    )
+}
+
+/// `mcp.tool_reviewed`: who set which tool's risk.
+pub fn mcp_tool_reviewed(
+    actor: Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    tool: ls_audit::Text,
+    risk: ls_audit::Text,
+) -> Event {
+    admin(
+        kind::MCP_TOOL_REVIEWED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::SERVER_ID, server_id)
+            .text(attr::TOOL, tool)
+            .text(attr::RISK, risk),
+    )
+}
+
+/// An access rule added or removed (`mcp.rule_added`, `mcp.rule_removed`): the server, the rule,
+/// whom it is for and its effect.
+pub fn mcp_rule_changed(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    rule_id: Uuid,
+    subject: ls_audit::Text,
+    effect: ls_audit::Text,
+) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::SERVER_ID, server_id)
+            .id(attr::RULE_ID, rule_id)
+            .text(attr::SUBJECT, subject)
+            .text(attr::EFFECT, effect),
+    )
+}
+
+/// A request opened or decided (`mcp.request_opened`, `mcp.request_decided`): the request, and
+/// the server when it names one.
+pub fn mcp_request_changed(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    request_id: Uuid,
+    server_id: Option<Uuid>,
+) -> Event {
+    let mut attrs = Attrs::new().id(attr::REQUEST_ID, request_id);
+    if let Some(server_id) = server_id {
+        attrs = attrs.id(attr::SERVER_ID, server_id);
     }
     admin(kind, actor, Target::Org(org_id), attrs)
 }

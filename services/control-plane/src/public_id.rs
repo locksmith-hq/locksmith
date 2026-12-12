@@ -48,6 +48,11 @@ pub enum Kind {
     Binding,
     Connection,
     Sync,
+    KmsKey,
+    KmsGrant,
+    McpServer,
+    McpRule,
+    McpRequest,
     CertificateAuthority,
     Certificate,
 }
@@ -66,7 +71,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 31] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -91,6 +96,11 @@ impl Kind {
         Self::Binding,
         Self::Connection,
         Self::Sync,
+        Self::KmsKey,
+        Self::KmsGrant,
+        Self::McpServer,
+        Self::McpRule,
+        Self::McpRequest,
         Self::CertificateAuthority,
         Self::Certificate,
     ];
@@ -122,6 +132,11 @@ impl Kind {
             Self::Binding => "bnd",
             Self::Connection => "cnx",
             Self::Sync => "syn",
+            Self::KmsKey => "kms",
+            Self::KmsGrant => "kgr",
+            Self::McpServer => "mcs",
+            Self::McpRule => "mcr",
+            Self::McpRequest => "mrq",
             Self::CertificateAuthority => "ca",
             Self::Certificate => "crt",
         }
@@ -154,6 +169,11 @@ impl Kind {
             Self::Binding => "gateway_binding_defs",
             Self::Connection => "integration_connections",
             Self::Sync => "integration_syncs",
+            Self::KmsKey => "kms_keys",
+            Self::KmsGrant => "kms_key_grants",
+            Self::McpServer => "mcp_servers",
+            Self::McpRule => "mcp_access_rules",
+            Self::McpRequest => "mcp_requests",
             Self::CertificateAuthority => "certificate_authorities",
             Self::Certificate => "certificates",
         }
@@ -370,6 +390,8 @@ mod tests {
         // Tables made later give themselves a public id and register it in their own migration.
         let later = [
             include_str!("../migrations/0065_integrations.sql"),
+            include_str!("../migrations/0073_kms_keys.sql"),
+            include_str!("../migrations/0074_mcp_servers.sql"),
             include_str!("../migrations/0077_certificates.sql"),
         ];
         for k in Kind::ALL {

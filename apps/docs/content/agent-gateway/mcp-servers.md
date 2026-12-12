@@ -1,0 +1,105 @@
+---
+description: Connect an MCP server to the gateway once for the workspace, and decide which agents may call which of its tools.
+nav: MCP servers
+---
+
+# MCP servers
+
+The gateway can front the remote MCP servers your agents use. An owner or admin connects a server once for the
+workspace, from the catalog or by its address. Agents reach it at `<gateway>/mcp/upstream/<slug>` and see only the
+tools their access rules allow. In the console, open **Agent Gateway > MCP servers**.
+
+## Connect a server
+
+- **From the catalog.** Pick a server; its address and how it signs in are filled in.
+- **Custom.** Give it a name, a slug (lowercase letters, digits and dashes, unique in the workspace) and its `https`
+  address.
+
+Each server shows a logo beside its name. A catalog server shows its company's logo. For a custom server, an admin
+can upload a PNG, JPEG or WebP image when connecting it or later on its Settings tab; without one, the console shows
+its initials.
+
+A server that needs a credential takes one secret from your vault, sent in a header the gateway fills from a
+template such as `Bearer {secret}`. The gateway opens that secret and adds the header to each request it forwards;
+the agent never receives the value, and nothing in the agent's MCP file holds it. A secret is the credential of at
+most one server. If the secret is deleted, the server serves nothing until you pick another.
+
+Turning a server off hides all its tools from every agent at once, whatever the rules say. The rules stay.
+
+## Review each tool's risk
+
+The gateway records the tools a server offers the first time an agent lists them. Each tool starts **unreviewed**.
+On the server's **Tools** tab, give each one a risk: **read**, **write** or **destructive**. The hints a server sends
+about its own tools are shown, but they are only hints.
+
+When a server changes a tool's description, the tool goes back to unreviewed, so a tool that changed what it does
+doesn't run unseen under a rule you wrote for what it did before. A risk rule stops covering it. A rule that allows
+it by name, or allows all tools, now needs approval for it. Once someone reviews the tool again, those rules work as
+before. A deny still hides it.
+
+## Write access rules
+
+With no rule, no agent can see or call a server's tools, an owner's or admin's agents included. A rule has three
+parts.
+
+| Part | Choices |
+|---|---|
+| Who | Every agent; agents people connected; service agents; one person's agents; a group's agents (Team plan); a project's agents; one agent |
+| Which tools | All tools, including ones the server adds later; every reviewed tool up to a risk; named tools |
+| Effect | **Allow**; **Needs approval**: the agent sees the tool, and each call is held for a person to approve (until approvals are set up, a held call is refused); **Deny**: the tool is hidden |
+
+A rule can also expire on a date and carry a reason.
+
+## How a decision is reached
+
+For one agent and one tool:
+
+1. A server that is off hides the tool.
+2. A tool that no live rule covers for the agent is hidden.
+3. Any deny that covers it hides it, whatever else matches.
+4. Otherwise the most specific level with a covering rule decides: the agent itself, then its person, then a group or
+   project, then agents people connected or service agents, then every agent.
+5. Within that level, a rule that names the tool beats a risk rule, which beats an all-tools rule. With the same
+   kind of rule, needs approval beats allow.
+
+A risk rule never covers an unreviewed tool: "up to write" means reviewed tools only. A rule a project's admin wrote
+stays within the server's project ceiling as it is now. If a tool is re-reviewed above the ceiling, changes and goes
+back to unreviewed, or an admin lowers the ceiling, the rule stops covering that tool. Its denies always hold. For an agent a person
+connected, a rule on the agent itself can only narrow what its person gets, never widen it.
+
+## Who may change what
+
+| Who | What |
+|---|---|
+| Owners and admins | Everything: connect, edit and delete servers, review tools, write any rule. |
+| The server's stewards (a group set on the server; Enterprise plan) | Turn it on or off, review its tools and write its rules. |
+| A project's admins | Rules for their own project, up to the most the server lets a project have (set in its **Settings**: none, or reviewed tools up to read, write or destructive). A deny is always allowed. |
+| A member | Needs approval or deny rules on an agent they connected, and removing such a rule they added. |
+
+## Check access
+
+The **Check access** tab shows, for one agent, what it gets on each known tool and which rule decided it, or that no
+rule covers the tool. Use it after you change a rule.
+
+## See access across servers
+
+A server's pages answer who may use that one server. These answer the questions that span every server, with the
+same rules and the same evaluator the gateway uses:
+
+| Where | What it shows | Who sees it |
+|---|---|---|
+| **MCP servers > Access map** | Every agent against every server: how many tools it calls freely, how many need approval, or no access. Pick a project to see only its agents. | Owners and admins |
+| An agent's panel (**Agents**, then the agent) | Each server the agent reaches and the tools it may call there now. | Owners and admins, the agent's person, and members of its projects |
+| **MCP servers > My access** | Your agents against every server, and the rules that name you, a group you are in, or one of your agents. | Everyone, for their own |
+| A project's **MCP tools** tab | The rules that name the project, and the project's agents against every server. | Anyone with a role on the project |
+| **MCP servers > Tool calls** | Each tool call agents made: the agent, server and tool, whether it ran, was held for approval or was refused, and why. Filter by agent, server or result. | Owners and admins see every call; a member sees their own agents' and their projects' |
+
+The API behind them is `GET /v1/mcp-access/agents/{agent_id}`, `GET /v1/mcp-access/map` (with `project_id` or
+`mine=true`) and `GET /v1/mcp-rules` (with `project_id` or `mine=true`). Tool calls are the `mcp.upstream_call` and
+`mcp.upstream_outcome` events in the [audit log](audit-log.md).
+
+## When something fails
+
+The gateway fails closed. If it cannot read a server's rules, the agent is answered as if the server did not exist.
+A tool it cannot decide is hidden, and a call it cannot record in the [audit log](audit-log.md) is refused. Every
+call and every refusal is audited, without its arguments or results.

@@ -44,6 +44,12 @@ pub struct AccessState {
     pub revoked: HashSet<Uuid>,
     /// Agents blocked from the console: every token of theirs is refused.
     pub blocked: HashSet<Uuid>,
+    /// A workspace hold other than the admin's agent pause stops every agent (a billing
+    /// suspension, a security quarantine): every agent request is refused.
+    pub agents_held: bool,
+    /// A hold stops relayed requests only (a reached quota): the gateway refuses to use a key
+    /// for the agent, and everything else (sign-in, MCP, listing grants) keeps working.
+    pub relay_held: bool,
 }
 
 /// The access state could not be read. Carries no response text.
@@ -59,6 +65,8 @@ pub enum Refusal {
     Revoked,
     /// The agent is blocked from the console for now.
     Blocked,
+    /// A workspace hold stops the relay or every agent (quota, billing, quarantine).
+    Held,
     /// The pause and revoke state could not be read (fail closed).
     Unavailable,
 }
@@ -75,7 +83,20 @@ struct AccessBody {
     /// Absent from a control plane older than agent blocks: nobody is blocked.
     #[serde(default)]
     blocked_agents: Vec<Uuid>,
+    /// Absent from a control plane older than workspace holds: nothing is held.
+    #[serde(default)]
+    holds: Vec<HoldBody>,
 }
+
+#[derive(Deserialize)]
+struct HoldBody {
+    key: String,
+    #[serde(default)]
+    stops: Vec<String>,
+}
+
+/// The admin's "pause every agent" is a hold too; it keeps its own `agents_paused` refusal.
+const ADMIN_AGENTS: &str = "admin.agents";
 
 /// Parse the internal endpoint's answer.
 pub fn parse_access(body: &[u8]) -> Result<AccessState, AccessError> {
@@ -84,6 +105,11 @@ pub fn parse_access(body: &[u8]) -> Result<AccessState, AccessError> {
         paused: b.agents_paused,
         revoked: b.revoked_jtis.into_iter().collect(),
         blocked: b.blocked_agents.into_iter().collect(),
+        agents_held: b
+            .holds
+            .iter()
+            .any(|h| h.key != ADMIN_AGENTS && h.stops.iter().any(|s| s == "agents")),
+        relay_held: b.holds.iter().any(|h| h.stops.iter().any(|s| s == "relay")),
     })
 }
 
@@ -116,7 +142,7 @@ impl RefusalSink for ControlPlane {
             // Only a pause is recorded: the one refusal an admin chose, so the ledger shows what it stopped.
             let reason = match refusal {
                 Refusal::Paused => "agents_paused",
-                Refusal::Revoked | Refusal::Blocked | Refusal::Unavailable => {
+                Refusal::Revoked | Refusal::Blocked | Refusal::Held | Refusal::Unavailable => {
                     return Err(AccessError);
                 }
             };
@@ -194,6 +220,20 @@ impl AccessCheck {
             .is_ok_and(|s| s.blocked.contains(&agent_id))
     }
 
+    /// `Ok` when the gateway may use a key for the org's agents: no hold stops the relay. Run by
+    /// every relay path just before it records the attempt, after the agent was checked.
+    pub async fn check_relay(&self) -> Result<(), Refusal> {
+        let state = self
+            .cell
+            .get_or_fetch(|| self.source.access())
+            .await
+            .map_err(|_| Refusal::Unavailable)?;
+        if state.relay_held {
+            return Err(Refusal::Held);
+        }
+        Ok(())
+    }
+
     /// `Ok` when an agent holding a token with `jti` may proceed. A token without a `jti`
     /// (signed before T8) cannot be revoked one by one, but is still stopped by a pause.
     pub async fn check(&self, jti: Option<Uuid>) -> Result<(), Refusal> {
@@ -202,6 +242,9 @@ impl AccessCheck {
             .get_or_fetch(|| self.source.access())
             .await
             .map_err(|_| Refusal::Unavailable)?;
+        if state.agents_held {
+            return Err(Refusal::Held);
+        }
         if state.paused {
             return Err(Refusal::Paused);
         }
@@ -451,6 +494,8 @@ mod tests {
             paused: false,
             revoked: HashSet::from([JTI]),
             blocked: Default::default(),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(check.check(Some(JTI)).await, Err(Refusal::Revoked));
         assert_eq!(check.check(Some(Uuid::from_u128(9))).await, Ok(()));
@@ -460,6 +505,8 @@ mod tests {
             paused: true,
             revoked: HashSet::new(),
             blocked: Default::default(),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(check.check(Some(JTI)).await, Err(Refusal::Paused));
         assert_eq!(check.check(None).await, Err(Refusal::Paused));
@@ -476,6 +523,8 @@ mod tests {
             paused: false,
             revoked: HashSet::new(),
             blocked: HashSet::from([AGENT]),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(
             check.check_agent(AGENT, Some(JTI)).await,
@@ -489,6 +538,8 @@ mod tests {
             paused: false,
             revoked: HashSet::from([JTI]),
             blocked: HashSet::from([AGENT]),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(
             check.check_agent(AGENT, Some(JTI)).await,
@@ -499,6 +550,8 @@ mod tests {
             paused: false,
             revoked: HashSet::from([JTI]),
             blocked: HashSet::new(),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(
             check.check_agent(AGENT, Some(JTI)).await,
@@ -517,6 +570,72 @@ mod tests {
         )
         .unwrap();
         assert!(s.blocked.contains(&Uuid::from_u128(7)));
+    }
+
+    #[test]
+    fn a_quota_stops_only_the_relay_and_the_admin_pause_keeps_its_own_refusal() {
+        let parse = |holds: &str| {
+            parse_access(
+                format!(r#"{{"agents_paused":false,"revoked_jtis":[],"holds":{holds}}}"#)
+                    .as_bytes(),
+            )
+            .unwrap()
+        };
+        let none = parse_access(br#"{"agents_paused":false,"revoked_jtis":[]}"#).unwrap();
+        assert!(!none.relay_held && !none.agents_held);
+        let quota = parse(r#"[{"key":"billing.quota","stops":["relay"],"reason":"r"}]"#);
+        assert!(
+            quota.relay_held && !quota.agents_held,
+            "a quota leaves agents signed in"
+        );
+        let suspended = parse(r#"[{"key":"billing.suspension","stops":["agents","changes"]}]"#);
+        assert!(suspended.agents_held);
+        let pause = parse(r#"[{"key":"admin.agents","stops":["agents"]}]"#);
+        assert!(!pause.agents_held && !pause.relay_held);
+        let other = parse(r#"[{"key":"kms.ops","stops":["kms_ops"]}]"#);
+        assert!(!other.agents_held && !other.relay_held);
+    }
+
+    #[tokio::test]
+    async fn a_relay_only_hold_lets_agents_in_and_refuses_the_relay() {
+        let src = Arc::new(StubAccess::default());
+        let check = AccessCheck::new(src.clone(), Duration::ZERO);
+        assert_eq!(check.check_relay().await, Ok(()));
+        src.set(AccessState {
+            relay_held: true,
+            ..AccessState::default()
+        });
+        assert_eq!(
+            check.check(Some(JTI)).await,
+            Ok(()),
+            "sign-in and MCP keep working"
+        );
+        assert_eq!(check.check_relay().await, Err(Refusal::Held));
+        src.set(AccessState::default());
+        assert_eq!(
+            check.check_relay().await,
+            Ok(()),
+            "lifting the hold restores the relay"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_workspace_refuses_every_token_before_the_pause() {
+        let src = Arc::new(StubAccess::default());
+        let check = AccessCheck::new(src.clone(), Duration::ZERO);
+        src.set(AccessState {
+            paused: true,
+            agents_held: true,
+            ..AccessState::default()
+        });
+        assert_eq!(check.check(Some(JTI)).await, Err(Refusal::Held));
+        assert_eq!(check.check(None).await, Err(Refusal::Held));
+        src.set(AccessState::default());
+        assert_eq!(
+            check.check(None).await,
+            Ok(()),
+            "lifting the hold restores access"
+        );
     }
 
     /// Wait for the spawned records to land.
@@ -540,6 +659,8 @@ mod tests {
             paused: false,
             revoked: HashSet::from([JTI]),
             blocked: Default::default(),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(
             check.check_agent(AGENT, Some(JTI)).await,
@@ -556,6 +677,8 @@ mod tests {
             paused: true,
             revoked: HashSet::new(),
             blocked: Default::default(),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(check.check(Some(JTI)).await, Err(Refusal::Paused));
         assert_eq!(

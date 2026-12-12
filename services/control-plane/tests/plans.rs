@@ -60,6 +60,12 @@ async fn the_catalog_is_seeded_and_a_workspace_with_no_plan_is_on_free_with_no_l
     assert!(features[1].iter().all(|f| features[2].contains(f)));
     assert!(features[1].contains(&"groups".to_owned()));
     assert!(features[2].contains(&"scim".to_owned()) && !features[1].contains(&"scim".to_owned()));
+    // MCP stewards and access requests are Enterprise only; Team keeps its approvals for secrets.
+    assert!(
+        features[2].contains(&"mcp_approvals".to_owned())
+            && !features[1].contains(&"mcp_approvals".to_owned())
+    );
+    assert!(features[1].contains(&"approvals".to_owned()));
     // Every feature key a plan names is one the code knows.
     for f in features.iter().flatten() {
         assert!(ls_entitlements::Feature::from_key(f).is_some(), "{f}");
@@ -79,11 +85,11 @@ async fn the_catalog_is_seeded_and_a_workspace_with_no_plan_is_on_free_with_no_l
     assert_eq!(e["features"], json!([]));
     assert_eq!((&e["seats"], &e["ends_at"]), (&Value::Null, &Value::Null));
     let limits = e["limits"].as_object().unwrap();
-    assert_eq!(limits.len(), 7);
+    assert_eq!(limits.len(), 10);
     assert!(limits.values().all(Value::is_null));
     assert_eq!(
         e["usage"],
-        json!({ "users": 0, "projects": 4, "agents": 0, "workload_identities": 0 })
+        json!({ "users": 0, "projects": 4, "agents": 0, "workload_identities": 0, "kms_keys": 0, "kms_operations_this_month": 0 })
     );
     let anonymous = w.anonymous().get(ENTITLEMENTS).await;
     anonymous.expect(StatusCode::UNAUTHORIZED);

@@ -29,6 +29,15 @@ pub enum Feature {
     OwnKey,
     DedicatedDatabase,
     SubOrganizations,
+    /// Security watch (Team): decoy secrets, the alerts when one is touched or a person's sign-in codes are
+    /// guessed, and the security page.
+    SecurityWatch,
+    /// Security response (Enterprise): the probing-agent detection, tuning, signed webhooks and automatic
+    /// quarantine.
+    SecurityResponse,
+    /// Stewards and access requests for MCP servers (Enterprise). Separate from [`Feature::Approvals`],
+    /// which gates approvals for secrets.
+    McpApprovals,
     /// Certificates about to expire: the inventory and the alerts (Team).
     CertificateAlerts,
     /// A certificate authority whose certificate an outside root signs (Enterprise).
@@ -36,7 +45,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 17] = [
+    pub const ALL: [Feature; 20] = [
         Feature::Groups,
         Feature::Approvals,
         Feature::NotificationChannels,
@@ -52,6 +61,9 @@ impl Feature {
         Feature::OwnKey,
         Feature::DedicatedDatabase,
         Feature::SubOrganizations,
+        Feature::SecurityWatch,
+        Feature::SecurityResponse,
+        Feature::McpApprovals,
         Feature::CertificateAlerts,
         Feature::ExternalCertificateAuthority,
     ];
@@ -74,6 +86,9 @@ impl Feature {
             Feature::OwnKey => "own_key",
             Feature::DedicatedDatabase => "dedicated_database",
             Feature::SubOrganizations => "sub_organizations",
+            Feature::SecurityWatch => "security_watch",
+            Feature::SecurityResponse => "security_response",
+            Feature::McpApprovals => "mcp_approvals",
             Feature::CertificateAlerts => "certificate_alerts",
             Feature::ExternalCertificateAuthority => "external_certificate_authority",
         }
@@ -96,10 +111,16 @@ pub enum Limit {
     WorkloadIdentities,
     RelayedRequestsPerMonth,
     AuditDays,
+    /// Decoy secrets in a workspace.
+    Decoys,
+    /// Keys in the key management service, across the workspace.
+    KmsKeys,
+    /// Successful operations on those keys (encrypt, sign, MAC...) in a calendar month (UTC).
+    KmsOperationsPerMonth,
 }
 
 impl Limit {
-    pub const ALL: [Limit; 7] = [
+    pub const ALL: [Limit; 10] = [
         Limit::Users,
         Limit::Projects,
         Limit::EnvironmentsPerProject,
@@ -107,6 +128,9 @@ impl Limit {
         Limit::WorkloadIdentities,
         Limit::RelayedRequestsPerMonth,
         Limit::AuditDays,
+        Limit::Decoys,
+        Limit::KmsKeys,
+        Limit::KmsOperationsPerMonth,
     ];
 
     pub fn key(self) -> &'static str {
@@ -118,6 +142,9 @@ impl Limit {
             Limit::WorkloadIdentities => "workload_identities",
             Limit::RelayedRequestsPerMonth => "relayed_requests_per_month",
             Limit::AuditDays => "audit_days",
+            Limit::Decoys => "decoys",
+            Limit::KmsKeys => "kms_keys",
+            Limit::KmsOperationsPerMonth => "kms_operations_per_month",
         }
     }
 

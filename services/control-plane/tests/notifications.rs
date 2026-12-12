@@ -684,3 +684,87 @@ async fn a_first_use_pin_and_a_blocked_relay_name_the_secret_the_host_and_the_re
     );
     assert_eq!(blocked["payload"]["reason"], "denied_address");
 }
+
+#[tokio::test]
+async fn an_email_shows_the_time_in_the_owners_saved_zone() {
+    let Setup { w, outbox, bob, .. } = setup().await;
+    w.as_("bob")
+        .patch(
+            "/v1/me",
+            serde_json::json!({ "time_zone": "Asia/Jerusalem" }),
+        )
+        .await
+        .expect(StatusCode::OK);
+
+    ledger(&w, bob.org, paused(&bob, bob.org)).await;
+    assert!(has_kind(&inbox(&w, "bob").await, "agents.paused"));
+
+    let mail = outbox.sent().pop().unwrap();
+    // December in Israel is standard time.
+    assert!(mail.text.contains(" IST\n"), "{}", mail.text);
+    assert!(!mail.text.contains(" GMT\n"), "{}", mail.text);
+}
+
+/// Workspace holds: owners are told in their inbox when any hold stops the workspace and when it
+/// lifts, named for the service that placed it; the owners' own agent pause keeps `agents.paused`
+/// and is not told twice.
+#[tokio::test]
+async fn a_hold_and_its_release_reach_the_owners_inbox_once() {
+    let Setup { w, bob, .. } = setup().await;
+    let billing = Actor::Service(ls_audit::service::CONTROL_PLANE);
+    let key = || Text::parse("billing.suspension").unwrap();
+    ledger(
+        &w,
+        bob.org,
+        audit::workspace_hold(
+            billing,
+            bob.org,
+            key(),
+            Some(Text::parse("agents,changes").unwrap()),
+        ),
+    )
+    .await;
+    // The owners' own pause: its hold is recorded too, and only `agents.paused` speaks for it.
+    ledger(
+        &w,
+        bob.org,
+        audit::workspace_hold(
+            Actor::User(bob.id),
+            bob.org,
+            Text::parse("admin.agents").unwrap(),
+            Some(Text::parse("agents").unwrap()),
+        ),
+    )
+    .await;
+    ledger(
+        &w,
+        bob.org,
+        audit::workspace_hold(billing, bob.org, key(), None),
+    )
+    .await;
+
+    let page = inbox(&w, "bob").await;
+    let held: Vec<&Value> = items(&page)
+        .iter()
+        .filter(|i| i["kind"] == "workspace.held")
+        .collect();
+    assert_eq!(held.len(), 1, "{page}");
+    assert_eq!(held[0]["title"], "This workspace is on hold");
+    let body = held[0]["body"].as_str().unwrap();
+    assert!(
+        body.starts_with(
+            "Billing put a hold on this workspace: its agents are stopped and nothing in it can be changed."
+        ),
+        "{body}"
+    );
+    assert_eq!(held[0]["level"], "urgent");
+    assert_eq!(held[0]["payload"]["hold"], "billing.suspension");
+    let released = items(&page)
+        .iter()
+        .find(|i| i["kind"] == "workspace.released")
+        .expect("the owner is told the hold lifted");
+    assert_eq!(
+        released["body"],
+        "Billing lifted its hold, so what it stopped works again."
+    );
+}

@@ -746,6 +746,101 @@ async fn upstream_calls_append_pairs_denials_and_idempotent_outcomes() {
     assert_eq!(f.records(a).await.len(), rows.len());
 }
 
+/// Change mcp-gateway-access-model: the rule that decided an upstream call rides on its events as `rule_id`. The
+/// handler records the id as sent, on any phase, without looking it up (the gateway got it from the control plane's
+/// own answer, and a rule may be removed before the event lands); leaving it out or sending `null` records none; a
+/// value that is not a uuid is a `400` and appends nothing.
+#[tokio::test]
+async fn upstream_calls_carry_the_deciding_rule_id() {
+    let f = Fixture::start().await;
+    let org = f.org("upstream-rules").await;
+    let agent = Uuid::now_v7();
+    let rule = Uuid::now_v7();
+    let unknown = Uuid::now_v7();
+    let post = |body: Value| {
+        let r = Request::builder()
+            .method("POST")
+            .uri("/internal/v1/mcp/upstream-calls")
+            .header("content-type", "application/json")
+            .header("authorization", bearer(TOKEN))
+            .header("x-locksmith-org", org.to_string())
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        send(&f.app, r)
+    };
+    let base = |phase: &str, decision: &str, outcome: &str| {
+        json!({"phase": phase, "agent_id": agent, "upstream": "docs", "tool": "read_page",
+            "decision": decision, "outcome": outcome})
+    };
+    let with_rule = |mut b: Value, rule: Value| {
+        b["rule_id"] = rule;
+        b
+    };
+
+    let pending = post(with_rule(base("call", "allow", "pending"), json!(rule))).await;
+    assert_eq!(pending.status, StatusCode::CREATED, "{}", pending.raw);
+    let mut outcome = with_rule(base("outcome", "allow", "ok"), json!(rule));
+    outcome["attempt_id"] = json!(id(&pending));
+    let r = post(outcome).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    for (decision, reason) in [("hold", "hold"), ("hide", "hide"), ("deny", "deny")] {
+        let mut refused = with_rule(base("call", decision, "denied"), json!(rule));
+        refused["reason"] = json!(reason);
+        let r = post(refused).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{decision}: {}", r.raw);
+    }
+    // An id no rule has: recorded as sent.
+    let r = post(with_rule(base("call", "allow", "pending"), json!(unknown))).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    // None: no attribute.
+    let r = post(base("call", "allow", "pending")).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let r = post(with_rule(base("call", "allow", "pending"), Value::Null)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let before = f.records(org).await.len();
+    for bad in [
+        json!("not-a-uuid"),
+        json!(CANARY),
+        json!(42),
+        json!({"id": rule}),
+        json!([rule]),
+    ] {
+        let r = post(with_rule(base("call", "allow", "pending"), bad.clone())).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+        assert!(!r.raw.contains(CANARY), "{}", r.raw);
+    }
+    let rows = f.records(org).await;
+    assert_eq!(rows.len(), before, "a refused body appends nothing");
+    assert_intact(&rows);
+    let rule_of = |r: &Record| -> Option<String> {
+        r.attrs
+            .as_ref()?
+            .entries()
+            .iter()
+            .find(|(k, _, _)| k == "rule_id")
+            .map(|(_, _, v)| v.clone())
+    };
+    let got: Vec<(&str, &str, Option<String>)> = rows
+        .iter()
+        .map(|r| (r.kind.as_str(), r.outcome.as_str(), rule_of(r)))
+        .collect();
+    let rule = Some(rule.to_string());
+    assert_eq!(
+        got,
+        [
+            ("mcp.upstream_call", "pending", rule.clone()),
+            ("mcp.upstream_outcome", "ok", rule.clone()),
+            ("mcp.upstream_call", "denied", rule.clone()),
+            ("mcp.upstream_call", "denied", rule.clone()),
+            ("mcp.upstream_call", "denied", rule),
+            ("mcp.upstream_call", "pending", Some(unknown.to_string())),
+            ("mcp.upstream_call", "pending", None),
+            ("mcp.upstream_call", "pending", None),
+        ]
+    );
+    assert!(!f.ledger_text().await.contains(CANARY));
+}
+
 /// A migrated database and the app as `locksmith_app`.
 struct Fixture {
     app: Router,
@@ -1752,7 +1847,7 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(
         r.body,
-        json!({"agents_paused": false, "revoked_jtis": [], "blocked_agents": []})
+        json!({"agents_paused": false, "revoked_jtis": [], "blocked_agents": [], "holds": []})
     );
 
     // A revoked session is listed by its jti and stays revoked across heartbeats; a pause shows.
@@ -1764,11 +1859,15 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     .execute(&mut c)
     .await
     .unwrap();
-    sqlx_core::query::query("UPDATE orgs SET agents_paused = true WHERE id = $1")
-        .bind(a)
-        .execute(&mut c)
-        .await
-        .unwrap();
+    // The owners' pause is the workspace's `admin.agents` hold.
+    sqlx_core::query::query(
+        "INSERT INTO workspace_holds (org_id, key, stops, reason, placed_by) \
+         VALUES ($1, 'admin.agents', ARRAY['agents'], 'Paused', 'service:control_plane')",
+    )
+    .bind(a)
+    .execute(&mut c)
+    .await
+    .unwrap();
     // A block that is still running is listed; one that has ended is not.
     sqlx_core::query::query("UPDATE agents SET blocked_until = 'infinity' WHERE id = $1")
         .bind(agent)
@@ -1785,14 +1884,10 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
             .any(|(_, k, _, revoked)| k == "mcp" && *revoked)
     );
     let r = access(a).await;
-    assert_eq!(
-        r.body,
-        json!({
-            "agents_paused": true,
-            "revoked_jtis": [jti.to_string()],
-            "blocked_agents": [agent.to_string()]
-        })
-    );
+    assert_eq!(r.body["agents_paused"], true, "{}", r.raw);
+    assert_eq!(r.body["revoked_jtis"], json!([jti.to_string()]));
+    assert_eq!(r.body["blocked_agents"], json!([agent.to_string()]));
+    assert_eq!(r.body["holds"][0]["key"], "admin.agents");
     let mut c = f.pg.admin().await;
     sqlx_core::query::query(
         "UPDATE agents SET blocked_until = now() - interval '1 second' WHERE id = $1",
@@ -1807,7 +1902,7 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     let r = access(b).await;
     assert_eq!(
         r.body,
-        json!({"agents_paused": false, "revoked_jtis": [], "blocked_agents": []})
+        json!({"agents_paused": false, "revoked_jtis": [], "blocked_agents": [], "holds": []})
     );
 }
 

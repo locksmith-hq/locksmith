@@ -133,6 +133,8 @@ enum Denial {
     RateLimited(&'static str),
     /// The token's `jti` was already used.
     Replay,
+    /// A workspace hold stops agents ([`crate::holds`]).
+    Held,
     Database(Kind),
     Internal,
 }
@@ -147,6 +149,7 @@ impl Denial {
             Self::Claims => "claims",
             Self::RateLimited(label) => label,
             Self::Replay => "replay",
+            Self::Held => "workspace_held",
             Self::Database(_) => "database_error",
             Self::Internal => "internal_error",
         }
@@ -164,6 +167,7 @@ impl Denial {
             | Self::Claims
             | Self::RateLimited(_)
             | Self::Replay => ApiError::unauthenticated(),
+            Self::Held => super::agents::held_error(),
             Self::Database(kind) => ApiError::bare(kind),
             Self::Internal => ApiError::bare(Kind::Internal),
         }
@@ -205,6 +209,14 @@ async fn run(
     span.record("org.id", tracing::field::display(org_id));
 
     let policy = load_policy(state, org_id, policy_id).await?;
+    let holds = state
+        .hold_gate()
+        .holds(state, org_id)
+        .await
+        .map_err(|e| Denial::Database(e.kind))?;
+    if holds.stopping(crate::holds::stop::AGENTS).is_some() {
+        return Err(Denial::Held);
+    }
     span.record("agent.id", tracing::field::display(policy.agent_id));
 
     let verified = verifier

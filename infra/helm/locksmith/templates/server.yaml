@@ -149,6 +149,13 @@ spec:
             - name: LOCKSMITH_GATEWAY_INTERNAL_HOSTS
               value: {{ join "," . | quote }}
             {{- end }}
+            {{- if .Values.gateway.caConfigMap }}
+            # The public roots and the install's own certificate authorities (both are read when either is set).
+            - name: SSL_CERT_FILE
+              value: /etc/ssl/certs/ca-certificates.crt
+            - name: SSL_CERT_DIR
+              value: /etc/locksmith/ca
+            {{- end }}
             {{- with .Values.gateway.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -172,6 +179,11 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            {{- if .Values.gateway.caConfigMap }}
+            - name: gateway-ca
+              mountPath: /etc/locksmith/ca
+              readOnly: true
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
@@ -183,6 +195,11 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" $fullname) }}
+        {{- if .Values.gateway.caConfigMap }}
+        - name: gateway-ca
+          configMap:
+            name: {{ .Values.gateway.caConfigMap | quote }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

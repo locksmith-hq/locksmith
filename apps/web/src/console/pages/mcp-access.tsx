@@ -31,6 +31,8 @@ import { Problem, call, subjectName, viewerIsAdmin } from "./mcp-servers";
 import { decisionLabel, expired, ruleLabel, subjectInText } from "./mcp-servers-data";
 
 const SERVERS = "#/access/mcp-servers";
+/** The dropdowns' "every agent" choice (a dropdown option cannot have an empty value). */
+const ALL = "*";
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 const agentName = (id: string) => apiNameOf("agent", id) ?? id;
 const agentHref = (name: string) => `#/access/agents/${encodeURIComponent(name)}`;
@@ -188,8 +190,8 @@ export function AccessMapPage(_: PageProps) {
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <Field className="w-64">
           <FieldLabel htmlFor="map-project">Project</FieldLabel>
-          <Dropdown id="map-project" value={project} onChange={setProject}>
-            <Option value="">Every agent</Option>
+          <Dropdown id="map-project" value={project || ALL} onChange={(v) => setProject(v === ALL ? "" : v)}>
+            <Option value={ALL}>Every agent</Option>
             {projects.map((p) => (
               <Option key={p.id} value={p.id}>
                 {p.id}
@@ -366,8 +368,8 @@ export function McpActivity({ sub }: PageProps) {
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <Field className="w-56">
           <FieldLabel htmlFor="calls-agent">Agent</FieldLabel>
-          <Dropdown id="calls-agent" value={agent} onChange={setAgent}>
-            <Option value="">Every agent</Option>
+          <Dropdown id="calls-agent" value={agent || ALL} onChange={(v) => setAgent(v === ALL ? "" : v)}>
+            <Option value={ALL}>Every agent</Option>
             {agents.map((a) => (
               <Option key={a.name} value={a.name}>
                 {a.name}
@@ -377,8 +379,8 @@ export function McpActivity({ sub }: PageProps) {
         </Field>
         <Field className="w-56">
           <FieldLabel htmlFor="calls-server">Server</FieldLabel>
-          <Dropdown id="calls-server" value={server} onChange={setServer}>
-            <Option value="">Every server</Option>
+          <Dropdown id="calls-server" value={server || ALL} onChange={(v) => setServer(v === ALL ? "" : v)}>
+            <Option value={ALL}>Every server</Option>
             {(servers ?? []).map((s) => (
               <Option key={s.id} value={s.slug}>
                 {s.display_name}

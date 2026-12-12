@@ -21,6 +21,8 @@ use super::{ActorType, Described, Kind, Level, Payload, describe};
 
 const TEMPLATE: &str = include_str!("email_template.json");
 const FOOTER: &str = "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console.";
+/// A sign-in alert goes to the person whose codes were guessed, owner or not.
+const SIGN_IN_FOOTER: &str = "You get this email because it is about your own Locksmith account. If you were not signing in, nothing is needed from Locksmith: keep your email account safe.";
 /// The longest subject, in characters.
 const SUBJECT_MAX: usize = 200;
 
@@ -272,6 +274,16 @@ pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Render
         };
         rows.push((label.to_owned(), name.clone()));
     }
+    if p.kind == Kind::SecurityAlert
+        && let Some(count) = p.count
+    {
+        let label = match p.reason.as_deref() {
+            Some("sign_in_failures") => "Codes used up",
+            Some("denied_burst") => "Requests refused",
+            _ => "Events",
+        };
+        rows.push((label.to_owned(), count.to_string()));
+    }
     if let Some(secret) = &p.secret_name {
         rows.push(("Secret".to_owned(), secret.clone()));
     }
@@ -298,7 +310,13 @@ pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Render
     if let Some(href) = &href {
         text.push_str(&format!("\nOpen in Locksmith: {href}\n"));
     }
-    text.push_str(&format!("\n--\n{FOOTER}\n"));
+    let footer = if p.kind == Kind::SecurityAlert && p.reason.as_deref() == Some("sign_in_failures")
+    {
+        SIGN_IN_FOOTER
+    } else {
+        FOOTER
+    };
+    text.push_str(&format!("\n--\n{footer}\n"));
 
     let html = html(&Content {
         workspace: workspace.to_owned(),
@@ -308,7 +326,7 @@ pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Render
         body,
         rows,
         href,
-        footer: FOOTER.to_owned(),
+        footer: footer.to_owned(),
     });
     Rendered {
         subject,
@@ -372,6 +390,39 @@ mod tests {
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: "/access/agents".into(),
         }
+    }
+
+    #[test]
+    fn a_sign_in_alert_counts_the_codes_and_speaks_to_the_person() {
+        let alert = Payload {
+            kind: Kind::SecurityAlert,
+            actor: None,
+            object_name: Some("dana@acme.test".into()),
+            count: Some(3),
+            secret_name: None,
+            host: None,
+            reason: Some("sign_in_failures".into()),
+            occurred_at: "2026-12-03T10:00:00.000Z".into(),
+            link: "/scan/detections".into(),
+        };
+        let mail = render(&alert, "Dana", None);
+        assert_eq!(
+            mail.subject,
+            "Action needed: Repeated failed sign-ins for dana@acme.test"
+        );
+        assert!(mail.html.contains("Codes used up"), "{}", mail.html);
+        assert!(mail.text.contains(SIGN_IN_FOOTER));
+        assert!(!mail.text.contains("you own this workspace"));
+
+        let burst = Payload {
+            reason: Some("denied_burst".into()),
+            object_name: Some("deploy-bot".into()),
+            count: Some(12),
+            ..alert
+        };
+        let mail = render(&burst, "Acme", None);
+        assert!(mail.html.contains("Requests refused"), "{}", mail.html);
+        assert!(mail.text.contains(FOOTER));
     }
 
     #[test]

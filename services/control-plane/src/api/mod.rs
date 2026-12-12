@@ -38,12 +38,13 @@ mod reseal;
 mod responses;
 mod sealed;
 pub(crate) mod secrets;
-mod security;
 mod session;
 mod setup;
 mod shares;
 mod sign_in_code;
 pub(crate) mod versions;
+/// Seals a value as a secret version: a paid build plants decoys with it.
+pub use versions::seal_and_wrap;
 mod workload_identities;
 mod workload_tokens;
 
@@ -106,9 +107,6 @@ pub fn router() -> OpenApiRouter<AppState> {
             default_environments::put
         ))
         .routes(routes!(entitlements::get))
-        .routes(routes!(security::create))
-        .routes(routes!(security::list_decoys))
-        .routes(routes!(security::overview))
         .routes(routes!(agent_profiles::list))
         .routes(routes!(announcements::list))
         .routes(routes!(announcements::seen))

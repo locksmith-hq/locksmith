@@ -354,8 +354,8 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         70,
-        "security_watch",
-        include_str!("../migrations/0070_security_watch.sql"),
+        "security_alerts",
+        include_str!("../migrations/0070_security_alerts.sql"),
     ),
 ];
 

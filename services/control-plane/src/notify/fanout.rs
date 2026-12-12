@@ -197,6 +197,9 @@ fn id_attr(attrs: &str, key: &str) -> Option<Uuid> {
     Uuid::try_parse(v.get(key)?.get("id")?.as_str()?).ok()
 }
 
+/// The detections a paid build may name in `security.alert`; any other `rule` is dropped.
+const ALERT_RULES: &[&str] = &["denied_burst", "sign_in_failures"];
+
 /// A `text` attribute (`{"<key>": {"text": "..."}}`), or `None`.
 fn text_attr(attrs: &str, key: &str) -> Option<String> {
     let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
@@ -321,8 +324,8 @@ async fn payload(
         (secret, host_attr(attrs, "host"), reason)
     } else if kind == Kind::SecurityAlert {
         // The rule, as a code the words switch on.
-        let rule = code_attr(ev.try_get("attrs")?, "rule")
-            .filter(|r| crate::security::Rule::from_key(r).is_some());
+        let rule =
+            code_attr(ev.try_get("attrs")?, "rule").filter(|r| ALERT_RULES.contains(&r.as_str()));
         (None, None, rule)
     } else {
         (None, None, None)

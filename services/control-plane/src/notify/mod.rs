@@ -99,7 +99,8 @@ impl Kind {
             Self::GrantRevoked => "/access/grants",
             Self::RelayDenied | Self::GitDenied => "/access/activity/blocked",
             Self::BindingPinned => "/access/bindings",
-            Self::HoneyTriggered | Self::SecurityAlert => "/security",
+            Self::HoneyTriggered => "/scan/decoys",
+            Self::SecurityAlert => "/scan/detections",
             Self::SignInPassGiven => "/members",
             Self::Test => "/notifications",
         }
@@ -335,7 +336,7 @@ pub fn describe(p: &Payload) -> Described {
             Level::Urgent,
             "Security",
         ),
-        Kind::SecurityAlert => words(
+        Kind::SecurityAlert if p.reason.as_deref() == Some("denied_burst") => words(
             format!(
                 "{} keeps being refused",
                 p.object_name.as_deref().unwrap_or("An agent")
@@ -344,6 +345,16 @@ pub fn describe(p: &Payload) -> Described {
                 "Locksmith refused {} of its requests in a short time. It may be probing for secrets it has no grant to. No secret left Locksmith; check what it was asked to do, and block it if that is not expected.",
                 p.count.unwrap_or(0)
             ),
+            Level::Urgent,
+            "Security",
+        ),
+        // A rule this build has no words for: say what is known and send them to the page.
+        Kind::SecurityAlert => words(
+            match p.object_name.as_deref() {
+                Some(name) => format!("Security alert about {name}"),
+                None => "Security alert".into(),
+            },
+            "A security rule saw unusual activity in this workspace. Open the security page to see what happened.".into(),
             Level::Urgent,
             "Security",
         ),
@@ -401,7 +412,6 @@ pub async fn catch_up(
     mailer: Option<&Arc<dyn mailer::Mailer>>,
     console_url: Option<&str>,
 ) {
-    crate::security::detect::run_org(db, org_id).await;
     fanout::run_org(db, org_id, mailer.is_some()).await;
     if let Some(mailer) = mailer {
         delivery::deliver_org(db, org_id, mailer.as_ref(), console_url).await;

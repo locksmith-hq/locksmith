@@ -710,10 +710,14 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["settings", "Settings", "s_window"],
   ],
   scan: [
-    ["findings", "Findings", "alert"],
-    ["sources", "Sources", "git"],
-    ["rules", "Rules", "shield"],
-    ["settings", "Settings", "s_window"],
+    ["overview", "Overview", "grid", "Watch"],
+    ["decoys", "Decoys", "key", "Watch"],
+    ["detections", "Detections", "alert", "Watch"],
+    ["webhooks", "Webhooks", "relay", "Watch"],
+    ["findings", "Findings", "alert", "Scanning"],
+    ["sources", "Sources", "git", "Scanning"],
+    ["rules", "Rules", "shield", "Scanning"],
+    ["settings", "Settings", "s_window", "Scanning"],
   ],
 };
 
@@ -793,6 +797,14 @@ export const about: Record<string, string> = {
   "secrets/syncs": "Push secrets to where your apps run: CI, cloud secret stores and hosting platforms.",
   "secrets/machines": "CI jobs and workloads that are not AI agents: tokens and workload identity.",
   "secrets/approvals": "Requests waiting for a yes: an agent asking to use a secret for a limited time.",
+  "scan/overview":
+    "Decoys planted, recent security alerts, which detections are on, and the health of the signed audit ledger.",
+  "scan/decoys":
+    "Fake secrets that look real. Anything that reads, shares, syncs or changes one is refused and raises an alert.",
+  "scan/detections":
+    "What raises a security alert: a decoy touched, an agent refused again and again, sign-in codes being guessed.",
+  "scan/webhooks":
+    "Send security alerts to your own HTTPS endpoints, each signed with Ed25519 and the post-quantum ML-DSA-65.",
 };
 
 // Organization roles and what each may do. Built-in roles are fixed; custom ones can be edited.

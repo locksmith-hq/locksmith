@@ -29,16 +29,14 @@ pub enum Feature {
     OwnKey,
     DedicatedDatabase,
     SubOrganizations,
-    /// Security watch: change a detection's threshold, window or switch.
-    SecurityTuning,
-    /// Security watch: send security events to signed HTTPS hooks.
-    SecurityHooks,
+    /// Security watch: decoy secrets, detections and their alerts, tuning and signed hooks.
+    SecurityWatch,
     /// Security watch: block an agent and end its sessions when it trips a detection.
     AutoResponse,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 18] = [
+    pub const ALL: [Feature; 17] = [
         Feature::Groups,
         Feature::Approvals,
         Feature::NotificationChannels,
@@ -54,8 +52,7 @@ impl Feature {
         Feature::OwnKey,
         Feature::DedicatedDatabase,
         Feature::SubOrganizations,
-        Feature::SecurityTuning,
-        Feature::SecurityHooks,
+        Feature::SecurityWatch,
         Feature::AutoResponse,
     ];
 
@@ -77,8 +74,7 @@ impl Feature {
             Feature::OwnKey => "own_key",
             Feature::DedicatedDatabase => "dedicated_database",
             Feature::SubOrganizations => "sub_organizations",
-            Feature::SecurityTuning => "security_tuning",
-            Feature::SecurityHooks => "security_hooks",
+            Feature::SecurityWatch => "security_watch",
             Feature::AutoResponse => "auto_response",
         }
     }

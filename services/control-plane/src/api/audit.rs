@@ -135,6 +135,7 @@ const SECRETS_CODES: &[&str] = &[
     "restriction.",
     "share.",
     "integration.",
+    "kms.",
 ];
 
 /// The codes of the `gateway` area, the same way. `member.agents_blocked` is a block on one user's
@@ -719,6 +720,8 @@ mod tests {
             ("restriction.changed", "secrets"),
             ("share.opened", "secrets"),
             ("integration.sync_ran", "secrets"),
+            ("kms.used", "secrets"),
+            ("kms.key_created", "secrets"),
             ("relay.attempt", "gateway"),
             ("aws.credentials.issued", "gateway"),
             ("binding.pinned", "gateway"),

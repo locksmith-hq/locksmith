@@ -48,6 +48,8 @@ pub enum Kind {
     Binding,
     Connection,
     Sync,
+    KmsKey,
+    KmsGrant,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -62,7 +64,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -87,6 +89,8 @@ impl Kind {
         Self::Binding,
         Self::Connection,
         Self::Sync,
+        Self::KmsKey,
+        Self::KmsGrant,
     ];
 
     /// The prefix before the underscore.
@@ -116,6 +120,8 @@ impl Kind {
             Self::Binding => "bnd",
             Self::Connection => "cnx",
             Self::Sync => "syn",
+            Self::KmsKey => "kms",
+            Self::KmsGrant => "kgr",
         }
     }
 
@@ -146,6 +152,8 @@ impl Kind {
             Self::Binding => "gateway_binding_defs",
             Self::Connection => "integration_connections",
             Self::Sync => "integration_syncs",
+            Self::KmsKey => "kms_keys",
+            Self::KmsGrant => "kms_key_grants",
         }
     }
 
@@ -356,7 +364,10 @@ mod tests {
         let first = include_str!("../migrations/0056_public_ids.sql");
         let registry = include_str!("../migrations/0057_public_id_registry.sql");
         // Tables made later give themselves a public id and register it in their own migration.
-        let later = [include_str!("../migrations/0065_integrations.sql")];
+        let later = [
+            include_str!("../migrations/0065_integrations.sql"),
+            include_str!("../migrations/0073_kms_keys.sql"),
+        ];
         for k in Kind::ALL {
             let own = format!("DEFAULT new_public_id('{}')", k.prefix());
             if later.iter().any(|m| {

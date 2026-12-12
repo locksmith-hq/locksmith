@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ComponentProps } from "react";
 import { cn } from "cn";
-import { Upload } from "lucide-react";
+import { ImageIcon, Upload } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "../avatar";
 import { Button } from "../button";
 
@@ -79,8 +79,9 @@ export function PictureAvatar({ name, src, shape = "circle", className, ...props
   return (
     <Avatar data-shape={shape} className={cn(square && "rounded-md after:rounded-md", className)} {...props}>
       {src ? <AvatarImage src={src} alt={name} className={cn(square && "rounded-md")} /> : null}
-      <AvatarFallback aria-label={src ? undefined : name} className={cn(square && "rounded-md")}>
-        {initials(name)}
+      <AvatarFallback aria-label={src || !name.trim() ? undefined : name} className={cn(square && "rounded-md")}>
+        {/* No name yet (a form not filled in): an image mark, not made-up initials. */}
+        {name.trim() ? initials(name) : <ImageIcon aria-hidden className="size-[45%] text-muted-foreground" />}
       </AvatarFallback>
     </Avatar>
   );
@@ -190,7 +191,7 @@ export function AvatarUpload({
             tabIndex={-1}
             accept={TYPES.join(",")}
             disabled={off}
-            aria-label={`Upload a picture for ${name}`}
+            aria-label={name.trim() ? `Upload a picture for ${name}` : "Upload a picture"}
             onChange={(e) => {
               void take(e.target.files?.[0]);
               e.target.value = "";

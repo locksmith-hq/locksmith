@@ -965,7 +965,11 @@ export function Console() {
         const by = now.holds.find((h) => h.stops.includes("agents"));
         warn(by ? `Agents are still stopped by a hold: ${by.reason}` : "Agents are still stopped.");
       },
-      warn,
+      (message) => {
+        // pauseAgents read the holds again on a refusal, so a hold that blocks Resume shows up.
+        setHolds([...seed.holds.items]);
+        warn(message);
+      },
     );
   // Connected, the Sessions page reads the live sessions again every 15 seconds while it is open, visible and in use
   // (pollingAllowed), so a tab left open does not keep the database awake.

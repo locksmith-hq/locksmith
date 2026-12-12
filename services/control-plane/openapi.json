@@ -296,7 +296,7 @@
             "type": "boolean"
           },
           "blocked_agents": {
-            "description": "Agents blocked from the console right now: blocked on their own (`agents.blocked_until`\nin the future), or connected by a person whose agents are blocked\n(`memberships.agents_blocked_until`). The gateway refuses every token of theirs.",
+            "description": "Agents blocked from the console right now: blocked on their own (`agents.blocked_until`\nin the future), connected by a person whose agents are blocked\n(`memberships.agents_blocked_until`), or connected by a person who is no longer a member\nof the workspace. The gateway refuses every token of theirs.",
             "items": {
               "format": "uuid",
               "type": "string"

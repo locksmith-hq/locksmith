@@ -260,8 +260,9 @@ pub struct AgentAccess {
     /// Token ids whose sessions were revoked within the last hour; the gateway refuses them.
     pub revoked_jtis: Vec<Uuid>,
     /// Agents blocked from the console right now: blocked on their own (`agents.blocked_until`
-    /// in the future), or connected by a person whose agents are blocked
-    /// (`memberships.agents_blocked_until`). The gateway refuses every token of theirs.
+    /// in the future), connected by a person whose agents are blocked
+    /// (`memberships.agents_blocked_until`), or connected by a person who is no longer a member
+    /// of the workspace. The gateway refuses every token of theirs.
     pub blocked_agents: Vec<Uuid>,
 }
 
@@ -311,17 +312,22 @@ pub async fn access(
                 .bind(org_id)
                 .fetch_all(&mut *c)
                 .await?;
-                // Blocked on their own, or the agents of a person whose agents are blocked (a
-                // reconnected client is a new agent, and the person's block covers it too).
+                // Blocked on their own, the agents of a person whose agents are blocked (a
+                // reconnected client is a new agent, and the person's block covers it too), and
+                // the agents of a person who is no longer a member: their agents end with them.
                 let blocked_agents: Vec<Uuid> = sql::query_scalar(
                     "SELECT a.id FROM agents a \
                      LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
+                     CROSS JOIN LATERAL (SELECT coalesce(p.connected_by, \
+                       (SELECT o.created_by FROM agent_oauth_codes o \
+                        WHERE o.agent_id = a.id ORDER BY o.created_at LIMIT 1)) AS person) w \
                      WHERE a.org_id = $1 AND (a.blocked_until > now() OR EXISTS ( \
                        SELECT 1 FROM memberships m \
                        WHERE m.org_id = a.org_id AND m.agents_blocked_until > now() \
-                         AND m.user_id = coalesce(p.connected_by, \
-                           (SELECT o.created_by FROM agent_oauth_codes o \
-                            WHERE o.agent_id = a.id ORDER BY o.created_at LIMIT 1)))) \
+                         AND m.user_id = w.person) \
+                       OR (w.person IS NOT NULL AND NOT EXISTS ( \
+                         SELECT 1 FROM memberships m \
+                         WHERE m.org_id = a.org_id AND m.user_id = w.person))) \
                      ORDER BY a.id",
                 )
                 .bind(org_id)

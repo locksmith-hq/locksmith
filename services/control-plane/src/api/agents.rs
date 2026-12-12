@@ -911,6 +911,8 @@ pub(super) enum Outcome {
     WrongSecret,
     /// A workspace hold stops agents ([`crate::holds`]).
     Held,
+    /// The person who connected the agent is no longer a member of the workspace: their agents end with them.
+    PersonLeft,
     Database(Kind),
     Internal,
 }
@@ -923,6 +925,7 @@ impl Outcome {
             Outcome::UnknownAgent => "unknown_agent",
             Outcome::WrongSecret => "wrong_secret",
             Outcome::Held => "workspace_held",
+            Outcome::PersonLeft => "person_not_member",
             Outcome::Database(_) => "database_error",
             Outcome::Internal => "internal_error",
         }
@@ -933,7 +936,7 @@ impl Outcome {
     pub(super) fn refused(self) -> bool {
         matches!(
             self,
-            Outcome::Malformed | Outcome::UnknownAgent | Outcome::WrongSecret
+            Outcome::Malformed | Outcome::UnknownAgent | Outcome::WrongSecret | Outcome::PersonLeft
         )
     }
 
@@ -942,9 +945,10 @@ impl Outcome {
             Outcome::NoSigningKey => {
                 ApiError::new(Kind::Unavailable, "agent token signing is not configured")
             }
-            Outcome::Malformed | Outcome::UnknownAgent | Outcome::WrongSecret => {
-                ApiError::unauthenticated()
-            }
+            Outcome::Malformed
+            | Outcome::UnknownAgent
+            | Outcome::WrongSecret
+            | Outcome::PersonLeft => ApiError::unauthenticated(),
             Outcome::Held => held_error(),
             Outcome::Database(kind) => ApiError::bare(kind),
             Outcome::Internal => ApiError::bare(Kind::Internal),
@@ -1010,6 +1014,18 @@ pub(super) async fn mint_for(
             .map_err(|e| Outcome::Database(e.kind))?;
         if holds.stopping(crate::holds::stop::AGENTS).is_some() {
             return Err(Outcome::Held);
+        }
+        // A person's agent works only while that person is a member: removing someone (or their
+        // directory deactivating them) ends their agents too, whatever grants they still hold.
+        let left = state
+            .db()
+            .with_org(org_id, move |c| {
+                Box::pin(async move { crate::agent_rights::person_left(c, agent_id).await })
+            })
+            .await
+            .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
+        if left {
+            return Err(Outcome::PersonLeft);
         }
     }
     match (found, verified) {

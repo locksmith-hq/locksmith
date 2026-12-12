@@ -703,6 +703,11 @@ async fn exchange(
                     return Err(super::agents::held_error().into());
                 }
                 let agent_id: Uuid = row.try_get("agent_id")?;
+                // The person who approved it has left the workspace since: their agents end with
+                // them. The refusal rolls back, so the code stays unused, as for a hold.
+                if crate::agent_rights::person_left(&mut *c, agent_id).await? {
+                    return Err(TokenError::Grant(BAD_CODE));
+                }
                 let (secret, hash) = agents::new_enrollment(org_id, agent_id).await?;
                 let updated = sql::query(
                     "UPDATE agents SET enrollment_hash = $2, updated_at = now() WHERE id = $1",

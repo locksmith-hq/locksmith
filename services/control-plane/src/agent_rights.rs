@@ -80,6 +80,25 @@ pub async fn agent_people(
     }))
 }
 
+/// Whether the agent is a person's agent and that person is no longer a member of the bound
+/// workspace. Their agents end with their membership: no token is minted for them, and the gateway
+/// refuses them. A service agent (no person) never counts.
+pub async fn person_left(c: &mut PgConnection, agent_id: Uuid) -> Result<bool, sql::Error> {
+    sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agents a \
+           LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
+           CROSS JOIN LATERAL (SELECT coalesce(p.connected_by, (SELECT o.created_by \
+             FROM agent_oauth_codes o WHERE o.agent_id = a.id \
+             ORDER BY o.created_at LIMIT 1)) AS person) w \
+           WHERE a.id = $1 AND w.person IS NOT NULL AND NOT EXISTS ( \
+             SELECT 1 FROM memberships m \
+             WHERE m.org_id = a.org_id AND m.user_id = w.person))",
+    )
+    .bind(agent_id)
+    .fetch_one(c)
+    .await
+}
+
 /// When the person's agents are blocked in the bound workspace (`memberships.agents_blocked_until`):
 /// `None` when they are not, `Some(None)` for a block that lasts until someone unblocks them.
 /// While it lasts, the gateway refuses every agent the person connected and the Connect page makes

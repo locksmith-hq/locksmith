@@ -113,6 +113,14 @@ test("an address with no page answers 404 with the not-found page", async ({ pag
   await expect(page).toHaveURL(/\/self-hosting\/$/);
 });
 
+test("a section's address with no page of its own goes to the section's first page", async ({ page }) => {
+  await page.goto("/get-started/");
+  await expect(page).toHaveURL(/\/get-started\/introduction\/$/);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.goto("/reference/");
+  await expect(page).toHaveURL(/\/reference\/cli\/$/);
+});
+
 test("every page has a Markdown copy, and the site has a sitemap and llms.txt", async ({ page, request }) => {
   await page.goto("/self-hosting/upgrade/");
   const md = await page.getByRole("link", { name: "View as Markdown" }).getAttribute("href");

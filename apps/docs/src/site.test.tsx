@@ -1,7 +1,7 @@
 import { renderToString } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 
-import { checkLinks, checkNav, searchIndex } from "../build.mjs";
+import { checkLinks, checkNav, redirectPage, searchIndex, sectionRedirects } from "../build.mjs";
 import { frontMatter, resolveLink, routeOf, slugger } from "../lib/core.mjs";
 import { readPages } from "../lib/pages.mjs";
 import { App } from "./App";
@@ -34,6 +34,27 @@ describe("addresses and links", () => {
     const { data, body } = frontMatter("---\nplans: [team, enterprise]\nstatus: beta\n---\n# T\n");
     expect(data).toEqual({ plans: ["team", "enterprise"], status: "beta" });
     expect(body).toBe("# T\n");
+  });
+});
+
+describe("section addresses", () => {
+  test("a section with no page of its own goes to its first page", () => {
+    const redirects = sectionRedirects(readPages(), SECTIONS);
+    expect(redirects).toContainEqual({ from: "/get-started/", to: "/get-started/introduction/" });
+    expect(redirects.map((r: { from: string }) => r.from)).not.toContain("/self-hosting/");
+    expect(redirects.map((r: { from: string }) => r.from).sort()).toEqual(
+      SECTIONS.map((s) => `/${s.id}/`)
+        .filter((r) => r !== "/self-hosting/")
+        .sort(),
+    );
+  });
+
+  test("the redirect page", () => {
+    const html = redirectPage("/docs/get-started/introduction/", "https://example.com/docs/get-started/introduction/");
+    expect(html).toContain('content="0; url=/docs/get-started/introduction/"');
+    expect(html).toContain('<link rel="canonical" href="https://example.com/docs/get-started/introduction/" />');
+    expect(html).toContain('<meta name="robots" content="noindex" />');
+    expect(html).toContain('location.replace("/docs/get-started/introduction/" + location.hash)');
   });
 });
 

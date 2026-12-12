@@ -2,7 +2,8 @@
 //   1. checks the self-hosting Settings reference against the code and its generated tables (--write-settings
 //      rewrites them, as `npm run gen` does);
 //   2. builds the browser bundle and a prerender bundle with Vite (vite.config.ts);
-//   3. renders every page under content/ to dist/<address>/index.html, plus 404.html;
+//   3. renders every page under content/ to dist/<address>/index.html, plus 404.html, and a redirect at each
+//      section's address that has no page of its own (/get-started/ -> the section's first page);
 //   4. writes search.json, sitemap.xml, robots.txt, llms.txt, llms-full.txt and a .md copy of every page;
 //   5. fails on a page in no section, a section naming a missing page, or a link to a page or anchor that does
 //      not exist.
@@ -84,6 +85,36 @@ export function checkLinks(rendered, base) {
   return problems;
 }
 
+/** The section addresses with no page of their own (`/get-started/`), each with the section's first page to go to. */
+export function sectionRedirects(pages, sections) {
+  const routes = new Set(pages.map((p) => p.route));
+  const first = (items) => items[0]?.route;
+  return sections
+    .map((s) => ({ from: `/${s.id}/`, to: s.groups.map((g) => first(g.items)).find(Boolean) }))
+    .filter((r) => r.to && !routes.has(r.from));
+}
+
+/** A page that sends the browser on to `to`, a path on this site (a static host has no server-side redirects);
+ * `canonical` is its full address. */
+export function redirectPage(to, canonical) {
+  const t = escapeAttr(to);
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Locksmith docs</title>
+    <meta name="robots" content="noindex" />
+    <link rel="canonical" href="${escapeAttr(canonical)}" />
+    <meta http-equiv="refresh" content="0; url=${t}" />
+    <script>location.replace(${JSON.stringify(to).replace(/</g, "\\u003c")} + location.hash);</script>
+  </head>
+  <body>
+    <p><a href="${t}">Continue to the docs</a></p>
+  </body>
+</html>
+`;
+}
+
 /** The plain-text index the site searches in the browser (src/search-index.ts reads it). */
 export function searchIndex(pages, sectionOf) {
   return pages.flatMap((p) =>
@@ -155,6 +186,11 @@ async function build() {
     writeFileSync(md, `# ${page.title}\n\n${page.description}\n\n${copyBody(page)}`);
   }
   writeFileSync(join(dist, "404.html"), fill("/404/", await server.render("/404/"), null));
+  for (const { from, to } of sectionRedirects(pages, SECTIONS)) {
+    const file = join(dist, from, "index.html");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, redirectPage(`${base.replace(/\/$/, "")}${to}`, pageUrl(to)));
+  }
 
   problems.push(...checkLinks(rendered, base));
   if (problems.length) {

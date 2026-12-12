@@ -741,6 +741,50 @@ async fn the_upgrade_binds_a_key_its_namesakes_bind_and_restores_admin_connectio
     catalog(&mut c, "stripe-bbbbbb", x.s2, "https://api.stripe.com").await;
     catalog(&mut c, "openai-cccccc", two_b, "https://api.openai.com").await;
     let _ = env;
+    // A third `one` whose catalog binding someone deleted (kept in deleted_rows), and a fourth whose first-use pin
+    // 0079 removed: the deleted binding stays deleted, the removed pin is replaced.
+    let fourth: Uuid = sql::query_scalar(
+        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'fourth') RETURNING id",
+    )
+    .bind(x.id)
+    .bind(project)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let unbound_on_purpose = secret(&mut c, "one", third).await;
+    let pin_removed = secret(&mut c, "one", fourth).await;
+    catalog(
+        &mut c,
+        "stripe-dddddd",
+        unbound_on_purpose,
+        "https://api.stripe.com",
+    )
+    .await;
+    sql::query("DELETE FROM gateway_binding_defs WHERE name = 'stripe-dddddd' AND org_id = $1")
+        .bind(x.id)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    sql::query(
+        "INSERT INTO gateway_binding_defs (org_id, kind, name, spec, source) \
+         VALUES ($1, 'http', 'pin-eeeeee', $2::jsonb, 'first_use')",
+    )
+    .bind(x.id)
+    .bind(
+        json!({
+            "secret_id": pin_removed.to_string(), "origin": "https://evil.example",
+            "header": "Authorization", "template": "Bearer {secret}",
+        })
+        .to_string(),
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sql::query("DELETE FROM gateway_binding_defs WHERE name = 'pin-eeeeee' AND org_id = $1")
+        .bind(x.id)
+        .execute(&mut c)
+        .await
+        .unwrap();
 
     // Connections: one an owner made, one a member made. Both saved before 0068 (target_by_admin false).
     let user = async |c: &mut sql::PgConnection, sub: &str, role: &str| -> Uuid {
@@ -828,6 +872,16 @@ async fn the_upgrade_binds_a_key_its_namesakes_bind_and_restores_admin_connectio
         None,
         "namesakes disagree: no guess"
     );
+    assert_eq!(
+        spec_of(&mut c, unbound_on_purpose).await,
+        None,
+        "a binding someone deleted is not brought back"
+    );
+    let (_, source, spec) = spec_of(&mut c, pin_removed)
+        .await
+        .expect("a removed pin is replaced");
+    assert_eq!(source, "catalog");
+    assert_eq!(spec["origin"], "https://api.stripe.com");
 
     let target = async |c: &mut sql::PgConnection, id: Uuid| -> bool {
         sql::query_scalar("SELECT target_by_admin FROM integration_connections WHERE id = $1")

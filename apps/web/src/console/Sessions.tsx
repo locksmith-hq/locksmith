@@ -228,6 +228,8 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
       {empty ? null : (
         <FilterBar
           className="mb-4"
+          // The bar unmounts while the list is empty (another project in scope): it comes back showing the picks still applied.
+          defaultValue={filters}
           onChange={setFilters}
           filters={[
             { key: "person", label: "User", options: options((r) => personOf(r.agent)) },

@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { Sessions, type SessionsDb } from "./Sessions";
+import type { Session } from "./data";
 
 const db = (over: Partial<SessionsDb> = {}): SessionsDb => ({
   sessions: [],
@@ -28,4 +29,26 @@ test("an empty, paused Sessions page offers only Resume agents", () => {
   expect(screen.queryByRole("link", { name: "Connect an AI tool" })).toBeNull();
   resume[0]!.click();
   expect(d.resume).toHaveBeenCalled();
+});
+
+test("filters picked before the list emptied are still shown when sessions come back", () => {
+  const now = Math.floor(Date.now() / 1000);
+  const one: Session = {
+    id: "s1",
+    agent: "ci-bot",
+    project: "",
+    env: "",
+    secrets: [],
+    started: now - 60,
+    expires: now + 600,
+    state: "active",
+  };
+  const { rerender } = render(<Sessions db={db({ sessions: [one] })} />);
+  fireEvent.click(screen.getByRole("button", { name: "Status" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Ended" }));
+  expect(screen.getByRole("button", { name: "Clear filters" })).toBeTruthy();
+  rerender(<Sessions db={db()} />);
+  expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+  rerender(<Sessions db={db({ sessions: [one] })} />);
+  expect(screen.getByRole("button", { name: "Clear filters" })).toBeTruthy();
 });

@@ -407,8 +407,8 @@ export function LiveSyncs({ project, say }: PageProps) {
         setSyncs(ys ?? []);
         setLoaded(true);
       },
-      (e: Error & { problem?: { status?: number } }) => {
-        if (e.problem?.status === 403) setDenied(true);
+      (e: Error & { status?: number; problem?: { status?: number } }) => {
+        if ((e.status ?? e.problem?.status) === 403) setDenied(true);
         else setFailed(e.message);
         setLoaded(true);
       },

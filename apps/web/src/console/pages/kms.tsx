@@ -1,5 +1,6 @@
 // KMS (product id "keys"): the keys Locksmith holds, who may use them, what was done with them, and the rules around them.
 // Keys, clients (with their permissions), the activity log and settings live in module-level stores, so every page agrees.
+// This is the sample; its keys use only the key types the KMS really makes. With the control plane, ./kms-live.tsx.
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
@@ -29,15 +30,25 @@ import {
   type Pages,
 } from "../kit";
 import { connections } from "../data";
+import { isLive } from "../live";
+import { LiveActivity, LiveClients, LiveKeys, LiveSettings, QuantumBadge } from "./kms-live";
+import {
+  DEFAULT_SPEC,
+  OLD_VERSION,
+  SPECS,
+  USAGE_LABEL,
+  opLabel,
+  orderOps,
+  safetyOf,
+  specInfo,
+  specOps,
+  type Op,
+  type Spec,
+} from "./kms-live-data";
 import "../settings.css";
 import "./kms.css";
 
-type Op = "encrypt" | "decrypt" | "sign" | "verify";
-const OPS: Op[] = ["encrypt", "decrypt", "sign", "verify"];
-const USE = { crypt: "Encrypt and decrypt", sign: "Sign and verify" } as const;
-const opsOf = (use: keyof typeof USE): Op[] => (use === "crypt" ? ["encrypt", "decrypt"] : ["sign", "verify"]);
-const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
-const NOT_ALLOWED = (op: Op) => `Not allowed to ${op} with this key`;
+const NOT_ALLOWED = (op: Op) => `Not allowed to ${opLabel(op).toLowerCase()} with this key`;
 const DISABLED = "Key is disabled";
 
 interface Version {
@@ -47,8 +58,8 @@ interface Version {
 interface Key {
   id: string;
   name: string;
-  use: keyof typeof USE;
-  algo: string;
+  /** One of the key types the KMS really makes (./kms-live-data.ts). */
+  spec: Spec;
   versions: Version[];
   every: number | null;
   enabled: boolean;
@@ -59,8 +70,7 @@ const KEYS: Key[] = [
   {
     id: "key_7f3a",
     name: "customer-data",
-    use: "crypt",
-    algo: "AES 256",
+    spec: "aes-256-gcm",
     versions: [v(3, 21), v(2, 111), v(1, 201)],
     every: 90,
     enabled: true,
@@ -69,8 +79,7 @@ const KEYS: Key[] = [
   {
     id: "key_2c91",
     name: "invoice-signing",
-    use: "sign",
-    algo: "Ed25519",
+    spec: "ed25519+ml-dsa-65",
     versions: [v(2, 40), v(1, 220)],
     every: 180,
     enabled: true,
@@ -79,8 +88,7 @@ const KEYS: Key[] = [
   {
     id: "key_b04e",
     name: "backup-archive",
-    use: "crypt",
-    algo: "AES 256",
+    spec: "aes-256-gcm",
     versions: [v(1, 150)],
     every: null,
     enabled: true,
@@ -89,8 +97,7 @@ const KEYS: Key[] = [
   {
     id: "key_5d18",
     name: "session-tokens",
-    use: "sign",
-    algo: "HMAC SHA 256",
+    spec: "hmac-sha-256",
     versions: [v(5, 41), v(4, 71), v(3, 101)],
     every: 30,
     enabled: true,
@@ -99,8 +106,7 @@ const KEYS: Key[] = [
   {
     id: "key_e6a2",
     name: "webhook-signing",
-    use: "sign",
-    algo: "ECDSA P-256",
+    spec: "ml-dsa-65",
     versions: [v(2, 75), v(1, 300)],
     every: null,
     enabled: true,
@@ -109,8 +115,7 @@ const KEYS: Key[] = [
   {
     id: "key_91cd",
     name: "pii-vault",
-    use: "crypt",
-    algo: "AES 256",
+    spec: "aes-256-gcm",
     versions: [v(4, 95), v(3, 185), v(2, 275), v(1, 365)],
     every: 90,
     enabled: true,
@@ -119,8 +124,7 @@ const KEYS: Key[] = [
   {
     id: "key_3b77",
     name: "legacy-export",
-    use: "crypt",
-    algo: "RSA 3072",
+    spec: "x-wing",
     versions: [v(1, 520)],
     every: null,
     enabled: false,
@@ -129,8 +133,7 @@ const KEYS: Key[] = [
   {
     id: "key_a8f0",
     name: "old-license-signing",
-    use: "sign",
-    algo: "Ed25519",
+    spec: "ed25519",
     versions: [v(2, 400), v(1, 700)],
     every: null,
     enabled: false,
@@ -160,7 +163,11 @@ const CLIENTS: Client[] = [
     kind: "Service",
     about: "Customer checkout and sessions",
     icon: "http",
-    perms: { "customer-data": ["encrypt", "decrypt"], "session-tokens": ["sign", "verify"], "pii-vault": ["encrypt"] },
+    perms: {
+      "customer-data": ["encrypt", "decrypt"],
+      "session-tokens": ["generate_mac", "verify_mac"],
+      "pii-vault": ["encrypt"],
+    },
   },
   {
     name: "webhook-relay",
@@ -223,7 +230,7 @@ const a = (m: number, text: string, key: string, about?: string): Entry => ({
   about,
 });
 const LOG: Entry[] = [
-  e(0.5, "checkout-api", "sign", "session-tokens", 5),
+  e(0.5, "checkout-api", "generate_mac", "session-tokens", 5),
   e(1, "checkout-api", "decrypt", "customer-data", 3),
   e(2, "checkout-api", "encrypt", "customer-data", 3),
   e(4, "review-bot", "sign", "invoice-signing", 2, NOT_ALLOWED("sign")),
@@ -233,7 +240,7 @@ const LOG: Entry[] = [
   e(31, "checkout-api", "decrypt", "legacy-export", 1, DISABLED),
   e(95, "webhook-relay", "sign", "webhook-signing", 2),
   e(180, "ci-deploy", "sign", "webhook-signing", 2, NOT_ALLOWED("sign")),
-  e(300, "billing-service", "encrypt", "old-license-signing", 2, DISABLED),
+  e(300, "billing-service", "sign", "old-license-signing", 2, DISABLED),
   e(610, "nightly-backup", "encrypt", "backup-archive", 1),
   a(1000, "Allowed verify on invoice-signing for codex-billing", "invoice-signing", "codex-billing"),
   e(1440, "nightly-backup", "encrypt", "backup-archive", 1),
@@ -352,13 +359,12 @@ function useKms(say: (n: string) => void) {
       patch(k.name, (x) => ({ ...x, every: n }));
       admin(`Changed rotation of ${k.name} to ${every(n).toLowerCase()}`, k.name);
     },
-    createKey(name: string, use: keyof typeof USE, rot: number | null) {
+    createKey(name: string, spec: Spec, rot: number | null) {
       setKeys((ks) => [
         {
           id: `key_${(0x4e00 + ks.length * 37).toString(16)}`,
           name,
-          use,
-          algo: use === "sign" ? "Ed25519" : "AES 256",
+          spec,
           versions: [{ n: 1, created: NOW }],
           every: rot,
           enabled: true,
@@ -453,7 +459,7 @@ function LogTable({ rows, kms }: { rows: Entry[]; kms: Kms }) {
             <TableRow key={`${r.at}-${i}`}>
               <TableCell className="text-muted-foreground">{ago(r.at)}</TableCell>
               <TableCell>{r.kind === "op" ? kms.clientLink(r.client) : "You"}</TableCell>
-              <TableCell>{r.kind === "op" ? r.op : r.text}</TableCell>
+              <TableCell>{r.kind === "op" ? opLabel(r.op!) : r.text}</TableCell>
               <TableCell>
                 {r.key ? (
                   <>
@@ -491,15 +497,16 @@ function LogTable({ rows, kms }: { rows: Entry[]; kms: Kms }) {
 /** Every operation on every key for one client, as checkboxes. Editing here is editing the key's own client list. */
 function Matrix({ client, kms }: { client: Client; kms: Kms }) {
   const live = kms.keys.filter((k) => !k.deleteAt);
+  const cols = orderOps(live.flatMap((k) => specOps(k.spec)));
   return (
     <Table className="matrix">
       <caption className="sr-only">Operations {client.name} may do, per key</caption>
       <TableHeader>
         <TableRow>
           <TableHead>Key</TableHead>
-          {OPS.map((o) => (
+          {cols.map((o) => (
             <TableHead key={o} className="c">
-              {cap(o)}
+              {opLabel(o)}
             </TableHead>
           ))}
         </TableRow>
@@ -511,16 +518,16 @@ function Matrix({ client, kms }: { client: Client; kms: Kms }) {
               {kms.keyLink(k.name)}
               {!k.enabled && <span className="text-muted-foreground"> (disabled)</span>}
             </TableHead>
-            {OPS.map((o) => (
+            {cols.map((o) => (
               <TableCell key={o} className="c">
-                {opsOf(k.use).includes(o) ? (
+                {specOps(k.spec).includes(o) ? (
                   <Checkbox
-                    aria-label={`${client.name} may ${o} with ${k.name}`}
+                    aria-label={`${client.name} may ${opLabel(o).toLowerCase()} with ${k.name}`}
                     checked={!!client.perms[k.name]?.includes(o)}
                     onCheckedChange={(on) => kms.setPerm(client.name, k.name, o, on === true)}
                   />
                 ) : (
-                  <span className="na" title={`${k.name} is for ${USE[k.use].toLowerCase()}`}>
+                  <span className="na" title={`${k.name} is for ${USAGE_LABEL[specInfo(k.spec).usage].toLowerCase()}`}>
                     n/a
                   </span>
                 )}
@@ -539,6 +546,7 @@ function Keys({ say, sub }: PageProps) {
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
+  const [spec, setSpec] = useState<Spec>(DEFAULT_SPEC);
   if (sub) return <KeyDetail name={decodeURIComponent(sub)} say={say} />;
   const rows = kms.keys.filter((k) => k.name.includes(q.trim().toLowerCase()));
   const create = (ev: React.FormEvent<HTMLFormElement>) => {
@@ -547,7 +555,7 @@ function Keys({ say, sub }: PageProps) {
     const name = cleanName(String(f.get("name")));
     if (!name) return setErr("Give the key a name using letters, numbers or dashes.");
     if (kms.keyBy(name)) return setErr(`A key named ${name} already exists.`);
-    kms.createKey(name, f.get("use") === "sign" ? "sign" : "crypt", kms.cfg.rotation || null);
+    kms.createKey(name, spec, kms.cfg.rotation || null);
     setAdding(false);
     setErr("");
     location.hash = keyHref(name);
@@ -576,10 +584,14 @@ function Keys({ say, sub }: PageProps) {
                 <Input name="name" required autoFocus placeholder="order-data" autoComplete="off" spellCheck={false} />
               </Label>
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Used for
-                <Dropdown name="use">
-                  <Option value="crypt">{USE.crypt} (AES 256)</Option>
-                  <Option value="sign">{USE.sign} (Ed25519)</Option>
+                Key type
+                <Dropdown aria-label="Key type" value={spec} onChange={(x) => setSpec(x as Spec)}>
+                  {SPECS.map((x) => (
+                    <Option key={x.spec} value={x.spec}>
+                      {x.name} · {USAGE_LABEL[x.usage]}
+                      {safetyOf(x.safety).safe ? "" : " (not quantum-safe)"}
+                    </Option>
+                  ))}
                 </Dropdown>
               </Label>
               <Button type="submit">Create key</Button>
@@ -594,6 +606,12 @@ function Keys({ say, sub }: PageProps) {
                 Cancel
               </Button>
             </div>
+            <p className="hint flex flex-wrap items-center gap-2">
+              <QuantumBadge safety={specInfo(spec).safety} />
+              <span>
+                {specInfo(spec).about} {safetyOf(specInfo(spec).safety).about}
+              </span>
+            </p>
             {err && (
               <p className="kms-warn" role="alert">
                 {err}
@@ -628,8 +646,7 @@ function Keys({ say, sub }: PageProps) {
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
-                <TableHead>Used for</TableHead>
-                <TableHead>Algorithm</TableHead>
+                <TableHead>Type</TableHead>
                 <TableHead>Version</TableHead>
                 <TableHead>Rotation</TableHead>
                 <TableHead>Last used</TableHead>
@@ -647,8 +664,14 @@ function Keys({ say, sub }: PageProps) {
                         {k.name}
                       </a>
                     </TableCell>
-                    <TableCell>{USE[k.use]}</TableCell>
-                    <TableCell>{k.algo}</TableCell>
+                    <TableCell>
+                      <div className="grid gap-1">
+                        <span>
+                          {specInfo(k.spec).name} <QuantumBadge safety={specInfo(k.spec).safety} />
+                        </span>
+                        <span className="text-xs text-muted-foreground">{USAGE_LABEL[specInfo(k.spec).usage]}</span>
+                      </div>
+                    </TableCell>
                     <TableCell className="mono">v{k.versions[0]!.n}</TableCell>
                     <TableCell>
                       {every(k.every)}
@@ -697,13 +720,17 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
   const s = state(k);
   const late = overdue(k);
   const cur = k.versions[0]!;
-  const ops = opsOf(k.use);
+  const ops = specOps(k.spec);
+  const info = specInfo(k.spec);
   const next = k.every ? cur.created + k.every * DAY : null;
   return (
     <section className="kms-stack">
       <div>
         <Crumbs trail={[["Keys", back], [k.name]]} />
-        <Head title={k.name} sub={`${USE[k.use]} key, ${k.algo}. It is held inside Locksmith and never shown.`}>
+        <Head
+          title={k.name}
+          sub={`${USAGE_LABEL[info.usage]} key, ${info.name}. It is held inside Locksmith and never shown.`}
+        >
           <Button type="button" disabled={!k.enabled || !!k.deleteAt} onClick={() => kms.rotate(k)}>
             <Icon name="rotate" />
             Rotate now
@@ -730,6 +757,12 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
               <span className="kms-st" data-s={s.s}>
                 {s.t}
               </span>
+            </dd>
+          </div>
+          <div>
+            <dt>Type</dt>
+            <dd>
+              {info.name} <QuantumBadge safety={info.safety} />
             </dd>
           </div>
           <div>
@@ -825,7 +858,7 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
         <h2>Versions</h2>
         <p className="text-muted-foreground">
           New data always uses the current version. Older versions are kept only to{" "}
-          {k.use === "crypt" ? "decrypt" : "verify"} what they already protected.
+          {info.usage === "encrypt_decrypt" ? "decrypt" : "check"} what they already protected.
         </p>
         <ul className="m-0 mb-2.5 p-0 list-none">
           {k.versions.map((x, i) => (
@@ -835,9 +868,7 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
               {i === 0 ? (
                 <span className="kms-cur">Current</span>
               ) : (
-                <span className="text-muted-foreground kms-old">
-                  {k.use === "crypt" ? "Decrypt only" : "Verify only"}
-                </span>
+                <span className="text-muted-foreground kms-old">{OLD_VERSION[info.usage]}</span>
               )}
             </li>
           ))}
@@ -861,7 +892,7 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
                 <TableHead>Client</TableHead>
                 {ops.map((o) => (
                   <TableHead key={o} className="c">
-                    {cap(o)}
+                    {opLabel(o)}
                   </TableHead>
                 ))}
               </TableRow>
@@ -875,7 +906,7 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
                   {ops.map((o) => (
                     <TableCell key={o} className="c">
                       <Checkbox
-                        aria-label={`${c.name} may ${o} with ${k.name}`}
+                        aria-label={`${c.name} may ${opLabel(o).toLowerCase()} with ${k.name}`}
                         checked={!!c.perms[k.name]?.includes(o)}
                         onCheckedChange={(on) => kms.setPerm(c.name, k.name, o, on === true)}
                       />
@@ -924,7 +955,7 @@ function ClientDetail({ name, say }: { name: string; say: (n: string) => void })
       </span>
     ) : (
       <Button variant="outline" size="sm" type="button" onClick={() => kms.setPerm(c.name, k.name, x.op!, true)}>
-        Allow {x.op} on {k.name}
+        Allow {opLabel(x.op).toLowerCase()} on {k.name}
       </Button>
     );
   };
@@ -976,7 +1007,7 @@ function ClientDetail({ name, say }: { name: string; say: (n: string) => void })
                   <TableRow key={`${x.at}-${i}`}>
                     <TableCell className="text-muted-foreground">{ago(x.at)}</TableCell>
                     <TableCell>
-                      {x.op} {kms.keyLink(x.key)}
+                      {opLabel(x.op!)} {kms.keyLink(x.key)}
                     </TableCell>
                     <TableCell>
                       <span className="outcome" data-o="denied">
@@ -1304,9 +1335,10 @@ function Settings({ say }: PageProps) {
   );
 }
 
+// Connected to the control plane, each page reads and changes real keys (./kms-live.tsx); otherwise the sample above.
 export const pages: Pages = {
-  "keys/keys": Keys,
-  "keys/clients": Clients,
-  "keys/activity": Activity,
-  "keys/settings": Settings,
+  "keys/keys": (props) => (isLive() ? <LiveKeys {...props} /> : <Keys {...props} />),
+  "keys/clients": (props) => (isLive() ? <LiveClients {...props} /> : <Clients {...props} />),
+  "keys/activity": (props) => (isLive() ? <LiveActivity {...props} /> : <Activity {...props} />),
+  "keys/settings": (props) => (isLive() ? <LiveSettings {...props} /> : <Settings {...props} />),
 };

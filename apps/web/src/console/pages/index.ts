@@ -30,9 +30,11 @@ export const pageFor = (key: string) => PAGES[key] ?? paid.pages[key];
 // page still runs on example data, which must never appear in a real workspace, where it would read as the
 // organization's own: with the API connected, those pages say they are not connected yet instead.
 // History is sample-only; Syncs reads connections and syncs from the API: on a real workspace they are left out of the menu.
+// The KMS pages switch to the API's keys, grants and KMS audit events (./kms-live.tsx).
 const LIVE: ReadonlySet<string> = new Set([
   ...Object.keys(access),
   ...Object.keys(bindings),
+  ...Object.keys(kms),
   "hub/notifications",
   "secrets/syncs",
 ]);

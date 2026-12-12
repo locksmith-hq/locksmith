@@ -100,6 +100,15 @@ export type ConnectionUpdate = components["schemas"]["ConnectionUpdate"];
 export type Sync = components["schemas"]["Sync"];
 export type NewSync = components["schemas"]["NewSync"];
 export type SyncUpdate = components["schemas"]["SyncUpdate"];
+/** A KMS key: its spec, usage, state and versions. Never key material. */
+export type KmsKey = components["schemas"]["KmsKey"];
+export type NewKmsKey = components["schemas"]["NewKmsKey"];
+export type KmsKeyUpdate = components["schemas"]["KmsKeyUpdate"];
+export type KmsKeyVersion = components["schemas"]["KmsKeyVersion"];
+/** An agent's right to run some of a key's operations. */
+export type KmsGrant = components["schemas"]["KmsGrant"];
+export type NewKmsGrant = components["schemas"]["NewKmsGrant"];
+export type KmsGrantUpdate = components["schemas"]["KmsGrantUpdate"];
 /** The bound workspace's plan, its paid features, its limits (null is unlimited) and what it uses (T12). */
 export type Entitlements = Json<paths["/v1/entitlements"]["get"]["responses"][200]>;
 export type DefaultEnvironment = Json<
@@ -401,6 +410,23 @@ export interface Client {
   deleteSync(syncId: string): Promise<void>;
   /** Runs a sync now through the gateway; the answer carries the run's state and counts. */
   runSync(syncId: string): Promise<Sync>;
+  /** A project's KMS keys, by name (the project's viewers). */
+  listKmsKeys(projectId: string): Promise<KmsKey[]>;
+  createKmsKey(body: NewKmsKey): Promise<KmsKey>;
+  getKmsKey(keyId: string): Promise<KmsKey>;
+  /** Description, on/off, retiring old versions and the rotation schedule (`rotation_days` 0 turns it off). */
+  updateKmsKey(keyId: string, body: KmsKeyUpdate): Promise<KmsKey>;
+  /** Makes a new primary version; older ones still decrypt and verify until retired. */
+  rotateKmsKey(keyId: string): Promise<KmsKey>;
+  /** Marks the key pending deletion; it is gone for good after `waitingDays` (7 to 30, default 30). */
+  scheduleKmsKeyDeletion(keyId: string, waitingDays?: number): Promise<KmsKey>;
+  /** Takes a pending deletion back; the key comes back disabled. */
+  cancelKmsKeyDeletion(keyId: string): Promise<KmsKey>;
+  listKmsKeyVersions(keyId: string): Promise<KmsKeyVersion[]>;
+  listKmsGrants(keyId: string): Promise<KmsGrant[]>;
+  createKmsGrant(keyId: string, body: NewKmsGrant): Promise<KmsGrant>;
+  updateKmsGrant(keyId: string, grantId: string, body: KmsGrantUpdate): Promise<KmsGrant>;
+  deleteKmsGrant(keyId: string, grantId: string): Promise<void>;
   /** Restrict a secret, or open it to its project again (workspace owners and admins, project admins). */
   setSecretRestricted(projectId: string, envId: string, secretId: string, restricted: boolean): Promise<void>;
   /** Restrict every secret of an environment, or open them again. */
@@ -673,6 +699,31 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       await run(c.DELETE("/v1/syncs/{sync_id}", { params: { path: { sync_id } } }));
     },
     runSync: (sync_id) => run(c.POST("/v1/syncs/{sync_id}/run", { params: { path: { sync_id } } })),
+    listKmsKeys: async (project_id) =>
+      (await run(c.GET("/v1/projects/{project_id}/kms/keys", { params: { path: { project_id } } }))).items,
+    createKmsKey: (body) => run(c.POST("/v1/kms/keys", { body })),
+    getKmsKey: (key_id) => run(c.GET("/v1/kms/keys/{key_id}", { params: { path: { key_id } } })),
+    updateKmsKey: (key_id, body) => run(c.PATCH("/v1/kms/keys/{key_id}", { params: { path: { key_id } }, body })),
+    rotateKmsKey: (key_id) => run(c.POST("/v1/kms/keys/{key_id}/rotate", { params: { path: { key_id } } })),
+    scheduleKmsKeyDeletion: (key_id, waiting_days) =>
+      run(
+        c.POST("/v1/kms/keys/{key_id}/deletion", {
+          params: { path: { key_id } },
+          body: waiting_days === undefined ? {} : { waiting_days },
+        }),
+      ),
+    cancelKmsKeyDeletion: (key_id) => run(c.DELETE("/v1/kms/keys/{key_id}/deletion", { params: { path: { key_id } } })),
+    listKmsKeyVersions: async (key_id) =>
+      (await run(c.GET("/v1/kms/keys/{key_id}/versions", { params: { path: { key_id } } }))).items,
+    listKmsGrants: async (key_id) =>
+      (await run(c.GET("/v1/kms/keys/{key_id}/grants", { params: { path: { key_id } } }))).items,
+    createKmsGrant: (key_id, body) =>
+      run(c.POST("/v1/kms/keys/{key_id}/grants", { params: { path: { key_id } }, body })),
+    updateKmsGrant: (key_id, grant_id, body) =>
+      run(c.PATCH("/v1/kms/keys/{key_id}/grants/{grant_id}", { params: { path: { key_id, grant_id } }, body })),
+    deleteKmsGrant: async (key_id, grant_id) => {
+      await run(c.DELETE("/v1/kms/keys/{key_id}/grants/{grant_id}", { params: { path: { key_id, grant_id } } }));
+    },
     setSecretRestricted: async (project_id, environment_id, secret_id, restricted) => {
       await run(
         c.PUT("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/restricted", {

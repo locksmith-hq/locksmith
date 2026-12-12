@@ -242,6 +242,81 @@ describe("console client", () => {
     ]);
   });
 
+  it("manages KMS keys, their versions and grants with the right methods and paths", async () => {
+    const key = { id: "k1", name: "orders", spec: "aes-256-gcm", state: "enabled" };
+    const grant = { id: "g1", key_id: "k1", agent_id: "a1", operations: ["encrypt"], created_at: "t" };
+    const f = stub(
+      json({ items: [key] }),
+      json(key, 201),
+      json(key),
+      json(key),
+      json(key),
+      json({ ...key, state: "pending_deletion" }),
+      json(key),
+      json({ items: [{ version: 1, retired: false, has_public_key: false, created_at: "t" }] }),
+      json({ items: [grant] }),
+      json(grant, 201),
+      json(grant),
+      new Response(null, { status: 204 }),
+      json(key),
+    );
+    const c = createClient("org");
+    expect(await c.listKmsKeys("p1")).toEqual([key]);
+    expect(await c.createKmsKey({ project_id: "p1", name: "orders", spec: "aes-256-gcm" })).toEqual(key);
+    await c.getKmsKey("k1");
+    await c.updateKmsKey("k1", { rotation_days: 0 });
+    await c.rotateKmsKey("k1");
+    expect((await c.scheduleKmsKeyDeletion("k1", 7)).state).toBe("pending_deletion");
+    await c.cancelKmsKeyDeletion("k1");
+    expect((await c.listKmsKeyVersions("k1")).map((v) => v.version)).toEqual([1]);
+    expect(await c.listKmsGrants("k1")).toEqual([grant]);
+    await c.createKmsGrant("k1", { agent_id: "a1", operations: ["encrypt"] });
+    await c.updateKmsGrant("k1", "g1", { operations: ["encrypt", "decrypt"] });
+    expect(await c.deleteKmsGrant("k1", "g1")).toBeUndefined();
+    await c.scheduleKmsKeyDeletion("k1");
+    expect(f.mock.calls.map((a) => `${(a[1] as RequestInit).method} ${a[0]}`)).toEqual([
+      "GET /v1/projects/p1/kms/keys",
+      "POST /v1/kms/keys",
+      "GET /v1/kms/keys/k1",
+      "PATCH /v1/kms/keys/k1",
+      "POST /v1/kms/keys/k1/rotate",
+      "POST /v1/kms/keys/k1/deletion",
+      "DELETE /v1/kms/keys/k1/deletion",
+      "GET /v1/kms/keys/k1/versions",
+      "GET /v1/kms/keys/k1/grants",
+      "POST /v1/kms/keys/k1/grants",
+      "PATCH /v1/kms/keys/k1/grants/g1",
+      "DELETE /v1/kms/keys/k1/grants/g1",
+      "POST /v1/kms/keys/k1/deletion",
+    ]);
+    const body = (i: number) => JSON.parse((f.mock.calls[i]![1] as RequestInit).body as string);
+    expect(body(3)).toEqual({ rotation_days: 0 });
+    expect(body(5)).toEqual({ waiting_days: 7 });
+    expect(body(9)).toEqual({ agent_id: "a1", operations: ["encrypt"] });
+    // No waiting time given: an empty body, so the API's 30-day default applies.
+    expect(body(12)).toEqual({});
+  });
+
+  it("surfaces a plan limit on a new key as an ApiError with its detail", async () => {
+    stub(
+      json(
+        {
+          type: "urn:locksmith:problem:plan_limit",
+          title: "Plan limit",
+          status: 403,
+          detail: "Your plan allows 3 keys.",
+        },
+        403,
+      ),
+    );
+    const e = await createClient("org")
+      .createKmsKey({ project_id: "p1", name: "x" })
+      .catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ApiError);
+    expect((e as ApiError).status).toBe(403);
+    expect((e as ApiError).message).toBe("Your plan allows 3 keys.");
+  });
+
   it("reads the inbox and switches rules and email alerts (n1)", async () => {
     const page = { items: [], unread_count: 0 };
     const channels = {

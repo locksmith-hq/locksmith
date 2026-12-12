@@ -36,8 +36,24 @@ grant leaves out, is refused, and the refusal is in the key's **Activity**.
 
 ## Use a key from an agent
 
-An agent calls the gateway with its agent token (the one `smith login --agent` keeps, or an MCP sign-in gives it) and
-the key's id as the console shows it (`kms_…`). Inputs and outputs are base64.
+An agent signed in with `smith login --agent` uses a key with `smith kms <operation> <key>`, where the key is its id
+as the console shows it (`kms_…`). smith prints the gateway's answer as JSON.
+
+```sh
+printf 'invoice 42' | smith kms encrypt kms_8f2kq0x7m3wd --context "$(printf 'tenant=acme' | base64)"
+# {"ciphertext":"...","key_version":1}
+smith kms decrypt kms_8f2kq0x7m3wd --ciphertext "$CIPHERTEXT" --context "$(printf 'tenant=acme' | base64)"
+# {"plaintext":"aW52b2ljZSA0Mg==","key_version":1}
+printf 'release v1.4.0' | smith kms sign kms_3jd81mzq0b4x
+```
+
+- `encrypt` reads the plaintext on stdin. `sign`, `verify`, `generate_mac` and `verify_mac` read the message on stdin
+  unless you give `--message`.
+- The other inputs are flags, in base64: `--ciphertext`, `--context`, `--new-context` (for `re_encrypt`),
+  `--message`, `--signature`, `--mac`.
+
+Without smith, call the gateway with the agent token (the one `smith login --agent` keeps, or an MCP sign-in gives it).
+Inputs and outputs are base64.
 
 ```sh
 curl -s "$LOCKSMITH_GATEWAY_URL/v1/kms/keys/kms_8f2kq0x7m3wd/encrypt" \
@@ -59,8 +75,8 @@ A ciphertext, signature or MAC names the key version that made it, so a key rota
 `decrypt` and `generate_data_key` return plaintext to the agent: give them only to agents that need the data back.
 
 > [!SELF-HOSTED]
-> Up to 0.1.0-beta.7, the gateway takes only the key's internal id, which the console doesn't show, so the call above
-> is refused. It works from the release after 0.1.0-beta.7.
+> Up to 0.1.0-beta.7, the gateway takes only the key's internal id, which the console doesn't show, and smith has no
+> `kms` command. Both work from the release after 0.1.0-beta.7.
 
 ## Rotate, retire and delete
 

@@ -29,7 +29,7 @@ just up      # optional: local stack (Postgres, telemetry, mocks)
 3. Add or update tests for any behaviour change.
 4. Run `just quick` and the tests you touched (`cargo test -p <crate>`). The full `just ci` runs as required checks on every pull request; no need to run it locally.
 5. Write clear commit messages: a short imperative subject line (`ls-proxy: reject unsigned S3 requests`), then the why in the body.
-6. Open the pull request, fill in the template, and link the issue (`Fixes #123`).
+6. Open the pull request, fill in the template, and link the issue (`Fixes #123`). Its title is a [Conventional Commit](https://www.conventionalcommits.org/) (`fix(proxy): reject unsigned S3 requests`, `feat(console): ...`; `!` before the colon for a breaking change): it becomes the changelog line and decides the next version, and the `pr-title` check fails until it follows the form.
 
 ## Review and merge
 - Every pull request from outside the core team needs an approving review from a code owner (`.github/CODEOWNERS`) and green checks. Nothing from a fork is merged automatically.

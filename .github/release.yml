@@ -1,8 +1,10 @@
-# Categories for GitHub's generated release notes (the changelog).
+# GitHub's generated release notes: the list of pull requests that cut-release.yml turns into the changelog
+# (scripts/conventional.py groups them by their Conventional Commit type), and the notes of a tag pushed by hand.
+# The design system's version pull requests are left out: the kit has its own changelog.
 changelog:
   exclude:
     labels: [skip-changelog]
-    authors: [dependabot]
+    authors: [dependabot, github-actions]
   categories:
     - title: Breaking changes
       labels: [breaking-api, breaking]

@@ -321,8 +321,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Below 1.0 Locksmith is in beta: every 0.x release, and any -beta.N, is a pre-release on GitHub.
           PRERELEASE=()
-          case "$GITHUB_REF_NAME" in *-*) PRERELEASE=(--prerelease) ;; esac
+          case "$GITHUB_REF_NAME" in *-* | v0.*) PRERELEASE=(--prerelease) ;; esac
           # The notes are this version's CHANGELOG.md entry (written by cut-release.yml); a tag pushed by hand gets
           # GitHub's generated notes instead.
           awk -v h="## $GITHUB_REF_NAME " 'index($0, h) == 1 {f=1; next} f && /^## /{exit} f' CHANGELOG.md 2>/dev/null >notes.md || true

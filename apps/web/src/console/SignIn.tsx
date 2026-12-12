@@ -72,12 +72,12 @@ export interface InviteInfo {
 const ROLE_NAMES: Record<string, string> = { owner: "an owner", admin: "an admin", member: "a member" };
 
 /** The invite page's title: the workspace by name when the API told it. */
-export function inviteTitle(invite?: InviteInfo): string | undefined {
+function inviteTitle(invite?: InviteInfo): string | undefined {
   return invite?.workspace ? `Join ${invite.workspace}` : undefined;
 }
 
 /** The invited role in words ("an admin"), when the API told it. */
-export function inviteRole(invite: InviteInfo): string | undefined {
+function inviteRole(invite: InviteInfo): string | undefined {
   return invite.role ? ROLE_NAMES[invite.role] : undefined;
 }
 

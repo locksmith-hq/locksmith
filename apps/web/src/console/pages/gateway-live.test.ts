@@ -45,3 +45,16 @@ test("the request log is the relay events, newest first, by agent and secret nam
     ["6", "github.com", "ci", "DB_URL", "Allowed"],
   ]);
 });
+
+test("a relay attempt closed as refused is a blocked request, never an allowed one", () => {
+  // A production key's first-use pin refused after the attempt was written: its outcome event is `denied`.
+  const reqs = requestsFrom(
+    [ev({ id: "1", outcome: "denied" }), ev({ id: "2", outcome: "no_grant", at: "2026-12-02T01:00:00Z" })],
+    name({ a1: "ci" }),
+    name({ s1: "DB_URL" }),
+  );
+  expect(reqs.map((r) => [r.id, r.result])).toEqual([
+    ["2", "Blocked"],
+    ["1", "Blocked"],
+  ]);
+});

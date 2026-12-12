@@ -306,6 +306,19 @@ pub struct Report {
     pub managed: BTreeSet<String>,
     /// Remote ids the provider returned, by remote name (store them with the sync).
     pub remote_ids: BTreeMap<String, String>,
+    /// Every entry written, in plan order: the audit trail of what left Locksmith (names, never values).
+    pub written: Vec<Written>,
+}
+
+/// One entry an apply wrote to the provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    /// The provider's name for it.
+    pub remote: String,
+    /// The local key it holds, or `None` for the JSON blob, which holds every local key.
+    pub local: Option<String>,
+    /// Made new (`true`) or replaced (`false`).
+    pub created: bool,
 }
 
 /// How hard to retry one call.
@@ -431,6 +444,11 @@ pub async fn apply_sync(
                             r.updated += 1
                         }
                         r.managed.insert(s.remote.clone());
+                        r.written.push(Written {
+                            remote: s.remote.clone(),
+                            local: s.local.clone(),
+                            created: a == Action::Create,
+                        });
                         if let Some(id) = out.into_iter().next().and_then(|o| o.remote_id) {
                             r.remote_ids.insert(s.remote.clone(), id);
                         }

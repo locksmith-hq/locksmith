@@ -6,6 +6,8 @@ import type { Req } from "./gateway-data";
 /** Relay events and whether each one let the call through. Other kinds are not requests to a host. */
 const ALLOWED_KINDS = new Set(["relay.outcome", "git.fetch", "git.push", "db.session.opened"]);
 const BLOCKED_KINDS = new Set(["relay.denied", "git.denied", "db.session.denied"]);
+/** Outcomes of a `relay.outcome` that are a policy refusal: the attempt was closed and nothing was sent. */
+const REFUSED_OUTCOMES = new Set(["no_grant", "grants_unavailable", "denied", "denied_address"]);
 
 /** An attribute's value: the ledger tags each one with its type, e.g. `{"host": {"host": "api.example.com"}}`. */
 export function attrValue(e: Pick<AuditEvent, "attrs">, key: string): string | number | undefined {
@@ -31,7 +33,7 @@ export function requestsFrom(
   const out: Req[] = [];
   for (const e of events) {
     const allowed = ALLOWED_KINDS.has(e.kind) && e.outcome === "ok";
-    const blocked = BLOCKED_KINDS.has(e.kind);
+    const blocked = BLOCKED_KINDS.has(e.kind) || (e.kind === "relay.outcome" && REFUSED_OUTCOMES.has(e.outcome));
     if (!allowed && !blocked) continue;
     const host = attrValue(e, "host");
     const agent = e.actor.startsWith("agent:") ? agentName(e.actor.slice(6)) : e.actor;

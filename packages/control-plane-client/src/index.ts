@@ -1,7 +1,15 @@
 // Control-plane client for agents and grants. Types and transport come from @locksmith/sdk.
 // Nothing here logs or persists a response body: the enrollment secret only ever lives in
 // the object returned to the caller.
-import { createLocksmith, LocksmithError, paginate, unwrap, type components, type paths } from "@locksmith/sdk";
+import {
+  createLocksmith,
+  LocksmithError,
+  paginate,
+  unwrap,
+  type components,
+  type paths,
+  type ProblemFields,
+} from "@locksmith/sdk";
 
 export type Agent = components["schemas"]["Agent"];
 export type AgentEnrollment = components["schemas"]["AgentEnrollment"];
@@ -315,9 +323,12 @@ export function buildAgentPlatform(f: AgentPlatformForm): NewWorkloadIdentity {
 }
 
 export class ApiError extends LocksmithError {
-  /** `type` is the problem's type URN (`urn:locksmith:problem:<slug>`), when the API sent one. */
-  constructor(status: number, message: string, type?: string) {
-    super(status, type ? { detail: message, type } : { detail: message });
+  /**
+   * `type` is the problem's type URN (`urn:locksmith:problem:<slug>`), when the API sent one. `problem` keeps the
+   * rest of the API's problem (its `status` and any extra fields), so a page can tell one refusal from another.
+   */
+  constructor(status: number, message: string, type?: string, problem: ProblemFields = {}) {
+    super(status, { ...problem, status, detail: message, ...(type ? { type } : {}) });
     this.name = "ApiError";
   }
 }
@@ -620,7 +631,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     try {
       return unwrap(r);
     } catch (e) {
-      if (e instanceof LocksmithError) throw new ApiError(e.status, e.message, e.problem.type);
+      if (e instanceof LocksmithError) throw new ApiError(e.status, e.message, e.problem.type, e.problem);
       throw e;
     }
   }

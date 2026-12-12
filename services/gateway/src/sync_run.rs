@@ -161,6 +161,34 @@ struct RunReport {
     skipped: usize,
     failed: Vec<FailedKey>,
     managed: Vec<String>,
+    /// Each secret whose value this run wrote, for the control plane's ledger: ids and versions, never a value.
+    written: Vec<WrittenSecret>,
+}
+
+#[derive(Serialize)]
+struct WrittenSecret {
+    secret_id: Uuid,
+    version: u32,
+    /// `created` or `updated` on the provider.
+    change: &'static str,
+}
+
+/// The secrets behind what an apply wrote: a key's own secret, or every secret for the JSON blob that holds them all.
+fn written_secrets(written: &[runtime::Written], entries: &[SpecSecret]) -> Vec<WrittenSecret> {
+    let mut out = Vec::new();
+    for w in written {
+        let change = if w.created { "created" } else { "updated" };
+        for e in entries {
+            if w.local.as_deref().is_none_or(|l| l == e.name) {
+                out.push(WrittenSecret {
+                    secret_id: e.secret_id,
+                    version: e.version,
+                    change,
+                });
+            }
+        }
+    }
+    out
 }
 
 pub fn router(state: SyncState) -> Router {
@@ -477,6 +505,7 @@ async fn carry_out(
                 reason: e.slug(),
             })
             .collect(),
+        written: written_secrets(&report.written, &spec.entries),
         managed: report.managed.into_iter().collect(),
     })
 }
@@ -795,6 +824,11 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
         let (app, store) = app_with(&server, &server.uri(), &[], true).await;
         let first = report(app.clone()).await;
         assert_eq!(first["created"].as_u64(), Some(1));
+        // The secret written is named by id and version for the ledger.
+        assert_eq!(
+            first["written"],
+            serde_json::json!([{ "secret_id": SECRET, "version": 2, "change": "created" }])
+        );
         let puts = |server_reqs: Vec<wiremock::Request>| {
             server_reqs
                 .iter()
@@ -817,6 +851,50 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             puts(server2.received_requests().await.unwrap()),
             0,
             "nothing rewritten"
+        );
+        assert_eq!(second["written"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn a_blob_names_every_secret_it_holds() {
+        let entries = vec![
+            SpecSecret {
+                name: "A".into(),
+                secret_id: Uuid::from_u128(1),
+                version: 3,
+            },
+            SpecSecret {
+                name: "B".into(),
+                secret_id: Uuid::from_u128(2),
+                version: 1,
+            },
+        ];
+        let one = runtime::Written {
+            remote: "PREFIX_B".into(),
+            local: Some("B".into()),
+            created: false,
+        };
+        let blob = runtime::Written {
+            remote: "ALL".into(),
+            local: None,
+            created: true,
+        };
+        let w = written_secrets(&[one], &entries);
+        assert_eq!(
+            w.iter()
+                .map(|w| (w.secret_id, w.version, w.change))
+                .collect::<Vec<_>>(),
+            vec![(Uuid::from_u128(2), 1, "updated")]
+        );
+        let w = written_secrets(&[blob], &entries);
+        assert_eq!(
+            w.iter()
+                .map(|w| (w.secret_id, w.change))
+                .collect::<Vec<_>>(),
+            vec![
+                (Uuid::from_u128(1), "created"),
+                (Uuid::from_u128(2), "created")
+            ]
         );
     }
 }

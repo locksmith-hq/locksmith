@@ -11,7 +11,9 @@ use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::PoolSettings;
 use ls_control_plane::db::sql;
 use ls_control_plane::sync_auto::{AutoSync, MAX_AUTO_ATTEMPTS};
-use ls_control_plane::sync_run::{FailedKey, RunError, RunFuture, RunReport, SyncRunner};
+use ls_control_plane::sync_run::{
+    FailedKey, RunError, RunFuture, RunReport, SyncRunner, WrittenSecret,
+};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -289,9 +291,23 @@ async fn a_sync_runs_in_the_gateway_and_keeps_its_result() {
     let conn = make_connection(&s).await;
     let sync = make_sync(&s, conn).await;
 
+    // The gateway names the secret it wrote, and one that is not this environment's (never recorded).
+    let elsewhere = Uuid::now_v7();
     *s.gw.next.lock().unwrap() = Some(Ok(RunReport {
         created: 1,
         managed: vec!["DATABASE_URL".into()],
+        written: vec![
+            WrittenSecret {
+                secret_id: s.value_secret,
+                version: 1,
+                change: "created".into(),
+            },
+            WrittenSecret {
+                secret_id: elsewhere,
+                version: 1,
+                change: "created".into(),
+            },
+        ],
         ..RunReport::default()
     }));
     let ran =
@@ -302,6 +318,24 @@ async fn a_sync_runs_in_the_gateway_and_keeps_its_result() {
             .expect(StatusCode::OK)
             .body;
     assert_eq!(ran["state"], "ok");
+    // Security review 2026-12-11, M2: the run names where it wrote, and each secret it sent, by id and version.
+    let ledger = s.w.ledger(s.org).await;
+    let synced: Vec<_> = ledger.iter().filter(|e| e.0 == "secret.synced").collect();
+    assert_eq!(synced.len(), 1, "{synced:?}");
+    assert_eq!(
+        synced[0].2.as_deref(),
+        Some(format!("secret:{}", s.value_secret).as_str())
+    );
+    let attrs: Value = serde_json::from_str(&synced[0].3).unwrap();
+    assert_eq!(attrs["version"], json!({ "int": 1 }));
+    assert_eq!(attrs["change"], json!({ "code": "created" }));
+    assert_eq!(attrs["host"], json!({ "host": "api.render.com" }));
+    assert_eq!(attrs["sync_id"], json!({ "id": sync.to_string() }));
+    let run_event = ledger
+        .iter()
+        .rfind(|e| e.0 == "integration.sync_ran")
+        .unwrap();
+    assert!(run_event.3.contains("api.render.com"), "{}", run_event.3);
     assert_eq!(ran["stale"], false);
     assert_eq!(ran["managed"], 1);
     assert_eq!(ran["last_report"]["created"], 1);

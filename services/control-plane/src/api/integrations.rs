@@ -1396,11 +1396,82 @@ pub(crate) async fn finish_run(
                 Err(_) => RunCounts::default(),
             };
             let failure = error.as_deref().map(static_code);
-            audit::append(c, org_id, &audit::integration_sync_ran(actor, &facts, counts, failure)).await?;
+            // Where the run wrote: the connection's provider address, its own instance URL filled in.
+            let host = match read_connection(c, facts.connection_id).await {
+                Ok(conn) => target_host(&conn.provider, &conn.config),
+                Err(_) => None,
+            };
+            audit::append(
+                c,
+                org_id,
+                &audit::integration_sync_ran(actor, &facts, counts, failure, host.as_ref()),
+            )
+            .await?;
+            // And each secret whose value left Locksmith, by id and version (security review 2026-12-11, M2). Only
+            // secrets of the sync's environment count: the gateway's word is checked, never taken.
+            if let (Ok(r), Some((environment_id, _))) = (&outcome, facts.sync) {
+                for w in synced_secrets(c, environment_id, &r.written).await? {
+                    let change = if w.change == "created" {
+                        ls_audit::Code::new("created")
+                    } else {
+                        ls_audit::Code::new("updated")
+                    };
+                    let event = audit::secret_synced(actor, &facts, w.secret_id, w.version, change, host.as_ref());
+                    audit::append(c, org_id, &event).await?;
+                }
+            }
             read_sync(c, sync_id).await
         })
     })
     .await
+}
+
+/// The secrets of `written` that are the environment's own (decoys never), once each, in the gateway's order.
+async fn synced_secrets(
+    c: &mut PgConnection,
+    environment_id: Uuid,
+    written: &[crate::sync_run::WrittenSecret],
+) -> Result<Vec<crate::sync_run::WrittenSecret>, ApiError> {
+    if written.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<Uuid> = written.iter().map(|w| w.secret_id).collect();
+    let ours: Vec<Uuid> = sql::query_scalar(
+        "SELECT id FROM secrets WHERE environment_id = $1 AND id = ANY($2) AND kind <> 'honey'",
+    )
+    .bind(environment_id)
+    .bind(&ids)
+    .fetch_all(&mut *c)
+    .await?;
+    let mut seen = std::collections::BTreeSet::new();
+    Ok(written
+        .iter()
+        .filter(|w| ours.contains(&w.secret_id) && seen.insert(w.secret_id))
+        .cloned()
+        .collect())
+}
+
+/// The host a connection's syncs write to: the provider's API address, with the connection's settings (or their
+/// defaults) filled in. None when the manifest has no address or it does not resolve to a host.
+pub(crate) fn target_host(
+    provider: &str,
+    config: &BTreeMap<String, String>,
+) -> Option<ls_audit::Host> {
+    let m = ls_providers::registry::find(provider)?;
+    let mut base = m.base_url.clone()?;
+    for f in &m.config {
+        if let Some(v) = config.get(&f.name).or(f.default.as_ref()) {
+            base = base.replace(
+                &format!("{{{{config.{}}}}}", f.name),
+                v.trim_end_matches('/'),
+            );
+        }
+    }
+    if base.contains("{{") {
+        return None;
+    }
+    let url = reqwest::Url::parse(&base).ok()?;
+    ls_audit::Host::parse(url.host_str()?).ok()
 }
 
 /// What the automatic job needs to run a sync and record it: the facts the ledger takes.
@@ -1617,6 +1688,24 @@ pub async fn sync_spec(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sync_target_is_the_provider_host_with_the_instance_filled_in() {
+        let host = |p: &str, cfg: &[(&str, &str)]| {
+            let cfg = cfg
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            target_host(p, &cfg).map(|h| h.as_str().to_owned())
+        };
+        assert_eq!(host("vercel", &[]).as_deref(), Some("api.vercel.com"));
+        assert_eq!(host("gitlab", &[]).as_deref(), Some("gitlab.com"));
+        assert_eq!(
+            host("gitlab", &[("instance_url", "https://git.corp.example/")]).as_deref(),
+            Some("git.corp.example")
+        );
+        assert_eq!(host("no-such-provider", &[]), None);
+    }
 
     #[test]
     fn automatic_retries_wait_longer_each_time() {

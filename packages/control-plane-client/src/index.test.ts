@@ -83,6 +83,29 @@ describe("console client", () => {
     expect((err as ApiError).status).toBe(403);
   });
 
+  it("keeps the API's problem on a refusal from send, status and detail included", async () => {
+    stub(
+      json(
+        {
+          type: "urn:locksmith:problem:conflict",
+          title: "Conflict",
+          status: 409,
+          detail: "This licence ends on 2027-01-01, before the one in use.",
+        },
+        409,
+      ),
+    );
+    const err = await createClient("o2", "http://x", () => "tok")
+      .send("PUT", "/v1/licence", { licence: "x" })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).problem).toMatchObject({
+      status: 409,
+      type: "urn:locksmith:problem:conflict",
+      detail: "This licence ends on 2027-01-01, before the one in use.",
+    });
+  });
+
   it("lists the caller's orgs and the bound org's members", async () => {
     const org = { id: "o1", name: "Personal", personal: true, role: "owner" };
     const member = { user_id: "u1", email: "a@acme.test", role: "member", created_at: "2026-01-01T00:00:00.000Z" };

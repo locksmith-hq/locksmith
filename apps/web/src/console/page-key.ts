@@ -17,3 +17,27 @@ export function pageKey(route: string[]): string {
   if (page === "secrets" && rest[0]) return `secrets/${rest[0]}/${rest[1] ?? first("secrets")}`;
   return route.slice(0, 3).join("/");
 }
+
+/** A part of an address, decoded ("Web%20App" is "Web App"); a part that is not valid percent-encoding stays as it is. */
+export function decodePart(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
+/**
+ * A route with its project named as the console names projects. A project page (`#/secrets/<project>/…`,
+ * `#/projects/<project>/…`) may name its project by its public id (`prj_…`, see `nameOf`) or by its name, encoded
+ * ("Web%20App") or not, so old links by name keep working.
+ */
+export function projectRoute(route: string[], nameOf: (id: string) => string | undefined = () => undefined): string[] {
+  const [page, project, ...rest] = route;
+  if ((page !== "secrets" && page !== "projects") || !project) return route;
+  const name = decodePart(project);
+  return [page, (name.startsWith("prj_") && nameOf(name)) || name, ...rest];
+}
+
+/** The address part for a project or environment name: "Web App" is "Web%20App". */
+export const part = (name: string) => encodeURIComponent(name);

@@ -146,6 +146,11 @@ const ids = {
   invite: new Map<string, string>(),
   machine: new Map<string, string>(),
 };
+/** The console's name of a project from its API id (`prj_…`), so an address may name a project by either. */
+export const projectNameOf = (id: string): string | undefined => {
+  for (const [name, v] of ids.project) if (v === id) return name;
+  return undefined;
+};
 // Each grant's mode and scope, by "<secret id>|<agent>", so changing its expiry (revoke, then grant) keeps them.
 type GrantKind = { mode: AgentGrant["mode"]; scope: AgentGrant["scope"] };
 const grantKind = new Map<string, GrantKind>();

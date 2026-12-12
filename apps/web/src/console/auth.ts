@@ -68,7 +68,8 @@ export interface AuthService {
   signUp?: (loginHint?: string) => Promise<void>;
   /**
    * Single sign-on by work email: asks the API which company connection serves the address (`POST /v1/sso/discover`)
-   * and goes to the issuer through it. Resolves `false` when no connection serves the address (nothing happens then).
+   * and goes to the issuer through it. Resolves `false` when no connection serves the address (nothing happens then);
+   * rejects when the API could not answer.
    * Absent when this build has no single sign-on.
    */
   singleSignOn?: (email: string) => Promise<boolean>;
@@ -331,18 +332,17 @@ export function createAuth(cfg: AuthConfig): AuthService {
     signIn: (p, loginHint) => go(p, loginHint),
     singleSignOn: cfg.singleSignOn
       ? async (email: string) => {
-          let connection: unknown;
-          try {
-            const r = await call(`${cfg.apiBase ?? ""}/v1/sso/discover`, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ email }),
-              cache: "no-store",
-            });
-            connection = r.ok ? ((await r.json()) as { connection?: unknown }).connection : undefined;
-          } catch {
-            connection = undefined;
-          }
+          // A failed request rejects (the page says Locksmith could not be reached); only an answer of "no
+          // connection" (or a malformed address, 400) resolves false.
+          const r = await call(`${cfg.apiBase ?? ""}/v1/sso/discover`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email }),
+            cache: "no-store",
+          });
+          if (r.status === 400 || r.status === 422) return false;
+          if (!r.ok) throw new Error(`single sign-on lookup failed (${r.status})`);
+          const connection = ((await r.json()) as { connection?: unknown }).connection;
           if (typeof connection !== "string" || !connection) return false;
           await go("sso", email, connection);
           return true;

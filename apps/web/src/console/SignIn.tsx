@@ -116,12 +116,15 @@ function SingleSignOn({
     e.preventDefault();
     setBusy(true);
     setError(undefined);
-    const started = await start(email.trim()).catch(() => false);
+    const started = await start(email.trim()).catch(() => undefined);
     // Started: the browser is on its way to the company's sign-in page.
-    if (!started) {
-      setBusy(false);
-      setError("Single sign-on isn't set up for this address. Sign in another way, or ask your admin.");
-    }
+    if (started) return;
+    setBusy(false);
+    setError(
+      started === false
+        ? "Single sign-on isn't set up for this address. Sign in another way, or ask your admin."
+        : "Locksmith couldn't be reached. Try again.",
+    );
   };
   return (
     <form className="flex w-full flex-col gap-3 text-left" onSubmit={(e) => void submit(e)} noValidate>

@@ -60,7 +60,10 @@ pub struct Admit {
     /// The policy makes the identity a member of the workspace itself, at [`SignInPolicy::signed_in`] (just-in-time
     /// members, or a person the company's directory added), so an install that admits invited users only lets it in
     /// without an invite. Say so only when `signed_in` will add the membership: an identity let in here that ends up
-    /// in no workspace is refused on its next request as not invited, with a user row of its own.
+    /// in no workspace is refused on its next request as not invited, with a user row of its own. With `invite` too
+    /// and an open invite, the invite is accepted first (its membership, with the invited role, is in before
+    /// `signed_in` runs), so `signed_in` must leave a membership that already exists as it is
+    /// (`ON CONFLICT (org_id, user_id) DO NOTHING`).
     pub member: bool,
 }
 

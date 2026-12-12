@@ -491,3 +491,14 @@ test("a reload after single sign-on goes back through the issuer's session, with
   const url = new URL(nav[0]!);
   expect(url.searchParams.has("kc_idp_hint")).toBe(false);
 });
+
+test("single sign-on says when Locksmith can't be reached, rather than that it isn't set up", async () => {
+  const auth = withSso(null);
+  fetchMock.mockImplementation(async () => json({}, 503));
+  render(<SignIn auth={auth} />);
+  fireEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
+  fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "dana@acme.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByText("Locksmith couldn't be reached. Try again.")).toBeInTheDocument();
+  expect(nav).toHaveLength(0);
+});

@@ -6890,6 +6890,10 @@
                   "format": "date-time",
                   "type": "string"
                 },
+                "decoy": {
+                  "description": "A decoy planted by Security watch: it looks like any secret to an agent, and every use is\nrefused and raises an alert. Not one of the workspace's own secrets, so counts leave it out.",
+                  "type": "boolean"
+                },
                 "description": {
                   "type": "string"
                 },
@@ -6941,6 +6945,7 @@
                 "description",
                 "version_count",
                 "restricted",
+                "decoy",
                 "created_at",
                 "updated_at"
               ],
@@ -8589,6 +8594,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "decoy": {
+            "description": "A decoy planted by Security watch: it looks like any secret to an agent, and every use is\nrefused and raises an alert. Not one of the workspace's own secrets, so counts leave it out.",
+            "type": "boolean"
+          },
           "description": {
             "type": "string"
           },
@@ -8640,6 +8649,7 @@
           "description",
           "version_count",
           "restricted",
+          "decoy",
           "created_at",
           "updated_at"
         ],

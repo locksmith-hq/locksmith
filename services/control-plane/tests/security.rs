@@ -352,3 +352,37 @@ async fn a_security_alert_reaches_the_owner_by_name_and_says_what_to_do() {
         "{burst}"
     );
 }
+
+#[tokio::test]
+async fn the_secret_list_marks_a_decoy_so_counts_can_leave_it_out() {
+    let s = setup().await;
+    plant(&s, "GITHUB_TOKEN", "github_pat").await;
+    let page =
+        s.w.as_("bob")
+            .get(&format!(
+                "/v1/projects/{}/environments/{}/secrets",
+                s.project, s.env
+            ))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    let mut seen: Vec<(String, bool)> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["name"].as_str().unwrap().to_owned(),
+                i["decoy"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            ("GITHUB_TOKEN".to_owned(), true),
+            ("STRIPE_KEY".to_owned(), false)
+        ]
+    );
+}

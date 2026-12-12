@@ -5497,6 +5497,11 @@ export interface components {
             items: {
                 /** Format: date-time */
                 created_at: string;
+                /**
+                 * @description A decoy planted by Security watch: it looks like any secret to an agent, and every use is
+                 *     refused and raises an alert. Not one of the workspace's own secrets, so counts leave it out.
+                 */
+                decoy: boolean;
                 description: string;
                 environment_id: string;
                 id: string;
@@ -6071,6 +6076,11 @@ export interface components {
         Secret: {
             /** Format: date-time */
             created_at: string;
+            /**
+             * @description A decoy planted by Security watch: it looks like any secret to an agent, and every use is
+             *     refused and raises an alert. Not one of the workspace's own secrets, so counts leave it out.
+             */
+            decoy: boolean;
             description: string;
             environment_id: string;
             id: string;

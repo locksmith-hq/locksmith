@@ -17,7 +17,7 @@ The repository's `CHANGELOG.md` lists what changed in each release.
 ## Versions
 
 Locksmith is in beta. Releases are betas below 1.0, and are marked as pre-releases on GitHub.
-The latest release is `0.1.0-beta.6`. Version 1.0 comes with the Team and Enterprise plans.
+The latest release is `0.1.0-beta.7`. Version 1.0 comes with the Team and Enterprise plans.
 
 The images are tagged with the full version. A stable release (one without a suffix such as `-beta.4`) also moves its
 minor, major and `latest` tags. Pin a full version in production.

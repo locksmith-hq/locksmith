@@ -75,3 +75,5 @@ a4907bcc648aebaffe9fc098b27789f89930f8b6:crates/ls-envelope/vectors/hpke-v1.json
 3ed9f0539c12b64273fc5b6ad1900648eba137ca:apps/web/playwright.config.ts:generic-api-key:33
 31842d5aca8e91d4abdca64f630e9281ae30cb32:packages/core-client/src/fixtures.ts:generic-api-key:45
 f5514567638243d0d0917421a7d69bd029df2271:apps/site/src/content.ts:generic-api-key:27
+# Fake public ids in a test of trial-6 thread F (replaced in a later commit).
+2fbcb8ed76836d750f0f476524350cebda24bc6f:apps/web/src/console/live.test.ts:generic-api-key:958

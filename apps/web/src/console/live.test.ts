@@ -953,8 +953,8 @@ test("a one-workspace install shows only its workspace once the person is in it"
 });
 
 test("ledger refs a page does not know read as words, never raw ids", () => {
-  expect(refName("grant:grt_3TxAbbWOFPMH1e")).toBe("An agent's grant");
+  expect(refName("grant:grt_removed")).toBe("An agent's grant");
   expect(refName("workload:wid_unknown123456")).toBe("A machine");
-  expect(refName("secret:sec_nsQ0gPq989xdIA")).toBe("A hidden or removed secret");
+  expect(refName("secret:sec_removed")).toBe("A hidden or removed secret");
   expect(refName("user:unknown")).toBe("Former user");
 });

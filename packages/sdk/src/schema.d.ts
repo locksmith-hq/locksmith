@@ -4021,7 +4021,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "notification.test";
         /** @description An agent's right to use a key. */
         KmsGrant: {
             agent_id: string;

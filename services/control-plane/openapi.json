@@ -2753,6 +2753,7 @@
           "security.alert",
           "workspace.held",
           "workspace.released",
+          "audit_stream.failing",
           "notification.test"
         ],
         "type": "string"

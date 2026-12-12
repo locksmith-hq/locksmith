@@ -735,6 +735,8 @@ mod tests {
             ("org.renamed", "workspace"),
             ("project.renamed", "workspace"),
             ("project.deleted", "workspace"),
+            ("audit_stream.sent", "workspace"),
+            ("audit_stream.failing", "workspace"),
             ("something.new", "workspace"),
         ] {
             assert_eq!(category_of(kind), area, "{kind}");

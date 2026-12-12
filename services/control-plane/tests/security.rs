@@ -352,3 +352,33 @@ async fn a_security_alert_reaches_the_owner_by_name_and_says_what_to_do() {
         "{burst}"
     );
 }
+
+#[tokio::test]
+async fn a_failing_audit_stream_reaches_the_owner_with_its_host() {
+    let s = setup().await;
+    let failing = Event {
+        kind: kind::AUDIT_STREAM_FAILING,
+        actor: Actor::Service(ls_audit::service::AUDIT_STREAM),
+        target: Some(Target::Org(s.bob.org)),
+        outcome: outcome::ERROR,
+        attrs: Attrs::new()
+            .id(attr::STREAM_ID, Uuid::new_v4())
+            .host(
+                attr::HOST,
+                ls_audit::Host::parse("siem.example.com").unwrap(),
+            )
+            .int(attr::STATUS, 401),
+    };
+    ledger(&s.w, s.bob.org, failing).await;
+
+    let page = inbox(&s.w).await;
+    let items = of_kind(&page, "audit_stream.failing");
+    assert_eq!(items.len(), 1, "{page}");
+    assert_eq!(
+        items[0]["title"],
+        "Audit streaming to siem.example.com is failing"
+    );
+    assert_eq!(items[0]["payload"]["host"], "siem.example.com");
+    assert_eq!(items[0]["payload"]["link"], "/settings");
+    assert_eq!(items[0]["level"], "action");
+}

@@ -407,6 +407,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "upgrade_bindings_and_connection_targets",
         include_str!("../migrations/0080_upgrade_bindings_and_connection_targets.sql"),
     ),
+    (
+        81,
+        "audit_stream_failing_notification",
+        include_str!("../migrations/0081_audit_stream_failing_notification.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

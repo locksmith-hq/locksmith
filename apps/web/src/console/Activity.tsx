@@ -119,6 +119,13 @@ const KIND_LABEL: Record<string, string> = {
   "project_role.removed": "Project role removed",
   "notification.rules_changed": "Notification rules changed",
   "notification.delivery_failed": "Notification not delivered",
+  "audit_stream.added": "Audit stream added",
+  "audit_stream.changed": "Audit stream changed",
+  "audit_stream.removed": "Audit stream removed",
+  "audit_stream.sent": "Audit events streamed",
+  "audit_stream.failing": "Audit stream failing",
+  "audit_stream.paused": "Audit stream paused",
+  "audit_stream.recovered": "Audit stream working again",
 };
 
 /**
@@ -145,7 +152,7 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
     "workspace",
   ],
   ["Groups and roles", ["group.*", "project_role.*"], "workspace"],
-  ["Workspace", ["org.*", "project.*", "environment.*", "notification.*"], "workspace"],
+  ["Workspace", ["org.*", "project.*", "environment.*", "notification.*", "audit_stream.*"], "workspace"],
 ];
 
 const OUTCOMES: [label: string, result: "ok" | "failed" | "pending"][] = [

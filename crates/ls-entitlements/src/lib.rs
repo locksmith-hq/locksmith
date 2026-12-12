@@ -29,10 +29,13 @@ pub enum Feature {
     OwnKey,
     DedicatedDatabase,
     SubOrganizations,
+    /// Stewards and access requests for MCP servers (Enterprise). Separate from [`Feature::Approvals`],
+    /// which gates approvals for secrets.
+    McpApprovals,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 15] = [
+    pub const ALL: [Feature; 16] = [
         Feature::Groups,
         Feature::Approvals,
         Feature::NotificationChannels,
@@ -48,6 +51,7 @@ impl Feature {
         Feature::OwnKey,
         Feature::DedicatedDatabase,
         Feature::SubOrganizations,
+        Feature::McpApprovals,
     ];
 
     /// Stable wire name, used in plan rows, license files and error messages.
@@ -68,6 +72,7 @@ impl Feature {
             Feature::OwnKey => "own_key",
             Feature::DedicatedDatabase => "dedicated_database",
             Feature::SubOrganizations => "sub_organizations",
+            Feature::McpApprovals => "mcp_approvals",
         }
     }
 

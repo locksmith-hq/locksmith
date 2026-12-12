@@ -173,7 +173,7 @@ pub fn summaries(bindings: &Bindings) -> Vec<BindingSummary> {
     for u in &bindings.mcp_upstreams {
         let mut s = BindingSummary::new(Kind::Mcp, u.name.clone());
         s.origin = Some(u.url.clone());
-        s.header = Some(u.header.clone());
+        s.header = u.header.clone();
         s.default_decision = Some(u.default);
         // `tools` is a BTreeMap: name order. The template, secret id and version stay behind.
         s.tools = Some(

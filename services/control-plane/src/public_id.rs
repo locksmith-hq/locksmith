@@ -50,6 +50,9 @@ pub enum Kind {
     Sync,
     KmsKey,
     KmsGrant,
+    McpServer,
+    McpRule,
+    McpRequest,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -64,7 +67,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 29] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -91,6 +94,9 @@ impl Kind {
         Self::Sync,
         Self::KmsKey,
         Self::KmsGrant,
+        Self::McpServer,
+        Self::McpRule,
+        Self::McpRequest,
     ];
 
     /// The prefix before the underscore.
@@ -122,6 +128,9 @@ impl Kind {
             Self::Sync => "syn",
             Self::KmsKey => "kms",
             Self::KmsGrant => "kgr",
+            Self::McpServer => "mcs",
+            Self::McpRule => "mcr",
+            Self::McpRequest => "mrq",
         }
     }
 
@@ -154,6 +163,9 @@ impl Kind {
             Self::Sync => "integration_syncs",
             Self::KmsKey => "kms_keys",
             Self::KmsGrant => "kms_key_grants",
+            Self::McpServer => "mcp_servers",
+            Self::McpRule => "mcp_access_rules",
+            Self::McpRequest => "mcp_requests",
         }
     }
 
@@ -367,6 +379,7 @@ mod tests {
         let later = [
             include_str!("../migrations/0065_integrations.sql"),
             include_str!("../migrations/0073_kms_keys.sql"),
+            include_str!("../migrations/0074_mcp_servers.sql"),
         ];
         for k in Kind::ALL {
             let own = format!("DEFAULT new_public_id('{}')", k.prefix());

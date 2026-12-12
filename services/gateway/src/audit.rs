@@ -386,6 +386,8 @@ pub struct McpUpstreamEvent {
     pub attempt_id: Option<Uuid>,
     /// The verified token's `jti` (the session the call belongs to).
     pub token_jti: Option<Uuid>,
+    /// The access rule that decided the call, when the server's rules did.
+    pub rule_id: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -402,6 +404,8 @@ struct WireMcpUpstream<'a> {
     attempt_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     token_jti: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule_id: Option<Uuid>,
 }
 
 /// What happened to one `POST /v1/aws/credentials` call (D2).
@@ -676,6 +680,7 @@ impl HttpAudit {
             reason: ev.reason.map(McpUpstreamReason::as_str),
             attempt_id: ev.attempt_id,
             token_jti: ev.token_jti,
+            rule_id: ev.rule_id,
         })
         .map_err(|_| AuditError::Rejected)?;
         // 201 appended; 200 an outcome already stored for this attempt (a retry).

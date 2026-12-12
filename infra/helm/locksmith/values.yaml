@@ -59,6 +59,10 @@ gateway:
   # addresses): host names (git.corp.example, *.corp.example), addresses or private networks (10.20.0.0/16).
   # Empty: public addresses only. Cloud metadata addresses stay blocked whatever is listed.
   internalHosts: []
+  # Your own certificate authorities, for internal MCP servers and APIs whose certificates they issued (an MCP server
+  # is always reached over https): the name of a ConfigMap in this namespace whose keys are PEM certificates. The
+  # gateway trusts them besides the public roots. Empty: the public roots only.
+  caConfigMap: ""
   resources: {}
   extraEnv: []
 

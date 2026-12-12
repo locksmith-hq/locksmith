@@ -60,6 +60,12 @@ async fn the_catalog_is_seeded_and_a_workspace_with_no_plan_is_on_free_with_no_l
     assert!(features[1].iter().all(|f| features[2].contains(f)));
     assert!(features[1].contains(&"groups".to_owned()));
     assert!(features[2].contains(&"scim".to_owned()) && !features[1].contains(&"scim".to_owned()));
+    // MCP stewards and access requests are Enterprise only; Team keeps its approvals for secrets.
+    assert!(
+        features[2].contains(&"mcp_approvals".to_owned())
+            && !features[1].contains(&"mcp_approvals".to_owned())
+    );
+    assert!(features[1].contains(&"approvals".to_owned()));
     // Every feature key a plan names is one the code knows.
     for f in features.iter().flatten() {
         assert!(ls_entitlements::Feature::from_key(f).is_some(), "{f}");

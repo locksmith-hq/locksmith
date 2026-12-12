@@ -45,6 +45,8 @@ export interface NavInput {
   isAdmin: boolean;
   /** Whether Administration has a Plan and billing page (not on a self-hosted install, which has no bill). */
   billing?: boolean;
+  /** Whether MCP servers has a Requests tab: only in a build that has the requests inbox (see paid.ts). */
+  mcpRequests?: boolean;
 }
 
 /** How a product's sections group into pages: page id, label, and its section ids in tab order. */
@@ -54,13 +56,14 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
     ["agents", "Agents", ["agents", "platforms"]],
     ["grants", "Grants", ["grants"]],
     ["bindings", "Bindings", ["bindings"]],
+    ["mcp-servers", "MCP servers", ["mcp-servers", "mcp-access", "mcp-mine", "mcp-activity", "mcp-requests"]],
     ["settings", "Settings", ["settings"]],
   ],
   secrets: [
     ["secrets", "Secrets", ["secrets", "history", "activity"]],
     ["lifecycle", "Lifecycle", ["rotation", "syncs", "dynamic"]],
     ["sharing", "Secret sharing", ["sharing"]],
-    ["access", "Access", ["access", "members", "machines", "approvals"]],
+    ["access", "Access", ["access", "mcp", "members", "machines", "approvals"]],
   ],
   "secrets-lobby": [
     ["secrets", "Secrets", ["secrets", "overview", "activity"]],
@@ -88,7 +91,15 @@ const pagesOf = (space: string, spaces: Spaces, href: (t: string) => string, kee
     .filter((p) => p.sections.length > 0);
 };
 
-export function navModel({ spaces, products, project, projectAdmin, isAdmin, billing = true }: NavInput): Nav {
+export function navModel({
+  spaces,
+  products,
+  project,
+  projectAdmin,
+  isAdmin,
+  billing = true,
+  mcpRequests = false,
+}: NavInput): Nav {
   const product = (p: NavInput["products"][number]): NavProduct => {
     const pages =
       p.id === "access"
@@ -96,7 +107,7 @@ export function navModel({ spaces, products, project, projectAdmin, isAdmin, bil
             "access",
             spaces,
             (t) => `#/access/${t}`,
-            () => true,
+            (t) => (t !== "mcp-requests" || mcpRequests) && (t !== "mcp-access" || isAdmin),
           )
         : p.id === "secrets"
           ? project

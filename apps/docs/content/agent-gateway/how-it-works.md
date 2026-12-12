@@ -36,5 +36,5 @@ never receives a value. It asks the gateway to act in one of three ways.
 
 The gateway is also an MCP server at `<gateway>/mcp`. An MCP client signs in through the console with OAuth, then
 lists the keys it may use and asks the gateway to make requests with them. The gateway can also front a company's
-own MCP servers and hold their credentials, so the agent's MCP file holds none: see `smith mcp bridge` in the
-[CLI reference](../reference/cli.md).
+own MCP servers and hold their credentials, so the agent's MCP file holds none: see [MCP servers](mcp-servers.md) for
+connecting one and deciding who may call its tools, and `smith mcp bridge` in the [CLI reference](../reference/cli.md).

@@ -1,0 +1,181 @@
+import type { McpRule, McpServer, McpServerTool } from "@locksmith/control-plane-client";
+import { expect, test } from "vitest";
+import {
+  blankRule,
+  formFromCatalog,
+  formFromServer,
+  formProblems,
+  newRuleBody,
+  newServerBody,
+  ruleLabel,
+  ruleProblems,
+  rulesBySubject,
+  sampleCheck,
+  sampleState,
+  serverPatch,
+  slugify,
+  subjectLabel,
+  toolsInReviewOrder,
+  toolsLabel,
+  SAMPLE_CATALOG,
+  endOfLocalDay,
+  localDay,
+} from "./mcp-servers-data";
+
+const rule = (p: Partial<McpRule>): McpRule => ({
+  id: "r",
+  server_id: "s",
+  subject_kind: "everyone",
+  subject_id: null,
+  tools: "all",
+  risk_max: null,
+  tool_names: [],
+  effect: "allow",
+  expires_at: null,
+  reason: null,
+  created_by: null,
+  created_at: "2026-12-01T00:00:00Z",
+  ...p,
+});
+
+test("rules group by subject, most specific first, deny first within a subject", () => {
+  const groups = rulesBySubject([
+    rule({ id: "1", subject_kind: "everyone" }),
+    rule({ id: "2", subject_kind: "agent", subject_id: "a1", effect: "allow" }),
+    rule({ id: "3", subject_kind: "agent", subject_id: "a1", effect: "deny" }),
+    rule({ id: "4", subject_kind: "project", subject_id: "billing" }),
+  ]);
+  expect(groups.map((g) => g.key)).toEqual(["agent:a1", "project:billing", "everyone:"]);
+  expect(groups[0]!.rules.map((r) => r.id)).toEqual(["3", "2"]);
+});
+
+test("a rule reads in plain words", () => {
+  expect(ruleLabel(rule({ effect: "approve" }))).toBe("Needs approval: all tools");
+  expect(toolsLabel(rule({ tools: "risk", risk_max: "write" }))).toBe("Reviewed tools up to write");
+  expect(toolsLabel(rule({ tools: "named", tool_names: ["a", "b", "c", "d"] }))).toBe("a, b and 2 more");
+  expect(subjectLabel(rule({ subject_kind: "agent", subject_id: "id1" }), (_, id) => `name-${id}`)).toBe(
+    "Agent name-id1",
+  );
+  expect(subjectLabel(rule({ subject_kind: "user_agents" }))).toBe("All agents people connected");
+});
+
+test("the rule body names the subject by its API id and sends only the fields its kind needs", () => {
+  const f = { ...blankRule(), subjectKind: "agent" as const, subjectId: "claude-laptop", expires: "2027-01-31" };
+  expect(newRuleBody(f, (_, k) => `id-of-${k}`)).toEqual({
+    subject_kind: "agent",
+    subject_id: "id-of-claude-laptop",
+    tools: "risk",
+    risk_max: "read",
+    effect: "allow",
+    expires_at: new Date(2027, 0, 31, 23, 59, 59).toISOString(),
+  });
+  expect(newRuleBody({ ...blankRule(), subjectKind: "everyone", tools: "named", toolNames: ["x"] })).toEqual({
+    subject_kind: "everyone",
+    tools: "named",
+    tool_names: ["x"],
+    effect: "allow",
+  });
+  expect(ruleProblems({ ...blankRule(), subjectId: "" })).toHaveProperty("subject");
+  expect(ruleProblems({ ...blankRule(), subjectKind: "everyone", tools: "named" })).toHaveProperty("tools");
+  expect(ruleProblems({ ...blankRule(), subjectId: "a", expires: "2026-01-01" }, "2026-12-11")).toHaveProperty(
+    "expires",
+  );
+});
+
+test("a catalog server sends its key and no URL; a custom one needs an https URL", () => {
+  const f = { ...formFromCatalog(SAMPLE_CATALOG[0]!, ["github"]), secretId: "sec1", secretVersion: 3 };
+  expect(f.slug).toBe("github-2");
+  expect(formProblems(f)).toEqual({});
+  expect(newServerBody(f)).toEqual({
+    slug: "github-2",
+    display_name: "GitHub",
+    catalog_key: "github",
+    credential: {
+      auth: "secret_header",
+      secret_id: "sec1",
+      secret_version: 3,
+      header: "Authorization",
+      template: "Bearer {secret}",
+    },
+    project_grant_max: "read",
+  });
+  const custom = { ...formFromCatalog(null), displayName: "Docs", slug: "docs", url: "http://x.example/mcp" };
+  expect(formProblems(custom)).toMatchObject({ url: expect.any(String), secret: expect.any(String) });
+  expect(formProblems({ ...custom, url: "https://x.example/mcp?k=1", auth: "none" })).toEqual({
+    url: "Leave out the part after ? or #.",
+  });
+  expect(
+    formProblems({ ...custom, url: "https://x.example/mcp", secretId: "s", template: "{secret}{secret}" }),
+  ).toEqual({ template: "Use {secret} only once." });
+});
+
+test("a patch holds only what changed, and the credential whole", () => {
+  const s = sampleState("sec1").servers[0]!;
+  expect(serverPatch(s, formFromServer(s))).toEqual({});
+  expect(serverPatch(s, { ...formFromServer(s), displayName: "GitHub org" })).toEqual({ display_name: "GitHub org" });
+  expect(serverPatch(s, { ...formFromServer(s), secretId: "sec2", secretVersion: 1 })).toEqual({
+    credential: {
+      auth: "secret_header",
+      secret_id: "sec2",
+      secret_version: 1,
+      header: "Authorization",
+      template: "Bearer {secret}",
+    },
+  });
+  // A catalog server's address is the catalog's.
+  expect(serverPatch(s, { ...formFromServer(s), url: "https://elsewhere.example" })).toEqual({});
+});
+
+test("slugs are lower case and unique", () => {
+  expect(slugify("My Docs Server!")).toBe("my-docs-server");
+  expect(slugify("", ["server"])).toBe("server-2");
+});
+
+test("tools needing review come first", () => {
+  const t = (name: string, risk: McpServerTool["risk"]) => ({ name, risk }) as McpServerTool;
+  expect(toolsInReviewOrder([t("b", "read"), t("c", "unreviewed"), t("a", "write")]).map((x) => x.name)).toEqual([
+    "c",
+    "a",
+    "b",
+  ]);
+});
+
+test("the sample check: deny wins, risk skips unreviewed tools, an agent's own rule beats everyone's", () => {
+  const st = sampleState();
+  const server = st.servers[0]!;
+  const tools = st.tools[server.id]!;
+  const rules = [
+    ...st.rules[server.id]!,
+    rule({
+      id: "mine",
+      subject_kind: "agent",
+      subject_id: "bot",
+      tools: "named",
+      tool_names: ["get_issue"],
+      effect: "approve",
+    }),
+  ];
+  const by = (c: ReturnType<typeof sampleCheck>) => Object.fromEntries(c.tools.map((t) => [t.name, t]));
+  const other = by(sampleCheck(server, tools, rules, "someone"));
+  expect(other["get_issue"]).toMatchObject({ decision: "allow", rule_id: "rule-1" });
+  expect(other["delete_repository"]).toMatchObject({ decision: "hide", reason: "denied" });
+  expect(other["run_workflow"]).toMatchObject({ decision: "hide", reason: "no_rule" });
+  expect(by(sampleCheck(server, tools, rules, "bot"))["get_issue"]).toMatchObject({
+    decision: "approve",
+    rule_id: "mine",
+  });
+  const off: McpServer = { ...server, enabled: false };
+  const c = sampleCheck(off, tools, rules, "bot");
+  expect(c.reachable).toBe(false);
+  expect(c.tools.every((t) => t.reason === "server_off")).toBe(true);
+});
+
+test("dates are the viewer's own days, from the browser's time zone, not UTC", () => {
+  // 00:30 on Dec 12 local time is still Dec 11 in UTC anywhere east of UTC, and the field must say Dec 12.
+  expect(localDay(new Date(2026, 11, 12, 0, 30))).toBe("2026-12-12");
+  expect(localDay(new Date(2026, 0, 5, 23, 59))).toBe("2026-01-05");
+  const end = new Date(endOfLocalDay("2026-12-20"));
+  expect([end.getFullYear(), end.getMonth(), end.getDate(), end.getHours(), end.getMinutes()]).toEqual([
+    2026, 11, 20, 23, 59,
+  ]);
+});

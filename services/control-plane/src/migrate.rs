@@ -372,6 +372,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "kms keys",
         include_str!("../migrations/0073_kms_keys.sql"),
     ),
+    (
+        74,
+        "mcp_servers",
+        include_str!("../migrations/0074_mcp_servers.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

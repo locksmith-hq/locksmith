@@ -3,6 +3,7 @@
 //! helper.
 #![allow(dead_code)]
 
+pub mod mcp;
 pub mod people;
 
 use std::io;

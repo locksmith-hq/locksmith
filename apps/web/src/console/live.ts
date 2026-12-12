@@ -27,6 +27,12 @@ import {
   type NewSync,
   type Sync,
   type GatewayBindingUpdate,
+  type McpAccessScope,
+  type McpRule,
+  type McpServerPatch,
+  type McpToolRisk,
+  type NewMcpRule,
+  type NewMcpServer,
   type NewGatewayBinding,
   type Notification,
   type NotificationChannels,
@@ -203,6 +209,14 @@ export const auditIds = {
       })
       .map(([, v]) => v),
 };
+
+/**
+ * The API's id for an agent (by name), a member (by email) or a project (by name), and back. Undefined for one the
+ * console does not know, and always on sample data.
+ */
+export const apiIdOf = (kind: "agent" | "member" | "project", key: string): string | undefined => ids[kind].get(key);
+export const apiNameOf = (kind: "agent" | "member" | "project", value: string): string | undefined =>
+  [...ids[kind]].find(([, v]) => v === value)?.[0];
 
 /** A user's public id (`usr_...`) by their email, when the console knows them as a member. */
 export const userIdOf = (email: string): string | undefined => ids.member.get(email);
@@ -479,6 +493,66 @@ export const remote = {
   },
   async deleteBinding(id: string) {
     await api!.deleteGatewayBinding(id);
+  },
+  /** MCP servers (the gateway's access model): the catalog, the org's servers, their tools, rules and a check. */
+  listMcpCatalog() {
+    return api!.listMcpCatalog();
+  },
+  listMcpServers() {
+    return api!.listMcpServers();
+  },
+  getMcpServer(serverId: string) {
+    return api!.getMcpServer(serverId);
+  },
+  createMcpServer(body: NewMcpServer) {
+    return api!.createMcpServer(body);
+  },
+  updateMcpServer(serverId: string, body: McpServerPatch) {
+    return api!.updateMcpServer(serverId, body);
+  },
+  setMcpServerIcon(serverId: string, icon: string | null) {
+    return api!.setMcpServerIcon(serverId, icon);
+  },
+  deleteMcpServer(serverId: string) {
+    return api!.deleteMcpServer(serverId);
+  },
+  listMcpServerTools(serverId: string) {
+    return api!.listMcpServerTools(serverId);
+  },
+  reviewMcpTool(serverId: string, tool: string, risk: McpToolRisk) {
+    return api!.reviewMcpTool(serverId, tool, risk);
+  },
+  listMcpRules(serverId: string): Promise<McpRule[]> {
+    return api!.listMcpRules(serverId);
+  },
+  createMcpRule(serverId: string, body: NewMcpRule) {
+    return api!.createMcpRule(serverId, body);
+  },
+  deleteMcpRule(serverId: string, ruleId: string) {
+    return api!.deleteMcpRule(serverId, ruleId);
+  },
+  checkMcpAccess(serverId: string, agentId: string) {
+    return api!.checkMcpAccess(serverId, agentId);
+  },
+  /** One agent on every server: what it sees there, and what each tool would get now. */
+  getAgentMcpAccess(agentId: string) {
+    return api!.getAgentMcpAccess(agentId);
+  },
+  /** Agents by servers: how many tools each agent gets on each server (all of it, a project's, or the caller's). */
+  getMcpAccessMap(scope?: McpAccessScope) {
+    return api!.getMcpAccessMap(scope);
+  },
+  /** One page of the gateway's MCP tool calls (and their outcomes) matching `filter`, newest first, as the API lists them. */
+  mcpCallEvents(filter: AuditFilter, cursor: string | null) {
+    return api!.listAuditEvents({
+      cursor,
+      limit: 100,
+      filter: { ...filter, kind: ["mcp.upstream_call", "mcp.upstream_outcome"] },
+    });
+  },
+  /** The rules on any server that name a project, or the caller (as themself, a group of theirs or their agent). */
+  listMcpRulesNaming(scope: McpAccessScope) {
+    return api!.listMcpRulesNaming(scope);
   },
   /** Creates a team organization owned by the signed-in person, and opens it. */
   async createOrg(name: string) {

@@ -116,6 +116,7 @@ import {
 import type { AgentProfile } from "@locksmith/control-plane-client";
 import { liveReady, pageFor, withoutSampleOnly } from "./pages";
 import { LiveIntegrations } from "./pages/integrations";
+import { AgentMcpAccessSection } from "./pages/mcp-access";
 import { useSecrets } from "./pages/gateway-data";
 import { useNotices } from "./pages/platform-store";
 import { AnnouncementMenu } from "./Announcements";
@@ -839,6 +840,7 @@ export function Console() {
     isAdmin,
     // A self-hosted install has no bill: its billing page is the licence page, when the build has one.
     billing: !selfHosted() || !!paid.billing,
+    mcpRequests: "mcp/requests" in paid.pages,
   });
   const here = current(nav, route);
   // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
@@ -1236,8 +1238,10 @@ export function Console() {
                         {tabs.map((t) => (
                           <TabsTrigger key={t.id} value={t.id} asChild>
                             <a href={t.href}>
-                              {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets". */}
-                              {t.label === here.page.label ? `All ${t.label.toLowerCase()}` : t.label}
+                              {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets" (an acronym keeps its case: "All MCP servers"). */}
+                              {t.label === here.page.label
+                                ? `All ${t.label.replace(/^[A-Z][a-z]/, (c) => c.toLowerCase())}`
+                                : t.label}
                             </a>
                           </TabsTrigger>
                         ))}
@@ -1280,7 +1284,8 @@ export function Console() {
                   ) : tab === "settings" ? (
                     <GatewaySettings db={db} owner={viewer.role === "Owner"} />
                   ) : (
-                    <Soon id="access" tab={tab} sub={route[2]} say={say} />
+                    // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
+                    <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
                   )
                 ) : HubPage ? (
                   <HubPage sub={route[1]} say={say} />
@@ -4179,6 +4184,7 @@ function Agents({ db }: { db: Db }) {
                 </dl>
                 <AgentGrants db={db} agent={a.name} />
                 <AgentSessions db={db} agent={a.name} />
+                <AgentMcpAccessSection agent={a.name} />
               </SheetBody>
               <SheetFooter className="mt-auto flex-row flex-wrap items-center gap-2 border-t border-border">
                 <AgentBlockButton

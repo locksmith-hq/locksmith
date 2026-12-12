@@ -492,7 +492,7 @@ pub async fn create(
                         actor,
                         target.secret_id,
                         ls_audit::kind::SHARE_CREATED,
-                        true,
+                        crate::security::decoy::Touch::Direct,
                     )
                     .await?;
                 }

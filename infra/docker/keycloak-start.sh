@@ -117,7 +117,8 @@ keep_realm_settings() {
 # left by an earlier start is turned off and loses its secret to a random one nobody holds.
 # That right is not narrow: whoever holds the secret can add an identity provider they control with mappers that
 # grant roles, so treat the secret like a realm admin's. Only the paid server holds it, and it adds providers with no
-# mappers and Keycloak's default first sign-in flow (an existing account is linked only after its own sign-in).
+# mappers and the realm's first sign-in flow (keep_first_sign_in_flow: an existing account is linked only after its
+# own sign-in).
 # A secret that was given but cannot be used is logged, never silently treated as "not set".
 sso_secret() {
   local file=${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET_FILE:-}
@@ -159,6 +160,63 @@ keep_sso_client() {
   local scope
   scope=$(kcadm get client-scopes -r locksmith --fields id,name --format csv --noquotes 2>/dev/null | grep ',kc-admin-api$' | cut -d, -f1)
   [ -n "$scope" ] && [ -n "$sso" ] && kcadm update "clients/$sso/default-client-scopes/$scope" -r locksmith >/dev/null
+}
+
+# The first single sign-on of someone who already has a password account (self-host trial 7). Keycloak's own first
+# sign-in flow shows its "Account already exists" page, whose "Review profile" loops back to the same page. This flow
+# asks only for what the company's provider left out, creates the account when its email is new, and otherwise asks
+# for the existing account's password once (Keycloak's re-authentication step, on our sign-in page), then links the
+# two. An existing account is never linked by email alone. It becomes the realm's first sign-in flow, which every
+# provider without one of its own uses. A flow that a killed start left half made is made again.
+FIRST_SIGN_IN=locksmith-first-sign-in
+first_sign_in_complete() {
+  kcadm get "authentication/flows/$FIRST_SIGN_IN/executions" -r locksmith --fields providerId,requirement --format csv \
+    --noquotes 2>/dev/null | grep -qx 'idp-username-password-form,REQUIRED'
+}
+# The id of the execution of `$2` in flow `$1`, or of its sub-flow named `$2`.
+execution_id() {
+  kcadm get "authentication/flows/$1/executions" -r locksmith --fields id,providerId,displayName --format csv \
+    --noquotes 2>/dev/null | awk -F, -v want="$2" '$2 == want || $3 == want { print $1; exit }'
+}
+requirement() {
+  local id
+  id=$(execution_id "$1" "$2")
+  [ -n "$id" ] && kcadm update "authentication/flows/$1/executions" -r locksmith -b "{\"id\":\"$id\",\"requirement\":\"$3\"}" >/dev/null
+}
+make_first_sign_in() {
+  local user=$FIRST_SIGN_IN-user link=$FIRST_SIGN_IN-link review
+  kcadm create authentication/flows -r locksmith -s "alias=$FIRST_SIGN_IN" -s providerId=basic-flow -s topLevel=true \
+    -s builtIn=false -s "description=Locksmith: first single sign-on; an existing account is linked after its password" >/dev/null &&
+    kcadm create "authentication/flows/$FIRST_SIGN_IN/executions/execution" -r locksmith -s provider=idp-review-profile >/dev/null &&
+    kcadm create "authentication/flows/$FIRST_SIGN_IN/executions/flow" -r locksmith -s "alias=$user" -s type=basic-flow \
+      -s provider=registration-page-form -s "description=Create the account, or link an existing one" >/dev/null &&
+    kcadm create "authentication/flows/$user/executions/execution" -r locksmith -s provider=idp-create-user-if-unique >/dev/null &&
+    kcadm create "authentication/flows/$user/executions/flow" -r locksmith -s "alias=$link" -s type=basic-flow \
+      -s provider=registration-page-form -s "description=Link after the existing account's own sign-in" >/dev/null &&
+    kcadm create "authentication/flows/$link/executions/execution" -r locksmith -s provider=idp-username-password-form >/dev/null &&
+    requirement "$FIRST_SIGN_IN" idp-review-profile REQUIRED &&
+    requirement "$FIRST_SIGN_IN" "$user" REQUIRED &&
+    requirement "$user" idp-create-user-if-unique ALTERNATIVE &&
+    requirement "$user" "$link" ALTERNATIVE &&
+    requirement "$link" idp-username-password-form REQUIRED || return 1
+  review=$(execution_id "$FIRST_SIGN_IN" idp-review-profile)
+  kcadm create "authentication/executions/$review/config" -r locksmith -s "alias=$FIRST_SIGN_IN-review" \
+    -s 'config."update.profile.on.first.login"=missing' >/dev/null
+}
+keep_first_sign_in_flow() {
+  if ! first_sign_in_complete; then
+    local id
+    id=$(kcadm get authentication/flows -r locksmith --fields id,alias --format csv --noquotes 2>/dev/null |
+      awk -F, -v want="$FIRST_SIGN_IN" '$2 == want { print $1; exit }')
+    if [ -n "$id" ]; then
+      kcadm update realms/locksmith -s 'firstBrokerLoginFlow=first broker login' >/dev/null
+      kcadm delete "authentication/flows/$id" -r locksmith >/dev/null
+    fi
+    make_first_sign_in || { log "could not make the first single sign-on flow"; return 0; }
+    log "first single sign-on flow made"
+  fi
+  kcadm update realms/locksmith -s "firstBrokerLoginFlow=$FIRST_SIGN_IN" >/dev/null ||
+    log "could not use the first single sign-on flow"
 }
 
 # Delete every one-time admin client in the master realm: earlier starts' leftovers first, this start's own last.
@@ -215,6 +273,7 @@ fi
       fi
       keep_realm_settings
       keep_sso_client
+      [ -n "$sso_on" ] && keep_first_sign_in_flow
       remove_setup_clients
       rm -f "$ADMIN_CONFIG"
       if [ -n "$manage" ] && [ -z "$current" ]; then

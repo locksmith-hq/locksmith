@@ -357,6 +357,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "workspace_holds",
         include_str!("../migrations/0070_workspace_holds.sql"),
     ),
+    (
+        71,
+        "workspace_hold_notifications",
+        include_str!("../migrations/0071_workspace_hold_notifications.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

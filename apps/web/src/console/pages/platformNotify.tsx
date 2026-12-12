@@ -512,6 +512,18 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     label: "Git request blocked",
     about: "The gateway refused a git call.",
   },
+  {
+    kind: "workspace.held",
+    product: "Organization",
+    label: "Workspace on hold",
+    about: "Billing, security or a quota stopped part or all of the workspace.",
+  },
+  {
+    kind: "workspace.released",
+    product: "Organization",
+    label: "Workspace hold lifted",
+    about: "What a hold stopped works again.",
+  },
   { kind: "honey.triggered", product: "Security", label: "Honey token used", about: "Someone used a decoy secret." },
   {
     kind: "auth.sign_in_pass.given",

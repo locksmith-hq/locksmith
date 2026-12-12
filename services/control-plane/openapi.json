@@ -2275,6 +2275,8 @@
           "session.revoked",
           "auth.sign_in_pass.given",
           "binding.pinned",
+          "workspace.held",
+          "workspace.released",
           "notification.test"
         ],
         "type": "string"
@@ -5227,6 +5229,13 @@
               "null"
             ]
           },
+          "hold": {
+            "description": "A hold's key (`billing.suspension`), for `workspace.held` and `workspace.released`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "host": {
             "description": "The upstream host a gateway event names, when the gateway recorded one.",
             "type": [
@@ -5263,6 +5272,16 @@
             "description": "The secret a gateway event was about, by name (`production / STRIPE_KEY`).",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "stops": {
+            "description": "What a hold stops: `changes`, `agents`, `relay`.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
               "null"
             ]
           }

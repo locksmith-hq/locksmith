@@ -3171,7 +3171,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "workspace.held" | "workspace.released" | "notification.test";
         /**
          * @description How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is
          *     for the record.
@@ -4281,6 +4281,8 @@ export interface components {
              * @description How many sessions a revoke-all ended.
              */
             count?: number | null;
+            /** @description A hold's key (`billing.suspension`), for `workspace.held` and `workspace.released`. */
+            hold?: string | null;
             /** @description The upstream host a gateway event names, when the gateway recorded one. */
             host?: string | null;
             kind: components["schemas"]["Kind"];
@@ -4297,6 +4299,8 @@ export interface components {
             reason?: string | null;
             /** @description The secret a gateway event was about, by name (`production / STRIPE_KEY`). */
             secret_name?: string | null;
+            /** @description What a hold stops: `changes`, `agents`, `relay`. */
+            stops?: string[] | null;
         };
         /** @description Who acted: a person (their email), an agent (its name) or Locksmith itself. */
         PayloadActor: {

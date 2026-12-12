@@ -24,12 +24,14 @@ import {
   problemType,
   SECOND_STEP,
 } from "./EmailCode";
-import { loadSettings, setting } from "./runtimeSettings";
+import { loadSettings, selfHosted, setting } from "./runtimeSettings";
+import { selfHostedPermissions } from "./data";
 
 const root = createRoot(document.getElementById("root")!);
 // A self-hosted build reads its settings from the server first (./runtimeSettings.ts); a cloud build has them built in.
 let settingsFailed: unknown;
 await loadSettings().catch((e: unknown) => (settingsFailed = e));
+if (!settingsFailed && selfHosted()) selfHostedPermissions();
 const url: string | undefined = setting("VITE_API_URL");
 const org: string | undefined = import.meta.env.VITE_DEV_ORG;
 const issuer: string | undefined = setting("VITE_OIDC_ISSUER");
@@ -151,6 +153,11 @@ async function open(): Promise<boolean> {
     );
     root.render(<Loader fill label="Signing in" />);
   };
+  // A workspace that refuses this sign-in's method (such as one that requires single sign-on) says how to sign in.
+  const notAllowed = (e: unknown, openPersonal?: () => void) =>
+    root.render(
+      <NotAllowedPage detail={(e as Error).message} signOut={() => void auth.signOut()} openPersonal={openPersonal} />,
+    );
   let listed;
   try {
     // The user's own setting gates their personal workspace, which the list is read through.
@@ -167,6 +174,10 @@ async function open(): Promise<boolean> {
     // A self-hosted install lets in invited users only.
     if ((e as { problem?: { type?: string } }).problem?.type === "urn:locksmith:problem:not-invited") {
       page((e as Error).message);
+      return false;
+    }
+    if (problemType(e) === METHOD_NOT_ALLOWED) {
+      notAllowed(e);
       return false;
     }
     throw e;
@@ -194,19 +205,14 @@ async function open(): Promise<boolean> {
       }
       if (problemType(e) === METHOD_NOT_ALLOWED) {
         const own = mine.find((o) => o.personal);
-        root.render(
-          <NotAllowedPage
-            detail={(e as Error).message}
-            signOut={() => void auth.signOut()}
-            openPersonal={
-              own && !chosen?.personal
-                ? () => {
-                    rememberOrg(own.id);
-                    location.reload();
-                  }
-                : undefined
-            }
-          />,
+        notAllowed(
+          e,
+          own && !chosen?.personal
+            ? () => {
+                rememberOrg(own.id);
+                location.reload();
+              }
+            : undefined,
         );
         return false;
       }
@@ -245,12 +251,18 @@ async function open(): Promise<boolean> {
   }
   // The personal organization needs no header; another one is named on every request.
   const api = chosen && !chosen.personal ? createClient(chosen.id, base, token) : personal;
-  await load(
-    api,
-    "current",
-    { name: s.user.name ?? s.user.email ?? "", email: s.user.email ?? "" },
-    chosen && { orgs: mine, chosen },
-  );
+  try {
+    await load(
+      api,
+      "current",
+      { name: s.user.name ?? s.user.email ?? "", email: s.user.email ?? "" },
+      chosen && { orgs: mine, chosen },
+    );
+  } catch (e) {
+    if (problemType(e) !== METHOD_NOT_ALLOWED) throw e;
+    notAllowed(e);
+    return false;
+  }
   return true;
 }
 

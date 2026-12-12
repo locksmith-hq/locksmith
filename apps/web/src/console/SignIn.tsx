@@ -11,6 +11,7 @@ import { useState, type FormEvent } from "react";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
 import type { AuthService, Provider } from "./auth";
+import { selfHosted } from "./runtimeSettings";
 
 const CHOICES: Record<Provider, string> = {
   github: "Continue with GitHub",
@@ -169,6 +170,8 @@ export function SignIn({
   const [sso, setSso] = useState(false);
   const purpose = linkPurpose(location.hash);
   const linkFirst = !!purpose && !!auth.signUp;
+  // A self-hosted install lets in only the users it invites: an account is made from an invite or setup link, never
+  // from the sign-in page itself.
   // Hovering the mark unlocks it, as on the console sidebar and the design-system site.
   const [open, setOpen] = useState(false);
   const [appearance, setAppearance] = useAppearance();
@@ -238,7 +241,7 @@ export function SignIn({
         )}
         {sso && auth.singleSignOn ? null : linkFirst ? (
           <p className="m-0 mt-1.5 text-sm text-muted-foreground">Already have an account? Sign in with it above.</p>
-        ) : auth.signUp ? (
+        ) : auth.signUp && !selfHosted() ? (
           <p className="m-0 mt-1.5 text-sm text-muted-foreground">
             New to Locksmith?{" "}
             <Button variant="link" className="h-auto p-0" onClick={() => void auth.signUp?.()}>

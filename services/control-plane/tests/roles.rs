@@ -623,13 +623,8 @@ async fn blocking_a_persons_agents_covers_the_ones_they_connect_again() {
     );
 }
 
-/// A person's agents end with their membership: once removed from the workspace (by an owner, or
-/// by their company's directory), the gateway refuses every agent they connected and none of them
-/// gets a new token, even with grants still on record. A service agent they registered keeps working.
-#[tokio::test]
-async fn removing_a_member_ends_the_agents_they_connected() {
-    let t = Team::new().await;
-    // Bob connects a client and gets its tokens.
+/// A client `who` approves in the workspace: its client id, the code, the PKCE verifier and the agent.
+async fn approve(t: &Team, who: &str) -> (String, String, String, Uuid) {
     let client_id =
         t.w.anonymous()
             .post(
@@ -645,7 +640,7 @@ async fn removing_a_member_ends_the_agents_they_connected() {
     let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let approved =
-        t.w.as_("bob")
+        t.w.as_(who)
             .org(t.org)
             .post(
                 "/v1/oauth/authorize",
@@ -657,7 +652,6 @@ async fn removing_a_member_ends_the_agents_they_connected() {
             .await
             .expect(StatusCode::OK)
             .body;
-    let bobs_agent = id(&approved["agent"]);
     let back = url::Url::parse(approved["redirect_to"].as_str().unwrap()).unwrap();
     let code = back
         .query_pairs()
@@ -665,26 +659,44 @@ async fn removing_a_member_ends_the_agents_they_connected() {
         .unwrap()
         .1
         .into_owned();
-    let form = |pairs: &[(&str, &str)]| {
-        url::form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(pairs)
-            .finish()
-    };
-    let tokens =
-        t.w.anonymous()
-            .post_form(
-                "/v1/oauth/token",
-                form(&[
-                    ("grant_type", "authorization_code"),
-                    ("code", &code),
-                    ("code_verifier", &verifier),
-                    ("redirect_uri", REDIRECT),
-                    ("client_id", &client_id),
-                ]),
-            )
-            .await
-            .expect(StatusCode::OK)
-            .body;
+    (client_id, code, verifier, id(&approved["agent"]))
+}
+
+fn form(pairs: &[(&str, &str)]) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish()
+}
+
+/// The token endpoint's answer to exchanging an approved client's code.
+async fn exchange(t: &Team, client_id: &str, code: &str, verifier: &str) -> common::people::Reply {
+    t.w.anonymous()
+        .post_form(
+            "/v1/oauth/token",
+            form(&[
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("code_verifier", verifier),
+                ("redirect_uri", REDIRECT),
+                ("client_id", client_id),
+            ]),
+        )
+        .await
+}
+
+/// A person's agents end with their membership: once removed from the workspace (by an owner, or
+/// by their company's directory), the gateway refuses every agent they connected, none of them
+/// gets a new token, and a code they approved before leaving is refused, even with grants still on
+/// record. A service agent they registered keeps working.
+#[tokio::test]
+async fn removing_a_member_ends_the_agents_they_connected() {
+    let t = Team::new().await;
+    // Bob connects a client and gets its tokens, and approves a second one he has not used yet.
+    let (client_id, code, verifier, bobs_agent) = approve(&t, "bob").await;
+    let tokens = exchange(&t, &client_id, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
     let refresh = tokens["refresh_token"].as_str().unwrap().to_owned();
     let refresh_once = || {
         let t = &t;
@@ -692,6 +704,7 @@ async fn removing_a_member_ends_the_agents_they_connected() {
         async move { t.w.anonymous().post_form("/v1/oauth/token", body).await }
     };
     refresh_once().await.expect(StatusCode::OK);
+    let (later_client, later_code, later_verifier, later_agent) = approve(&t, "bob").await;
     let service = t.register("bob", "bob-service").await;
     assert!(t.blocked_agents().await.is_empty());
 
@@ -705,14 +718,24 @@ async fn removing_a_member_ends_the_agents_they_connected() {
         .await
         .expect(StatusCode::NO_CONTENT);
 
-    // His connected agent is refused at the gateway and gets no new token; his service agent is not his.
-    assert_eq!(t.blocked_agents().await, vec![bobs_agent]);
+    // His connected agents are refused at the gateway and get no new token; his service agent is
+    // not his. The code he approved before leaving is refused, and stays unused.
+    let mut his = vec![bobs_agent, later_agent];
+    his.sort();
+    assert_eq!(t.blocked_agents().await, his);
     let r = refresh_once().await.expect(StatusCode::BAD_REQUEST);
+    assert_eq!(r.body["error"], "invalid_grant");
+    let r = exchange(&t, &later_client, &later_code, &later_verifier)
+        .await
+        .expect(StatusCode::BAD_REQUEST);
     assert_eq!(r.body["error"], "invalid_grant");
     assert!(!t.blocked_agents().await.contains(&service));
 
-    // Back as a member, his agent works again (a block of its own stays an owner's call).
+    // Back as a member, his agents work again (a block of its own stays an owner's call).
     t.w.plant(t.org, t.bob, "member").await;
     assert!(t.blocked_agents().await.is_empty());
     refresh_once().await.expect(StatusCode::OK);
+    exchange(&t, &later_client, &later_code, &later_verifier)
+        .await
+        .expect(StatusCode::OK);
 }

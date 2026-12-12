@@ -1017,24 +1017,10 @@ pub(super) async fn mint_for(
         }
         // A person's agent works only while that person is a member: removing someone (or their
         // directory deactivating them) ends their agents too, whatever grants they still hold.
-        let left: bool = state
+        let left = state
             .db()
             .with_org(org_id, move |c| {
-                Box::pin(async move {
-                    sql::query_scalar(
-                        "SELECT EXISTS (SELECT 1 FROM agents a \
-                           LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-                           CROSS JOIN LATERAL (SELECT coalesce(p.connected_by, (SELECT o.created_by \
-                             FROM agent_oauth_codes o WHERE o.agent_id = a.id \
-                             ORDER BY o.created_at LIMIT 1)) AS person) w \
-                           WHERE a.id = $1 AND w.person IS NOT NULL AND NOT EXISTS ( \
-                             SELECT 1 FROM memberships m \
-                             WHERE m.org_id = a.org_id AND m.user_id = w.person))",
-                    )
-                    .bind(agent_id)
-                    .fetch_one(c)
-                    .await
-                })
+                Box::pin(async move { crate::agent_rights::person_left(c, agent_id).await })
             })
             .await
             .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;

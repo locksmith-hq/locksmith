@@ -29,10 +29,12 @@ pub enum Feature {
     OwnKey,
     DedicatedDatabase,
     SubOrganizations,
-    /// Security watch: decoy secrets, detections and their alerts, tuning and signed hooks.
+    /// Security watch (Team): decoy secrets, the alerts when one is touched or a person's sign-in codes are
+    /// guessed, and the security page.
     SecurityWatch,
-    /// Security watch: block an agent and end its sessions when it trips a detection.
-    AutoResponse,
+    /// Security response (Enterprise): the probing-agent detection, tuning, signed webhooks and automatic
+    /// quarantine.
+    SecurityResponse,
 }
 
 impl Feature {
@@ -53,7 +55,7 @@ impl Feature {
         Feature::DedicatedDatabase,
         Feature::SubOrganizations,
         Feature::SecurityWatch,
-        Feature::AutoResponse,
+        Feature::SecurityResponse,
     ];
 
     /// Stable wire name, used in plan rows, license files and error messages.
@@ -75,7 +77,7 @@ impl Feature {
             Feature::DedicatedDatabase => "dedicated_database",
             Feature::SubOrganizations => "sub_organizations",
             Feature::SecurityWatch => "security_watch",
-            Feature::AutoResponse => "auto_response",
+            Feature::SecurityResponse => "security_response",
         }
     }
 

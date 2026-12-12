@@ -35,7 +35,7 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { Dropdown, Option } from "../Dropdown";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Fragment, useContext, useEffect, useState } from "react";
+import { Fragment, useContext, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
@@ -50,7 +50,7 @@ import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
-import { pageKey } from "./page-key";
+import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
 import { current, navModel, pageRedirect, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
@@ -58,7 +58,17 @@ import { Head, Icon, agentLogoOf, Logo, Switch, TabBusy, TabLoader, UnderTabs, w
 import { Loader as KitLoader } from "@locksmith-hq/ui/loader";
 import * as seed from "./data";
 import { signOut } from "./auth";
-import { isLive, pollingAllowed, send, signInCodes, startWorkspace, switchOrg, warmSeal, write } from "./live";
+import {
+  isLive,
+  pollingAllowed,
+  projectNameOf,
+  send,
+  signInCodes,
+  startWorkspace,
+  switchOrg,
+  warmSeal,
+  write,
+} from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { paid, type AccessPick } from "./paid";
 import { agentStopper, shownHolds } from "./holds";
@@ -657,7 +667,9 @@ interface Db {
 }
 
 export function Console() {
-  const route = useRoute();
+  // A project page's address names its project by its public id or its name, encoded or not ("Web%20App").
+  const address = useRoute();
+  const route = useMemo(() => projectRoute(address, projectNameOf), [address]);
   const [appearance, setAppearance] = useAppearance();
   const [sessions, setSessions] = useState(seed.sessions);
   // One copy of secrets and grants for the whole console, shared with the Grants, Policies and Overview pages.
@@ -810,7 +822,7 @@ export function Console() {
   }, [whole, where]);
   // Secret Management with one project in scope opens that project.
   useEffect(() => {
-    if (page === "secrets" && !route[1] && scope !== "all") location.replace(`#/secrets/${scope}`);
+    if (page === "secrets" && !route[1] && scope !== "all") location.replace(`#/secrets/${part(scope)}`);
   }, [page, route[1], scope]);
   // Old addresses of a project's settings (#/secrets/<project>/environments|settings, #/projects/<project>/environments)
   // move to its one Project Settings page under Administration.
@@ -819,7 +831,7 @@ export function Console() {
       (page === "secrets" && route[1] && (route[2] === "environments" || route[2] === "settings")) ||
       (page === "projects" && route[1] && route[1] !== "new" && route[2] !== "settings")
     )
-      location.replace(`#/projects/${route[1]}/settings`);
+      location.replace(`#/projects/${part(route[1])}/settings`);
   }, [page, route[1], route[2]]);
   // Members and Settings of a project are for its admins only.
   // On a real workspace a project's menu leaves out its sample-only pages (History, Syncs).
@@ -1295,7 +1307,7 @@ export function Console() {
                     />
                   ) : tab === "sessions" ? (
                     route[2] ? (
-                      <SessionPage key={route[2]} id={decodeURIComponent(route[2])} db={db} />
+                      <SessionPage key={route[2]} id={decodePart(route[2])} db={db} />
                     ) : (
                       <Sessions db={db} />
                     )
@@ -1517,9 +1529,11 @@ function Soon({
     <section>
       <Head title={item ? item[1] : p.name} sub={seed.about[`${key}/${tab}`] ?? p.blurb} />
       <EmptyState
-        title={offline ? `${what} is not connected to your workspace yet` : `${what} is planned and not available yet`}
+        title={offline ? `${what} is not available in this release` : `${what} is planned and not available yet`}
       >
-        {offline ? "It shows your own data once it is." : "There is nothing to set up today."}
+        {offline
+          ? "It comes in a later release. There is nothing to set up today."
+          : "There is nothing to set up today."}
       </EmptyState>
     </section>
   );
@@ -2440,7 +2454,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                 {rows.map((s) => (
                   <TableRow key={s.id}>
                     <TableCell>
-                      <a className="ls-link" href={`#/secrets/${s.project}/secrets/${s.env}`}>
+                      <a className="ls-link" href={`#/secrets/${part(s.project)}/secrets/${part(s.env)}`}>
                         {s.project}
                       </a>
                     </TableCell>
@@ -2454,7 +2468,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                         actions={[
                           {
                             label: "Open",
-                            run: () => (location.hash = `#/secrets/${s.project}/secrets/${encodeURIComponent(s.env)}`),
+                            run: () => (location.hash = `#/secrets/${part(s.project)}/secrets/${part(s.env)}`),
                           },
                           ...(canShare(s) ? [{ label: "Share by link", run: () => setSharing(s) }] : []),
                         ]}
@@ -2563,7 +2577,7 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
           db.setSecrets((ss) => ss.map((x) => (x.project === was ? { ...x, project: next } : x)));
           setName(next);
           db.say(`Renamed ${was} to ${next}`);
-          location.replace(`#/projects/${next}/settings`);
+          location.replace(`#/projects/${part(next)}/settings`);
         } else db.say(`Saved ${was}`);
       },
       (m) => {
@@ -2732,7 +2746,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       toast.success(`Created ${id}`, { description: "It starts with the workspace's default environments." });
       onOpenChange(false);
       reset();
-      location.hash = `#/secrets/${id}`;
+      location.hash = `#/secrets/${part(id)}`;
     } catch (err) {
       setBusy(false);
       setProblem((err as Error).message);
@@ -2968,7 +2982,7 @@ function Projects({
                 key={p.id}
                 className="row proj-row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
                 // Administration's Projects list opens a project's settings; Secret Management opens its secrets.
-                href={all ? `#/projects/${p.id}/settings` : `#/secrets/${p.id}`}
+                href={all ? `#/projects/${part(p.id)}/settings` : `#/secrets/${part(p.id)}`}
               >
                 <PictureAvatar name={p.id} src={p.avatar} shape="square" />
                 <span>
@@ -3063,7 +3077,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         title={`${id} has no environments yet`}
         action={
           <Button asChild>
-            <a href={`#/projects/${id}/settings`}>Add an environment</a>
+            <a href={`#/projects/${part(id)}/settings`}>Add an environment</a>
           </Button>
         }
       >
@@ -3071,7 +3085,8 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
       </EmptyState>
     );
   // With none named, the project opens on its first environment.
-  const env = envParam && p.envs.includes(envParam) ? envParam : p.envs[0]!;
+  const asked = envParam && decodePart(envParam);
+  const env = asked && p.envs.includes(asked) ? asked : p.envs[0]!;
   const protecting = seed.policies.items.find((x) => x.policy === "protect_production")?.enabled ?? true;
   const prodLocked = seed.live.on && protecting && p.prod.includes(env) && prodOk === false;
   const rows = db.secrets.filter(
@@ -3179,7 +3194,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
               size="sm"
               value={v}
               onClick={() => {
-                location.hash = `#/secrets/${id}/secrets/${v}`;
+                location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
                 setOpen(null);
               }}
             >

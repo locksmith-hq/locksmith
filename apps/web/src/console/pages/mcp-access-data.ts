@@ -176,7 +176,7 @@ const REASONS: Record<string, string> = {
   deny: "A deny rule covers the tool.",
   hold: "The tool needs approval first.",
   unknown_tool: "The server has no such tool.",
-  policy_unavailable: "The rules could not be read, so the call was refused.",
+  policy_unavailable: "The rules could not be read.",
   catalogue_unavailable: "The server's tool list could not be read.",
   denied: "The server refused the call.",
   denied_address: "The server's address is not allowed.",

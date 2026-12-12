@@ -201,7 +201,11 @@ export function resultOf(a: Action): string {
 
 /** The lamp of the action on the timeline. */
 export const toneOf = (a: Action): "live" | "warning" | "danger" | undefined =>
-  a.outcome === "ok" ? undefined : a.outcome === "pending" ? "warning" : "danger";
+  a.outcome === "ok"
+    ? undefined
+    : a.outcome === "pending" || (a.kind === "mcp.upstream_call" && a.decision === "hold")
+      ? "warning"
+      : "danger";
 
 const kb = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;

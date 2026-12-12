@@ -89,6 +89,7 @@ describe("session actions", () => {
       }),
     );
     expect(resultOf(held)).toBe("Held for approval");
+    expect(toneOf(held)).toBe("warning");
     const failed = toAction(
       event({ kind: "mcp.upstream_outcome", outcome: "error", attrs: { reason: { code: "upstream_unreachable" } } }),
     );

@@ -192,8 +192,9 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
     "workspace",
   ],
   ["Groups and roles", ["group.*", "project_role.*"], "workspace"],
-  ["Single sign-on and directory sync", ["sso.*", "scim.*"], "workspace"],
+  ["Single sign-on and directory sync", ["sso.*", "scim.*", "org.member_joined_by_sso"], "workspace"],
   ["Security watch", ["decoy.*", "honey.*", "security.*"], "workspace"],
+  ["Licence", ["licence.*"], "workspace"],
   ["Workspace", ["org.*", "project.*", "environment.*", "notification.*"], "workspace"],
 ];
 

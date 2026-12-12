@@ -1181,7 +1181,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Read the address an invite link is for
+         * Read who an invite link is for, and to which workspace and role
          * @description No sign-in needed. The token travels in the body. `404` for a token that is malformed, unknown, expired, revoked or used.
          */
         post: operations["preview_invite"];
@@ -3952,6 +3952,10 @@ export interface components {
         InvitePreview: {
             /** @description The address the invite was sent to: the sign-in page fills it in. */
             email: string;
+            /** @description The role the invite gives. */
+            role: components["schemas"]["OrgRole"];
+            /** @description The name of the workspace the invite is to, as the invite email names it. */
+            workspace: string;
         };
         /** @description A certificate an authority issued. */
         IssuedCertificate: {

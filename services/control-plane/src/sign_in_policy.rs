@@ -12,7 +12,10 @@
 //! - say whether a sign-in method is accepted and whether the workspace's email code is needed, before the open rules
 //!   ([`SignInPolicy::verdict`]);
 //! - refuse an invite to an address the workspace's directory manages, which joins through single sign-on instead
-//!   ([`SignInPolicy::invite_refusal`]).
+//!   ([`SignInPolicy::invite_refusal`]);
+//! - vouch for an identity it kept from linking by email: trust its address with an invite to the workspace whose
+//!   connection it signed in through, and let it into an install that admits invited users only when the policy
+//!   makes it a member itself, just-in-time or from the company's directory ([`SignInPolicy::admits`]).
 //!
 //! These run on every signed-in request, so an implementation answers from memory or one indexed query. A policy
 //! decides sign-in only: unlock, export, read and write are never gated by a plan.
@@ -43,6 +46,25 @@ pub struct SignInVerdict {
     /// provider owns the second step). `Some(true)`: asked even if the workspace does not require it. The user's own
     /// "ask me every sign-in" setting applies either way.
     pub email_code: Option<bool>,
+}
+
+/// What a policy vouches for about an identity it kept from linking by email ([`SignInPolicy::links_by_email`]
+/// answered `false`), in one workspace. The default vouches for nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Admit {
+    /// The identity signed in through the workspace's own connection and its address belongs there, so it may accept
+    /// an invite to that address in the workspace: at its first sign-in on a self-hosted install, or with the link
+    /// (`POST /v1/invites/accept`). Without it, an identity the policy kept from linking by email is never trusted
+    /// with an invite sent to its address.
+    pub invite: bool,
+    /// The policy makes the identity a member of the workspace itself, at [`SignInPolicy::signed_in`] (just-in-time
+    /// members, or a person the company's directory added), so an install that admits invited users only lets it in
+    /// without an invite. Say so only when `signed_in` will add the membership: an identity let in here that ends up
+    /// in no workspace is refused on its next request as not invited, with a user row of its own. With `invite` too
+    /// and an open invite, the invite is accepted first (its membership, with the invited role, is in before
+    /// `signed_in` runs), so `signed_in` must leave a membership that already exists as it is
+    /// (`ON CONFLICT (org_id, user_id) DO NOTHING`).
+    pub member: bool,
 }
 
 /// Where paid sign-in rules come from.
@@ -94,6 +116,20 @@ pub trait SignInPolicy: Send + Sync {
     ) -> PolicyFuture<'a, Option<String>> {
         Box::pin(async { Ok(None) })
     }
+
+    /// What the policy vouches for about `identity` in `org_id` ([`Admit`]). Asked only for an identity
+    /// [`SignInPolicy::links_by_email`] refused, so never in the open build, inside a transaction bound to `org_id`:
+    /// - on a self-hosted install, at a new identity's first sign-in, for the install's workspace (`invite` and
+    ///   `member`), after its user row is written and before the transaction commits;
+    /// - on any install, by `POST /v1/invites/accept` for the invite's workspace (only `invite` is read).
+    fn admits<'a>(
+        &'a self,
+        _c: &'a mut PgConnection,
+        _identity: &'a HumanIdentity,
+        _org_id: Uuid,
+    ) -> PolicyFuture<'a, Admit> {
+        Box::pin(async { Ok(Admit::default()) })
+    }
 }
 
 /// The open build: no connections, the workspace's own rules decide.
@@ -103,15 +139,14 @@ pub struct OpenSignIn;
 impl SignInPolicy for OpenSignIn {}
 
 /// Find or create the user for `identity` as [`users::resolve_with`] does, asking the installed policy whether a new
-/// identity may link by email, then letting it act on the sign-in.
+/// identity may link by email and what it vouches for, then letting it act on the sign-in.
 pub async fn resolve(
     state: &AppState,
     identity: &HumanIdentity,
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
     let policy: Arc<dyn SignInPolicy> = state.sign_in_policy();
-    let link = policy.links_by_email(state.db(), identity).await?;
-    let user = users::resolve_linking(state.db(), identity, admission, link).await?;
+    let user = users::resolve_linking(state.db(), identity, admission, policy.clone()).await?;
     policy.signed_in(state.db(), identity, &user).await?;
     Ok(user)
 }

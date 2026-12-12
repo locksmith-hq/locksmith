@@ -8,6 +8,7 @@ import { Input } from "@locksmith-hq/ui/input";
 import { Mark } from "@locksmith-hq/ui/mark";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import type { KcContext } from "./KcContext";
+import { plainMessage } from "./messages";
 import { AppearanceToggle, useAppearance, type Appearance } from "@locksmith-hq/ui/appearance";
 
 // Keycloak runs on its own origin, so it keeps its own choice. The console's sign-in page passes its choice as
@@ -44,7 +45,7 @@ export function Shell({
         </header>
         {message && (
           <Alert variant={message.type === "error" ? "destructive" : "default"}>
-            <AlertDescription>{message.summary}</AlertDescription>
+            <AlertDescription>{plainMessage(message.summary)}</AlertDescription>
           </Alert>
         )}
         {children}
@@ -71,7 +72,7 @@ export function TextField({
         aria-describedby={error ? `${id}-error` : undefined}
         {...input}
       />
-      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+      {error && <FieldError id={`${id}-error`}>{plainMessage(error)}</FieldError>}
     </Field>
   );
 }

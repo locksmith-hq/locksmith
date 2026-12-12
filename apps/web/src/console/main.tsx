@@ -12,7 +12,7 @@ import "./kit-compat.css";
 import "./console.css";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { createAuth, parseProviders } from "./auth";
-import { SignIn } from "./SignIn";
+import { SignIn, type InviteInfo } from "./SignIn";
 import { chooseOrg, load, rememberOrg, visibleOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
 import {
@@ -38,8 +38,11 @@ const clientId: string | undefined = setting("VITE_OIDC_CLIENT_ID");
 if (import.meta.env.VITE_API_SIGNED_ORIGIN === "1")
   globalThis.fetch = signedOriginFetch(globalThis.fetch.bind(globalThis), "/v1");
 
-/** The address an open invite is for, or undefined (unknown, used or expired link, or the API is unreachable). */
-async function previewInvite(base: string, token: string): Promise<string | undefined> {
+/**
+ * Who an open invite is for, and to which workspace and role; undefined for an unknown, used or expired link, or when
+ * the API is unreachable.
+ */
+async function previewInvite(base: string, token: string): Promise<InviteInfo | undefined> {
   try {
     const r = await fetch(`${base}/v1/invites/preview`, {
       method: "POST",
@@ -47,12 +50,17 @@ async function previewInvite(base: string, token: string): Promise<string | unde
       body: JSON.stringify({ token }),
       cache: "no-store",
     });
-    const email = r.ok ? ((await r.json()) as { email?: unknown }).email : undefined;
-    return typeof email === "string" ? email : undefined;
+    const body = r.ok ? ((await r.json()) as { email?: unknown; workspace?: unknown; role?: unknown }) : undefined;
+    if (typeof body?.email !== "string") return undefined;
+    const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+    return { email: body.email, workspace: text(body.workspace), role: text(body.role) };
   } catch {
     return undefined;
   }
 }
+
+/** The build has single sign-on: its paid pages include the setup page (git-ignored and empty in the open build). */
+const hasSingleSignOn = Object.keys(import.meta.glob("./paid/sso.tsx")).length > 0;
 
 /** Reads the control plane when one is configured. False when the person has to sign in first. */
 async function open(): Promise<boolean> {
@@ -74,15 +82,14 @@ async function open(): Promise<boolean> {
     resource: setting("VITE_OIDC_RESOURCE") || undefined,
     apiBase: base,
     providers: parseProviders(setting("VITE_OIDC_PROVIDERS")),
+    singleSignOn: hasSingleSignOn,
   });
   // An invite link's page names the address it is for and hands it to the issuer's page (no sign-in needed to ask).
   const inviteToken = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
-  const invitedEmail = inviteToken ? previewInvite(base, inviteToken) : Promise.resolve(undefined);
+  const invited = inviteToken ? previewInvite(base, inviteToken) : Promise.resolve(undefined);
   const page = (notice?: string) => {
     root.render(<SignIn auth={auth} notice={notice} />);
-    void invitedEmail.then(
-      (email) => email && root.render(<SignIn auth={auth} notice={notice} invitedEmail={email} />),
-    );
+    void invited.then((invite) => invite && root.render(<SignIn auth={auth} notice={notice} invite={invite} />));
   };
   root.render(<Loader fill label="Signing in" />);
   await auth.start();

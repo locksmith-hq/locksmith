@@ -11,7 +11,10 @@ use common::people::World;
 use ls_control_plane::auth::human::{HumanIdentity, LoginProvider};
 use ls_control_plane::db::Database;
 use ls_control_plane::db::sql::Row as _;
-use ls_control_plane::sign_in_policy::{PolicyFuture, SignInPolicy, SignInVerdict};
+use ls_control_plane::db::sql::{self, PgConnection};
+use ls_control_plane::install::SingleWorkspace;
+use ls_control_plane::problem::ApiError;
+use ls_control_plane::sign_in_policy::{Admit, PolicyFuture, SignInPolicy, SignInVerdict};
 use ls_control_plane::users::ResolvedUser;
 use serde_json::json;
 use uuid::Uuid;
@@ -24,6 +27,8 @@ const CONNECTION: &str = "ws-acme-1";
 struct Connection {
     owner: Mutex<Option<Uuid>>,
     signed_in: Mutex<Vec<Uuid>>,
+    /// Just-in-time members: a sign-in through the connection joins its workspace as a member.
+    jit: Mutex<bool>,
 }
 
 fn through_connection(identity: &HumanIdentity) -> bool {
@@ -42,14 +47,53 @@ impl SignInPolicy for Connection {
 
     fn signed_in<'a>(
         &'a self,
-        _db: &'a Database,
+        db: &'a Database,
         identity: &'a HumanIdentity,
         user: &'a ResolvedUser,
     ) -> PolicyFuture<'a, ()> {
-        if through_connection(identity) {
-            self.signed_in.lock().unwrap().push(user.user_id);
+        if !through_connection(identity) {
+            return Box::pin(async { Ok(()) });
         }
-        Box::pin(async { Ok(()) })
+        self.signed_in.lock().unwrap().push(user.user_id);
+        let join = (*self.jit.lock().unwrap())
+            .then(|| *self.owner.lock().unwrap())
+            .flatten();
+        let user_id = user.user_id;
+        Box::pin(async move {
+            let Some(org) = join else {
+                return Ok(());
+            };
+            db.with_org(org, move |c| {
+                Box::pin(async move {
+                    sql::query(
+                        "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'member') \
+                         ON CONFLICT (org_id, user_id) DO NOTHING",
+                    )
+                    .bind(org)
+                    .bind(user_id)
+                    .execute(&mut *c)
+                    .await?;
+                    Ok::<_, ApiError>(())
+                })
+            })
+            .await
+        })
+    }
+
+    fn admits<'a>(
+        &'a self,
+        _c: &'a mut PgConnection,
+        identity: &'a HumanIdentity,
+        org_id: Uuid,
+    ) -> PolicyFuture<'a, Admit> {
+        let own = through_connection(identity) && *self.owner.lock().unwrap() == Some(org_id);
+        let jit = *self.jit.lock().unwrap();
+        Box::pin(async move {
+            Ok(Admit {
+                invite: own,
+                member: own && jit,
+            })
+        })
     }
 
     fn verdict<'a>(
@@ -88,6 +132,51 @@ impl SignInPolicy for Connection {
         let managed = email.ends_with("@managed.test");
         Box::pin(async move { Ok(managed.then(|| "Added by your directory".to_owned())) })
     }
+}
+
+/// A self-hosted install whose owner Ada set it up, with the test policy: the world, the policy and the workspace.
+async fn install() -> (World, Arc<Connection>, Uuid) {
+    let policy = Arc::new(Connection::default());
+    let installed: Arc<dyn SignInPolicy> = policy.clone();
+    let single = Arc::new(SingleWorkspace::new("Acme vault".into()));
+    let token = serde_json::to_value(single.open_setup().unwrap()).unwrap();
+    let w = World::start_with(move |s| {
+        s.with_single_workspace(single)
+            .with_sign_in_policy(installed)
+    })
+    .await;
+    let done = w
+        .as_("ada")
+        .post("/v1/setup", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    let workspace = w.internal_id(done.body["org_id"].as_str().unwrap()).await;
+    *policy.owner.lock().unwrap() = Some(workspace);
+    (w, policy, workspace)
+}
+
+/// The role `subject` has in the workspace, or `None`.
+async fn role_of(w: &World, org: Uuid, subject: &str) -> Option<String> {
+    let user: Uuid = w
+        .row("SELECT id FROM users WHERE subject = $1", subject)
+        .await
+        .get("id");
+    for role in ["owner", "admin", "member"] {
+        let filter = format!("user_id = '{user}' AND role = '{role}'");
+        if w.count("memberships", org, &filter).await > 0 {
+            return Some(role.to_owned());
+        }
+    }
+    None
+}
+
+async fn users_named(w: &World, subject: &str) -> i64 {
+    w.row(
+        "SELECT count(*) AS n FROM users WHERE subject = $1",
+        subject,
+    )
+    .await
+    .get("n")
 }
 
 async fn world() -> (World, Arc<Connection>) {
@@ -376,4 +465,124 @@ async fn an_invite_made_before_the_address_was_managed_is_refused_when_taken() {
             .await,
         0
     );
+}
+
+#[tokio::test]
+async fn a_connection_identity_takes_an_invite_in_the_workspace_whose_connection_vouches_for_it() {
+    let (w, policy) = world().await;
+    let (_, org) = acme(&w).await;
+    *policy.owner.lock().unwrap() = Some(org);
+    let invite = w
+        .as_("alice")
+        .org(org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "carol@acme.test", "role": "admin" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let token = invite.body["token"].as_str().unwrap().to_owned();
+    let sso = json!({ "email": "carol@acme.test", "identity_provider": CONNECTION });
+    let r = w
+        .as_with("carol-sso", sso)
+        .post("/v1/invites/accept", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["role"], json!("admin"));
+    assert_eq!(
+        role_of(&w, org, "carol-sso").await.as_deref(),
+        Some("admin")
+    );
+}
+
+#[tokio::test]
+async fn install_a_connection_identity_with_no_invite_stays_out_unless_the_policy_adds_it() {
+    let (w, _policy, _) = install().await;
+    let sso = json!({ "email": "dave@acme.test", "identity_provider": CONNECTION });
+    let r = w
+        .as_with("dave-sso", sso)
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], json!("urn:locksmith:problem:not-invited"));
+    assert_eq!(
+        users_named(&w, "dave-sso").await,
+        0,
+        "a refusal writes nothing"
+    );
+}
+
+#[tokio::test]
+async fn install_just_in_time_and_directory_people_get_in_through_the_connection() {
+    let (w, policy, workspace) = install().await;
+    *policy.jit.lock().unwrap() = true;
+    let sso = json!({ "email": "frank@acme.test", "identity_provider": CONNECTION });
+    w.as_with("frank-sso", sso)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(
+        role_of(&w, workspace, "frank-sso").await.as_deref(),
+        Some("member")
+    );
+
+    // A password sign-in with the same address is still invite-only.
+    w.as_with("frank-password", json!({ "email": "frank@acme.test" }))
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn install_an_invited_person_signing_in_through_the_connection_joins_with_the_invited_role() {
+    let (w, _policy, workspace) = install().await;
+    w.as_("ada")
+        .org(workspace)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "erin@acme.test", "role": "admin" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let sso = json!({ "email": "erin@acme.test", "identity_provider": CONNECTION });
+    w.as_with("erin-sso", sso)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(
+        role_of(&w, workspace, "erin-sso").await.as_deref(),
+        Some("admin")
+    );
+    assert_eq!(
+        w.count("invites", workspace, "accepted_at IS NOT NULL")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn install_an_invite_link_opened_then_signed_in_through_the_connection_works() {
+    let (w, _policy, workspace) = install().await;
+    let invite = w
+        .as_("ada")
+        .org(workspace)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "gina@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let token = invite.body["token"].as_str().unwrap().to_owned();
+    let sso = json!({ "email": "gina@acme.test", "identity_provider": CONNECTION });
+    let r = w
+        .as_with("gina-sso", sso.clone())
+        .post("/v1/invites/accept", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["role"], json!("member"));
+    // Sent again (a reload), the same answer.
+    w.as_with("gina-sso", sso)
+        .post("/v1/invites/accept", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
 }

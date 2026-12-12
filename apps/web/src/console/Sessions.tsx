@@ -124,6 +124,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
   const [picked, setPicked] = useState<string | null>(null);
 
   const rows = useMemo(() => db.sessions.map((s) => rowOf(s, db.agents, !!project)), [db.sessions, db.agents, project]);
+  const empty = rows.length === 0;
   const live = rows.filter((r) => r.live).sort((a, b) => a.s.expires - b.s.expires);
   const ended = rows.filter((r) => !r.live).sort((a, b) => (b.s.endedAt ?? b.s.expires) - (a.s.endedAt ?? a.s.expires));
   const shownLive = live.filter((r) => matches(r, q, filters));
@@ -172,16 +173,19 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
         title="Sessions"
         sub="Every agent session on one screen: who it is, what it runs in and what it uses. A session is a 15-minute token. Revoking one stops that token; to keep an agent out, block it on its agent page."
       >
-        <Button
-          variant="ghost"
-          className="text-(--destructive-text)"
-          type="button"
-          disabled={!live.length}
-          onClick={() => setAsking("revoke")}
-        >
-          Revoke all
-        </Button>
-        {db.paused ? (
+        {/* With no session there is nothing to revoke or filter: the empty state carries the one next step. */}
+        {empty ? null : (
+          <Button
+            variant="ghost"
+            className="text-(--destructive-text)"
+            type="button"
+            disabled={!live.length}
+            onClick={() => setAsking("revoke")}
+          >
+            Revoke all
+          </Button>
+        )}
+        {empty ? null : db.paused ? (
           <Button type="button" onClick={db.resume}>
             <Icon name="unlock" />
             Resume agents
@@ -221,35 +225,52 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
         you resume. Unlocking and exporting your own secrets is not affected.
       </ConfirmDialog>
 
-      <FilterBar
-        className="mb-4"
-        onChange={setFilters}
-        filters={[
-          { key: "person", label: "User", options: options((r) => personOf(r.agent)) },
-          { key: "status", label: "Status", options: ["Live", "Ended"] },
-          { key: "type", label: "Agent", options: [TYPE_LABEL.person, TYPE_LABEL.service] },
-          { key: "client", label: "Client", options: options((r) => r.product || "Unknown") },
-          { key: "use", label: "Use", options: options((r) => KIND[r.s.kind ?? ""] ?? "Sample") },
-        ]}
-      >
-        <InputGroup className="h-8 w-64">
-          <InputGroupAddon>
-            <Search />
-          </InputGroupAddon>
-          <InputGroupInput
-            aria-label="Search sessions"
-            placeholder="Agent, client, project or user"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-        </InputGroup>
-      </FilterBar>
+      {empty ? null : (
+        <FilterBar
+          className="mb-4"
+          onChange={setFilters}
+          filters={[
+            { key: "person", label: "User", options: options((r) => personOf(r.agent)) },
+            { key: "status", label: "Status", options: ["Live", "Ended"] },
+            { key: "type", label: "Agent", options: [TYPE_LABEL.person, TYPE_LABEL.service] },
+            { key: "client", label: "Client", options: options((r) => r.product || "Unknown") },
+            { key: "use", label: "Use", options: options((r) => KIND[r.s.kind ?? ""] ?? "Sample") },
+          ]}
+        >
+          <InputGroup className="h-8 w-64">
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+            <InputGroupInput
+              aria-label="Search sessions"
+              placeholder="Agent, client, project or user"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </InputGroup>
+        </FilterBar>
+      )}
 
-      {rows.length === 0 ? (
-        <EmptyState kind="first-use" title={db.paused ? "Agents are paused" : "No sessions yet"}>
+      {empty ? (
+        <EmptyState
+          kind="first-use"
+          title={db.paused ? "Agents are paused" : "No sessions yet"}
+          action={
+            db.paused ? (
+              <Button type="button" onClick={db.resume}>
+                <Icon name="unlock" />
+                Resume agents
+              </Button>
+            ) : (
+              <Button asChild>
+                <a href="#/mcp">Connect an AI tool</a>
+              </Button>
+            )
+          }
+        >
           {db.paused
             ? "Every agent is refused until you resume."
-            : "An agent opens a session when it next signs in or asks for a secret it has access to."}
+            : "Connect a coding tool or chat app. It opens a session when it signs in or asks for a secret it has access to."}
         </EmptyState>
       ) : (
         <div className="grid items-start gap-5 min-[960px]:grid-cols-[minmax(320px,400px)_minmax(0,1fr)]">

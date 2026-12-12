@@ -1,0 +1,31 @@
+import { render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { Sessions, type SessionsDb } from "./Sessions";
+
+const db = (over: Partial<SessionsDb> = {}): SessionsDb => ({
+  sessions: [],
+  agents: [],
+  paused: false,
+  revoke: vi.fn(),
+  pause: vi.fn(),
+  resume: vi.fn(),
+  ...over,
+});
+
+test("an empty Sessions page drops bulk actions and filters and offers one way to connect", () => {
+  render(<Sessions db={db()} />);
+  expect(screen.queryByRole("button", { name: "Revoke all" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Pause agents/ })).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Search sessions" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Connect an AI tool" }).getAttribute("href")).toBe("#/mcp");
+});
+
+test("an empty, paused Sessions page offers only Resume agents", () => {
+  const d = db({ paused: true });
+  render(<Sessions db={d} />);
+  const resume = screen.getAllByRole("button", { name: /Resume agents/ });
+  expect(resume).toHaveLength(1);
+  expect(screen.queryByRole("link", { name: "Connect an AI tool" })).toBeNull();
+  resume[0]!.click();
+  expect(d.resume).toHaveBeenCalled();
+});

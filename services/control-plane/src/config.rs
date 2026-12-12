@@ -31,6 +31,10 @@ pub const ENV_BIND: &str = "LOCKSMITH_BIND";
 /// after a request used the database, and an unauthenticated request never looks anything up. Default `0`.
 pub const ENV_DB_ON_DEMAND: &str = "LOCKSMITH_DB_ON_DEMAND";
 pub const ENV_OTLP_ENDPOINT: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
+/// `0` turns off the update check of a self-hosted install ([`crate::update_check`]): once a day the server reads the
+/// list of Locksmith releases from GitHub and tells owners and admins in the console when a newer one is out. It sends
+/// nothing about the install. Default `1`; the hosted service never checks.
+pub const ENV_UPDATE_CHECK: &str = "LOCKSMITH_UPDATE_CHECK";
 pub const ENV_DEV_AUTH: &str = "LOCKSMITH_DEV_AUTH";
 /// Explicit override that lets a release build start with `LOCKSMITH_DEV_AUTH=1`.
 pub const ENV_ALLOW_DEV_AUTH: &str = "LOCKSMITH_ALLOW_DEV_AUTH";
@@ -244,6 +248,8 @@ pub struct Config {
     pub web_origins: Vec<String>,
     /// `single` for a self-hosted install with one workspace ([`crate::install`]).
     pub install: crate::install::Install,
+    /// `LOCKSMITH_UPDATE_CHECK` (default on). Used only by a self-hosted install with one workspace.
+    pub update_check: bool,
 }
 
 /// OpenBao transit settings for wrapping DEKs. No `Debug`/`Clone`: it holds the control
@@ -520,9 +526,15 @@ impl Config {
         };
 
         let install = crate::install::Install::from_lookup(&get)?;
+        let update_check = match get(ENV_UPDATE_CHECK).as_deref().map(str::trim) {
+            None | Some("") | Some("1") => true,
+            Some("0") => false,
+            Some(_) => return Err(ConfigError::Invalid(ENV_UPDATE_CHECK)),
+        };
 
         Ok(Self {
             install,
+            update_check,
             database_url,
             database_owner_url,
             bind,
@@ -855,6 +867,15 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(err, ConfigError::Invalid(ENV_MIGRATE_ON_START));
+    }
+
+    #[test]
+    fn the_update_check_is_on_by_default_and_0_turns_it_off() {
+        assert!(Config::from_lookup(lookup(&DB)).ok().unwrap().update_check);
+        let off = Config::from_lookup(lookup(&with(&[(ENV_UPDATE_CHECK, "0")])));
+        assert!(!off.ok().unwrap().update_check);
+        let bad = Config::from_lookup(lookup(&with(&[(ENV_UPDATE_CHECK, "off")])));
+        assert!(matches!(bad, Err(ConfigError::Invalid(ENV_UPDATE_CHECK))));
     }
 
     #[test]

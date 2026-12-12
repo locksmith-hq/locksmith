@@ -1,13 +1,16 @@
 # Locksmith on Kubernetes. This chart mirrors the compose bundle (infra/docker/compose.yaml): read its comments too.
 #
-# Minimum install:
-#   helm install locksmith infra/helm/locksmith --set postgresql.auth.password=$(openssl rand -hex 24)
-# then follow the notes helm prints (the setup link is in the server's logs).
+# Minimum install, from the chart each release publishes on ghcr.io:
+#   helm install locksmith oci://ghcr.io/locksmith-hq/charts/locksmith --version <release> \
+#     --set postgresql.auth.password=$(openssl rand -hex 24)
+# (or from a checkout: helm install locksmith infra/helm/locksmith ...), then follow the notes helm prints (the setup
+# link is in the server's logs).
 
 image:
   # The server: `locksmith serve api` (console and API, port 8080) and `locksmith serve gateway` (port 8081).
   repository: ghcr.io/locksmith-hq/locksmith
-  # Empty: the chart's appVersion. Pin a release (for example 1.4.0) in production.
+  # Empty: the chart's appVersion, which is the release the chart was published with. Pin a release (for example
+  # 1.4.0) to run another one.
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -32,6 +35,10 @@ urls:
 
 # The workspace's name when the owner sets the install up (it can be renamed later).
 workspaceName: Locksmith
+
+# Once a day the server reads the public list of Locksmith releases from GitHub, and the console tells owners and
+# admins when a newer one is out. It sends nothing about the install. false turns it off (LOCKSMITH_UPDATE_CHECK=0).
+updateCheck: true
 
 # The server's data volume (/data): keys made on first start. Back it up together with the database: without it no
 # secret can be opened. The API and the gateway run as two containers of one pod and share it, so ReadWriteOnce works.

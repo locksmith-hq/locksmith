@@ -430,3 +430,70 @@ async fn install_an_invite_link_shows_its_address_until_it_is_used() {
         .await
         .expect(StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn install_owners_and_admins_see_a_newer_release_members_do_not() {
+    use ls_control_plane::update_check::UpdateCheck;
+    let check = UpdateCheck::new("0.1.0").unwrap();
+    let list = json!([
+        { "tag_name": "v0.3.0-beta.1", "draft": false, "prerelease": true },
+        { "tag_name": "v0.2.0", "draft": false, "prerelease": true },
+    ]);
+    check
+        .record(
+            &serde_json::to_vec(&list).unwrap(),
+            time::OffsetDateTime::UNIX_EPOCH,
+        )
+        .unwrap();
+    let single = Arc::new(SingleWorkspace::new("Acme vault".into()));
+    let token = serde_json::to_value(single.open_setup().unwrap()).unwrap();
+    let w =
+        World::start_with(move |s| s.with_single_workspace(single).with_update_check(check)).await;
+    w.as_("ada")
+        .post(SETUP, json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+
+    let seen = w
+        .as_("ada")
+        .get("/v1/install/update")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(seen.body["current"], json!("0.1.0"));
+    assert_eq!(seen.body["checking"], json!(true));
+    assert_eq!(seen.body["latest"], json!("0.3.0-beta.1"));
+    assert_eq!(
+        seen.body["url"],
+        json!("https://github.com/locksmith-hq/locksmith/releases/tag/v0.3.0-beta.1")
+    );
+    assert_eq!(seen.body["checked_at"], json!("1970-01-01T00:00:00Z"));
+
+    w.as_("ada")
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "mia@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    w.as_("mia")
+        .get("/v1/install/update")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    w.anonymous()
+        .get("/v1/install/update")
+        .await
+        .expect(StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn install_a_shared_install_does_not_check_for_updates() {
+    let w = World::start().await;
+    let seen = w
+        .as_("ada")
+        .get("/v1/install/update")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(seen.body["checking"], json!(false));
+    assert_eq!(seen.body["latest"], json!(null));
+    assert_eq!(seen.body["current"], json!(env!("CARGO_PKG_VERSION")));
+}

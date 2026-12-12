@@ -2,7 +2,9 @@ apiVersion: v2
 name: locksmith
 description: Locksmith, self-hosted on Kubernetes - the server, its gateway, sign-in (Keycloak) and an optional Postgres.
 type: application
-# The chart's own version. appVersion is the image tag used when image.tag is empty: pin a release in values.
+# The release workflow publishes the chart with version and appVersion both set to the release
+# (oci://ghcr.io/locksmith-hq/charts/locksmith). These values are for a chart installed from a checkout.
+# appVersion is the image tag used when image.tag is empty.
 version: 0.1.0
 appVersion: "latest"
 home: https://github.com/locksmith-hq/locksmith

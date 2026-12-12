@@ -5,12 +5,14 @@
 #   1. manifest.json.minisig verifies manifest.json with the minisign public key
 #      (default crates/ls-update/update-pubkey.txt, the key smith self-update and install.sh trust);
 #   2. every asset listed in manifest.json exists and matches its SHA-256, and all four smith triples are listed;
-#      compose.yaml, env.example, images.txt, smith.rb and sbom.cdx.json are listed under `files` and match too;
+#      compose.yaml, env.example, images.txt, smith.rb, sbom.cdx.json and the Helm chart (locksmith-VERSION.tgz) are
+#      listed under `files` and match too;
 #   3. manifest.json.bundle is a cosign keyless signature by the release workflow (identity regexp, GitHub OIDC issuer);
 #   4. sbom.cdx.json is CycloneDX JSON;
 #   5. smith.rb (Homebrew formula) names every asset's SHA-256;
 #   6. compose.yaml has no __LOCKSMITH_VERSION__ left and pins both images to the manifest version; env.example exists;
-#   7. images.txt lists a digest for both images (skipped with --no-images: dry runs push no images).
+#   7. images.txt lists a digest for both images and the chart (skipped with --no-images: dry runs push nothing);
+#   8. the chart is version VERSION and its appVersion is VERSION.
 # Prints one OK/FAIL line per check and exits non-zero when any check fails.
 # --skip-cosign is for local dry runs only and prints a SKIP line.
 set -euo pipefail
@@ -86,7 +88,7 @@ for t in "${TRIPLES[@]}"; do
   jq -e --arg t "$t" '.targets[$t].name // empty' "$MANIFEST" >/dev/null || bad "manifest.json lacks target $t"
 done
 # 2b. the other release files a customer runs or reads are in the signed manifest too, and match it.
-for name in compose.yaml env.example images.txt smith.rb sbom.cdx.json; do
+for name in compose.yaml env.example images.txt smith.rb sbom.cdx.json "locksmith-$VERSION.tgz"; do
   # images.txt exists only in a real (not dry-run) release.
   [ "$name" = images.txt ] && [ "$CHECK_IMAGES" -eq 0 ] && continue
   want="$(jq -r --arg n "$name" '.files[$n].sha256 // empty' "$MANIFEST")"
@@ -169,13 +171,24 @@ if [ "$CHECK_IMAGES" -eq 0 ]; then
 elif [ ! -s "$DIR/images.txt" ]; then
   bad "images.txt missing or empty"
 else
-  for img in "${IMAGES[@]}"; do
+  for img in "${IMAGES[@]}" charts/locksmith; do
     if grep -qE "^$REGISTRY/$img@sha256:[0-9a-f]{64}\$" "$DIR/images.txt"; then
       ok "images.txt has $img digest"
     else
       bad "images.txt has no $REGISTRY/$img@sha256:<digest> line"
     fi
   done
+fi
+
+# 8. The Helm chart names this release as its version and as the image tag it runs.
+CHART="$DIR/locksmith-$VERSION.tgz"
+if [ -f "$CHART" ]; then
+  meta="$(tar -xzOf "$CHART" locksmith/Chart.yaml 2>/dev/null || true)"
+  if grep -qxF "version: $VERSION" <<<"$meta" && grep -qE "^appVersion: \"?$VERSION\"?\$" <<<"$meta"; then
+    ok "chart is version $VERSION with appVersion $VERSION"
+  else
+    bad "chart Chart.yaml does not name version and appVersion $VERSION"
+  fi
 fi
 
 if [ "$failed" -ne 0 ]; then

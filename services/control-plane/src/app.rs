@@ -163,6 +163,7 @@ pub struct AppState {
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
+    update_check: Option<crate::update_check::UpdateCheck>,
     holds: crate::holds::HoldGate,
     flags: Arc<dyn ls_flags::FlagReader>,
 }
@@ -193,6 +194,7 @@ impl AppState {
             agent_oauth: None,
             mailer: None,
             single: None,
+            update_check: None,
             holds: crate::holds::HoldGate::default(),
             flags: Arc::new(ls_flags::Flags::code_defaults()),
         }
@@ -462,6 +464,17 @@ impl AppState {
     pub fn with_single_workspace(mut self, single: Arc<crate::install::SingleWorkspace>) -> Self {
         self.single = Some(single);
         self
+    }
+
+    /// Tell owners and admins about newer releases ([`crate::update_check`]); a self-hosted install only.
+    pub fn with_update_check(mut self, check: crate::update_check::UpdateCheck) -> Self {
+        self.update_check = Some(check);
+        self
+    }
+
+    /// The update check, when this install runs one.
+    pub fn update_check(&self) -> Option<&crate::update_check::UpdateCheck> {
+        self.update_check.as_ref()
     }
 
     /// The single-workspace state, when this is such an install.

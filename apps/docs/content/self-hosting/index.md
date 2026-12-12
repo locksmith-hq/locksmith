@@ -18,7 +18,7 @@ Each release publishes the images to `ghcr.io/locksmith-hq` and a `compose.yaml`
 | `postgres` | `postgres` | The database |
 
 One install holds one workspace. The first user to open the setup link becomes its owner; everyone else joins by
-invite. A Helm chart (`infra/helm/locksmith` in the repository) runs the same services on Kubernetes.
+invite. A [Helm chart](kubernetes.md), published with each release, runs the same services on Kubernetes.
 
 ## What you need
 

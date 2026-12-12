@@ -24,6 +24,7 @@ mod flags;
 mod gateway_bindings;
 pub(crate) mod grant_batch;
 mod holds;
+mod install_update;
 pub(crate) mod integrations;
 mod internal;
 pub(crate) mod kms;
@@ -106,6 +107,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(members::accept))
         .routes(routes!(members::preview))
         .routes(routes!(setup::claim))
+        .routes(routes!(install_update::get))
         .routes(routes!(orgs::get_one, orgs::rename, orgs::delete))
         .routes(routes!(
             default_environments::get,

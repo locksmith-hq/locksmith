@@ -1425,7 +1425,7 @@ export function Console() {
                     />
                   )
                 ) : (
-                  <Hub db={db} org={ws.org} name={ws.name} />
+                  <Hub db={db} org={ws.org} name={ws.name} admin={isAdmin} />
                 )}
               </UnderTabs.Provider>
             </main>
@@ -1453,7 +1453,7 @@ function Shell({ plan, scope, children }: { plan: PlanId; scope: Scope; children
   );
 }
 
-function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
+function Hub({ db, org, name, admin }: { db: Db; org: boolean; name: string; admin: boolean }) {
   const { project } = useScope();
   const mine = <T extends { project: string }>(xs: T[]) => (project ? xs.filter((x) => x.project === project) : xs);
   return (
@@ -1473,6 +1473,7 @@ function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
         members={seed.members}
         paused={db.paused}
         now={NOW}
+        setup={admin ? { workspace: name, org, secrets: db.secrets } : undefined}
       />
     </section>
   );

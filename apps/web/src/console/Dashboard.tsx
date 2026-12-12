@@ -1,15 +1,27 @@
 // Home as a dashboard: banners for what needs someone, counts, and charts of what the console already holds
 // (sessions, secrets, grants, agents, users), so it reads the same on sample data and connected.
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
-import { ChevronLeft, ChevronRight, OctagonAlert, TriangleAlert } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Circle, OctagonAlert, TriangleAlert } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
-import { Card } from "@locksmith-hq/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@locksmith-hq/ui/card";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from "@locksmith-hq/ui/item";
+import { Progress } from "@locksmith-hq/ui/progress";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@locksmith-hq/ui/chart";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { blockOf } from "./AgentBlock";
 import { useEffect, useState } from "react";
 import { isLive, remote } from "./live";
+import { useClients } from "./pages/platform-store";
+import { useLocked } from "./plans";
 import * as seed from "./data";
 import type { Agent, Event, Member, Secret, Session } from "./data";
 
@@ -127,8 +139,18 @@ export function dashboardOf({ sessions, secrets: all, agents, members, paused, e
       href: "#/secrets",
       action: "Open secrets",
     });
+  const perDaySeen = perDay.some((p) => p.count > 0);
+  const byRole = count(members.map((m) => m.role));
   return {
     banners,
+    // A chart with nothing to draw is left out until there is. A lone owner is not a breakdown of roles.
+    charts: {
+      sessions: perDaySeen || heat.some((r) => r.hours.some((n) => n > 0)),
+      ages: secrets.length > 0,
+      roles: members.length > 1,
+      projects: secrets.length > 0,
+      agents: grants.length > 0,
+    },
     live: live.length,
     today: sessions.filter((s) => s.started >= today).length,
     agents: agents.length,
@@ -147,9 +169,93 @@ export function dashboardOf({ sessions, secrets: all, agents, members, paused, e
     heat,
     byProject: count(secrets.map((s) => s.project)),
     byAgent: count(grants.map((g) => g.agent)),
-    byRole: count(members.map((m) => m.role)),
+    byRole,
     ages,
   };
+}
+
+export interface SetupInput {
+  /** Every secret of the workspace, not only the project in scope. */
+  secrets: Secret[];
+  agents: Agent[];
+  /** AI tools connected now (MCP clients that are not disconnected). */
+  clients: number;
+  members: Member[];
+  /** Whole environments or projects given to agents. */
+  scopeGrants: number;
+  /** An organization workspace: a personal one has nobody to invite and no sign-in rules of its own. */
+  org: boolean;
+  requireCode: boolean;
+  /** The plan has single sign-on. */
+  sso: boolean;
+  /** The viewer signed in through the company's identity provider, so single sign-on is set up. */
+  ssoLogin: boolean;
+}
+
+export interface SetupStep {
+  id: string;
+  title: string;
+  text: string;
+  href: string;
+  action: string;
+  done: boolean;
+}
+
+/**
+ * The first steps of a new workspace, each ticked from what the workspace already holds. Pure, so dashboard.test.ts
+ * checks it. A personal workspace has no invite or sign-in step.
+ */
+export function setupOf(i: SetupInput): SetupStep[] {
+  const secrets = i.secrets.filter((s) => !s.decoy);
+  const steps: SetupStep[] = [
+    {
+      id: "secret",
+      title: "Add a project and a secret",
+      text: "Keep each value in a project and an environment.",
+      href: "#/secrets",
+      action: "Add a secret",
+      done: secrets.length > 0,
+    },
+    {
+      id: "connect",
+      title: "Connect an AI tool",
+      text: "Your agents use secrets through Locksmith and never see the values.",
+      href: "#/mcp",
+      action: "Connect",
+      done: i.clients > 0 || i.agents.length > 0,
+    },
+    {
+      id: "access",
+      title: "Give an agent access",
+      text: "Choose the secrets each agent may use.",
+      href: "#/access/grants",
+      action: "Give access",
+      done: i.scopeGrants > 0 || secrets.some((s) => s.grants.length > 0),
+    },
+  ];
+  if (!i.org) return steps;
+  steps.push(
+    {
+      id: "invite",
+      title: "Invite a user",
+      text: "Bring in the people you work with.",
+      href: "#/members",
+      action: "Invite",
+      // The owner is the first member; an invite not yet accepted counts.
+      done: i.members.length > 1,
+    },
+    {
+      id: "sign-in",
+      title: i.sso ? "Require a sign-in code or set up single sign-on" : "Require a sign-in code",
+      text: i.sso
+        ? "Ask for a code by email at every sign-in, or sign in through your identity provider."
+        : "Ask for a code by email at every sign-in.",
+      href: "#/settings",
+      action: "Open settings",
+      done: i.requireCode || i.ssoLogin,
+    },
+  );
+  return steps;
 }
 
 const axis = { tickLine: false, axisLine: false, tickMargin: 8 } as const;
@@ -303,6 +409,78 @@ function BannerStack({ banners }: { banners: Banner[] }) {
   );
 }
 
+const HIDDEN = "locksmith.console.setup-hidden";
+const readHidden = (): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(HIDDEN) ?? "[]") as string[];
+  } catch {
+    return [];
+  }
+};
+
+/** The setup card: shown to owners and admins until every step is done or they hide it (per workspace, this browser). */
+function SetupCard({ steps, workspace }: { steps: SetupStep[]; workspace: string }) {
+  const [hidden, setHidden] = useState(readHidden);
+  const done = steps.filter((s) => s.done).length;
+  if (done === steps.length || hidden.includes(workspace)) return null;
+  const hide = () => {
+    const next = [...hidden, workspace];
+    try {
+      localStorage.setItem(HIDDEN, JSON.stringify(next));
+    } catch {
+      // private window: hidden for this page only
+    }
+    setHidden(next);
+  };
+  return (
+    <Card className="dash-setup" aria-labelledby="dash-setup-title">
+      <CardHeader>
+        <CardTitle id="dash-setup-title" role="heading" aria-level={2}>
+          Set up your workspace
+        </CardTitle>
+        <CardDescription>
+          {done} of {steps.length} done
+        </CardDescription>
+        <CardAction>
+          <Button variant="ghost" size="sm" onClick={hide}>
+            Hide
+          </Button>
+        </CardAction>
+        <Progress
+          className="dash-setup-progress"
+          value={(done / steps.length) * 100}
+          aria-label={`${done} of ${steps.length} setup steps done`}
+        />
+      </CardHeader>
+      <CardContent>
+        <ItemGroup>
+          {steps.map((s) => (
+            <Item key={s.id} size="sm" role="listitem" data-done={s.done || undefined} className="dash-setup-step">
+              <ItemMedia variant="icon" aria-hidden="true">
+                {s.done ? <Check /> : <Circle />}
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>
+                  {s.title}
+                  {s.done && <span className="sr-only"> (done)</span>}
+                </ItemTitle>
+                <ItemDescription>{s.text}</ItemDescription>
+              </ItemContent>
+              {!s.done && (
+                <ItemActions>
+                  <Button asChild variant="outline" size="sm">
+                    <a href={s.href}>{s.action}</a>
+                  </Button>
+                </ItemActions>
+              )}
+            </Item>
+          ))}
+        </ItemGroup>
+      </CardContent>
+    </Card>
+  );
+}
+
 function useRecentRefusals(now: number) {
   const [got, setGot] = useState<{ events: Pick<Event, "at" | "outcome">[]; capped: boolean }>({
     events: isLive() ? [] : seed.events,
@@ -319,12 +497,34 @@ function useRecentRefusals(now: number) {
   return got;
 }
 
-export function Dashboard(props: Omit<DashboardInput, "events" | "capped">) {
+export interface DashboardProps extends Omit<DashboardInput, "events" | "capped"> {
+  /** Owners and admins see the setup card; it reads the whole workspace, not only the project in scope. */
+  setup?: { workspace: string; org: boolean; secrets: Secret[] };
+}
+
+export function Dashboard({ setup, ...props }: DashboardProps) {
   const recent = useRecentRefusals(props.now);
+  const [clients] = useClients();
+  const noSso = useLocked("sso");
   const d = dashboardOf({ ...props, ...recent });
+  const steps =
+    setup &&
+    setupOf({
+      secrets: setup.secrets,
+      agents: props.agents,
+      clients: clients.length,
+      members: props.members,
+      scopeGrants: seed.agentScopeGrants.length,
+      org: setup.org && !seed.signInRules.personal,
+      requireCode: seed.signInRules.require_email_code,
+      sso: !noSso,
+      ssoLogin: seed.account.login.kind === "sso",
+    });
+  const charts = d.charts;
   return (
     <div className="dash">
       <BannerStack banners={d.banners} />
+      {steps && <SetupCard steps={steps} workspace={setup.workspace} />}
       <div className="dash-stats">
         <Stat
           label="Live sessions"
@@ -350,49 +550,63 @@ export function Dashboard(props: Omit<DashboardInput, "events" | "capped">) {
           note="answers withheld this week"
         />
       </div>
-      <div className="dash-charts">
-        <Panel title="Sessions per day" note="Last 14 days">
-          <ChartContainer config={one("Sessions")} className="h-48 w-full">
-            <LineChart data={d.perDay} margin={{ left: 0, right: 28, top: 8 }}>
-              <CartesianGrid vertical={false} />
-              <XAxis dataKey="day" {...axis} minTickGap={32} padding={{ right: 12 }} />
-              <YAxis allowDecimals={false} width={28} {...axis} />
-              <ChartTooltip content={<ChartTooltipContent indicator="line" />} />
-              <Line
-                dataKey="count"
-                type="monotone"
-                stroke="var(--color-count)"
-                strokeWidth={2}
-                dot={false}
-                activeDot={{ r: 4 }}
-              />
-            </LineChart>
-          </ChartContainer>
-        </Panel>
-        <Panel title="When agents work" note="Sessions started by day and hour, last 7 days">
-          <Heat rows={d.heat} />
-        </Panel>
-        <Panel title="Secret age" note="Time since each secret last changed">
-          <ChartContainer config={one("Secrets")} className="h-48 w-full">
-            <BarChart data={d.ages} margin={{ left: 0, right: 8, top: 8 }}>
-              <CartesianGrid vertical={false} />
-              <XAxis dataKey="name" {...axis} interval={0} />
-              <YAxis allowDecimals={false} width={28} {...axis} />
-              <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
-              <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={56} />
-            </BarChart>
-          </ChartContainer>
-        </Panel>
-        <Panel title="Users by role" note="Everyone in this workspace">
-          <Ranked rows={d.byRole} label="Users" />
-        </Panel>
-        <Panel title="Secrets by project" note="Every secret you can see">
-          <Ranked rows={d.byProject} label="Secrets" />
-        </Panel>
-        <Panel title="Grants by agent" note="Secrets each agent may use">
-          <Ranked rows={d.byAgent} label="Grants" />
-        </Panel>
-      </div>
+      {Object.values(charts).some(Boolean) && (
+        <div className="dash-charts">
+          {charts.sessions && (
+            <Panel title="Sessions per day" note="Last 14 days">
+              <ChartContainer config={one("Sessions")} className="h-48 w-full">
+                <LineChart data={d.perDay} margin={{ left: 0, right: 28, top: 8 }}>
+                  <CartesianGrid vertical={false} />
+                  <XAxis dataKey="day" {...axis} minTickGap={32} padding={{ right: 12 }} />
+                  <YAxis allowDecimals={false} width={28} {...axis} />
+                  <ChartTooltip content={<ChartTooltipContent indicator="line" />} />
+                  <Line
+                    dataKey="count"
+                    type="monotone"
+                    stroke="var(--color-count)"
+                    strokeWidth={2}
+                    dot={false}
+                    activeDot={{ r: 4 }}
+                  />
+                </LineChart>
+              </ChartContainer>
+            </Panel>
+          )}
+          {charts.sessions && (
+            <Panel title="When agents work" note="Sessions started by day and hour, last 7 days">
+              <Heat rows={d.heat} />
+            </Panel>
+          )}
+          {charts.ages && (
+            <Panel title="Secret age" note="Time since each secret last changed">
+              <ChartContainer config={one("Secrets")} className="h-48 w-full">
+                <BarChart data={d.ages} margin={{ left: 0, right: 8, top: 8 }}>
+                  <CartesianGrid vertical={false} />
+                  <XAxis dataKey="name" {...axis} interval={0} />
+                  <YAxis allowDecimals={false} width={28} {...axis} />
+                  <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
+                  <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={56} />
+                </BarChart>
+              </ChartContainer>
+            </Panel>
+          )}
+          {charts.roles && (
+            <Panel title="Users by role" note="Everyone in this workspace">
+              <Ranked rows={d.byRole} label="Users" />
+            </Panel>
+          )}
+          {charts.projects && (
+            <Panel title="Secrets by project" note="Every secret you can see">
+              <Ranked rows={d.byProject} label="Secrets" />
+            </Panel>
+          )}
+          {charts.agents && (
+            <Panel title="Grants by agent" note="Secrets each agent may use">
+              <Ranked rows={d.byAgent} label="Grants" />
+            </Panel>
+          )}
+        </div>
+      )}
     </div>
   );
 }

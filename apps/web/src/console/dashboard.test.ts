@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { dashboardOf, type DashboardInput } from "./Dashboard";
+import { dashboardOf, setupOf, type DashboardInput, type SetupInput } from "./Dashboard";
 import type { Agent, Member, Secret, Session } from "./data";
 
 const now = 1_800_000_000;
@@ -109,4 +109,72 @@ test("a decoy is not counted as one of the workspace's secrets", () => {
   const with_ = dashboardOf({ ...input, secrets: [...input.secrets, decoy] });
   expect(with_.secrets).toBe(3);
   expect(with_.idle).toBe(dashboardOf(input).idle);
+});
+
+test("a new workspace draws no empty chart", () => {
+  const empty = dashboardOf({ ...input, sessions: [], secrets: [], members: [member("Owner", now)] });
+  expect(empty.charts).toEqual({ sessions: false, ages: false, roles: false, projects: false, agents: false });
+  expect(Object.values(data.charts).every(Boolean)).toBe(true);
+});
+
+const fresh: SetupInput = {
+  secrets: [],
+  agents: [],
+  clients: 0,
+  members: [member("Owner", now)],
+  scopeGrants: 0,
+  org: true,
+  requireCode: false,
+  sso: false,
+  ssoLogin: false,
+};
+const ticked = (i: SetupInput) => setupOf(i).map((s) => [s.id, s.done]);
+
+test("setup: a new workspace has five steps to do, each with its page", () => {
+  const steps = setupOf(fresh);
+  expect(steps.map((s) => [s.id, s.done, s.href])).toEqual([
+    ["secret", false, "#/secrets"],
+    ["connect", false, "#/mcp"],
+    ["access", false, "#/access/grants"],
+    ["invite", false, "#/members"],
+    ["sign-in", false, "#/settings"],
+  ]);
+  expect(steps[4]?.title).toBe("Require a sign-in code");
+  expect(setupOf({ ...fresh, sso: true })[4]?.title).toBe("Require a sign-in code or set up single sign-on");
+});
+
+test("setup: each step ticks itself from what the workspace holds", () => {
+  const all = ticked({
+    ...fresh,
+    secrets: input.secrets,
+    clients: 1,
+    members: input.members,
+    requireCode: true,
+  });
+  expect(all.every(([, done]) => done)).toBe(true);
+  // An enrolled agent counts as a connected tool; a whole-environment grant counts as access.
+  expect(ticked({ ...fresh, agents: input.agents, scopeGrants: 1 }).slice(1, 3)).toEqual([
+    ["connect", true],
+    ["access", true],
+  ]);
+  // Signing in through the company's provider means single sign-on is set up.
+  expect(ticked({ ...fresh, ssoLogin: true })[4]).toEqual(["sign-in", true]);
+});
+
+test("setup: a decoy is not a first secret, and a secret with no grant is not access", () => {
+  const decoy = { ...secret("api", now, null, [{ agent: "a", expires: null }]), decoy: true };
+  expect(ticked({ ...fresh, secrets: [decoy] }).slice(0, 3)).toEqual([
+    ["secret", false],
+    ["connect", false],
+    ["access", false],
+  ]);
+  expect(ticked({ ...fresh, secrets: [secret("api", now, null)] }).slice(0, 3)).toEqual([
+    ["secret", true],
+    ["connect", false],
+    ["access", false],
+  ]);
+});
+
+test("setup: a personal workspace has no invite or sign-in step", () => {
+  expect(setupOf({ ...fresh, org: false }).map((s) => s.id)).toEqual(["secret", "connect", "access"]);
 });

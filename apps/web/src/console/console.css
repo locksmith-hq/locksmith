@@ -382,6 +382,12 @@ main select[aria-hidden="true"] { min-width: 0; }
 .dash-panel figcaption { display: grid; gap: 2px; }
 .dash-panel figcaption span { font-size: 12.5px; color: var(--muted-foreground); }
 @media (max-width: 860px) { .dash-charts { grid-template-columns: minmax(0, 1fr); } }
+.dash-setup-progress { grid-column: 1 / -1; margin-top: 6px; }
+.dash-setup [data-slot="card-content"] { padding-inline: 8px; }
+.dash-setup-step [data-slot="item-media"] { color: var(--muted-foreground); }
+.dash-setup-step[data-done] [data-slot="item-media"] { color: var(--success, var(--primary)); }
+.dash-setup-step[data-done] [data-slot="item-title"] { color: var(--muted-foreground); }
+@media (max-width: 640px) { .dash-setup-step [data-slot="item-actions"] { flex-basis: 100%; padding-left: 46px; } }
 /* The heatmap: a day per row, an hour per cell, one hue that darkens with the count. */
 .heat { display: grid; gap: 3px; }
 .heat-row { display: grid; grid-template-columns: 34px repeat(24, minmax(0, 1fr)); gap: 3px; align-items: center; }

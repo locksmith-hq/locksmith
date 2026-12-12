@@ -4,7 +4,7 @@
 //! [`RulesToolPolicy`] asks the control plane, once per catalogue, what the agent gets
 //! (`POST /internal/v1/gateway/mcp-servers/{server_id}/decisions`, the service token and the org
 //! header, the client of the first-use pin): the agent and, for each tool, its name, title, the
-//! SHA-256 of its description (never the text) and the upstream's hints. The answer maps `allow`
+//! SHA-256 of its description, the description itself (capped, for an admin's review) and the upstream's hints. The answer maps `allow`
 //! to [`ToolDecision::Allow`], `approve` to [`ToolDecision::Hold`] and `hide` to
 //! [`ToolDecision::Hide`]; an unreachable server hides everything.
 //!
@@ -52,6 +52,9 @@ struct SeenTool<'a> {
     name: &'a str,
     title: Option<&'a str>,
     description_sha256: Option<&'a str>,
+    /// Sent only when there is one, so a control plane that predates it still takes the call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
     read_only_hint: Option<bool>,
     destructive_hint: Option<bool>,
 }
@@ -230,6 +233,7 @@ impl RulesToolPolicy {
                 name: &t.name,
                 title: t.title.as_deref(),
                 description_sha256: t.description_sha256.as_deref(),
+                description: t.description.as_deref(),
                 read_only_hint: t.read_only_hint,
                 destructive_hint: t.destructive_hint,
             })

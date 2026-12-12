@@ -3951,6 +3951,13 @@
               "null"
             ]
           },
+          "description": {
+            "description": "The tool's description as the server last gave it (at most 2000 characters), refreshed each time the gateway\nlists the tools. The server's own words: untrusted, shown as plain text. `null` when it gave none, or before\nthe gateway first sent it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "destructive_hint": {
             "type": [
               "boolean",
@@ -4001,6 +4008,7 @@
         "required": [
           "name",
           "title",
+          "description",
           "read_only_hint",
           "destructive_hint",
           "risk",
@@ -8760,6 +8768,14 @@
         "additionalProperties": false,
         "description": "A tool as the gateway saw it in the server's `tools/list`.",
         "properties": {
+          "description": {
+            "description": "The description itself, at most 2000 characters with no control characters; stored for an admin's review\nand replaced each time the gateway lists the tools again.",
+            "maxLength": 2000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description_sha256": {
             "description": "SHA-256 of the tool's description, lowercase hex.",
             "type": [

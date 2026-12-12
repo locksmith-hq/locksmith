@@ -393,6 +393,7 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
 const tool = (name: string, risk: McpToolRisk, extra: Partial<McpServerTool> = {}): McpServerTool => ({
   name,
   title: null,
+  description: null,
   read_only_hint: risk === "read" ? true : null,
   destructive_hint: risk === "destructive" ? true : null,
   risk,
@@ -435,12 +436,19 @@ export function sampleState(secretId: string | null = null): SampleState {
     servers: [github],
     tools: {
       [github.id]: [
-        tool("get_issue", "read"),
-        tool("list_pull_requests", "read"),
-        tool("create_issue", "write"),
-        tool("merge_pull_request", "write", { changed_at: "2026-12-09T10:00:00Z", risk: "unreviewed" }),
-        tool("delete_repository", "destructive"),
-        tool("run_workflow", "unreviewed", { read_only_hint: null }),
+        tool("get_issue", "read", { description: "Get the details of one issue in a repository." }),
+        tool("list_pull_requests", "read", { description: "List the pull requests of a repository." }),
+        tool("create_issue", "write", { description: "Open a new issue in a repository." }),
+        tool("merge_pull_request", "write", {
+          changed_at: "2026-12-09T10:00:00Z",
+          risk: "unreviewed",
+          description: "Merge a pull request, then delete its branch.",
+        }),
+        tool("delete_repository", "destructive", { description: "Delete a repository and everything in it." }),
+        tool("run_workflow", "unreviewed", {
+          read_only_hint: null,
+          description: "Start a GitHub Actions workflow run on a branch.",
+        }),
       ],
     },
     rules: {

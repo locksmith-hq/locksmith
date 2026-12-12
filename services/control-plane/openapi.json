@@ -415,6 +415,25 @@
         ],
         "type": "object"
       },
+      "AgentMcpAccess": {
+        "description": "What an agent gets on every server, by slug.",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "servers": {
+            "items": {
+              "$ref": "#/components/schemas/McpServerAccess"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "servers"
+        ],
+        "type": "object"
+      },
       "AgentMcpClientState": {
         "description": "The agent-layer `mcp_clients` row after the upsert.",
         "properties": {
@@ -2371,6 +2390,40 @@
         ],
         "type": "object"
       },
+      "McpAccessMap": {
+        "description": "Agents by servers: a cell for every pair.",
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/McpMapAgent"
+            },
+            "type": "array"
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/McpMapCell"
+            },
+            "type": "array"
+          },
+          "servers": {
+            "items": {
+              "$ref": "#/components/schemas/McpServerRef"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "More agents matched than the map lists (200).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "servers",
+          "agents",
+          "cells",
+          "truncated"
+        ],
+        "type": "object"
+      },
       "McpCallOutcome": {
         "description": "The outcome of an agent MCP call.",
         "enum": [
@@ -2506,6 +2559,71 @@
           "agent"
         ],
         "type": "string"
+      },
+      "McpMapAgent": {
+        "description": "An agent on the map.",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "description": "The person who connected it; `null` for a service agent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent_id",
+          "name",
+          "person_id"
+        ],
+        "type": "object"
+      },
+      "McpMapCell": {
+        "description": "What one agent gets on one server, counted by tool.",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "allow": {
+            "description": "Tools the agent calls freely.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "approve": {
+            "description": "Tools each call of which waits for a person.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hidden": {
+            "description": "Tools the agent does not see.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reachable": {
+            "type": "boolean"
+          },
+          "server_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "server_id",
+          "reachable",
+          "allow",
+          "approve",
+          "hidden"
+        ],
+        "type": "object"
       },
       "McpRule": {
         "properties": {
@@ -2706,6 +2824,30 @@
         ],
         "type": "object"
       },
+      "McpServerAccess": {
+        "description": "What an agent gets on one server.",
+        "properties": {
+          "reachable": {
+            "description": "Whether the agent sees the server at all.",
+            "type": "boolean"
+          },
+          "server": {
+            "$ref": "#/components/schemas/McpServerRef"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolAnswer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "server",
+          "reachable",
+          "tools"
+        ],
+        "type": "object"
+      },
       "McpServerList": {
         "properties": {
           "items": {
@@ -2763,6 +2905,31 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "McpServerRef": {
+        "description": "One server, as the views that span servers name it.",
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "server_id": {
+            "type": "string"
+          },
+          "serving": {
+            "description": "On, and holding its secret when it needs one.",
+            "type": "boolean"
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "server_id",
+          "slug",
+          "display_name",
+          "serving"
+        ],
         "type": "object"
       },
       "McpTool": {
@@ -14006,6 +14173,169 @@
         ]
       }
     },
+    "/v1/mcp-access/agents/{agent_id}": {
+      "get": {
+        "operationId": "get_agent_mcp_access",
+        "parameters": [
+          {
+            "description": "Agent id",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentMcpAccess"
+                }
+              }
+            },
+            "description": "By server slug"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "What an agent gets on every MCP server",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-access/map": {
+      "get": {
+        "operationId": "get_mcp_access_map",
+        "parameters": [
+          {
+            "description": "Only the agents that work in this project (the caller needs a role on it).",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the caller's own agents.",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAccessMap"
+                }
+              }
+            },
+            "description": "Agents by name, servers by slug"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Agents by MCP servers",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/v1/mcp-catalog": {
       "get": {
         "operationId": "list_mcp_catalog",
@@ -14067,6 +14397,102 @@
           }
         ],
         "summary": "MCP servers the console offers to connect",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-rules": {
+      "get": {
+        "operationId": "list_mcp_rules_across_servers",
+        "parameters": [
+          {
+            "description": "The rules whose subject is this project (the caller needs a role on it).",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The rules that name the caller, a group they are in, or one of their own agents.",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpRuleList"
+                }
+              }
+            },
+            "description": "Oldest first"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Rules that name a project or the caller, on every server",
         "tags": [
           "mcp"
         ]

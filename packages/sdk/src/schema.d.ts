@@ -1077,6 +1077,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp-access/agents/{agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What an agent gets on every MCP server */
+        get: operations["get_agent_mcp_access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-access/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agents by MCP servers */
+        get: operations["get_mcp_access_map"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-catalog": {
         parameters: {
             query?: never;
@@ -1086,6 +1120,23 @@ export interface paths {
         };
         /** MCP servers the console offers to connect */
         get: operations["list_mcp_catalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rules that name a project or the caller, on every server */
+        get: operations["list_mcp_rules_across_servers"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2592,6 +2643,11 @@ export interface components {
             agent_id: string;
             items: components["schemas"]["ActiveGrant"][];
         };
+        /** @description What an agent gets on every server, by slug. */
+        AgentMcpAccess: {
+            agent_id: string;
+            servers: components["schemas"]["McpServerAccess"][];
+        };
         /** @description The agent-layer `mcp_clients` row after the upsert. */
         AgentMcpClientState: {
             /** @description Whether an admin has revoked this agent's MCP access. */
@@ -3301,6 +3357,14 @@ export interface components {
              */
             name: string;
         };
+        /** @description Agents by servers: a cell for every pair. */
+        McpAccessMap: {
+            agents: components["schemas"]["McpMapAgent"][];
+            cells: components["schemas"]["McpMapCell"][];
+            servers: components["schemas"]["McpServerRef"][];
+            /** @description More agents matched than the map lists (200). */
+            truncated: boolean;
+        };
         /**
          * @description The outcome of an agent MCP call.
          * @enum {string}
@@ -3350,6 +3414,34 @@ export interface components {
          * @enum {string}
          */
         McpLayer: "hub" | "agent";
+        /** @description An agent on the map. */
+        McpMapAgent: {
+            agent_id: string;
+            name: string;
+            /** @description The person who connected it; `null` for a service agent. */
+            person_id: string | null;
+        };
+        /** @description What one agent gets on one server, counted by tool. */
+        McpMapCell: {
+            agent_id: string;
+            /**
+             * Format: int32
+             * @description Tools the agent calls freely.
+             */
+            allow: number;
+            /**
+             * Format: int32
+             * @description Tools each call of which waits for a person.
+             */
+            approve: number;
+            /**
+             * Format: int32
+             * @description Tools the agent does not see.
+             */
+            hidden: number;
+            reachable: boolean;
+            server_id: string;
+        };
         McpRule: {
             /** Format: date-time */
             created_at: string;
@@ -3401,6 +3493,13 @@ export interface components {
             updated_at: string;
             url: string;
         };
+        /** @description What an agent gets on one server. */
+        McpServerAccess: {
+            /** @description Whether the agent sees the server at all. */
+            reachable: boolean;
+            server: components["schemas"]["McpServerRef"];
+            tools: components["schemas"]["ToolAnswer"][];
+        };
         McpServerList: {
             items: components["schemas"]["McpServer"][];
         };
@@ -3411,6 +3510,14 @@ export interface components {
             enabled?: boolean | null;
             project_grant_max?: components["schemas"]["GrantMax"] | null;
             url?: string | null;
+        };
+        /** @description One server, as the views that span servers name it. */
+        McpServerRef: {
+            display_name: string;
+            server_id: string;
+            /** @description On, and holding its secret when it needs one. */
+            serving: boolean;
+            slug: string;
         };
         McpTool: {
             /**
@@ -9760,6 +9867,126 @@ export interface operations {
             };
         };
     };
+    get_agent_mcp_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By server slug */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentMcpAccess"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_mcp_access_map: {
+        parameters: {
+            query?: {
+                /** @description Only the agents that work in this project (the caller needs a role on it). */
+                project_id?: string;
+                /** @description Only the caller's own agents. */
+                mine?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agents by name, servers by slug */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAccessMap"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_mcp_catalog: {
         parameters: {
             query?: never;
@@ -9776,6 +10003,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpCatalog"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_rules_across_servers: {
+        parameters: {
+            query?: {
+                /** @description The rules whose subject is this project (the caller needs a role on it). */
+                project_id?: string;
+                /** @description The rules that name the caller, a group they are in, or one of their own agents. */
+                mine?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpRuleList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Missing or invalid org binding */

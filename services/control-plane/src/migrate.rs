@@ -352,6 +352,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "users_links_by_email",
         include_str!("../migrations/0069_users_links_by_email.sql"),
     ),
+    (
+        70,
+        "workspace_holds",
+        include_str!("../migrations/0070_workspace_holds.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

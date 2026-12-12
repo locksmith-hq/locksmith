@@ -197,6 +197,34 @@ const LEVEL = {
 } as const;
 
 /** The bell in the top bar: the newest notifications at a glance. The full text is one click away, in the center. */
+/** A hold's key names its owner before the dot: "billing.suspension" is billing's. */
+export const holdOwner = (key: string) => key.split(".")[0] ?? key;
+
+/**
+ * The holds on the workspace that nothing else on screen explains, with each hold's own reason. The admin's agent pause
+ * has its Resume button in the header, and a paid build's Banner explains the holds of the owners it names.
+ */
+export function shownHolds(items: { key: string; reason: string }[], explained: string[] = []) {
+  return items.filter((h) => h.key !== "admin.agents" && !explained.includes(holdOwner(h.key)));
+}
+
+function HoldNotice() {
+  const shown = shownHolds(seed.holds.items, paid.holdOwners);
+  if (!shown.length) return null;
+  return (
+    <Alert className="mb-6 *:[svg]:text-(--warning-text)" role="status">
+      <Icon name="alert" />
+      <AlertDescription>
+        {shown.map((h) => (
+          <p key={h.key} className="m-0">
+            {h.reason}
+          </p>
+        ))}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 function NoticeMenu() {
   const [notices, setNotices] = useNotices();
   const [open, setOpen] = useState(false);
@@ -1204,6 +1232,8 @@ export function Console() {
             <main className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
               {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
               {paid.Banner && <paid.Banner isAdmin={isAdmin} owner={viewer.role === "Owner"} />}
+              {/* Why changes are stopped, when a hold stops them (a quarantine, a quota, an admin). */}
+              <HoldNotice />
               {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
               {here && tabs.length > 0 && (
                 <>

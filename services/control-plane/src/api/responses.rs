@@ -108,6 +108,12 @@ pub enum CreateErrors {
         content_type = "application/problem+json"
     )]
     Unavailable(Problem),
+    #[response(
+        status = 423,
+        description = "A workspace hold stops this change; the detail says why",
+        content_type = "application/problem+json"
+    )]
+    Held(Problem),
 }
 
 /// `POST` under a parent, and `PATCH`: the target or parent can be missing and names can conflict.
@@ -150,6 +156,12 @@ pub enum WriteErrors {
         content_type = "application/problem+json"
     )]
     Unavailable(Problem),
+    #[response(
+        status = 423,
+        description = "A workspace hold stops this change; the detail says why",
+        content_type = "application/problem+json"
+    )]
+    Held(Problem),
 }
 
 /// `DELETE`: `409` while children still reference the resource.
@@ -186,6 +198,12 @@ pub enum DeleteErrors {
         content_type = "application/problem+json"
     )]
     Unavailable(Problem),
+    #[response(
+        status = 423,
+        description = "A workspace hold stops this change; the detail says why",
+        content_type = "application/problem+json"
+    )]
+    Held(Problem),
 }
 
 /// Dev-only org create: there is no org yet, so no `404`, and names are not unique.
@@ -265,6 +283,12 @@ pub enum VersionWriteErrors {
         content_type = "application/problem+json"
     )]
     Unavailable(Problem),
+    #[response(
+        status = 423,
+        description = "A workspace hold stops this change; the detail says why",
+        content_type = "application/problem+json"
+    )]
+    Held(Problem),
 }
 
 /// Internal (service-token) `GET` of one resource.
@@ -337,6 +361,12 @@ pub enum InternalWriteErrors {
         content_type = "application/problem+json"
     )]
     Unavailable(Problem),
+    #[response(
+        status = 423,
+        description = "A workspace hold stops this change; the detail says why",
+        content_type = "application/problem+json"
+    )]
+    Held(Problem),
 }
 
 /// `POST /v1/agent-tokens`: a credential in the body, so `401` for any bad, unknown or replaced

@@ -74,6 +74,8 @@ pub enum AuthError {
     Revoked,
     /// The agent is blocked from the console for now.
     Blocked,
+    /// A workspace hold stops agents or the relay (quota, billing, quarantine).
+    Held,
     /// The pause and revoke state could not be read: refused (fail closed, T8).
     AccessUnavailable,
 }
@@ -91,6 +93,7 @@ impl AuthError {
             Self::Paused => "agents_paused",
             Self::Revoked => "session_revoked",
             Self::Blocked => "agent_blocked",
+            Self::Held => "workspace_held",
             Self::AccessUnavailable => "access_unavailable",
         }
     }
@@ -101,6 +104,7 @@ fn refused(r: Refusal) -> AuthError {
         Refusal::Paused => AuthError::Paused,
         Refusal::Revoked => AuthError::Revoked,
         Refusal::Blocked => AuthError::Blocked,
+        Refusal::Held => AuthError::Held,
         Refusal::Unavailable => AuthError::AccessUnavailable,
     }
 }
@@ -867,6 +871,7 @@ mod tests {
             paused: false,
             revoked: [jti].into(),
             blocked: Default::default(),
+            relay_held: false,
         });
         assert_eq!(a.verify(&t).await, Err(AuthError::Revoked));
         assert!(
@@ -878,6 +883,7 @@ mod tests {
             paused: true,
             revoked: Default::default(),
             blocked: Default::default(),
+            relay_held: false,
         });
         assert_eq!(a.verify(&token(&s)).await, Err(AuthError::Paused));
         assert_eq!(
@@ -919,6 +925,7 @@ mod tests {
             paused: false,
             revoked: Default::default(),
             blocked: [agent].into(),
+            relay_held: false,
         });
         assert_eq!(a.verify(&t).await, Err(AuthError::Blocked));
         let (id, blocked) = a.authenticate_mcp(&headers).await.unwrap();
@@ -929,6 +936,7 @@ mod tests {
             paused: true,
             revoked: Default::default(),
             blocked: [agent].into(),
+            relay_held: false,
         });
         assert_eq!(
             a.authenticate_mcp(&headers).await.map(|(_, b)| b),
@@ -961,6 +969,7 @@ mod tests {
             paused: true,
             revoked: Default::default(),
             blocked: Default::default(),
+            relay_held: false,
         });
         assert_eq!(a.verify(&token(&s)).await, Err(AuthError::Paused));
         for _ in 0..100 {

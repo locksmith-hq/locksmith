@@ -150,6 +150,29 @@
         },
         "type": "object"
       },
+      "AccessHold": {
+        "description": "A live workspace hold, as the gateway needs it.",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "stops": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "stops",
+          "reason"
+        ],
+        "type": "object"
+      },
       "ActiveGrant": {
         "description": "One unexpired grant, as the gateway needs it. Ids, a name and a mode: never a value.",
         "properties": {
@@ -250,7 +273,7 @@
         "description": "What the gateway enforces right after token verification.",
         "properties": {
           "agents_paused": {
-            "description": "Every agent of the org is refused while this is set.",
+            "description": "Every agent of the org is refused while this is set: a live workspace hold stops `agents`.",
             "type": "boolean"
           },
           "blocked_agents": {
@@ -258,6 +281,13 @@
             "items": {
               "format": "uuid",
               "type": "string"
+            },
+            "type": "array"
+          },
+          "holds": {
+            "description": "The workspace's live holds ([`crate::holds`]): the gateway refuses to relay while one\nstops `relay`, and names the hold's reason when it refuses.",
+            "items": {
+              "$ref": "#/components/schemas/AccessHold"
             },
             "type": "array"
           },
@@ -272,6 +302,7 @@
         },
         "required": [
           "agents_paused",
+          "holds",
           "revoked_jtis",
           "blocked_agents"
         ],
@@ -2046,6 +2077,42 @@
         ],
         "type": "object"
       },
+      "Hold": {
+        "description": "One live hold on a workspace.",
+        "properties": {
+          "key": {
+            "description": "Who owns the hold and why: `admin.agents`, `billing.suspension`, `security.quarantine`.",
+            "type": "string"
+          },
+          "placed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "placed_by": {
+            "description": "`user`, `agent` or `service`: who placed it.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why, for the workspace's people.",
+            "type": "string"
+          },
+          "stops": {
+            "description": "What it stops: `changes`, `agents`, `relay`, or a name a feature checks.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "stops",
+          "reason",
+          "placed_at",
+          "placed_by"
+        ],
+        "type": "object"
+      },
       "HumanEventKind": {
         "description": "The kind of a human audit event NestJS appends for a sign-in flow.",
         "enum": [
@@ -3119,6 +3186,28 @@
         },
         "required": [
           "targets"
+        ],
+        "type": "object"
+      },
+      "NewHold": {
+        "additionalProperties": false,
+        "description": "An admin hold to place: what it stops and why.",
+        "properties": {
+          "reason": {
+            "description": "Shown to the workspace's people while the hold stands (1 to 500 characters).",
+            "type": "string"
+          },
+          "stops": {
+            "description": "`changes`, `agents`, `relay`, or a name a feature checks.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "stops",
+          "reason"
         ],
         "type": "object"
       },
@@ -7486,6 +7575,21 @@
           "token"
         ],
         "type": "object"
+      },
+      "WorkspaceHolds": {
+        "description": "The workspace's live holds, oldest first. Empty when nothing is stopped.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Hold"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -7793,6 +7897,16 @@
             },
             "description": "Unsupported media type"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -7991,6 +8105,16 @@
             },
             "description": "Unsupported media type"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -8120,6 +8244,16 @@
             },
             "description": "Unsupported media type"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -8228,6 +8362,16 @@
               }
             },
             "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -8420,6 +8564,16 @@
             },
             "description": "Unsupported media type"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -8606,6 +8760,16 @@
             },
             "description": "Unsupported media type"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -8623,6 +8787,85 @@
           }
         ],
         "summary": "Pin a secret to the first origin an agent relayed it to (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/holds": {
+      "get": {
+        "description": "For a service that checks a stop name of its own, such as a feature that a hold stops by name. Never cache it longer than a few seconds.",
+        "operationId": "get_internal_workspace_holds",
+        "parameters": [
+          {
+            "description": "The org the service acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceHolds"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (including another org's secret)"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Read the workspace's live holds (services only)",
         "tags": [
           "internal"
         ]
@@ -8714,6 +8957,16 @@
               }
             },
             "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -8833,6 +9086,16 @@
               }
             },
             "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -9120,6 +9383,16 @@
               }
             },
             "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -9441,6 +9714,16 @@
             },
             "description": "Unsupported media type"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -9759,6 +10042,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -9839,6 +10132,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -9944,6 +10247,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -10179,6 +10492,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -10755,6 +11078,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -10835,6 +11168,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -11092,6 +11435,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -11399,6 +11752,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -11488,6 +11851,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -11635,6 +12008,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -12163,6 +12546,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -12242,6 +12635,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -12347,6 +12750,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -12564,6 +12977,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -12643,6 +13066,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -12749,6 +13182,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -12843,6 +13286,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -13015,6 +13468,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -13457,6 +13920,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -13612,6 +14085,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -13692,6 +14175,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -13781,6 +14274,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -13923,6 +14426,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -14025,6 +14538,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -14116,6 +14639,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -14271,6 +14804,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -14497,6 +15040,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -15427,6 +15980,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -15587,6 +16150,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -15606,6 +16179,290 @@
         "summary": "Replace the environments a new project starts with",
         "tags": [
           "environments"
+        ]
+      }
+    },
+    "/v1/orgs/current/holds": {
+      "get": {
+        "description": "What is stopped in the workspace right now and why: an admin's agent pause, a billing suspension, a security quarantine. Any member may read it.",
+        "operationId": "list_workspace_holds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceHolds"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "List the workspace's live holds",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/v1/orgs/current/holds/{key}": {
+      "delete": {
+        "description": "Owners and admins only, and only `admin.*` keys. `404` when no such hold stands.",
+        "operationId": "lift_workspace_hold",
+        "parameters": [
+          {
+            "description": "The hold's key, such as `admin.agents`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Lifted"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Lift an admin hold",
+        "tags": [
+          "orgs"
+        ]
+      },
+      "put": {
+        "description": "Owners and admins only, and only `admin.*` keys: other holds belong to the service that placed them. Placing the same hold again records nothing.",
+        "operationId": "place_workspace_hold",
+        "parameters": [
+          {
+            "description": "The hold's key, such as `admin.agents`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewHold"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceHolds"
+                }
+              }
+            },
+            "description": "The workspace's live holds"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Place or change an admin hold on the workspace",
+        "tags": [
+          "orgs"
         ]
       }
     },
@@ -15746,6 +16603,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -15939,6 +16806,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -16018,6 +16895,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -16196,6 +17083,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -16376,6 +17273,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -16559,6 +17466,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -16657,6 +17574,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -16749,6 +17676,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -16967,6 +17904,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -17042,6 +17989,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -17223,6 +18180,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -17313,6 +18280,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -17397,6 +18374,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -17565,6 +18552,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -17756,6 +18753,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -17835,6 +18842,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -18016,6 +19033,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -18122,6 +19149,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -18430,6 +19467,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -18518,6 +19565,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -18717,6 +19774,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -18832,6 +19899,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -19157,6 +20234,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -19254,6 +20341,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -19471,6 +20568,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -19596,6 +20703,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -19749,6 +20866,16 @@
               }
             },
             "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -19986,6 +21113,16 @@
             },
             "description": "Unsupported media type"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -20177,6 +21314,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -20266,6 +21413,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -20450,6 +21607,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -20616,6 +21783,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -20730,6 +21907,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -20816,6 +22003,16 @@
             },
             "description": "Conflict"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -20895,6 +22092,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -21000,6 +22207,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {
@@ -21282,6 +22499,16 @@
             },
             "description": "Policy refused: no subject pin, a bare `*`, or an issuer at a private address"
           },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -21362,6 +22589,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
           },
           "503": {
             "content": {

@@ -141,6 +141,12 @@ fn selected_org(parts: &Parts) -> Result<Option<String>, ApiError> {
 #[derive(Debug)]
 pub struct Unauthenticated;
 
+impl From<Unauthenticated> for ApiError {
+    fn from(_: Unauthenticated) -> Self {
+        ApiError::unauthenticated()
+    }
+}
+
 impl IntoResponse for Unauthenticated {
     fn into_response(self) -> Response {
         ApiError::unauthenticated().into_response()
@@ -150,10 +156,27 @@ impl IntoResponse for Unauthenticated {
 impl FromRequestParts<AppState> for OrgBinding {
     type Rejection = ApiError;
 
+    /// The org, then the workspace-hold check ([`crate::holds::gate`]) for what the request does.
     async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        let org = Self::resolve(parts, state).await?;
+        crate::holds::gate(state, org.org_id, &parts.method, request_path(parts)).await?;
+        Ok(org)
+    }
+}
+
+/// The request's path as the client sent it, before any nesting stripped a prefix.
+fn request_path(parts: &Parts) -> &str {
+    parts
+        .extensions
+        .get::<axum::extract::OriginalUri>()
+        .map_or(parts.uri.path(), |u| u.0.path())
+}
+
+impl OrgBinding {
+    async fn resolve(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         // A bearer token is a human credential: it is verified, and a bad one is never
         // downgraded to the dev header. Without human auth configured it is refused too.
         if let Some(value) = parts.headers.get(header::AUTHORIZATION) {
@@ -454,12 +477,21 @@ pub struct ServiceOrgBinding {
 }
 
 impl FromRequestParts<AppState> for ServiceOrgBinding {
-    type Rejection = Unauthenticated;
+    type Rejection = ApiError;
 
+    /// The org, then the workspace-hold check ([`crate::holds::gate`]) for what the service asks.
     async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        let org = Self::resolve(parts, state).await?;
+        crate::holds::gate(state, org.org_id, &parts.method, request_path(parts)).await?;
+        Ok(org)
+    }
+}
+
+impl ServiceOrgBinding {
+    async fn resolve(parts: &mut Parts, state: &AppState) -> Result<Self, Unauthenticated> {
         let expected = state.service_token().ok_or(Unauthenticated)?;
         let presented = parts
             .headers

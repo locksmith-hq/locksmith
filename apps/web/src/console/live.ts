@@ -1377,6 +1377,10 @@ export async function load(
   // After the secrets: a session names the secret it uses.
   put(seed.sessions, sessions.map(toSession));
   seed.agentPause.on = paused;
+  // An API older than workspace holds answers none: the console then shows no hold notice.
+  seed.holds.items = await Promise.resolve()
+    .then(() => api.listHolds())
+    .catch(() => []);
   put(
     seed.shares,
     await Promise.resolve()

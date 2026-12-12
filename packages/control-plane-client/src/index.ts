@@ -42,6 +42,8 @@ export interface AuditFilter {
   q?: string;
 }
 export type Org = components["schemas"]["Org"];
+/** A hold on the whole workspace: what it stops and why (billing, an admin, a security quarantine, a quota). */
+export type WorkspaceHold = components["schemas"]["Hold"];
 type Items<P extends keyof paths> = paths[P] extends {
   get: { responses: { 200: { content: { "application/json": { items: (infer T)[] } } } } };
 }
@@ -462,6 +464,8 @@ export interface Client {
   getAgentPause(): Promise<boolean>;
   /** Pause or resume every agent of the org. */
   setAgentPause(paused: boolean): Promise<boolean>;
+  /** The holds on the workspace now; empty when nothing is held. */
+  listHolds(): Promise<WorkspaceHold[]>;
   /** The caller's notifications, newest first (the server brings them up to date first). */
   listNotifications(opts?: { unread?: boolean }): Promise<NotificationPage>;
   /** Mark one of the caller's notifications read, or all of them when no id is given. */
@@ -770,6 +774,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     revokeAllAgentSessions: async () => (await run(c.POST("/v1/agent-sessions/revoke-all"))).revoked,
     getAgentPause: async () => (await run(c.GET("/v1/orgs/current/agent-pause"))).paused,
     setAgentPause: async (paused) => (await run(c.PUT("/v1/orgs/current/agent-pause", { body: { paused } }))).paused,
+    listHolds: async () => (await run(c.GET("/v1/orgs/current/holds"))).items,
     listNotifications: (opts) =>
       run(c.GET("/v1/notifications", { params: { query: opts?.unread ? { unread: "true" } : {} } })),
     markNotificationsRead: async (id) => {

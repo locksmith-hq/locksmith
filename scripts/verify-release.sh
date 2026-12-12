@@ -6,7 +6,7 @@
 #      (default crates/ls-update/update-pubkey.txt, the key smith self-update and install.sh trust);
 #   2. every asset listed in manifest.json exists and matches its SHA-256, and all four smith triples are listed;
 #      compose.yaml, env.example, images.txt, smith.rb, sbom.cdx.json and the Helm chart (locksmith-VERSION.tgz) are
-#      listed under `files` and match too;
+#      listed under `files` and match too, as does every other file listed there (the locksmith-audit binaries);
 #   3. manifest.json.bundle is a cosign keyless signature by the release workflow (identity regexp, GitHub OIDC issuer);
 #   4. sbom.cdx.json is CycloneDX JSON;
 #   5. smith.rb (Homebrew formula) names every asset's SHA-256;
@@ -102,6 +102,14 @@ for name in compose.yaml env.example images.txt smith.rb sbom.cdx.json "locksmit
     bad "$name sha256 mismatch"
   fi
 done
+# 2c. every other file the manifest lists (the locksmith-audit binaries from 0.1.1) is there and matches.
+while IFS=$'\t' read -r name want; do
+  [ -n "$name" ] || continue
+  case "$name" in compose.yaml|env.example|images.txt|smith.rb|sbom.cdx.json|"locksmith-$VERSION.tgz") continue ;; esac
+  if ! [[ "$name" =~ ^[A-Za-z0-9._+-]+$ ]]; then bad "$name: unsafe file name in manifest"; continue; fi
+  if [ ! -f "$DIR/$name" ]; then bad "$name: listed in manifest.json files but missing"; continue; fi
+  if [ "$(sha256 "$DIR/$name")" = "$want" ]; then ok "$name sha256"; else bad "$name sha256 mismatch"; fi
+done < <(jq -r '.files // {} | to_entries[] | [.key, .value.sha256] | @tsv' "$MANIFEST")
 
 # 3. cosign keyless bundle over the manifest, expected workflow identity.
 if [ "$SKIP_COSIGN" -eq 1 ]; then

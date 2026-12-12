@@ -4,6 +4,10 @@
 ## How it was tested
 <!-- Commands you ran and what you checked. -->
 
+## Upgrade notes
+<!-- Only for a breaking change (a `!` in the title): what someone running Locksmith must do when they upgrade.
+     The release notes copy this section. Leave it out otherwise. -->
+
 ## Checklist
 - [ ] `just ci` passes locally.
 - [ ] Tests cover the change.

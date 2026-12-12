@@ -31,8 +31,13 @@ test("after the upgrade: the owner signs in, the secret opens with its value, in
   const reader = await freshPage(browser);
   await reader.goto(link);
   await reader.getByRole("button", { name: "Reveal secret" }).click();
-  await reader.getByRole("button", { name: "Reveal value" }).click();
-  const shown = (await reader.locator('[data-slot="secret"] > span').first().innerText()).trim();
+  // From 0.1.0 the page shows the value as soon as "Reveal secret" decrypts it; earlier releases kept it hidden
+  // behind a second "Reveal value" button. Accept either, so the test runs on every release it upgrades to.
+  const value = reader.locator('[data-slot="secret"] > span:not(.ls-sealed)').first();
+  const revealValue = reader.getByRole("button", { name: "Reveal value" });
+  await expect(value.or(revealValue).first()).toBeVisible();
+  if (await revealValue.isVisible()) await revealValue.click();
+  const shown = (await value.innerText()).trim();
   expect(shown === secretValue(), "the value read after the upgrade is the one saved before it").toBe(true);
 
   // The invite made before the upgrade still lets its user in, and a new invite does too.

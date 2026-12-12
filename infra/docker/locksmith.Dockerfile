@@ -31,8 +31,9 @@ RUN --mount=type=secret,id=extra_ca,required=false \
     if [ -s /run/secrets/extra_ca ]; then \
       export SSL_CERT_FILE=/run/secrets/extra_ca CARGO_HTTP_CAINFO=/run/secrets/extra_ca CURL_CA_BUNDLE=/run/secrets/extra_ca; \
     fi; \
-    cargo build --release --locked -p ls-server --bin locksmith \
+    cargo build --release --locked -p ls-server --bin locksmith -p locksmith-audit --bin locksmith-audit \
     && cp target/release/locksmith /locksmith \
+    && cp target/release/locksmith-audit /locksmith-audit \
     && mkdir -p /data-empty
 
 # --- runtime: distroless (glibc, CA certificates, no shell), runs as the nonroot user (65532).
@@ -45,6 +46,9 @@ LABEL org.opencontainers.image.title="Locksmith" \
       org.opencontainers.image.version="${VERSION}"
 COPY LICENSE /usr/share/locksmith/LICENSE
 COPY --from=server /locksmith /usr/local/bin/locksmith
+# The audit ledger verifier, for a quick check on the server itself (`docker compose exec locksmith locksmith-audit
+# pull ...`). An independent copy is kept with the release's locksmith-audit binary on another machine.
+COPY --from=server /locksmith-audit /usr/local/bin/locksmith-audit
 COPY --from=console /console /usr/share/locksmith/console
 COPY --from=server --chown=65532:65532 /data-empty /data
 # Where the server keeps the sign-in service's admin client secret, on a volume compose shares with that service.

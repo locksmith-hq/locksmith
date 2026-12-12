@@ -174,7 +174,8 @@ pub struct Config {
     pub aws_sts_endpoint: Option<String>,
     /// The Postgres listener (D3), when [`ENV_PG_LISTEN`] is set.
     pub pg_listen: Option<PgListenConfig>,
-    /// Extra `Host` values `/mcp` accepts ([`ENV_MCP_ALLOWED_HOSTS`]).
+    /// Extra `Host` values `/mcp` accepts ([`ENV_MCP_ALLOWED_HOSTS`], plus the host of
+    /// [`ENV_PUBLIC_URL`]).
     pub mcp_allowed_hosts: Vec<String>,
     /// `/mcp` without sessions ([`ENV_MCP_STATELESS`]).
     pub mcp_stateless: bool,
@@ -894,7 +895,7 @@ impl Config {
             }),
         };
 
-        let mcp_allowed_hosts = get(ENV_MCP_ALLOWED_HOSTS)
+        let mut mcp_allowed_hosts: Vec<String> = get(ENV_MCP_ALLOWED_HOSTS)
             .map(|v| {
                 v.split(',')
                     .map(str::trim)
@@ -923,6 +924,15 @@ impl Config {
                     .ok_or(ConfigError::Invalid(ENV_PUBLIC_URL))?,
             ),
         };
+        // `/mcp` always accepts the gateway's own public host: behind a proxy every request carries
+        // it, and an operator who set the public URL should not have to repeat its host.
+        if let Some(host) = nonempty(ENV_PUBLIC_URL)
+            .and_then(|u| url::Url::parse(&u).ok())
+            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+            && !mcp_allowed_hosts.contains(&host)
+        {
+            mcp_allowed_hosts.push(host);
+        }
 
         let upkeep = match get(ENV_UPKEEP).as_deref().map(str::trim) {
             None | Some("" | "timer") => Upkeep::Timer,
@@ -1046,6 +1056,30 @@ mod tests {
         assert_eq!(
             load(&e, &toml).err(),
             Some(ConfigError::Invalid(ENV_AWS_KMS_KEY_ARN))
+        );
+    }
+
+    #[test]
+    fn mcp_accepts_the_public_url_host() {
+        let toml = bindings_toml("");
+        let mut e = env();
+        assert!(load(&e, &toml).unwrap().mcp_allowed_hosts.is_empty());
+        e.insert(
+            ENV_PUBLIC_URL,
+            "https://Gateway.Example.com:8443/".to_owned(),
+        );
+        assert_eq!(
+            load(&e, &toml).unwrap().mcp_allowed_hosts,
+            vec!["gateway.example.com".to_owned()]
+        );
+        // Listed names stay, and the public host is not repeated.
+        e.insert(
+            ENV_MCP_ALLOWED_HOSTS,
+            "gateway.example.com, mcp.internal".to_owned(),
+        );
+        assert_eq!(
+            load(&e, &toml).unwrap().mcp_allowed_hosts,
+            vec!["gateway.example.com".to_owned(), "mcp.internal".to_owned()]
         );
     }
 

@@ -78,21 +78,26 @@ jobs:
       - name: Add targets to pinned toolchain
         run: rustup target add ${{ matrix.targets }}
 
-      - name: Build smith and stage assets
+      # smith, and locksmith-audit: the ledger verifier an owner runs on their own machine (`locksmith-audit pull`)
+      # to keep an independent, checked copy of the server's audit log.
+      - name: Build smith and locksmith-audit and stage assets
         env:
           LOCKSMITH_CHANNEL: stable
           TARGETS: ${{ matrix.targets }}
         run: |
           mkdir -p dist
           for t in $TARGETS; do
-            cargo build --release --locked -p smith-cli --target "$t"
+            cargo build --release --locked -p smith-cli -p locksmith-audit --target "$t"
             cp "target/$t/release/smith" "dist/smith-$t"
+            cp "target/$t/release/locksmith-audit" "dist/locksmith-audit-$t"
           done
 
       - uses: actions/upload-artifact@v4
         with:
           name: smith-${{ matrix.name }}
-          path: dist/smith-*
+          path: |
+            dist/smith-*
+            dist/locksmith-audit-*
           if-no-files-found: error
 
   images:
@@ -263,6 +268,7 @@ jobs:
       - name: Manifest with every release file
         run: |
           args=(--file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json --file "locksmith-$VERSION.tgz")
+          for f in dist/locksmith-audit-*; do args+=(--file "$(basename "$f")"); done
           [ "$DRY_RUN" = true ] || args+=(--file images.txt)
           scripts/make-manifest.sh "$VERSION" dist "${args[@]}"
 
@@ -295,6 +301,7 @@ jobs:
         with:
           subject-path: |
             dist/smith-*
+            dist/locksmith-audit-*
             dist/manifest.json
             dist/sbom.cdx.json
 
@@ -311,6 +318,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      # Breaking pull requests' "Upgrade notes" go into the release notes.
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
 
@@ -347,8 +356,15 @@ jobs:
           # The notes are this version's CHANGELOG.md entry (written by cut-release.yml); a tag pushed by hand gets
           # GitHub's generated notes instead.
           awk -v h="## $GITHUB_REF_NAME " 'index($0, h) == 1 {f=1; next} f && /^## /{exit} f' CHANGELOG.md 2>/dev/null >notes.md || true
-          if grep -q '[^[:space:]]' notes.md; then NOTES=(--notes-file notes.md); else NOTES=(--generate-notes); fi
-          gh release create "$GITHUB_REF_NAME" dist/* "${NOTES[@]}" "${PRERELEASE[@]}"
+          if grep -q '[^[:space:]]' notes.md; then
+            # A breaking change gets an Upgrading section: the backup and upgrade pages, and each breaking pull
+            # request's own upgrade notes.
+            scripts/release-upgrade-notes.sh notes.md
+            NOTES=(--notes-file notes.md)
+          else
+            NOTES=(--generate-notes)
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Locksmith $GITHUB_REF_NAME" "${NOTES[@]}" "${PRERELEASE[@]}"
 
   cloud:
     # locksmith-cloud pins this commit, tags the same version and publishes ghcr.io/locksmith-hq/locksmith-ee

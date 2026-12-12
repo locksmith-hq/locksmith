@@ -14,7 +14,7 @@ export type Op =
   | "generate_mac"
   | "verify_mac";
 /** Every operation, in the order the API lists them. */
-export const OPS: readonly Op[] = [
+const OPS: readonly Op[] = [
   "encrypt",
   "decrypt",
   "generate_data_key",
@@ -24,7 +24,7 @@ export const OPS: readonly Op[] = [
   "generate_mac",
   "verify_mac",
 ];
-export const OP_LABEL: Record<Op, string> = {
+const OP_LABEL: Record<Op, string> = {
   encrypt: "Encrypt",
   decrypt: "Decrypt",
   generate_data_key: "Data key",
@@ -56,7 +56,7 @@ export const OLD_VERSION: Record<Usage, string> = {
 
 export type Safety = "symmetric_256" | "hybrid" | "post_quantum" | "classical";
 /** How each spec stands against a large quantum computer, in a few words; `classical` is the only one it breaks. */
-export const SAFETY: Record<Safety, { safe: boolean; label: string; about: string }> = {
+const SAFETY: Record<Safety, { safe: boolean; label: string; about: string }> = {
   symmetric_256: {
     safe: true,
     label: "Quantum-safe",
@@ -161,7 +161,7 @@ export const orderOps = (ops: readonly string[], allowed: readonly string[] = OP
   OPS.filter((o) => ops.includes(o) && allowed.includes(o));
 
 /** Why the gateway refused or failed an operation (`KmsUseReason`), in words. */
-export const REASON: Record<string, string> = {
+const REASON: Record<string, string> = {
   no_grant: "The agent has no access to this key",
   operation_not_allowed: "The agent's access does not include this operation",
   key_disabled: "Key is disabled",

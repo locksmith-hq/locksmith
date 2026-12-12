@@ -44,7 +44,7 @@ const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 const isForbidden = (e: unknown) => ((e as Failure).status ?? (e as Failure).problem?.status) === 403;
 const days = (n: number) => plural(n, "day");
 const every = (n: number | null | undefined) => (n ? `Every ${days(n)}` : "Manual");
-export const ROTATIONS: [number, string][] = [
+const ROTATIONS: [number, string][] = [
   [30, "Every 30 days"],
   [90, "Every 90 days"],
   [180, "Every 180 days"],

@@ -37,7 +37,7 @@ import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Dropdown, Option } from "../../Dropdown";
-import { Crumbs, Head, NOW, inTime, plural, type PageProps, type Pages } from "../kit";
+import { Crumbs, Head, NOW, days, inTime, plural, type PageProps, type Pages } from "../kit";
 import {
   ALGORITHMS,
   PROFILES,
@@ -101,7 +101,7 @@ const when = (iso: string | null | undefined) =>
 const until = (iso: string | null | undefined) => {
   const t = secs(iso);
   if (t === null) return "";
-  return t > NOW ? inTime(t) : `ended ${Math.max(0, Math.floor((NOW - t) / 86400))}d ago`;
+  return t > NOW ? inTime(t) : `ended ${days(Math.max(0, Math.floor((NOW - t) / 86400)))} ago`;
 };
 /** "A1:B2:C3:…", the first bytes of a fingerprint, as people compare them. */
 const short = (hex: string, bytes = 8) =>

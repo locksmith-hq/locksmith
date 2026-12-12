@@ -122,7 +122,11 @@ export interface Secret {
   grants: Grant[];
   /** Only the workspace's owners and admins, the project's admins and those granted it reach it (PK-3). */
   restricted?: boolean;
+  /** A decoy a paid build planted to catch whoever reaches for it: never counted as one of the workspace's secrets. */
+  decoy?: boolean;
 }
+/** The secrets that count as the workspace's own: decoys are left out of every count and health list. */
+export const counted = <S extends { decoy?: boolean }>(ss: S[]) => ss.filter((s) => !s.decoy);
 export interface Agent {
   name: string;
   description: string;

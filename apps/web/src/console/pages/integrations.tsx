@@ -4,6 +4,7 @@
 // out: the API refuses their connections.
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
+import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import type { Connection, IntegrationProvider } from "@locksmith/control-plane-client";
 import { useEffect, useState } from "react";
@@ -65,12 +66,14 @@ export function LiveIntegrations() {
           </Button>
         )}
       </Head>
-      {loaded && rows.length === 0 ? (
+      {loaded && managed.length === 0 ? (
+        // The API refused every project's connections: say so, never "none yet", which would read as a fact.
+        <EmptyState kind="no-access" size="compact" title="Only a project's admins see its connections">
+          Ask an admin of the project to add you as one, or to make the connection on the project's Syncs page.
+        </EmptyState>
+      ) : loaded && rows.length === 0 ? (
         <Empty icon="relay">
-          <b>No connections yet.</b>{" "}
-          {managed.length === 0
-            ? "Connections are made by a project's admins, on the project's Syncs page."
-            : "Open a project's Syncs page and connect a system there."}
+          <b>No connections yet.</b> Open a project's Syncs page and connect a system there.
         </Empty>
       ) : (
         <Table aria-label="Connections">

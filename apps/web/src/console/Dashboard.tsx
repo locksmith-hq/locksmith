@@ -41,7 +41,9 @@ interface Banner {
 }
 
 /** The numbers, series and banners Home draws, from the console's own data. Pure, so dashboard.test.ts checks it. */
-export function dashboardOf({ sessions, secrets, agents, members, paused, events, capped, now }: DashboardInput) {
+export function dashboardOf({ sessions, secrets: all, agents, members, paused, events, capped, now }: DashboardInput) {
+  // A decoy is a trap, not one of the workspace's secrets: no count, chart or idle list includes it.
+  const secrets = all.filter((s) => !s.decoy);
   const grants = secrets.flatMap((s) => s.grants);
   const live = sessions.filter((s) => s.state === "active");
   const dayStart = (t: number) => {

@@ -40,3 +40,12 @@ test("every managed project's connections are listed with their address and a li
   expect(open.getAttribute("href")).toBe("#/secrets/acme-api/syncs");
   expect(screen.queryByText(/No connections yet/)).toBeNull();
 });
+
+test("a viewer who manages no project is told who sees connections, not that there are none", async () => {
+  fake.listConnections.mockImplementation(async () => {
+    throw new Error("Forbidden");
+  });
+  render(<LiveIntegrations />);
+  expect(await screen.findByText("Only a project's admins see its connections")).toBeTruthy();
+  expect(screen.queryByText(/No connections yet/)).toBeNull();
+});

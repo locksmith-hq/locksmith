@@ -18,6 +18,8 @@ import { selfHosted, setting } from "./runtimeSettings";
 import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
 import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
 import { paid } from "./paid";
+import { HoldsCard } from "./HoldsCard";
+import type { WorkspaceHold } from "@locksmith/control-plane-client";
 import "./settings.css";
 
 const START = { name: "", password: true, google: true, github: true, emailCode: false };
@@ -26,7 +28,7 @@ type Flag = { [K in keyof S]: S[K] extends boolean ? K : never }[keyof S];
 
 // A setting that not every plan has: its setup when the plan includes it, and the way to get it when it does not.
 // The row is always shown, so people can see the feature exists. A paid build brings the setup as the page
-// "settings/<feature>"; until one does, the row says the feature comes in a later version instead of offering a
+// "settings/<feature>"; until one does, the row says this version does not have it instead of offering a
 // button that does nothing.
 export function Paid({ feature, action }: { feature: Feature; action: string }) {
   const f = FEATURES[feature];
@@ -36,7 +38,7 @@ export function Paid({ feature, action }: { feature: Feature; action: string }) 
     return Setup ? (
       <Setup action={action} />
     ) : (
-      <span className="text-muted-foreground text-sm">Coming in a later version</span>
+      <span className="text-muted-foreground text-sm">Not available in this version</span>
     );
   }
   // A self-hosted install has no plans to buy: the title's badge says Enterprise, and the control is the licence page.
@@ -72,12 +74,17 @@ export function Settings({
   say,
   canManage = true,
   canLoosen = true,
+  holds = [],
+  setHolds = () => {},
 }: {
   ws: seed.Workspace;
   say: (note: string) => void;
   canManage?: boolean;
   /** Owners only: turning the code off or letting a sign-in method back in (admins only tighten the rules). */
   canLoosen?: boolean;
+  /** The workspace's live holds, and how the console learns a change to them (the agents pill reads them too). */
+  holds?: WorkspaceHold[];
+  setHolds?: (items: WorkspaceHold[]) => void;
 }) {
   const { name, org } = ws;
   const r = seed.signInRules;
@@ -305,6 +312,10 @@ export function Settings({
         }}
         cancel={() => setNeedsCode(null)}
       />
+
+      {(canManage || holds.length > 0) && !(seed.live.on && r.personal) && (
+        <HoldsCard holds={holds} setHolds={setHolds} canManage={canManage} say={say} />
+      )}
 
       <Card variant="panel" className="panel block" role="region" aria-labelledby="set-audit">
         <h2 id="set-audit">Audit</h2>

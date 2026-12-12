@@ -17,7 +17,7 @@ const onEnterprise = (feature: "sso" | "scim" | "streaming") =>
 
 test("a feature the plan has but this build cannot set up says so, with no dead button", () => {
   onEnterprise("sso");
-  expect(screen.getByText("Coming in a later version")).toBeTruthy();
+  expect(screen.getByText("Not available in this version")).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
 });
 

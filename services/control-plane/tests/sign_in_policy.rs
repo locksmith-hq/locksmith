@@ -10,7 +10,6 @@ use axum::http::StatusCode;
 use common::people::World;
 use ls_control_plane::auth::human::{HumanIdentity, LoginProvider};
 use ls_control_plane::db::Database;
-use ls_control_plane::db::bind_org;
 use ls_control_plane::db::sql::Row as _;
 use ls_control_plane::db::sql::{self, PgConnection};
 use ls_control_plane::install::SingleWorkspace;

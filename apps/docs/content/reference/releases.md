@@ -20,7 +20,7 @@ Locksmith is in beta. Releases are betas below 1.0 (`0.x.y`), and are marked as 
 Versions follow semantic versioning, computed from the changes since the last release: a new feature bumps the
 minor version and a fix the patch. Below 1.0 a breaking change bumps the minor version too, so read the
 "Breaking changes" section of the changelog before you upgrade across a minor version.
-The latest release is `0.1.0-beta.6`. Version 1.0 comes with the Team and Enterprise plans.
+The latest release is `0.1.0-beta.7`. Version 1.0 comes with the Team and Enterprise plans.
 
 The images are tagged with the full version. A release without a suffix (such as `-beta.4`) also moves its
 minor, major and `latest` tags. Pin a full version in production.

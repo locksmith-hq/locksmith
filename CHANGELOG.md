@@ -3,6 +3,34 @@
 Every release, newest first. The Cut release workflow (.github/workflows/cut-release.yml) writes each entry from
 the pull requests merged since the previous release.
 
+## v0.1.0-beta.7 (2026-12-12)
+
+<!-- Release notes generated using configuration in .github/release.yml at 34a13021560e096e00daeb514435dcbe32d281f6 -->
+
+### Breaking changes
+* Workspace holds: one way to stop a whole workspace by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1042
+* Add the Locksmith KMS: post-quantum keys agents use but never hold by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1040
+* feat(security): decoy guard and security alert notifications (open seams) by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1039
+* Describe how SDKs sign in, and add an agent-side gateway spec by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1032
+### Everything else
+* feat(api): seams for single sign-on and paid migrations (E0) by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1035
+* feat(keycloak): a single sign-on admin client for self-hosted Enterprise by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1037
+* feat(integrations): syncs run by themselves after a secret changes, provider tests and logos by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1033
+* feat(flags): ls-flags crate for release toggles by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1044
+* MCP gateway: a held workspace answers 403 workspace_held by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1043
+* feat(flags): GET /v1/flags and the console's release toggles by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1045
+* MCP gateway access model: connected servers and per-tool access rules by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1036
+* feat(certificates): post-quantum certificate authorities (free tier) by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1041
+* fix(console): Syncs page polls only while the console is in use by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1047
+* design-system: version packages by @github-actions[bot] in https://github.com/locksmith-hq/locksmith/pull/933
+* fix(api): a removed member's agents stop working by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1046
+* fix(api): sign-in attempts from outside no longer wake the database by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1049
+* feat(api): seats a paid build holds count toward the user limit by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1048
+* fix(api): production keys never keep a first-use pin by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1050
+
+
+**Full Changelog**: https://github.com/locksmith-hq/locksmith/compare/v0.1.0-beta.6...v0.1.0-beta.7
+
 ## v0.1.0-beta.6 (2026-12-11)
 
 <!-- Release notes generated using configuration in .github/release.yml at 855f49c8cfc8d8327769e76cefb55e3e5beebe9b -->

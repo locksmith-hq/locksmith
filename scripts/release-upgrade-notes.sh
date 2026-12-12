@@ -19,11 +19,12 @@ breaking="$(awk '
 grep -q '[^[:space:]]' <<<"$breaking" || exit 0
 
 # The "Upgrade notes" section of a pull request description: from its heading to the next heading of the same or a
-# higher level, with HTML comments (the template's hints) dropped. Empty, "None" or "N/A" counts as no notes.
+# higher level (a `#` line inside a code fence is not a heading), with HTML comments (the template's hints) dropped. Empty, "None" or "N/A" counts as no notes.
 upgrade_notes() {
   awk '
     !f && match($0, /^#+ +Upgrade notes *$/) {f=1; level=index($0, " ") - 1; next}
-    f && match($0, /^#+ /) && RLENGTH - 1 <= level {exit}
+    f && /^[[:space:]]*(```|~~~)/ {fence = !fence}
+    f && !fence && match($0, /^#+ /) && RLENGTH - 1 <= level {exit}
     f' | sed -e 's/<!--.*-->//g' -e '/<!--/,/-->/d' \
     | grep -viE '^[[:space:]]*(none|n/?a|nothing)\.?[[:space:]]*$' \
     | awk '{line[NR]=$0} NF {if (!first) first=NR; last=NR} END {for (i=first; first && i<=last; i++) print line[i]}' \

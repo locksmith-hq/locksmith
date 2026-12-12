@@ -374,3 +374,41 @@ async fn the_app_role_reads_the_catalog_but_cannot_add_or_remove_a_plan() {
         .unwrap();
     assert_eq!((plans, org_plans), (3, 0));
 }
+
+/// A paid build can hold seats outside memberships and open invites (people a company's directory added who have not
+/// signed in yet) by replacing `seats_held_elsewhere()`. The open build holds none; held seats count like invites.
+#[tokio::test]
+async fn seats_a_paid_build_holds_count_toward_the_user_limit() {
+    let w = World::start().await;
+    w.exec(
+        r#"UPDATE plans SET limits = '{"users": 3}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    let olga = w.person("olga").await;
+    assert_eq!(entitlements(&w, olga.org).await["usage"]["users"], 1);
+    // As a paid build's migration does: as the owner role, which must own the function to replace it.
+    let mut owner = w.pg.admin().await;
+    sql::query("SET ROLE locksmith_owner")
+        .execute(&mut owner)
+        .await
+        .unwrap();
+    sql::query(
+        "CREATE OR REPLACE FUNCTION seats_held_elsewhere() RETURNS bigint \
+         LANGUAGE sql STABLE AS $$ SELECT 2::bigint $$",
+    )
+    .execute(&mut owner)
+    .await
+    .unwrap();
+    drop(owner);
+    assert_eq!(entitlements(&w, olga.org).await["usage"]["users"], 3);
+    let full = w
+        .as_("olga")
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "ravi@example.com", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(full.body["type"], PLAN_LIMIT);
+}

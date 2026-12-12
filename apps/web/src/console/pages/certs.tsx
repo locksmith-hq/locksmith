@@ -81,7 +81,7 @@ const PAGE = 20;
 const href = (tab: string, id?: string) => `#/app/certs/${tab}${id ? `/${encodeURIComponent(id)}` : ""}`;
 const day = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
-/** Date and time in the viewer's own time zone, as the browser reports it, with the zone's short name. */
+/** Date and time in the viewer's own time zone, as the browser reports it. */
 const when = (iso: string | null | undefined) =>
   iso
     ? new Date(iso).toLocaleString(undefined, {
@@ -90,7 +90,6 @@ const when = (iso: string | null | undefined) =>
         year: "numeric",
         hour: "numeric",
         minute: "2-digit",
-        timeZoneName: "short",
       })
     : "—";
 /** "in 12d", "ended 3d ago". */

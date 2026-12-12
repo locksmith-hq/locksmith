@@ -188,3 +188,29 @@ test("the access map across every server is for owners and admins; everyone has 
   expect(where("access/mcp-activity/claude-laptop")).toEqual(["Agent Gateway", "MCP servers", "Tool calls"]);
   expect(where("secrets/acme-api/mcp")).toEqual(["Secret Management", "Access", "MCP tools"]);
 });
+
+test("a project whose name has a space, a slash or a # gets links that open it", () => {
+  const n = { project: "Web App/2 #a?" };
+  const p = (t: string) => `#/secrets/Web%20App%2F2%20%23a%3F/${t}`;
+  expect(tabs("secrets", "Lifecycle", n)).toEqual([p("rotation"), p("syncs"), p("dynamic")]);
+  expect(navModel(input(n)).projectSettings?.sections[0]?.href).toBe("#/projects/Web%20App%2F2%20%23a%3F/settings");
+  // The console's route holds the name decoded, so the open page is found from it.
+  const here = current(navModel(input(n)), ["secrets", "Web App/2 #a?", "syncs"]);
+  expect(here && [here.page.label, here.section.label]).toEqual(["Lifecycle", "Syncs"]);
+  const settings = current(navModel(input(n)), ["projects", "Web App/2 #a?", "settings"]);
+  expect(settings?.page.label).toBe("Project Settings");
+  expect(pageRedirect(navModel(input(n)), ["secrets", "Web App/2 #a?", "lifecycle"])).toBe(p("rotation"));
+  // Picking it in the project switcher.
+  const go = (hash: string[]) => scopeHref(hash, "Web App", { admin: true, tabs: ["secrets", "rotation"] });
+  expect(go(["secrets", "acme-api", "rotation"])).toBe("#/secrets/Web%20App/rotation");
+  expect(go(["projects", "acme-api", "settings"])).toBe("#/projects/Web%20App/settings");
+});
+
+test("Certificates and Administration have icons of their own", () => {
+  const n = navModel(input());
+  const icons = [...n.products, ...n.planned].map((p) => p.icon);
+  expect(n.workspace.icon).toBe("building");
+  expect([...n.products, ...n.planned].find((p) => p.id === "certs")?.icon).toBe("certificate");
+  // No two products, nor Administration, share an icon.
+  expect(new Set([...icons, n.workspace.icon]).size).toBe(icons.length + 1);
+});

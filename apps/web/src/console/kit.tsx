@@ -14,11 +14,13 @@ import {
   ArrowRight,
   Ban,
   Bot,
+  Building2,
   CircleHelp,
   Clock,
   Cloud,
   Code,
   Database,
+  FileBadge,
   FileText,
   GitBranch,
   Globe,
@@ -100,6 +102,8 @@ const ICONS = {
   s_unknown: CircleHelp,
   monitor: Monitor,
   share: Link2,
+  certificate: FileBadge,
+  building: Building2,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof ICONS;
 export function Icon({ name, className }: { name: IconName; className?: string }) {

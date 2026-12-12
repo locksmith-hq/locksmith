@@ -1,6 +1,7 @@
 // The console's navigation (change u1-console-navigation): products and their pages in one sidebar, a page's
 // sections as tabs. Pure, so nav.test.ts checks the mapping; the shell in Console.tsx only draws it.
 import type { IconName } from "./kit";
+import { decodePart, part } from "./page-key";
 
 type Spaces = Record<string, [tab: string, label: string, icon: IconName, group?: string][]>;
 
@@ -114,7 +115,7 @@ export function navModel({
             ? pagesOf(
                 "secrets",
                 spaces,
-                (t) => `#/secrets/${project}/${t}`,
+                (t) => `#/secrets/${part(project)}/${t}`,
                 (t) => projectAdmin || !adminOnly.includes(t),
               )
             : pagesOf(
@@ -158,7 +159,7 @@ export function navModel({
     ],
     products: products.filter((p) => !p.planned).map(product),
     planned: products.filter((p) => p.planned).map(product),
-    workspace: { id: "workspace", name: "Administration", icon: "s_window", href: "#/integrations", pages: wsPages },
+    workspace: { id: "workspace", name: "Administration", icon: "building", href: "#/integrations", pages: wsPages },
     // One page, no tabs: its environments sit on it with its picture, description and delete.
     projectSettings:
       project && projectAdmin
@@ -166,7 +167,7 @@ export function navModel({
             id: "project",
             label: "Project Settings",
             icon: "s_window",
-            sections: [{ id: "settings", label: "Project Settings", href: `#/projects/${project}/settings` }],
+            sections: [{ id: "settings", label: "Project Settings", href: `#/projects/${part(project)}/settings` }],
           }
         : undefined,
   };
@@ -175,7 +176,8 @@ export function navModel({
 /** The open page: the section whose address leads the route, or a product's first section on its bare address. */
 export function current(nav: Nav, route: string[]): Here | undefined {
   const path = route.length ? route : ["home"];
-  const parts = (href: string) => href.slice(2).split("/");
+  // A link's parts are encoded ("Web%20App"); the route's are not.
+  const parts = (href: string) => href.slice(2).split("/").map(decodePart);
   const leads = (href: string) => parts(href).every((x, i) => path[i] === x);
   let best: (Here & { len: number }) | undefined;
   for (const t of nav.top)
@@ -213,7 +215,7 @@ export function pageRedirect(nav: Nav, route: string[]): string | undefined {
   for (const product of [...nav.products, nav.workspace])
     for (const page of product.pages) {
       const first = page.sections[0];
-      if (page.id === last && first && first.href.slice(2).split("/").slice(0, -1).join("/") === parent)
+      if (page.id === last && first && first.href.slice(2).split("/").map(decodePart).slice(0, -1).join("/") === parent)
         return first.href;
     }
   return undefined;
@@ -234,7 +236,7 @@ const BOTH: Record<string, string> = { secrets: "#/secrets", activity: "#/sm/act
 export function scopeHref(route: string[], to: string, o: { admin: boolean; tabs: string[] }): string | undefined {
   const [page = "", a, b] = route;
   if (page === "projects" && a && a !== "new")
-    return to !== "all" && o.admin ? `#/projects/${to}/settings` : "#/projects";
+    return to !== "all" && o.admin ? `#/projects/${part(to)}/settings` : "#/projects";
   const tab =
     page === "secrets"
       ? a
@@ -247,7 +249,7 @@ export function scopeHref(route: string[], to: string, o: { admin: boolean; tabs
           : undefined;
   if (tab !== undefined) {
     if (to === "all") return BOTH[tab] ?? "#/secrets";
-    return `#/secrets/${to}/${o.tabs.includes(tab) ? tab : "secrets"}`;
+    return `#/secrets/${part(to)}/${o.tabs.includes(tab) ? tab : "secrets"}`;
   }
   if (page === "access" && a === "sessions" && b) return "#/access/sessions";
   if (page === "access" && a === "activity" && b) return "#/access/activity";

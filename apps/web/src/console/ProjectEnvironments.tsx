@@ -1,6 +1,7 @@
 // The environments of one project. They are the project's own: copied from the workspace's default environments
 // when the project was made, then added, removed and tagged here. Any environment can be tagged
 // production; production ones are marked wherever the console names them.
+import { part } from "./page-key";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -103,7 +104,7 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
             const prod = p.prod.includes(e);
             return (
               <li key={e}>
-                <a className="mono ls-link" href={`#/secrets/${p.id}/secrets/${encodeURIComponent(e)}`}>
+                <a className="mono ls-link" href={`#/secrets/${part(p.id)}/secrets/${part(e)}`}>
                   {e}
                 </a>
                 {prod && <Badge className="tag-prod">Production</Badge>}
@@ -113,7 +114,7 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
                   actions={[
                     {
                       label: "Open secrets",
-                      run: () => (location.hash = `#/secrets/${p.id}/secrets/${encodeURIComponent(e)}`),
+                      run: () => (location.hash = `#/secrets/${part(p.id)}/secrets/${part(e)}`),
                     },
                     ...(!managesProduction
                       ? []

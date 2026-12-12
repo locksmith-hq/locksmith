@@ -1,6 +1,7 @@
 // The workspace's environments page: the default environments every new project starts with (a
 // project copies the list when it is made, and later changes leave existing projects alone). Each environment name
 // has a page that shows which projects have one by that name.
+import { part } from "./page-key";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
@@ -72,7 +73,7 @@ function EnvironmentPage({ env, secrets }: { env: string; secrets: seed.Secret[]
         <ul className="plain">
           {using.map((p) => (
             <li key={p.id}>
-              <a className="ls-link" href={`#/secrets/${p.id}/secrets/${encodeURIComponent(env)}`}>
+              <a className="ls-link" href={`#/secrets/${part(p.id)}/secrets/${part(env)}`}>
                 {p.id}
               </a>
               <span className="muted">

@@ -153,19 +153,23 @@ a.brand { text-decoration: none; border-radius: 8px; }
 .acts .org .av { width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
 .acts .ws-menu { left: auto; right: 0; min-width: 250px; }
 
-/* Folding the sidebar leaves an icon rail; labels come back as tooltips. */
+/* Folding the sidebar leaves an icon rail: Home and Notifications get a tooltip, a product a flyout with its name and
+   pages (kit SidebarMenuFlyout), and the group headings become thin dividers. */
 .fold { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px; color: var(--muted-foreground); cursor: pointer; }
 .fold:hover { background: var(--accent); color: var(--foreground); }
 .app { transition: grid-template-columns 200ms var(--ease-out); }
 .app[data-folded] { grid-template-columns: 60px minmax(0, 1fr); }
 .app[data-folded] .side { padding-inline: 10px; overflow: visible; }
-.app[data-folded] :is(.ls-wordmark, .nav-h, .nav .count) { display: none; }
+.app[data-folded] :is(.ls-wordmark, .nav [data-slot="sidebar-menu-button"] .count) { display: none; }
+.app[data-folded] .nav-h { height: 1px; margin: 8px 8px; padding: 0; overflow: hidden; font-size: 0; background: var(--border); }
 .app[data-folded] .brand { padding: 0; justify-content: center; }
-.app[data-folded] .nav a { justify-content: center; padding: 0; font-size: 0; gap: 0; }
+.app[data-folded] .nav [data-slot="sidebar-menu-button"] { justify-content: center; padding: 0; font-size: 0; gap: 0; }
+/* The label stays as the link's name for screen readers, but takes no room, so the icon sits in the middle. */
+.app[data-folded] .nav [data-slot="sidebar-menu-button"] > span { flex: 0 0 0; width: 0; overflow: hidden; }
 .app[data-folded] .user .org { justify-content: center; padding: 0; border-color: transparent; background: none; box-shadow: none; }
 .app[data-folded] .user .org > :not([data-slot="avatar"]) { display: none; }
 .app[data-folded] .user .ws-menu { right: auto; width: 220px; }
-@media (max-width: 860px) { .fold { display: none; } .app[data-folded] { grid-template-columns: minmax(0, 1fr); } .app[data-folded] .nav a { font-size: 14px; padding: 0 10px; gap: 10px; } }
+@media (max-width: 860px) { .fold { display: none; } .app[data-folded] { grid-template-columns: minmax(0, 1fr); } .app[data-folded] .nav [data-slot="sidebar-menu-button"] { font-size: 14px; padding: 0 10px; gap: 10px; } .app[data-folded] .nav [data-slot="sidebar-menu-button"] > span { flex: 1 1 auto; width: auto; } }
 
 /* Bigger mark in the sidebar, and the loading state built from the same mark. */
 a.brand { height: 40px; gap: 10px; }
@@ -325,6 +329,9 @@ main select[aria-hidden="true"] { min-width: 0; }
 .page-tabs [data-slot="tabs-list"] { flex-wrap: nowrap; }
 .page-tabs [data-slot="tabs-trigger"] { flex: none; white-space: nowrap; }
 .app[data-folded] :is([data-slot="sidebar-menu-sub"], .nav .chev) { display: none; }
+/* The flyout's page links: the sidebar's sub-page look, in a panel. */
+.nav [data-slot="sidebar-menu-flyout"] a { height: 30px; font-size: 13.5px; color: var(--popover-foreground); }
+.nav [data-slot="sidebar-menu-flyout"] a[aria-current="page"] { box-shadow: none; background: var(--accent); }
 
 /* Phone top bar: one row of menu, project, and the megaphone, bell and workspace as icons. No breadcrumbs: the
    tab row and the page heading say where you are. */

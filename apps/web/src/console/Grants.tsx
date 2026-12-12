@@ -2,6 +2,7 @@
 // search, filters, a kebab per row and bulk changes for the rows ticked; reads and changes the console's one copy of
 // secrets (Console.tsx), so the agent panel and the Secrets pages agree at once. Users: keys and environments given
 // to a user (PK-1 to PK-7), which add to their project role and reach every agent they connected.
+import { part } from "./page-key";
 import { AGENT_TYPE } from "./agentName";
 import { useMemo, useState } from "react";
 import { Bot, FolderOpen, KeyRound, Layers, Search, ShieldCheck, User, X } from "lucide-react";
@@ -265,7 +266,11 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
       ),
       secret: (
         <span className="grid min-w-0 gap-0.5">
-          <a className="mono strong truncate" href={`#/secrets/${r.s.project}/secrets/${r.s.env}`} title={r.s.name}>
+          <a
+            className="mono strong truncate"
+            href={`#/secrets/${part(r.s.project)}/secrets/${part(r.s.env)}`}
+            title={r.s.name}
+          >
             {r.s.name}
           </a>
           <span className="small flex items-center gap-1.5 text-muted-foreground">
@@ -320,7 +325,10 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
               },
             },
             { label: "Open agent", run: () => (location.hash = agentHref(r.g.agent)) },
-            { label: "Open secret", run: () => (location.hash = `#/secrets/${r.s.project}/secrets/${r.s.env}`) },
+            {
+              label: "Open secret",
+              run: () => (location.hash = `#/secrets/${part(r.s.project)}/secrets/${part(r.s.env)}`),
+            },
             { label: "Revoke", run: () => setRevoking([r]), danger: true },
           ]}
         />
@@ -720,7 +728,7 @@ const isProduction = (project: string, env: string | null) =>
   env !== null && (projects.find((x) => x.id === project)?.prod.includes(env) ?? false);
 /** Where a grant's secrets are listed: the environment's page, or the project's first environment. */
 const secretsHref = (project: string, env: string | null) =>
-  `#/secrets/${project}/secrets/${env ?? projects.find((p) => p.id === project)?.envs[0] ?? ""}`;
+  `#/secrets/${part(project)}/secrets/${part(env ?? projects.find((p) => p.id === project)?.envs[0] ?? "")}`;
 
 /** What a person's grant is on, in words. */
 function targetOf(g: Pick<PersonGrant, "secret" | "project" | "env">, secrets: Secret[]) {

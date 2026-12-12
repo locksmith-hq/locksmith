@@ -212,7 +212,7 @@
 [data-slot="toggle-group-item"][data-state="on"] { padding-bottom: 2px; border-color: var(--input); background: var(--card); color: var(--foreground); font-weight: 600; box-shadow: inset 0 -2px 0 var(--input); }
 
 /* Floating plates: popover, menus, select and combobox lists, command. Machined corners, one shadow. */
-:is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"], [data-slot="command"]) { border: 1px solid var(--input); border-radius: var(--radius-xl); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-md); }
+:is([data-slot="popover-content"], [data-slot="sidebar-menu-flyout"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"], [data-slot="command"]) { border: 1px solid var(--input); border-radius: var(--radius-xl); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-md); }
 :is([data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"], [data-slot="dropdown-menu-checkbox-item"], [data-slot="dropdown-menu-radio-item"], [data-slot="select-item"], [data-slot="combobox-item"], [data-slot="command-item"]) { min-height: 32px; border-radius: var(--radius-md); font-size: var(--font-size-sm); line-height: var(--text-sm--line-height); font-weight: 500; }
 :is([data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"], [data-slot="select-item"], [data-slot="combobox-item"]):is(:focus, [data-highlighted]), [data-slot="command-item"][data-selected="true"] { background: var(--state-hover); color: var(--foreground); }
 [data-slot="dropdown-menu-item"][data-variant="destructive"] { color: var(--destructive-text); }
@@ -319,6 +319,11 @@
 [data-slot="calendar"] .group\/button:hover:not(:disabled) { background: var(--state-hover); }
 [data-slot="calendar"] .group\/button:is([data-selected-single="true"], [data-range-start="true"], [data-range-end="true"]) { padding-bottom: 2px; border-color: var(--brand); background: var(--brand); color: var(--brand-foreground); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.28); }
 [data-slot="calendar"] .group\/button[data-range-middle="true"] { border-radius: 0; background: var(--brand-weak); }
+/* The pages beside a folded sidebar: the item's name, then its pages. */
+[data-slot="sidebar-menu-flyout-title"] { font-size: var(--font-size-2xs); line-height: var(--text-xs--line-height); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); }
+[data-slot="sidebar-menu-flyout-button"] { color: var(--popover-foreground); font-size: var(--font-size-sm); }
+[data-slot="sidebar-menu-flyout-button"]:hover { background: var(--accent); }
+:is([data-slot="sidebar-menu-flyout-button"][data-active="true"], [data-slot="sidebar-menu-flyout-button"][aria-current="page"]) { background: var(--accent); font-weight: 600; }
 /* A router link inside a sidebar button marks the current page itself. */
 [data-slot="sidebar-menu-button"][aria-current="page"] { background: var(--sidebar-accent); box-shadow: inset 0 0 0 1px var(--border); font-weight: 600; }
 }

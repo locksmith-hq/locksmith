@@ -4,11 +4,17 @@ import {
   SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
+  SidebarMenuFlyout,
+  SidebarMenuFlyoutButton,
+  SidebarMenuFlyoutContent,
+  SidebarMenuFlyoutItem,
+  SidebarMenuFlyoutTrigger,
   SidebarMenuItem,
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
   SidebarProvider,
+  SidebarTrigger,
 } from "@locksmith-hq/ui/sidebar";
 import { Popover, PopoverContent, PopoverTrigger } from "@locksmith-hq/ui/popover";
 import { Collapsible, CollapsibleContent } from "@locksmith-hq/ui/collapsible";
@@ -1037,8 +1043,9 @@ export function Console() {
         <SidebarMenu>
           {nav.top.map((t) => (
             <SidebarMenuItem key={t.id}>
-              <SidebarMenuButton asChild>
-                <a href={t.href} title={t.label} aria-current={here?.section === t ? "page" : undefined}>
+              {/* Folded, the label comes back as a tooltip on hover and keyboard focus. */}
+              <SidebarMenuButton asChild tooltip={t.label}>
+                <a href={t.href} aria-current={here?.section === t ? "page" : undefined}>
                   <Icon name={t.icon} />
                   <span className="min-w-0 flex-1 truncate">{t.label}</span>
                   {count(t.id === "notifications" ? unread || undefined : undefined)}
@@ -1057,46 +1064,60 @@ export function Console() {
           ).map(([group, list]) => (
             <Fragment key={group}>
               {list.length > 0 && (
+                // Folded, a heading becomes a thin divider between its groups.
                 <SidebarGroupLabel asChild>
                   <li className="nav-h">{group}</li>
                 </SidebarGroupLabel>
               )}
-              {list.map((p) => (
-                // Only the product holding the open page is open: opening another closes it, both animated.
-                <Collapsible key={p.id} asChild open={here?.product === p}>
-                  <SidebarMenuItem data-open={here?.product === p || undefined}>
-                    <SidebarMenuButton asChild>
-                      <a href={p.href} title={p.name}>
-                        <Icon name={p.icon} />
-                        <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                        <ChevronRight className="chev ml-auto" aria-hidden="true" />
-                      </a>
-                    </SidebarMenuButton>
-                    <CollapsibleContent className="nav-pages">
-                      <SidebarMenuSub>
-                        {p.pages.map((pg) => (
-                          <SidebarMenuSubItem key={pg.id}>
-                            <SidebarMenuSubButton asChild>
-                              <a
-                                href={pg.sections[0]!.href}
-                                title={pg.label}
-                                aria-current={
-                                  here?.page === pg || (pg.id === "projects" && here?.page === nav.projectSettings)
-                                    ? "page"
-                                    : undefined
-                                }
-                              >
+              {list.map((p) => {
+                const open = (pg: (typeof p.pages)[number]) =>
+                  here?.page === pg || (pg.id === "projects" && here?.page === nav.projectSettings)
+                    ? "page"
+                    : undefined;
+                return (
+                  // Only the product holding the open page is open: opening another closes it, both animated.
+                  <Collapsible key={p.id} asChild open={here?.product === p}>
+                    <SidebarMenuItem data-open={here?.product === p || undefined}>
+                      {/* Folded, hovering or focusing a product shows its name and pages beside the rail. */}
+                      <SidebarMenuFlyout>
+                        <SidebarMenuFlyoutTrigger>
+                          <SidebarMenuButton asChild>
+                            <a href={p.href}>
+                              <Icon name={p.icon} />
+                              <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                              <ChevronRight className="chev ml-auto" aria-hidden="true" />
+                            </a>
+                          </SidebarMenuButton>
+                        </SidebarMenuFlyoutTrigger>
+                        <SidebarMenuFlyoutContent title={p.name}>
+                          {p.pages.map((pg) => (
+                            <SidebarMenuFlyoutItem key={pg.id}>
+                              <SidebarMenuFlyoutButton href={pg.sections[0]!.href} aria-current={open(pg)}>
                                 <span className="min-w-0 flex-1 truncate">{pg.label}</span>
                                 {count(countOf(p.id, pg.id))}
-                              </a>
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
-                        ))}
-                      </SidebarMenuSub>
-                    </CollapsibleContent>
-                  </SidebarMenuItem>
-                </Collapsible>
-              ))}
+                              </SidebarMenuFlyoutButton>
+                            </SidebarMenuFlyoutItem>
+                          ))}
+                        </SidebarMenuFlyoutContent>
+                      </SidebarMenuFlyout>
+                      <CollapsibleContent className="nav-pages">
+                        <SidebarMenuSub>
+                          {p.pages.map((pg) => (
+                            <SidebarMenuSubItem key={pg.id}>
+                              <SidebarMenuSubButton asChild>
+                                <a href={pg.sections[0]!.href} aria-current={open(pg)}>
+                                  <span className="min-w-0 flex-1 truncate">{pg.label}</span>
+                                  {count(countOf(p.id, pg.id))}
+                                </a>
+                              </SidebarMenuSubButton>
+                            </SidebarMenuSubItem>
+                          ))}
+                        </SidebarMenuSub>
+                      </CollapsibleContent>
+                    </SidebarMenuItem>
+                  </Collapsible>
+                );
+              })}
             </Fragment>
           ))}
         </SidebarMenu>
@@ -1144,310 +1165,302 @@ export function Console() {
 
   return (
     <Shell plan={planOf[at]!} scope={scoped}>
-      <div className="app grid h-screen grid-cols-[236px_minmax(0,1fr)]" data-folded={folded || undefined}>
-        <aside className="side flex flex-col gap-5 overflow-auto border-r border-border bg-sidebar px-3 py-3.5">
-          <SidebarProvider className="contents">{sideInner}</SidebarProvider>
-        </aside>
+      {/* The sidebar's fold state is the kit's (tooltips, flyouts, the toggle and its ⌘B shortcut follow it). */}
+      <SidebarProvider className="contents" open={!folded} onOpenChange={(o) => o === folded && fold()}>
+        <div className="app grid h-screen grid-cols-[236px_minmax(0,1fr)]" data-folded={folded || undefined}>
+          <aside className="side flex flex-col gap-5 overflow-auto border-r border-border bg-sidebar px-3 py-3.5">
+            {sideInner}
+          </aside>
 
-        <div className="work min-w-0 overflow-auto">
-          <header
-            className="sticky top-0 z-[2] flex min-h-[60px] flex-wrap items-center gap-3 border-b border-border bg-[color-mix(in_srgb,var(--background)_92%,transparent)] px-7 py-2.5 backdrop-blur-[8px] min-[861px]:flex-nowrap max-[860px]:px-4"
-            aria-label={proj ? "Project" : "Workspace"}
-            data-paused={paused}
-          >
-            <Button
-              variant="ghost"
-              type="button"
-              className="fold menu-btn"
-              aria-label="Menu"
-              title="Menu"
-              onClick={() => setMenu(true)}
+          <div className="work min-w-0 overflow-auto">
+            <header
+              className="sticky top-0 z-[2] flex min-h-[60px] flex-wrap items-center gap-3 border-b border-border bg-[color-mix(in_srgb,var(--background)_92%,transparent)] px-7 py-2.5 backdrop-blur-[8px] min-[861px]:flex-nowrap max-[860px]:px-4"
+              aria-label={proj ? "Project" : "Workspace"}
+              data-paused={paused}
             >
-              <MenuIcon className="size-[18px]" aria-hidden="true" />
-            </Button>
-            <Button
-              variant="ghost"
-              type="button"
-              className="fold"
-              aria-pressed={folded}
-              aria-label={folded ? "Show sidebar" : "Hide sidebar"}
-              title={folded ? "Show sidebar" : "Hide sidebar"}
-              onClick={fold}
-            >
-              <svg
-                className="size-4 flex-none fill-none stroke-current stroke-[1.6] [stroke-linecap:round] [stroke-linejoin:round]"
-                viewBox="0 0 16 16"
-                aria-hidden="true"
+              <Button
+                variant="ghost"
+                type="button"
+                className="fold menu-btn"
+                aria-label="Menu"
+                title="Menu"
+                onClick={() => setMenu(true)}
               >
-                <rect x="2" y="3" width="12" height="10" rx="1.75" />
-                <path d="M6 3v10" />
-              </svg>
-            </Button>
-            <nav className="crumbbar" aria-label="Breadcrumb">
-              {/* Workspace / project: the project scope comes first, then the product. */}
-              {(isAdmin || visible.length > 0) && (
-                <ScopeSwitch
-                  // The all-projects pages are about every project, whatever project was picked last.
-                  shown={lobby && !only ? "all" : scope}
-                  projects={visible}
-                  all={!only}
-                  canCreate={isAdmin}
-                />
-              )}
-              {here && "sections" in here.page && (
-                <>
-                  {here.product && (
-                    <>
-                      {(isAdmin || visible.length > 0) && <i aria-hidden="true">/</i>}
-                      <span>{here.product.name}</span>
-                    </>
-                  )}
-                  <i aria-hidden="true">/</i>
-                  <span>{here.page.label}</span>
-                </>
-              )}
-            </nav>
-            <div
-              className="top-notes m-0 flex min-w-0 flex-1 flex-wrap items-baseline justify-start gap-x-3 gap-y-1 max-[860px]:basis-full min-[861px]:justify-end"
-              aria-live="polite"
-              aria-atomic="true"
-            >
-              {paused && (
-                <b className="inline-flex items-center gap-[7px] font-semibold text-[var(--destructive-text)]">
-                  <span
-                    className="size-2 -translate-y-px rounded-full border-[1.5px] border-[var(--destructive)] bg-[var(--destructive)]"
-                    aria-hidden="true"
+                <MenuIcon className="size-[18px]" aria-hidden="true" />
+              </Button>
+              <SidebarTrigger className="fold" />
+              <nav className="crumbbar" aria-label="Breadcrumb">
+                {/* Workspace / project: the project scope comes first, then the product. */}
+                {(isAdmin || visible.length > 0) && (
+                  <ScopeSwitch
+                    // The all-projects pages are about every project, whatever project was picked last.
+                    shown={lobby && !only ? "all" : scope}
+                    projects={visible}
+                    all={!only}
+                    canCreate={isAdmin}
                   />
-                  {otherStop ? "Agents stopped" : "Agents paused"}
-                </b>
-              )}
-              {paused && (
-                <span className="text-[13px] text-muted-foreground">
-                  <span>
-                    {otherStop ? "No token is issued until the hold is lifted" : "No token is issued until you resume"}
-                  </span>
-                </span>
-              )}
-              {viewerAt !== 0 && (
-                <span className="previewing">
-                  Previewing as {viewer.name} · {viewer.role}
-                </span>
-              )}
-            </div>
-            <div className="top-tools flex flex-none items-center gap-1.5">
-              {viewerAt !== 0 && (
-                <Button variant="outline" size="sm" type="button" onClick={() => preview(0)}>
-                  Stop preview
-                </Button>
-              )}
-              {paused && !otherStop && isAdmin && (
-                <Button type="button" onClick={resume}>
-                  <Icon name="unlock" />
-                  Resume agents
-                </Button>
-              )}
-              <AnnouncementMenu />
-              <NoticeMenu />
-              <Workspace at={at} limit={wsLimit} />
-            </div>
-          </header>
-          <TabBusy value={loaded.where !== where}>
-            <main className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
-              {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
-              {paid.Banner && <paid.Banner isAdmin={isAdmin} owner={viewer.role === "Owner"} />}
-              {/* Why changes are stopped, when a hold stops them (a quarantine, a quota, an admin). */}
-              <HoldNotice holds={holds} />
-              {/* A self-hosted install's owners and admins: a newer release is out. */}
-              <UpdateNotice isAdmin={isAdmin} />
-              {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
-              {here && tabs.length > 0 && (
-                <>
-                  <PageHeader title={here.page.label} />
-                  <div className="page-tabs mb-6 border-b border-border">
-                    <Tabs value={here.section.id}>
-                      <TabsList variant="line" aria-label={here.page.label}>
-                        {tabs.map((t) => (
-                          <TabsTrigger key={t.id} value={t.id} asChild>
-                            <a href={t.href}>
-                              {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets" (an acronym keeps its case: "All MCP servers"). */}
-                              {t.label === here.page.label
-                                ? `All ${t.label.replace(/^[A-Z][a-z]/, (c) => c.toLowerCase())}`
-                                : t.label}
-                            </a>
-                          </TabsTrigger>
-                        ))}
-                      </TabsList>
-                    </Tabs>
-                  </div>
-                </>
-              )}
-              <UnderTabs.Provider value={here && tabs.length > 0 ? [here.page.label, here.section.label] : null}>
-                {loaded.whole !== whole ? (
-                  <Loader />
-                ) : gate &&
-                  (lacks(planOf[at]!, gate) || !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
-                  <section>
-                    <Locked feature={gate} />
-                  </section>
-                ) : page === "secrets" ? (
-                  route[1] ? (
-                    <Project db={db} acl={acl} id={route[1]} tab={proj ? tab : undefined} env={route[3]} />
-                  ) : (
-                    <AllSecrets db={db} acl={acl} />
-                  )
-                ) : page === "access" ? (
-                  tab === "agents" ? (
-                    <Agents key={route[2] ?? ""} db={db} />
-                  ) : tab === "platforms" ? (
-                    <AgentPlatforms say={say} />
-                  ) : tab === "activity" ? (
-                    <Activity
-                      session={route[2] === "session" ? route[3] : undefined}
-                      blocked={route[2] === "blocked"}
-                    />
-                  ) : tab === "sessions" ? (
-                    route[2] ? (
-                      <SessionPage key={route[2]} id={decodePart(route[2])} db={db} />
-                    ) : (
-                      <Sessions db={db} />
-                    )
-                  ) : tab === "grants" ? (
-                    <Grants key={route[2] ?? ""} db={db} />
-                  ) : tab === "settings" ? (
-                    <GatewaySettings db={db} owner={viewer.role === "Owner"} />
-                  ) : (
-                    // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
-                    <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
-                  )
-                ) : HubPage ? (
-                  <HubPage sub={route[1]} say={say} />
-                ) : page === "upgrade" && offersUpgrade() ? (
-                  <Upgrade
-                    name={ws.name}
-                    plan={planOf[at]!}
-                    setPlan={(p) => {
-                      setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
-                      say(`${ws.name} is now on ${p}`);
-                    }}
-                    say={say}
-                  />
-                ) : page === "billing" ? (
-                  <Billing
-                    ws={at}
-                    name={ws.name}
-                    plan={planOf[at]!}
-                    setPlan={(p) => {
-                      setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
-                      say(`${ws.name} is now on ${p}`);
-                    }}
-                  />
-                ) : page === "projects" && route[1] && route[1] !== "new" ? (
-                  !settingsOf ? (
-                    <EmptyState
-                      kind="no-access"
-                      title={`There is no project named ${route[1]}, or you do not manage it`}
-                      action={
-                        <Button asChild variant="outline">
-                          <a href="#/projects">Back to projects</a>
-                        </Button>
-                      }
-                    />
-                  ) : (
-                    <ProjectSettings p={settingsOf} db={db} />
-                  )
-                ) : page === "projects" ? (
-                  <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
-                ) : page === "environments" ? (
-                  <Environments env={route[1]} secrets={db.secrets} />
-                ) : page === "settings" ? (
-                  <Settings
-                    key={ws.name}
-                    ws={ws}
-                    say={say}
-                    canManage={isAdmin}
-                    canLoosen={viewer.role === "Owner"}
-                    holds={holds}
-                    setHolds={changeHolds}
-                  />
-                ) : page === "integrations" ? (
-                  seed.live.on ? (
-                    <LiveIntegrations />
-                  ) : (
-                    <Integrations say={say} />
-                  )
-                ) : page === "sharing" ? (
-                  <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
-                ) : page === "sm" && route[1] === "activity" ? (
-                  <section>
-                    <Head
-                      title="Activity"
-                      sub="Changes to secrets and who may read them, across the projects you can open. Agent activity is in the Agent Gateway."
-                    />
-                    <ActivityLog area="secrets" scope={visible.map((p) => p.id)} />
-                  </section>
-                ) : page === "sm" ? (
-                  <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
-                ) : page === "activity" && isAdmin ? (
-                  <WorkspaceActivity />
-                ) : page === "members" && route[1] === "user" ? (
-                  <UserPage
-                    key={route[2] ?? ""}
-                    email={userRouteEmail(route[2] ?? "")}
-                    pm={acl.pm}
-                    agents={db.agents}
-                    sessions={db.sessions}
-                    canManage={isAdmin}
-                    viewerEmail={viewer.email}
-                  />
-                ) : page === "members" ? (
-                  <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
-                ) : page === "account" ? (
-                  <Account appearance={appearance} setAppearance={setAppearance} say={say} />
-                ) : page === "app" ? (
-                  <Soon id={route[1]} tab={product ? tab : undefined} sub={route[3]} say={say} />
-                ) : page === "switch" ? (
-                  <SignInTo
-                    at={Number(route[1])}
-                    from={ws.name}
-                    signIn={(i) => {
-                      setAt(i);
-                      location.hash = "#/home";
-                    }}
-                  />
-                ) : page === "welcome" ? (
-                  wsLimit ? (
-                    <section>
-                      <Head title="Create a workspace" />
-                      <WorkspaceLimit limit={wsLimit!} />
-                    </section>
-                  ) : (
-                    <Welcome
-                      create={(w) =>
-                        write(
-                          // A person has one personal workspace; what they can add is an organization.
-                          (r) => (w.org ? r.createOrg(w.name) : r.unsupported("Creating another personal workspace")),
-                          () => {
-                            seed.workspaces.push(w);
-                            setPlanOf((x) => [...x, "Free"]);
-                            setAt(seed.workspaces.length - 1);
-                          },
-                          warn,
-                        )
-                      }
-                    />
-                  )
-                ) : (
-                  <Hub db={db} org={ws.org} name={ws.name} />
                 )}
-              </UnderTabs.Provider>
-            </main>
-          </TabBusy>
+                {here && "sections" in here.page && (
+                  <>
+                    {here.product && (
+                      <>
+                        {(isAdmin || visible.length > 0) && <i aria-hidden="true">/</i>}
+                        <span>{here.product.name}</span>
+                      </>
+                    )}
+                    <i aria-hidden="true">/</i>
+                    <span>{here.page.label}</span>
+                  </>
+                )}
+              </nav>
+              <div
+                className="top-notes m-0 flex min-w-0 flex-1 flex-wrap items-baseline justify-start gap-x-3 gap-y-1 max-[860px]:basis-full min-[861px]:justify-end"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {paused && (
+                  <b className="inline-flex items-center gap-[7px] font-semibold text-[var(--destructive-text)]">
+                    <span
+                      className="size-2 -translate-y-px rounded-full border-[1.5px] border-[var(--destructive)] bg-[var(--destructive)]"
+                      aria-hidden="true"
+                    />
+                    {otherStop ? "Agents stopped" : "Agents paused"}
+                  </b>
+                )}
+                {paused && (
+                  <span className="text-[13px] text-muted-foreground">
+                    <span>
+                      {otherStop
+                        ? "No token is issued until the hold is lifted"
+                        : "No token is issued until you resume"}
+                    </span>
+                  </span>
+                )}
+                {viewerAt !== 0 && (
+                  <span className="previewing">
+                    Previewing as {viewer.name} · {viewer.role}
+                  </span>
+                )}
+              </div>
+              <div className="top-tools flex flex-none items-center gap-1.5">
+                {viewerAt !== 0 && (
+                  <Button variant="outline" size="sm" type="button" onClick={() => preview(0)}>
+                    Stop preview
+                  </Button>
+                )}
+                {paused && !otherStop && isAdmin && (
+                  <Button type="button" onClick={resume}>
+                    <Icon name="unlock" />
+                    Resume agents
+                  </Button>
+                )}
+                <AnnouncementMenu />
+                <NoticeMenu />
+                <Workspace at={at} limit={wsLimit} />
+              </div>
+            </header>
+            <TabBusy value={loaded.where !== where}>
+              <main className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
+                {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
+                {paid.Banner && <paid.Banner isAdmin={isAdmin} owner={viewer.role === "Owner"} />}
+                {/* Why changes are stopped, when a hold stops them (a quarantine, a quota, an admin). */}
+                <HoldNotice holds={holds} />
+                {/* A self-hosted install's owners and admins: a newer release is out. */}
+                <UpdateNotice isAdmin={isAdmin} />
+                {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
+                {here && tabs.length > 0 && (
+                  <>
+                    <PageHeader title={here.page.label} />
+                    <div className="page-tabs mb-6 border-b border-border">
+                      <Tabs value={here.section.id}>
+                        <TabsList variant="line" aria-label={here.page.label}>
+                          {tabs.map((t) => (
+                            <TabsTrigger key={t.id} value={t.id} asChild>
+                              <a href={t.href}>
+                                {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets" (an acronym keeps its case: "All MCP servers"). */}
+                                {t.label === here.page.label
+                                  ? `All ${t.label.replace(/^[A-Z][a-z]/, (c) => c.toLowerCase())}`
+                                  : t.label}
+                              </a>
+                            </TabsTrigger>
+                          ))}
+                        </TabsList>
+                      </Tabs>
+                    </div>
+                  </>
+                )}
+                <UnderTabs.Provider value={here && tabs.length > 0 ? [here.page.label, here.section.label] : null}>
+                  {loaded.whole !== whole ? (
+                    <Loader />
+                  ) : gate &&
+                    (lacks(planOf[at]!, gate) ||
+                      !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
+                    <section>
+                      <Locked feature={gate} />
+                    </section>
+                  ) : page === "secrets" ? (
+                    route[1] ? (
+                      <Project db={db} acl={acl} id={route[1]} tab={proj ? tab : undefined} env={route[3]} />
+                    ) : (
+                      <AllSecrets db={db} acl={acl} />
+                    )
+                  ) : page === "access" ? (
+                    tab === "agents" ? (
+                      <Agents key={route[2] ?? ""} db={db} />
+                    ) : tab === "platforms" ? (
+                      <AgentPlatforms say={say} />
+                    ) : tab === "activity" ? (
+                      <Activity
+                        session={route[2] === "session" ? route[3] : undefined}
+                        blocked={route[2] === "blocked"}
+                      />
+                    ) : tab === "sessions" ? (
+                      route[2] ? (
+                        <SessionPage key={route[2]} id={decodePart(route[2])} db={db} />
+                      ) : (
+                        <Sessions db={db} />
+                      )
+                    ) : tab === "grants" ? (
+                      <Grants key={route[2] ?? ""} db={db} />
+                    ) : tab === "settings" ? (
+                      <GatewaySettings db={db} owner={viewer.role === "Owner"} />
+                    ) : (
+                      // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
+                      <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
+                    )
+                  ) : HubPage ? (
+                    <HubPage sub={route[1]} say={say} />
+                  ) : page === "upgrade" && offersUpgrade() ? (
+                    <Upgrade
+                      name={ws.name}
+                      plan={planOf[at]!}
+                      setPlan={(p) => {
+                        setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
+                        say(`${ws.name} is now on ${p}`);
+                      }}
+                      say={say}
+                    />
+                  ) : page === "billing" ? (
+                    <Billing
+                      ws={at}
+                      name={ws.name}
+                      plan={planOf[at]!}
+                      setPlan={(p) => {
+                        setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
+                        say(`${ws.name} is now on ${p}`);
+                      }}
+                    />
+                  ) : page === "projects" && route[1] && route[1] !== "new" ? (
+                    !settingsOf ? (
+                      <EmptyState
+                        kind="no-access"
+                        title={`There is no project named ${route[1]}, or you do not manage it`}
+                        action={
+                          <Button asChild variant="outline">
+                            <a href="#/projects">Back to projects</a>
+                          </Button>
+                        }
+                      />
+                    ) : (
+                      <ProjectSettings p={settingsOf} db={db} />
+                    )
+                  ) : page === "projects" ? (
+                    <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
+                  ) : page === "environments" ? (
+                    <Environments env={route[1]} secrets={db.secrets} />
+                  ) : page === "settings" ? (
+                    <Settings
+                      key={ws.name}
+                      ws={ws}
+                      say={say}
+                      canManage={isAdmin}
+                      canLoosen={viewer.role === "Owner"}
+                      holds={holds}
+                      setHolds={changeHolds}
+                    />
+                  ) : page === "integrations" ? (
+                    seed.live.on ? (
+                      <LiveIntegrations />
+                    ) : (
+                      <Integrations say={say} />
+                    )
+                  ) : page === "sharing" ? (
+                    <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
+                  ) : page === "sm" && route[1] === "activity" ? (
+                    <section>
+                      <Head
+                        title="Activity"
+                        sub="Changes to secrets and who may read them, across the projects you can open. Agent activity is in the Agent Gateway."
+                      />
+                      <ActivityLog area="secrets" scope={visible.map((p) => p.id)} />
+                    </section>
+                  ) : page === "sm" ? (
+                    <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
+                  ) : page === "activity" && isAdmin ? (
+                    <WorkspaceActivity />
+                  ) : page === "members" && route[1] === "user" ? (
+                    <UserPage
+                      key={route[2] ?? ""}
+                      email={userRouteEmail(route[2] ?? "")}
+                      pm={acl.pm}
+                      agents={db.agents}
+                      sessions={db.sessions}
+                      canManage={isAdmin}
+                      viewerEmail={viewer.email}
+                    />
+                  ) : page === "members" ? (
+                    <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
+                  ) : page === "account" ? (
+                    <Account appearance={appearance} setAppearance={setAppearance} say={say} />
+                  ) : page === "app" ? (
+                    <Soon id={route[1]} tab={product ? tab : undefined} sub={route[3]} say={say} />
+                  ) : page === "switch" ? (
+                    <SignInTo
+                      at={Number(route[1])}
+                      from={ws.name}
+                      signIn={(i) => {
+                        setAt(i);
+                        location.hash = "#/home";
+                      }}
+                    />
+                  ) : page === "welcome" ? (
+                    wsLimit ? (
+                      <section>
+                        <Head title="Create a workspace" />
+                        <WorkspaceLimit limit={wsLimit!} />
+                      </section>
+                    ) : (
+                      <Welcome
+                        create={(w) =>
+                          write(
+                            // A person has one personal workspace; what they can add is an organization.
+                            (r) => (w.org ? r.createOrg(w.name) : r.unsupported("Creating another personal workspace")),
+                            () => {
+                              seed.workspaces.push(w);
+                              setPlanOf((x) => [...x, "Free"]);
+                              setAt(seed.workspaces.length - 1);
+                            },
+                            warn,
+                          )
+                        }
+                      />
+                    )
+                  ) : (
+                    <Hub db={db} org={ws.org} name={ws.name} />
+                  )}
+                </UnderTabs.Provider>
+              </main>
+            </TabBusy>
+          </div>
         </div>
-      </div>
+      </SidebarProvider>
       <Sheet open={menu} onOpenChange={setMenu}>
         <SheetContent side="left" className="side-sheet gap-5 overflow-auto bg-sidebar px-3 py-3.5">
           <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SidebarProvider className="contents">{sideInner}</SidebarProvider>
+          {/* The phone menu is never folded, whatever the desktop sidebar is. */}
+          <SidebarProvider className="contents" open onOpenChange={() => {}}>
+            {sideInner}
+          </SidebarProvider>
         </SheetContent>
       </Sheet>
       <Toaster theme={appearance} position="bottom-right" />

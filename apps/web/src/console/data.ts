@@ -483,7 +483,7 @@ export const products: Product[] = [
   {
     id: "certs",
     name: "Certificates",
-    icon: "doc",
+    icon: "certificate",
     tint: "b",
     group: "Products",
     blurb: "Run your own certificate authorities, and issue and revoke certificates for TLS and mTLS.",
@@ -736,7 +736,7 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
   ],
   certs: [
     ["overview", "Overview", "grid"],
-    ["certificates", "Certificates", "doc"],
+    ["certificates", "Certificates", "certificate"],
     ["authorities", "Authorities", "shield"],
     ["alerts", "Expiry alerts", "s_window"],
     ["outside-roots", "Outside roots", "arrow"],

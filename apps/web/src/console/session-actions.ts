@@ -3,6 +3,7 @@
 // here can show one: a request reads as its method and host, a Git call as fetch or push, an AWS call as its region, an
 // MCP call as its tool name.
 import type { AuditEvent, AuditFilter } from "@locksmith/control-plane-client";
+import { callReason } from "./pages/mcp-access-data";
 
 /** One gateway event of a session, with its attributes untagged. */
 export interface Action {
@@ -171,8 +172,18 @@ export function titleOf(a: Action): string {
   }
 }
 
+/** A reason sentence as the tail of a result: "The server has no such tool." → "the server has no such tool". */
+const clause = (sentence: string) => sentence.charAt(0).toLowerCase() + sentence.slice(1).replace(/\.$/, "");
+
 /** How it ended, in words. */
 export function resultOf(a: Action): string {
+  // An MCP upstream refusal or failure: the rules' decision is in the reason, said once in words.
+  if (a.kind === "mcp.upstream_call" && a.outcome === "denied") {
+    if (a.decision === "hold") return "Held for approval";
+    return a.reason ? `Refused: ${clause(callReason(a.reason))}` : "Refused";
+  }
+  if (a.kind === "mcp.upstream_outcome" && a.outcome === "error")
+    return a.reason ? `Failed: ${clause(callReason(a.reason))}` : "Failed";
   if (a.kind === "relay.attempt" || a.kind === "mcp.upstream_call") {
     if (a.outcome === "pending") return "Sent, no answer recorded";
   }
@@ -190,7 +201,11 @@ export function resultOf(a: Action): string {
 
 /** The lamp of the action on the timeline. */
 export const toneOf = (a: Action): "live" | "warning" | "danger" | undefined =>
-  a.outcome === "ok" ? undefined : a.outcome === "pending" ? "warning" : "danger";
+  a.outcome === "ok"
+    ? undefined
+    : a.outcome === "pending" || (a.kind === "mcp.upstream_call" && a.decision === "hold")
+      ? "warning"
+      : "danger";
 
 const kb = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -201,6 +216,7 @@ export function extraOf(a: Action): string[] {
   if (a.durationMs !== undefined) out.push(`${Math.max(1, Math.round(a.durationMs / 1000))} s`);
   if (a.bytesIn !== undefined && a.bytesOut !== undefined) out.push(`${kb(a.bytesIn)} in, ${kb(a.bytesOut)} out`);
   if (a.durationSecs !== undefined) out.push(`valid ${Math.round(a.durationSecs / 60)} min`);
-  if (a.decision && a.decision !== "allow") out.push(`policy: ${a.decision}`);
+  // An MCP upstream call's decision is already in its result.
+  if (a.decision && a.decision !== "allow" && !a.kind.startsWith("mcp.upstream_")) out.push(`policy: ${a.decision}`);
   return out;
 }

@@ -444,11 +444,18 @@ export const APPS: App[] = ["Claude Code", "Cursor", "Codex", "Gemini CLI", "Oth
 export interface Client {
   id: string;
   app: App;
+  /** The name the client gave itself, when it is not one of `APPS`. */
+  name?: string;
+  /** The machine it runs on; empty when the server does not know it. */
   host: string;
   layer: Layer;
   as: string;
   last: number;
 }
+/** A client in words: its name, and the machine when known ("Cursor on dana-mbp"). */
+export const clientLabel = (c: Pick<Client, "app" | "name" | "host">) =>
+  `${c.name ?? c.app}${c.host ? ` on ${c.host}` : ""}`;
+
 export const useClients = createStore<Client[]>([
   { id: "k1", app: "Claude Code", host: "tomer-mbp", layer: "hub", as: "Tomer Levy", last: NOW - 14 * MIN },
   { id: "k2", app: "Cursor", host: "dana-mbp", layer: "hub", as: "Dana Okafor", last: NOW - 2 * HOUR },

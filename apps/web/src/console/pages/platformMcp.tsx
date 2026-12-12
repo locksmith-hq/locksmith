@@ -10,7 +10,16 @@ import { agents } from "../data";
 import { Empty, Head, Icon, Switch, ago, plural, type PageProps, TabLoader, warn } from "../kit";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Gallery, Logo, integrationFor } from "./mcpConnect";
-import { KIND_LABEL, useAgentAccess, useClients, useServers, useTools, type Layer, type Tool } from "./platform-store";
+import {
+  KIND_LABEL,
+  clientLabel,
+  useAgentAccess,
+  useClients,
+  useServers,
+  useTools,
+  type Layer,
+  type Tool,
+} from "./platform-store";
 import { write } from "../live";
 import "../settings.css";
 import "./platform.css";
@@ -121,7 +130,8 @@ function Overview() {
               <li key={c.id}>
                 <Logo id={integrationFor(c.app)} size={24} />
                 <span className="mc-who">
-                  <b>{c.app}</b> <span className="text-muted-foreground">on {c.host}</span>
+                  <b>{c.name ?? c.app}</b>
+                  {c.host ? <span className="text-muted-foreground"> on {c.host}</span> : null}
                 </span>
                 <span className="text-muted-foreground">{c.as}</span>
                 <span className="text-muted-foreground">{ago(c.last)}</span>
@@ -393,9 +403,9 @@ function Clients({ say }: { say: PageProps["say"] }) {
       (r) => r.revokeClient(id),
       () => {
         setClients((cs) => cs.filter((x) => x.id !== id));
-        say(`Disconnected ${c.app} on ${c.host}`);
+        say(`Disconnected ${clientLabel(c)}`);
         setNote(
-          `${c.app} on ${c.host} is disconnected. Its next call fails with "session ended" and it has to sign in again.`,
+          `${clientLabel(c)} is disconnected. Its next call fails with "session ended" and it has to sign in again.`,
         );
       },
       warn,
@@ -440,8 +450,8 @@ function Clients({ say }: { say: PageProps["say"] }) {
                     <span className="mc-who">
                       <Logo id={integrationFor(c.app)} size={20} />
                       <span>
-                        <span className="strong">{c.app}</span>{" "}
-                        <span className="text-muted-foreground">on {c.host}</span>
+                        <span className="strong">{c.name ?? c.app}</span>
+                        {c.host ? <span className="text-muted-foreground"> on {c.host}</span> : null}
                       </span>
                     </span>
                   </TableCell>
@@ -454,7 +464,7 @@ function Clients({ say }: { say: PageProps["say"] }) {
                       size="sm"
                       className="text-(--destructive-text)"
                       type="button"
-                      aria-label={`Disconnect ${c.app} on ${c.host} (${NAME[c.layer]})`}
+                      aria-label={`Disconnect ${clientLabel(c)} (${NAME[c.layer]})`}
                       onClick={() => drop(c.id)}
                     >
                       Disconnect

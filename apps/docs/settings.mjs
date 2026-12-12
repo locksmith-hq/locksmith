@@ -109,6 +109,14 @@ export const settings = [
     default: "`127.0.0.1:8081`",
     meaning: "Host address and port of the gateway, as above. Change `LOCKSMITH_GATEWAY_URL` with the port.",
   },
+  {
+    name: "LOCKSMITH_SSO_ADMIN_CLIENT_SECRET",
+    group: "compose",
+    default: "unset: single sign-on off",
+    meaning:
+      "Enterprise image only. Turns single sign-on on: the sign-in service and the server both get it. At least 32 characters; make one with `openssl rand -hex 32`. See [Single sign-on](single-sign-on.md).",
+    secret: true,
+  },
 
   // Server
   {

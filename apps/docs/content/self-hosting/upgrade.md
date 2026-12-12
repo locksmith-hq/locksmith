@@ -32,6 +32,16 @@ The server migrates the database before it serves requests, and the gateway wait
 migration fails, the server does not become healthy and its log repeats why (`docker compose logs locksmith` shows
 `waiting for the database (migrations failed: ...)`). Restore your backup to go back to the old release.
 
+## Notes for some upgrades
+
+### To 0.1.0-beta.7 or later
+
+Production secrets are no longer bound on their first use. When you upgrade from 0.1.0-beta.6 or earlier, a production
+secret that an earlier version bound on its first use loses that binding (the upgrade keeps a copy of the removed
+row). Agents then get `binding_required` for it, even to the right host. After the upgrade, open **Bindings**, check
+that each production secret your agents use has a binding, and add the missing ones. Secrets bound when they were
+saved, or by an owner or admin, keep their bindings.
+
 ## Know when a release is out
 
 Owners and admins see a notice at the top of the console when a newer release is out, with a link to its release notes.

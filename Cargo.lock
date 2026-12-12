@@ -3359,6 +3359,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ls-flags"
+version = "0.1.0-beta.6"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ls-gateway"
 version = "0.1.0-beta.6"
 dependencies = [

@@ -76,12 +76,13 @@ export interface PictureAvatarProps extends Omit<ComponentProps<typeof Avatar>, 
 // A picture with the name's initials as its fallback: users in the sidebar and member lists, projects in the switcher.
 export function PictureAvatar({ name, src, shape = "circle", className, ...props }: PictureAvatarProps) {
   const square = shape === "square";
+  const mark = initials(name);
   return (
     <Avatar data-shape={shape} className={cn(square && "rounded-md after:rounded-md", className)} {...props}>
       {src ? <AvatarImage src={src} alt={name} className={cn(square && "rounded-md")} /> : null}
-      <AvatarFallback aria-label={src || !name.trim() ? undefined : name} className={cn(square && "rounded-md")}>
-        {/* No name yet (a form not filled in): an image mark, not made-up initials. */}
-        {name.trim() ? initials(name) : <ImageIcon aria-hidden className="size-[45%] text-muted-foreground" />}
+      <AvatarFallback aria-label={src || mark === "?" ? undefined : name} className={cn(square && "rounded-md")}>
+        {/* No letters to show (a form not filled in yet): an image mark, not made-up initials. */}
+        {mark === "?" ? <ImageIcon aria-hidden className="size-[45%] text-muted-foreground" /> : mark}
       </AvatarFallback>
     </Avatar>
   );

@@ -24,12 +24,10 @@ const MAX_TITLE: usize = 200;
 fn clean_description(text: &str) -> Option<String> {
     let kept: String = text
         .chars()
-        .map(|c| {
-            if c == '\n' || c == '\t' || c == '\r' {
-                ' '
-            } else {
-                c
-            }
+        .map(|c| match c {
+            // Line breaks and tabs, the Unicode line and paragraph separators too, become spaces.
+            '\n' | '\t' | '\r' | '\u{2028}' | '\u{2029}' => ' ',
+            c => c,
         })
         .filter(|c| !c.is_control())
         .take(MAX_DESCRIPTION)
@@ -132,6 +130,10 @@ mod tests {
             Some("Reads an issue.  Returnsits body.")
         );
         assert_eq!(clean_description(" \n\u{1b}"), None);
+        assert_eq!(
+            clean_description("One.\u{2028}Two.\u{2029}").as_deref(),
+            Some("One. Two.")
+        );
         let long = "x".repeat(MAX_DESCRIPTION + 50);
         assert_eq!(
             clean_description(&long).map(|d| d.chars().count()),

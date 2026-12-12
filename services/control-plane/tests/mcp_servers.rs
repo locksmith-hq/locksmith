@@ -809,6 +809,16 @@ async fn a_tool_keeps_the_description_the_gateway_last_saw() {
     )
     .await;
     assert_eq!(read().await, "Reads and edits an issue.");
+    // A line separator is not a control character here or in the database: one such tool never fails the report.
+    decisions(
+        &w,
+        x.id,
+        server,
+        service,
+        described('d', Some("One.\u{2028}Two.")),
+    )
+    .await;
+    assert_eq!(read().await, "One.\u{2028}Two.");
     // A new digest with no text: the old text no longer describes the tool.
     decisions(&w, x.id, server, service, described('c', None)).await;
     assert_eq!(read().await, Value::Null);

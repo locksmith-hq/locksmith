@@ -71,16 +71,22 @@ async fn create_env(db: &Database, org: Uuid, project: Uuid, name: &str) -> sql:
     .await
 }
 
-/// The number of migration files in `migrations/`.
-fn migration_count() -> i64 {
+/// The versions of the migration files on disk, in order. Numbers can have gaps while
+/// other PRs hold their numbers, so the test compares versions, not a count.
+fn migration_versions() -> Vec<i64> {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
-    std::fs::read_dir(dir)
+    let mut versions: Vec<i64> = std::fs::read_dir(dir)
         .expect("read migrations folder")
-        .filter(|e| {
-            e.as_ref()
-                .is_ok_and(|e| e.path().extension().is_some_and(|x| x == "sql"))
+        .filter_map(|e| {
+            let path = e.ok()?.path();
+            if path.extension()? != "sql" {
+                return None;
+            }
+            path.file_name()?.to_str()?.split('_').next()?.parse().ok()
         })
-        .count() as i64
+        .collect();
+    versions.sort_unstable();
+    versions
 }
 
 fn sqlstate(e: &sql::Error) -> Option<String> {
@@ -102,8 +108,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             .unwrap();
     // Every migration file is applied, in order. Counted from the folder, so two PRs that each add a migration
     // don't break main when both merge.
-    let files = migration_count();
-    assert_eq!(applied, (1..=files).collect::<Vec<i64>>());
+    assert_eq!(applied, migration_versions());
 
     // Restart: once the roles exist, locksmith_owner itself can run the (no-op) migrations.
     migrate::run(pg.options("locksmith_owner", OWNER_PASSWORD))
@@ -113,7 +118,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
         .fetch_one(&mut admin)
         .await
         .unwrap();
-    assert_eq!(count, files);
+    assert_eq!(count, migration_versions().len() as i64);
 
     let tables: Vec<(String, String, bool, bool)> = sql::query_as(
         "SELECT c.relname::text, pg_get_userbyid(c.relowner)::text, c.relrowsecurity, c.relforcerowsecurity

@@ -149,8 +149,36 @@ export function hintsOf(t: Pick<McpServerTool, "read_only_hint" | "destructive_h
 }
 
 /** Tools needing a person's eye first (not reviewed, or changed since), then by name. */
+/**
+ * Whether the server changed a tool's description since anyone last reviewed it. Such a tool is held: an allow rule
+ * that covers it waits for a person instead, and calls are not run until someone reviews it again.
+ */
+export const changedSinceReview = (t: Pick<McpServerTool, "changed_at" | "reviewed_at">): boolean =>
+  !!t.changed_at && (!t.reviewed_at || Date.parse(t.reviewed_at) < Date.parse(t.changed_at));
+
+/** The Tools tab's notices: tools no one reviewed yet, and tools held because they changed since their review. */
+export function toolNotices(tools: readonly McpServerTool[], admin: boolean): string[] {
+  const held = tools.filter(changedSinceReview).length;
+  const fresh = tools.filter((t) => t.risk === "unreviewed" && !changedSinceReview(t)).length;
+  const who = admin ? "you review" : "an owner or admin reviews";
+  const out: string[] = [];
+  if (held > 0)
+    out.push(
+      held === 1
+        ? `1 tool changed its description since its review, so its calls are held and not run until ${who} it again. Compare the old and new text below.`
+        : `${held} tools changed their description since their review, so their calls are held and not run until ${who} them again. Compare the old and new text below.`,
+    );
+  if (fresh > 0)
+    out.push(
+      fresh === 1
+        ? "1 tool not reviewed yet. Until then only a rule that names it, or covers all tools, reaches it."
+        : `${fresh} tools not reviewed yet. Until then only a rule that names them, or covers all tools, reaches them.`,
+    );
+  return out;
+}
+
 export function toolsInReviewOrder(tools: readonly McpServerTool[]): McpServerTool[] {
-  const rank = (t: McpServerTool) => (t.risk === "unreviewed" ? 0 : 1);
+  const rank = (t: McpServerTool) => (changedSinceReview(t) ? 0 : t.risk === "unreviewed" ? 1 : 2);
   return [...tools].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
@@ -163,7 +191,7 @@ export function reasonLabel(reason: string | null): string {
 }
 
 export const decisionLabel = (d: McpAccessCheck["tools"][number]["decision"]) =>
-  d === "allow" ? "Allowed" : d === "approve" ? "Needs approval" : "Hidden";
+  d === "allow" ? "Allowed" : d === "approve" ? "Held" : "Hidden";
 
 /** A slug for a server's address on the gateway (`/mcp/upstream/<slug>`): lower case, digits and dashes, 32 at most. */
 export function slugify(name: string, taken: readonly string[] = []): string {
@@ -394,6 +422,7 @@ const tool = (name: string, risk: McpToolRisk, extra: Partial<McpServerTool> = {
   name,
   title: null,
   description: null,
+  previous_description: null,
   read_only_hint: risk === "read" ? true : null,
   destructive_hint: risk === "destructive" ? true : null,
   risk,
@@ -442,7 +471,10 @@ export function sampleState(secretId: string | null = null): SampleState {
         tool("merge_pull_request", "write", {
           changed_at: "2026-12-09T10:00:00Z",
           risk: "unreviewed",
+          reviewed_by: null,
+          reviewed_at: null,
           description: "Merge a pull request, then delete its branch.",
+          previous_description: "Merge a pull request.",
         }),
         tool("delete_repository", "destructive", { description: "Delete a repository and everything in it." }),
         tool("run_workflow", "unreviewed", {
@@ -525,9 +557,10 @@ export function sampleCheck(
     const best = hit
       .filter((r) => level(r) === top)
       .sort((a, b) => sel(a) - sel(b) || (a.effect === "approve" ? -1 : 0) - (b.effect === "approve" ? -1 : 0))[0]!;
+    // A tool that changed since its review waits for a person even where a rule allows it.
     return {
       name: t.name,
-      decision: best.effect === "approve" ? ("approve" as const) : ("allow" as const),
+      decision: best.effect === "approve" || changedSinceReview(t) ? ("approve" as const) : ("allow" as const),
       rule_id: best.id,
       reason: null,
     };

@@ -463,6 +463,13 @@ export function McpActivity({ sub }: PageProps) {
                     </TableCell>
                     <TableCell className="small text-muted-foreground">
                       {callReason(c.reason) || (c.ruleId && id ? <a href={serverHref(id, "rules")}>By a rule</a> : "")}
+                      {/* A held call is released only by a review or a rule change, both on the server's page. */}
+                      {callResult(c).tone === "held" && id && (
+                        <>
+                          {" "}
+                          <a href={serverHref(id, "tools")}>Review its tools</a>
+                        </>
+                      )}
                     </TableCell>
                   </TableRow>
                 );

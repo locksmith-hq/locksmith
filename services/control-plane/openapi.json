@@ -4072,6 +4072,13 @@
           "name": {
             "type": "string"
           },
+          "previous_description": {
+            "description": "What the description said before the server last changed it (see `changed_at`), so a review can show the old\ntext next to the new. The server's own words: untrusted, shown as plain text. `null` when it never changed, or\nwhen the gateway had not sent the text before the change.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "read_only_hint": {
             "description": "What the server says about the tool; a hint, not a review.",
             "type": [
@@ -4106,6 +4113,7 @@
           "name",
           "title",
           "description",
+          "previous_description",
           "read_only_hint",
           "destructive_hint",
           "risk",

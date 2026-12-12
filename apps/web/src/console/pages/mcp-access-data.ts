@@ -167,14 +167,15 @@ export function callResult(c: Pick<ToolCall, "decision" | "outcome">): {
   if (c.outcome === "ok") return { label: "Done", tone: "ok" };
   if (c.outcome === "error") return { label: "Failed", tone: "failed" };
   if (c.outcome === "pending") return { label: "Running", tone: "running" };
-  if (c.decision === "hold") return { label: "Held for approval", tone: "held" };
+  // No one approves a single call: a held call is not run. Its reason says what releases the tool.
+  if (c.decision === "hold") return { label: "Held", tone: "held" };
   return { label: "Refused", tone: "refused" };
 }
 
 const REASONS: Record<string, string> = {
   hide: "No rule lets this agent see the tool.",
   deny: "A deny rule covers the tool.",
-  hold: "The tool needs approval first.",
+  hold: "Not run: the tool changed since its review, or a rule asks for approval.",
   unknown_tool: "The server has no such tool.",
   policy_unavailable: "The rules could not be read.",
   catalogue_unavailable: "The server's tool list could not be read.",

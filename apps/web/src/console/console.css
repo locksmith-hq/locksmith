@@ -324,6 +324,15 @@ main select[aria-hidden="true"] { min-width: 0; }
 .page-tabs [data-slot="tabs"] { flex: none; }
 .page-tabs [data-slot="tabs-list"] { flex-wrap: nowrap; }
 .page-tabs [data-slot="tabs-trigger"] { flex: none; white-space: nowrap; }
+/* On a phone no tab is cut at the edge (self-host trial 7): tabs sit closer, and a row that still does not fit wraps
+   from the left instead of scrolling sideways, so every tab's whole name shows. */
+@media (max-width: 640px) {
+  .page-tabs { overflow-x: visible; background: none; }
+  .page-tabs [data-slot="tabs"] { flex: 1 1 auto; min-width: 0; }
+  .page-tabs [data-slot="tabs-list"] { flex-wrap: wrap; }
+  main [data-slot="tabs-list"] { width: 100%; justify-content: flex-start; gap: 0; }
+  main [data-slot="tabs-trigger"] { padding: 0 8px; font-size: var(--font-size-sm); }
+}
 .app[data-folded] :is([data-slot="sidebar-menu-sub"], .nav .chev) { display: none; }
 
 /* Phone top bar: one row of menu, project, and the megaphone, bell and workspace as icons. No breadcrumbs: the

@@ -417,6 +417,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "audit_stream_failing_notification",
         include_str!("../migrations/0083_audit_stream_failing_notification.sql"),
     ),
+    (
+        84,
+        "mcp_tool_previous_description",
+        include_str!("../migrations/0084_mcp_tool_previous_description.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

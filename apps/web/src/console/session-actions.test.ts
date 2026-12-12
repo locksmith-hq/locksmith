@@ -88,7 +88,7 @@ describe("session actions", () => {
         attrs: { tool: { text: "merge" }, decision: { code: "hold" }, reason: { code: "hold" } },
       }),
     );
-    expect(resultOf(held)).toBe("Held for approval");
+    expect(resultOf(held)).toBe("Held, not run: the tool changed since its review, or a rule asks for approval");
     expect(toneOf(held)).toBe("warning");
     const failed = toAction(
       event({ kind: "mcp.upstream_outcome", outcome: "error", attrs: { reason: { code: "upstream_unreachable" } } }),

@@ -842,6 +842,11 @@ pub struct McpTool {
     /// the gateway first sent it.
     #[schema(required = true)]
     pub description: Option<String>,
+    /// What the description said before the server last changed it (see `changed_at`), so a review can show the old
+    /// text next to the new. The server's own words: untrusted, shown as plain text. `null` when it never changed, or
+    /// when the gateway had not sent the text before the change.
+    #[schema(required = true)]
+    pub previous_description: Option<String>,
     /// What the server says about the tool; a hint, not a review.
     #[schema(required = true)]
     pub read_only_hint: Option<bool>,
@@ -886,6 +891,7 @@ fn tool_from_row(r: &PgRow) -> Result<McpTool, ApiError> {
         name: r.try_get("name")?,
         title: r.try_get("title")?,
         description: r.try_get("description")?,
+        previous_description: r.try_get("previous_description")?,
         read_only_hint: r.try_get("read_only_hint")?,
         destructive_hint: r.try_get("destructive_hint")?,
         risk: risk_of(r, "risk")?.into(),
@@ -921,8 +927,8 @@ pub async fn tools(
             Box::pin(async move {
                 load_server(c, server_id, false).await?;
                 let rows = sql::query(
-                    "SELECT name, title, description, read_only_hint, destructive_hint, risk, reviewed_by, reviewed_at, \
-                     first_seen, last_seen, changed_at FROM mcp_server_tools WHERE server_id = $1 \
+                    "SELECT name, title, description, previous_description, read_only_hint, destructive_hint, risk, \
+                     reviewed_by, reviewed_at, first_seen, last_seen, changed_at FROM mcp_server_tools WHERE server_id = $1 \
                      ORDER BY name LIMIT $2",
                 )
                 .bind(server_id)
@@ -976,8 +982,8 @@ pub async fn review(
                     "UPDATE mcp_server_tools SET risk = $3, \
                      reviewed_by = CASE WHEN $4 THEN $5 END, reviewed_at = CASE WHEN $4 THEN now() END \
                      WHERE server_id = $1 AND name = $2 \
-                     RETURNING name, title, description, read_only_hint, destructive_hint, risk, reviewed_by, reviewed_at, \
-                     first_seen, last_seen, changed_at",
+                     RETURNING name, title, description, previous_description, read_only_hint, destructive_hint, risk, \
+                     reviewed_by, reviewed_at, first_seen, last_seen, changed_at",
                 )
                 .bind(server_id)
                 .bind(&tool)
@@ -1949,6 +1955,8 @@ async fn record_tools(
            title = excluded.title, read_only_hint = excluded.read_only_hint, \
            destructive_hint = excluded.destructive_hint, last_seen = now(), \
            description_sha256 = excluded.description_sha256, \
+           previous_description = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
+                  THEN t.description ELSE t.previous_description END, \
            description = CASE WHEN excluded.description IS NOT NULL THEN excluded.description \
                   WHEN t.description_sha256 IS NOT DISTINCT FROM excluded.description_sha256 THEN t.description END, \
            risk = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \

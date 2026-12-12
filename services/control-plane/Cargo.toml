@@ -55,6 +55,7 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false, features = 
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 # S2: per-version envelope encryption and the OpenBao transit DEK wrapper.
 ls-envelope = { path = "../../crates/ls-envelope" }
+ls-kms = { path = "../../crates/ls-kms" }
 zeroize = "1.9.1"
 # S3: constant-time comparison of the gateway service token on the internal material endpoint.
 subtle = "2.6.1"
@@ -66,6 +67,8 @@ sha2 = "0.10"
 ls-crypto = { path = "../../crates/ls-crypto" }
 # T12: the feature and limit keys of a plan.
 ls-entitlements = { path = "../../crates/ls-entitlements" }
+# Release toggles: the console reads them from `GET /v1/flags`; a hosted build injects its store.
+ls-flags = { path = "../../crates/ls-flags" }
 ls-agent-token = { path = "../../crates/ls-agent-token" }
 # Telemetry, readiness and bearer helpers, shared with the gateway (architecture change list, item 9).
 ls-service = { path = "../../crates/ls-service" }

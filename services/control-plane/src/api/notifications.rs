@@ -566,6 +566,8 @@ pub async fn test(
         secret_name: None,
         host: None,
         reason: None,
+        hold: None,
+        stops: None,
         occurred_at: iso_millis(OffsetDateTime::now_utc()),
         link: Kind::Test.link().to_owned(),
     };

@@ -104,6 +104,12 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         let Some(kind) = Kind::parse(ev.try_get("kind")?) else {
             continue;
         };
+        // The owners' own agent pause is told as `agents.paused`/`agents.resumed`.
+        if matches!(kind, Kind::WorkspaceHeld | Kind::WorkspaceReleased)
+            && hold_attr(ev.try_get("attrs")?).as_deref() == Some(crate::holds::key::ADMIN_AGENTS)
+        {
+            continue;
+        }
         let mut recipients: BTreeMap<Uuid, Vec<Channel>> = BTreeMap::new();
         for rule in rules.iter().filter(|r| r.kind == kind.as_str()) {
             // Slack waits for a sealed webhook (N1 group 7).
@@ -225,6 +231,35 @@ fn host_attr(attrs: &str, key: &str) -> Option<String> {
     plain.then(|| host.to_ascii_lowercase())
 }
 
+/// A hold's key (`{"hold": {"text": "billing.suspension"}}`), if it is a valid key.
+fn hold_attr(attrs: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
+    let key = v
+        .get(ls_audit::attr::HOLD.as_str())?
+        .get("text")?
+        .as_str()?;
+    crate::holds::valid_key(key).then(|| key.to_owned())
+}
+
+/// What a hold stops (`{"stops": {"text": "changes,agents"}}`): the stops the core knows.
+fn stops_attr(attrs: &str) -> Option<Vec<String>> {
+    let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
+    let stops = v
+        .get(ls_audit::attr::STOPS.as_str())?
+        .get("text")?
+        .as_str()?;
+    Some(
+        stops
+            .split(',')
+            .filter(|s| {
+                use crate::holds::stop;
+                [stop::CHANGES, stop::AGENTS, stop::RELAY].contains(s)
+            })
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
 /// A secret as `environment / NAME`, or `None` when it is gone.
 async fn secret_name(
     c: &mut PgConnection,
@@ -330,6 +365,12 @@ async fn payload(
     } else {
         (None, None, None)
     };
+    let (hold, stops) = if matches!(kind, Kind::WorkspaceHeld | Kind::WorkspaceReleased) {
+        let attrs: &str = ev.try_get("attrs")?;
+        (hold_attr(attrs), stops_attr(attrs))
+    } else {
+        (None, None)
+    };
     Ok(Payload {
         kind,
         actor,
@@ -338,6 +379,8 @@ async fn payload(
         secret_name: secret,
         host,
         reason,
+        hold,
+        stops,
         occurred_at: iso_millis(ev.try_get::<OffsetDateTime, _>("at")?),
         link: kind.link().to_owned(),
     })

@@ -252,14 +252,25 @@ pub async fn tag_event(
 /// What the gateway enforces right after token verification.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AgentAccess {
-    /// Every agent of the org is refused while this is set.
+    /// Every agent of the org is refused while this is set: a live workspace hold stops `agents`.
     pub agents_paused: bool,
+    /// The workspace's live holds ([`crate::holds`]): the gateway refuses to relay while one
+    /// stops `relay`, and names the hold's reason when it refuses.
+    pub holds: Vec<AccessHold>,
     /// Token ids whose sessions were revoked within the last hour; the gateway refuses them.
     pub revoked_jtis: Vec<Uuid>,
     /// Agents blocked from the console right now: blocked on their own (`agents.blocked_until`
     /// in the future), or connected by a person whose agents are blocked
     /// (`memberships.agents_blocked_until`). The gateway refuses every token of theirs.
     pub blocked_agents: Vec<Uuid>,
+}
+
+/// A live workspace hold, as the gateway needs it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AccessHold {
+    pub key: String,
+    pub stops: Vec<String>,
+    pub reason: String,
 }
 
 #[utoipa::path(
@@ -287,12 +298,8 @@ pub async fn access(
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                let agents_paused: bool =
-                    sql::query_scalar("SELECT agents_paused FROM orgs WHERE id = $1")
-                        .bind(org_id)
-                        .fetch_optional(&mut *c)
-                        .await?
-                        .unwrap_or(false);
+                let holds = crate::holds::active(&mut *c, org_id).await?;
+                let agents_paused = holds.stopping(crate::holds::stop::AGENTS).is_some();
                 // A revoked `jti` stays listed for an hour: an agent token lives 15 minutes
                 // (`ls_agent_token::DEFAULT_TTL`) plus 30 seconds of leeway, so an hour covers
                 // every token that can still verify.
@@ -322,6 +329,15 @@ pub async fn access(
                 .await?;
                 Ok::<_, ApiError>(AgentAccess {
                     agents_paused,
+                    holds: holds
+                        .0
+                        .into_iter()
+                        .map(|h| AccessHold {
+                            key: h.key,
+                            stops: h.stops,
+                            reason: h.reason,
+                        })
+                        .collect(),
                     revoked_jtis,
                     blocked_agents,
                 })

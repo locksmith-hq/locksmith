@@ -49,13 +49,20 @@ pub enum Kind {
     /// A detection of the security watch saw a burst of refusals or failed sign-ins.
     #[serde(rename = "security.alert")]
     SecurityAlert,
+    /// A hold stopped part or all of the workspace (crate::holds), from any source but the
+    /// owners' own agent pause, which has `agents.paused`.
+    #[serde(rename = "workspace.held")]
+    WorkspaceHeld,
+    /// A hold was lifted.
+    #[serde(rename = "workspace.released")]
+    WorkspaceReleased,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -67,6 +74,8 @@ impl Kind {
         Self::SignInPassGiven,
         Self::BindingPinned,
         Self::SecurityAlert,
+        Self::WorkspaceHeld,
+        Self::WorkspaceReleased,
         Self::Test,
     ];
 
@@ -83,6 +92,8 @@ impl Kind {
             Self::SignInPassGiven => "auth.sign_in_pass.given",
             Self::BindingPinned => "binding.pinned",
             Self::SecurityAlert => "security.alert",
+            Self::WorkspaceHeld => "workspace.held",
+            Self::WorkspaceReleased => "workspace.released",
             Self::Test => "notification.test",
         }
     }
@@ -102,6 +113,8 @@ impl Kind {
             Self::HoneyTriggered => "/app/scan/decoys",
             Self::SecurityAlert => "/app/scan/detections",
             Self::SignInPassGiven => "/members",
+            // The console names a hold where every page shows it; the overview is its home.
+            Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
             Self::Test => "/notifications",
         }
     }
@@ -172,6 +185,14 @@ pub struct Payload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub reason: Option<String>,
+    /// A hold's key (`billing.suspension`), for `workspace.held` and `workspace.released`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub hold: Option<String>,
+    /// What a hold stops: `changes`, `agents`, `relay`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub stops: Option<Vec<String>>,
     /// RFC 3339, UTC.
     pub occurred_at: String,
     /// A console route (`#/...` without the hash), never an external URL.
@@ -199,6 +220,16 @@ pub struct Described {
 }
 
 const GATEWAY: &str = "Agent Gateway";
+
+/// Who a hold came from, by its key's owner: a hold is named for the service that placed it.
+fn hold_source<'a>(hold: Option<&str>, who: &'a str) -> &'a str {
+    match hold.and_then(|k| k.split_once('.')).map(|(owner, _)| owner) {
+        Some("billing") => "Billing",
+        Some("security") => "Security",
+        Some("admin") => who,
+        _ => "Locksmith",
+    }
+}
 
 /// The words of a notification, from its payload only. Used for the inbox and every email, so
 /// both say the same thing.
@@ -317,6 +348,42 @@ pub fn describe(p: &Payload) -> Described {
             ),
             Level::Action,
             "Security",
+        ),
+        Kind::WorkspaceHeld => {
+            let stops = p.stops.as_deref().unwrap_or_default();
+            let stopped: Vec<&str> = stops
+                .iter()
+                .filter_map(|s| match s.as_str() {
+                    "changes" => Some("nothing in it can be changed"),
+                    "agents" => Some("its agents are stopped"),
+                    "relay" => Some("the gateway relays no requests"),
+                    _ => None,
+                })
+                .collect();
+            let what = match stopped.as_slice() {
+                [] => "part of it is stopped".to_owned(),
+                [one] => (*one).to_owned(),
+                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            };
+            let whole = stops.iter().any(|s| s == "changes" || s == "agents");
+            words(
+                "This workspace is on hold".into(),
+                format!(
+                    "{} put a hold on this workspace: {what}. Everything can still be read and exported, and nothing is deleted. The hold lifts when its reason is solved.",
+                    hold_source(p.hold.as_deref(), who)
+                ),
+                if whole { Level::Urgent } else { Level::Action },
+                "Organization",
+            )
+        }
+        Kind::WorkspaceReleased => words(
+            "The hold on this workspace was lifted".into(),
+            format!(
+                "{} lifted its hold, so what it stopped works again.",
+                hold_source(p.hold.as_deref(), who)
+            ),
+            Level::Info,
+            "Organization",
         ),
         Kind::Test => words(
             "Email alerts work".into(),
@@ -463,9 +530,43 @@ mod tests {
             secret_name: None,
             host: None,
             reason: None,
+            hold: None,
+            stops: None,
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: kind.link().into(),
         }
+    }
+
+    #[test]
+    fn a_hold_is_named_for_its_source_and_what_it_stops() {
+        let mut p = payload(Kind::WorkspaceHeld);
+        p.hold = Some("security.quarantine".into());
+        p.stops = Some(vec!["relay".into()]);
+        let d = describe(&p);
+        assert!(
+            d.body.starts_with(
+                "Security put a hold on this workspace: the gateway relays no requests."
+            ),
+            "{}",
+            d.body
+        );
+        assert_eq!(d.level, Level::Action);
+        p.hold = Some("admin.changes".into());
+        p.stops = Some(vec!["changes".into(), "agents".into(), "relay".into()]);
+        let d = describe(&p);
+        assert!(
+            d.body.starts_with("dana@acme.test put a hold on this workspace: nothing in it can be changed, its agents are stopped and the gateway relays no requests."),
+            "{}",
+            d.body
+        );
+        assert_eq!(d.level, Level::Urgent);
+        p.hold = None;
+        p.stops = None;
+        assert!(
+            describe(&p)
+                .body
+                .starts_with("Locksmith put a hold on this workspace: part of it is stopped.")
+        );
     }
 
     #[test]

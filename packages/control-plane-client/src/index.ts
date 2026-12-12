@@ -42,6 +42,8 @@ export interface AuditFilter {
   q?: string;
 }
 export type Org = components["schemas"]["Org"];
+/** A hold on the whole workspace: what it stops and why (billing, an admin, a security quarantine, a quota). */
+export type WorkspaceHold = components["schemas"]["Hold"];
 type Items<P extends keyof paths> = paths[P] extends {
   get: { responses: { 200: { content: { "application/json": { items: (infer T)[] } } } } };
 }
@@ -100,8 +102,19 @@ export type ConnectionUpdate = components["schemas"]["ConnectionUpdate"];
 export type Sync = components["schemas"]["Sync"];
 export type NewSync = components["schemas"]["NewSync"];
 export type SyncUpdate = components["schemas"]["SyncUpdate"];
+/** A KMS key: its spec, usage, state and versions. Never key material. */
+export type KmsKey = components["schemas"]["KmsKey"];
+export type NewKmsKey = components["schemas"]["NewKmsKey"];
+export type KmsKeyUpdate = components["schemas"]["KmsKeyUpdate"];
+export type KmsKeyVersion = components["schemas"]["KmsKeyVersion"];
+/** An agent's right to run some of a key's operations. */
+export type KmsGrant = components["schemas"]["KmsGrant"];
+export type NewKmsGrant = components["schemas"]["NewKmsGrant"];
+export type KmsGrantUpdate = components["schemas"]["KmsGrantUpdate"];
 /** The bound workspace's plan, its paid features, its limits (null is unlimited) and what it uses (T12). */
 export type Entitlements = Json<paths["/v1/entitlements"]["get"]["responses"][200]>;
+/** Release toggles, evaluated, by key. A `null` result means "use the default written in the code". */
+export type Flags = Json<paths["/v1/flags"]["get"]["responses"][200]>;
 export type DefaultEnvironment = Json<
   paths["/v1/orgs/current/default-environments"]["get"]["responses"][200]
 >["items"][number];
@@ -144,6 +157,30 @@ export type WorkloadCondition = components["schemas"]["ConditionView"];
 export type McpLayer = components["schemas"]["McpLayer"];
 export type McpToolSetting = components["schemas"]["McpToolSetting"];
 export type McpClient = components["schemas"]["McpClient"];
+/** A server the org can connect from the catalog: its URL and credential shape. */
+export type McpCatalogEntry = components["schemas"]["McpCatalogEntry"];
+/** An upstream MCP server the org connected. Its credential names a secret, never a value. */
+export type McpServer = components["schemas"]["McpServer"];
+export type NewMcpServer = components["schemas"]["NewMcpServer"];
+export type McpServerPatch = components["schemas"]["McpServerPatch"];
+export type McpServerCredential = components["schemas"]["ServerCredential"];
+export type McpGrantMax = components["schemas"]["GrantMax"];
+/** One tool the gateway saw on a server, with its reviewed risk. */
+export type McpServerTool = components["schemas"]["McpTool"];
+export type McpToolRisk = components["schemas"]["ToolRisk"];
+/** One access rule on a server: who, which tools, and allow, approve or deny. */
+export type McpRule = components["schemas"]["McpRule"];
+export type NewMcpRule = components["schemas"]["NewMcpRuleBody"];
+/** What one agent gets on each of a server's tools. */
+export type McpAccessCheck = components["schemas"]["AccessCheck"];
+/** One tool's answer in an access check: allow, approve (held for a person) or hide. */
+export type McpToolAnswer = components["schemas"]["ToolAnswer"];
+/** What one agent gets on every MCP server. */
+export type AgentMcpAccess = components["schemas"]["AgentMcpAccess"];
+/** Agents by MCP servers: each cell counts the tools an agent calls freely, after approval, or not at all. */
+export type McpAccessMap = components["schemas"]["McpAccessMap"];
+/** Which agents a map or a rules list covers: every agent (owners and admins), a project's, or the caller's own. */
+export type McpAccessScope = { projectId?: string; mine?: boolean };
 /** One gateway binding, non-secret fields only (never a password, template, secret id or key). */
 export type BindingSummary = components["schemas"]["BindingSummary"];
 export type BindingKind = components["schemas"]["BindingKind"];
@@ -351,6 +388,8 @@ export interface Client {
   projectRoles(): Promise<ProjectRoles>;
   /** What the bound workspace's plan allows. Never gates reading or writing a secret. */
   entitlements(): Promise<Entitlements>;
+  /** Release toggles. Empty on a build with no flag store: every flag uses its code default. */
+  flags(): Promise<Flags>;
   listDefaultEnvironments(): Promise<DefaultEnvironment[]>;
   /** The workspace's built-in policies, each with whether it is on. */
   listPolicies(): Promise<Policy[]>;
@@ -401,6 +440,23 @@ export interface Client {
   deleteSync(syncId: string): Promise<void>;
   /** Runs a sync now through the gateway; the answer carries the run's state and counts. */
   runSync(syncId: string): Promise<Sync>;
+  /** A project's KMS keys, by name (the project's viewers). */
+  listKmsKeys(projectId: string): Promise<KmsKey[]>;
+  createKmsKey(body: NewKmsKey): Promise<KmsKey>;
+  getKmsKey(keyId: string): Promise<KmsKey>;
+  /** Description, on/off, retiring old versions and the rotation schedule (`rotation_days` 0 turns it off). */
+  updateKmsKey(keyId: string, body: KmsKeyUpdate): Promise<KmsKey>;
+  /** Makes a new primary version; older ones still decrypt and verify until retired. */
+  rotateKmsKey(keyId: string): Promise<KmsKey>;
+  /** Marks the key pending deletion; it is gone for good after `waitingDays` (7 to 30, default 30). */
+  scheduleKmsKeyDeletion(keyId: string, waitingDays?: number): Promise<KmsKey>;
+  /** Takes a pending deletion back; the key comes back disabled. */
+  cancelKmsKeyDeletion(keyId: string): Promise<KmsKey>;
+  listKmsKeyVersions(keyId: string): Promise<KmsKeyVersion[]>;
+  listKmsGrants(keyId: string): Promise<KmsGrant[]>;
+  createKmsGrant(keyId: string, body: NewKmsGrant): Promise<KmsGrant>;
+  updateKmsGrant(keyId: string, grantId: string, body: KmsGrantUpdate): Promise<KmsGrant>;
+  deleteKmsGrant(keyId: string, grantId: string): Promise<void>;
   /** Restrict a secret, or open it to its project again (workspace owners and admins, project admins). */
   setSecretRestricted(projectId: string, envId: string, secretId: string, restricted: boolean): Promise<void>;
   /** Restrict every secret of an environment, or open them again. */
@@ -432,6 +488,31 @@ export interface Client {
   setMcpTool(layer: McpLayer, tool: string, enabled: boolean): Promise<McpToolSetting>;
   /** MCP clients that signed in, revoked ones included. */
   listMcpClients(): Promise<McpClient[]>;
+  /** The servers the org can connect in a few clicks. */
+  listMcpCatalog(): Promise<McpCatalogEntry[]>;
+  /** The org's MCP servers. */
+  listMcpServers(): Promise<McpServer[]>;
+  getMcpServer(serverId: string): Promise<McpServer>;
+  /** Owners and admins. */
+  createMcpServer(body: NewMcpServer): Promise<McpServer>;
+  updateMcpServer(serverId: string, body: McpServerPatch): Promise<McpServer>;
+  /** A custom server's logo: a PNG, JPEG or WebP data URL, or `null` to remove it. Owners and admins only. */
+  setMcpServerIcon(serverId: string, icon: string | null): Promise<McpServer>;
+  deleteMcpServer(serverId: string): Promise<void>;
+  /** The tools the gateway saw on a server. */
+  listMcpServerTools(serverId: string): Promise<McpServerTool[]>;
+  reviewMcpTool(serverId: string, tool: string, risk: McpToolRisk): Promise<McpServerTool>;
+  listMcpRules(serverId: string): Promise<McpRule[]>;
+  createMcpRule(serverId: string, body: NewMcpRule): Promise<McpRule>;
+  deleteMcpRule(serverId: string, ruleId: string): Promise<void>;
+  /** What one agent would get on each of the server's tools now. */
+  checkMcpAccess(serverId: string, agentId: string): Promise<McpAccessCheck>;
+  /** What one agent gets on every server: its own people, a project's people and admins may look. */
+  getAgentMcpAccess(agentId: string): Promise<AgentMcpAccess>;
+  /** Agents by servers, for every agent (owners and admins), a project's agents, or the caller's own. */
+  getMcpAccessMap(scope?: McpAccessScope): Promise<McpAccessMap>;
+  /** The rules on every server that name a project, or the caller (themselves, their groups, their agents). */
+  listMcpRulesNaming(scope: McpAccessScope): Promise<McpRule[]>;
   /** The gateway's bindings for the org, non-secret fields only. */
   listBindings(): Promise<BindingSummary[]>;
   /** The org's gateway bindings, by name (the shared gateway reads them). */
@@ -462,6 +543,8 @@ export interface Client {
   getAgentPause(): Promise<boolean>;
   /** Pause or resume every agent of the org. */
   setAgentPause(paused: boolean): Promise<boolean>;
+  /** The holds on the workspace now; empty when nothing is held. */
+  listHolds(): Promise<WorkspaceHold[]>;
   /** The caller's notifications, newest first (the server brings them up to date first). */
   listNotifications(opts?: { unread?: boolean }): Promise<NotificationPage>;
   /** Mark one of the caller's notifications read, or all of them when no id is given. */
@@ -626,6 +709,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       ),
     projectRoles: () => run(c.GET("/v1/orgs/current/project-roles")),
     entitlements: () => run(c.GET("/v1/entitlements")),
+    flags: () => run(c.GET("/v1/flags")),
     listDefaultEnvironments: async () => (await run(c.GET("/v1/orgs/current/default-environments"))).items,
     listPolicies: async () => (await run(c.GET("/v1/policies"))).items,
     setPolicy: (key, enabled) => run(c.PUT("/v1/policies/{key}", { params: { path: { key } }, body: { enabled } })),
@@ -675,6 +759,31 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       await run(c.DELETE("/v1/syncs/{sync_id}", { params: { path: { sync_id } } }));
     },
     runSync: (sync_id) => run(c.POST("/v1/syncs/{sync_id}/run", { params: { path: { sync_id } } })),
+    listKmsKeys: async (project_id) =>
+      (await run(c.GET("/v1/projects/{project_id}/kms/keys", { params: { path: { project_id } } }))).items,
+    createKmsKey: (body) => run(c.POST("/v1/kms/keys", { body })),
+    getKmsKey: (key_id) => run(c.GET("/v1/kms/keys/{key_id}", { params: { path: { key_id } } })),
+    updateKmsKey: (key_id, body) => run(c.PATCH("/v1/kms/keys/{key_id}", { params: { path: { key_id } }, body })),
+    rotateKmsKey: (key_id) => run(c.POST("/v1/kms/keys/{key_id}/rotate", { params: { path: { key_id } } })),
+    scheduleKmsKeyDeletion: (key_id, waiting_days) =>
+      run(
+        c.POST("/v1/kms/keys/{key_id}/deletion", {
+          params: { path: { key_id } },
+          body: waiting_days === undefined ? {} : { waiting_days },
+        }),
+      ),
+    cancelKmsKeyDeletion: (key_id) => run(c.DELETE("/v1/kms/keys/{key_id}/deletion", { params: { path: { key_id } } })),
+    listKmsKeyVersions: async (key_id) =>
+      (await run(c.GET("/v1/kms/keys/{key_id}/versions", { params: { path: { key_id } } }))).items,
+    listKmsGrants: async (key_id) =>
+      (await run(c.GET("/v1/kms/keys/{key_id}/grants", { params: { path: { key_id } } }))).items,
+    createKmsGrant: (key_id, body) =>
+      run(c.POST("/v1/kms/keys/{key_id}/grants", { params: { path: { key_id } }, body })),
+    updateKmsGrant: (key_id, grant_id, body) =>
+      run(c.PATCH("/v1/kms/keys/{key_id}/grants/{grant_id}", { params: { path: { key_id, grant_id } }, body })),
+    deleteKmsGrant: async (key_id, grant_id) => {
+      await run(c.DELETE("/v1/kms/keys/{key_id}/grants/{grant_id}", { params: { path: { key_id, grant_id } } }));
+    },
     setSecretRestricted: async (project_id, environment_id, secret_id, restricted) => {
       await run(
         c.PUT("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/restricted", {
@@ -757,6 +866,52 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       await run(c.DELETE("/v1/gateway-bindings/{binding_id}", { params: { path: { binding_id } } }));
     },
     listMcpClients: () => all((cursor) => run(c.GET("/v1/mcp/clients", { params: { query: q(cursor) } }))),
+    listMcpCatalog: async () => (await run(c.GET("/v1/mcp-catalog"))).items,
+    listMcpServers: async () => (await run(c.GET("/v1/mcp-servers"))).items,
+    getMcpServer: (server_id) => run(c.GET("/v1/mcp-servers/{server_id}", { params: { path: { server_id } } })),
+    createMcpServer: (body) => run(c.POST("/v1/mcp-servers", { body })),
+    updateMcpServer: (server_id, body) =>
+      run(c.PATCH("/v1/mcp-servers/{server_id}", { params: { path: { server_id } }, body })),
+    setMcpServerIcon: (server_id, icon) =>
+      run(c.PUT("/v1/mcp-servers/{server_id}/icon", { params: { path: { server_id } }, body: { icon } })),
+    deleteMcpServer: async (server_id) => {
+      await run(c.DELETE("/v1/mcp-servers/{server_id}", { params: { path: { server_id } } }));
+    },
+    listMcpServerTools: async (server_id) =>
+      (await run(c.GET("/v1/mcp-servers/{server_id}/tools", { params: { path: { server_id } } }))).items,
+    reviewMcpTool: (server_id, tool, risk) =>
+      run(
+        c.PUT("/v1/mcp-servers/{server_id}/tools/{tool}/risk", {
+          params: { path: { server_id, tool } },
+          body: { risk },
+        }),
+      ),
+    listMcpRules: async (server_id) =>
+      (await run(c.GET("/v1/mcp-servers/{server_id}/rules", { params: { path: { server_id } } }))).items,
+    createMcpRule: (server_id, body) =>
+      run(c.POST("/v1/mcp-servers/{server_id}/rules", { params: { path: { server_id } }, body })),
+    deleteMcpRule: async (server_id, rule_id) => {
+      await run(c.DELETE("/v1/mcp-servers/{server_id}/rules/{rule_id}", { params: { path: { server_id, rule_id } } }));
+    },
+    checkMcpAccess: async (server_id, agent_id) =>
+      (await run(
+        c.GET("/v1/mcp-servers/{server_id}/check", { params: { path: { server_id }, query: { agent_id } } }),
+      )) as McpAccessCheck,
+    getAgentMcpAccess: (agent_id) => run(c.GET("/v1/mcp-access/agents/{agent_id}", { params: { path: { agent_id } } })),
+    getMcpAccessMap: ({ projectId, mine } = {}) =>
+      run(
+        c.GET("/v1/mcp-access/map", {
+          params: { query: { ...(projectId ? { project_id: projectId } : {}), ...(mine ? { mine: true } : {}) } },
+        }),
+      ),
+    listMcpRulesNaming: async ({ projectId, mine }) =>
+      (
+        await run(
+          c.GET("/v1/mcp-rules", {
+            params: { query: { ...(projectId ? { project_id: projectId } : {}), ...(mine ? { mine: true } : {}) } },
+          }),
+        )
+      ).items,
     revokeMcpClient: (client_row_id) =>
       run(c.POST("/v1/mcp/clients/{client_row_id}/revoke", { params: { path: { client_row_id } } })),
     listAgentSessions: async () => (await run(c.GET("/v1/agent-sessions"))).items,
@@ -772,6 +927,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     revokeAllAgentSessions: async () => (await run(c.POST("/v1/agent-sessions/revoke-all"))).revoked,
     getAgentPause: async () => (await run(c.GET("/v1/orgs/current/agent-pause"))).paused,
     setAgentPause: async (paused) => (await run(c.PUT("/v1/orgs/current/agent-pause", { body: { paused } }))).paused,
+    listHolds: async () => (await run(c.GET("/v1/orgs/current/holds"))).items,
     listNotifications: (opts) =>
       run(c.GET("/v1/notifications", { params: { query: opts?.unread ? { unread: "true" } : {} } })),
     markNotificationsRead: async (id) => {

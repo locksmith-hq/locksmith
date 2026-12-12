@@ -3190,7 +3190,9 @@ dependencies = [
  "ls-crypto",
  "ls-entitlements",
  "ls-envelope",
+ "ls-flags",
  "ls-http",
+ "ls-kms",
  "ls-mcp-server",
  "ls-oidc-verify",
  "ls-pg-test",
@@ -3382,6 +3384,7 @@ dependencies = [
  "ls-control-plane",
  "ls-envelope",
  "ls-http",
+ "ls-kms",
  "ls-mcp-server",
  "ls-pg-test",
  "ls-providers",
@@ -3444,6 +3447,24 @@ dependencies = [
  "tokio",
  "ts-rs",
  "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
+name = "ls-kms"
+version = "0.1.0-beta.6"
+dependencies = [
+ "ed25519-dalek",
+ "getrandom 0.2.17",
+ "hex",
+ "hmac 0.12.1",
+ "hpke",
+ "ls-crypto",
+ "ml-dsa",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "zeroize",
 ]
 

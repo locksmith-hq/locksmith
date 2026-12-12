@@ -74,6 +74,8 @@ pub enum AuthError {
     Revoked,
     /// The agent is blocked from the console for now.
     Blocked,
+    /// A workspace hold stops agents or the relay (quota, billing, quarantine).
+    Held,
     /// The pause and revoke state could not be read: refused (fail closed, T8).
     AccessUnavailable,
 }
@@ -91,6 +93,7 @@ impl AuthError {
             Self::Paused => "agents_paused",
             Self::Revoked => "session_revoked",
             Self::Blocked => "agent_blocked",
+            Self::Held => "workspace_held",
             Self::AccessUnavailable => "access_unavailable",
         }
     }
@@ -101,6 +104,7 @@ fn refused(r: Refusal) -> AuthError {
         Refusal::Paused => AuthError::Paused,
         Refusal::Revoked => AuthError::Revoked,
         Refusal::Blocked => AuthError::Blocked,
+        Refusal::Held => AuthError::Held,
         Refusal::Unavailable => AuthError::AccessUnavailable,
     }
 }
@@ -358,6 +362,16 @@ impl AgentAuth {
             return Ok(());
         };
         access.check_agent(agent_id, jti).await.map_err(refused)
+    }
+
+    /// Whether the gateway may use a key for this org's agents: refused with
+    /// [`AuthError::Held`] while a hold stops the relay (a reached quota). Every path that
+    /// relays a request with a key runs it after the agent was checked.
+    pub async fn check_relay(&self) -> Result<(), AuthError> {
+        let Some(access) = &self.access else {
+            return Ok(());
+        };
+        access.check_relay().await.map_err(refused)
     }
 
     fn lock(&self) -> MutexGuard<'_, KeyState> {
@@ -867,6 +881,8 @@ mod tests {
             paused: false,
             revoked: [jti].into(),
             blocked: Default::default(),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(a.verify(&t).await, Err(AuthError::Revoked));
         assert!(
@@ -878,6 +894,8 @@ mod tests {
             paused: true,
             revoked: Default::default(),
             blocked: Default::default(),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(a.verify(&token(&s)).await, Err(AuthError::Paused));
         assert_eq!(
@@ -891,6 +909,29 @@ mod tests {
         src.fail.store(false, Ordering::SeqCst);
         src.set(AccessState::default());
         assert!(a.verify(&t).await.is_ok(), "resume restores the same token");
+
+        // A reached quota stops only the relay: the token still verifies (MCP, grants, the
+        // Postgres listener keep working), and only a relay is refused.
+        src.set(AccessState {
+            relay_held: true,
+            ..AccessState::default()
+        });
+        assert!(a.verify(&t).await.is_ok(), "a quota leaves sign-in working");
+        assert_eq!(a.check_access(Uuid::nil(), None).await, Ok(()));
+        assert_eq!(a.check_relay().await, Err(AuthError::Held));
+
+        // A suspension stops every agent request.
+        src.set(AccessState {
+            agents_held: true,
+            ..AccessState::default()
+        });
+        assert_eq!(a.verify(&t).await, Err(AuthError::Held));
+        src.set(AccessState::default());
+        assert_eq!(
+            a.check_relay().await,
+            Ok(()),
+            "lifting the hold restores the relay"
+        );
     }
 
     /// A blocked agent is refused by `verify`, but the MCP endpoint's check lets it in, marked
@@ -919,6 +960,8 @@ mod tests {
             paused: false,
             revoked: Default::default(),
             blocked: [agent].into(),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(a.verify(&t).await, Err(AuthError::Blocked));
         let (id, blocked) = a.authenticate_mcp(&headers).await.unwrap();
@@ -929,6 +972,8 @@ mod tests {
             paused: true,
             revoked: Default::default(),
             blocked: [agent].into(),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(
             a.authenticate_mcp(&headers).await.map(|(_, b)| b),
@@ -961,6 +1006,8 @@ mod tests {
             paused: true,
             revoked: Default::default(),
             blocked: Default::default(),
+            agents_held: false,
+            relay_held: false,
         });
         assert_eq!(a.verify(&token(&s)).await, Err(AuthError::Paused));
         for _ in 0..100 {

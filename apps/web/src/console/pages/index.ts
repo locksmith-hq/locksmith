@@ -4,6 +4,8 @@ import { pages as lobby } from "./lobby";
 import { pages as lifecycle } from "./lifecycle";
 import { pages as access } from "./access";
 import { pages as bindings } from "./bindings";
+import { pages as mcpServers } from "./mcp-servers";
+import { pages as mcpAccess } from "./mcp-access";
 import { pages as certs } from "./certs";
 import { pages as kms } from "./kms";
 import { pages as broker } from "./broker";
@@ -16,6 +18,8 @@ const PAGES: Pages = {
   ...lifecycle,
   ...access,
   ...bindings,
+  ...mcpServers,
+  ...mcpAccess,
   ...certs,
   ...kms,
   ...broker,
@@ -30,9 +34,13 @@ export const pageFor = (key: string) => PAGES[key] ?? paid.pages[key];
 // page still runs on example data, which must never appear in a real workspace, where it would read as the
 // organization's own: with the API connected, those pages say they are not connected yet instead.
 // History is sample-only; Syncs reads connections and syncs from the API: on a real workspace they are left out of the menu.
+// The KMS pages switch to the API's keys, grants and KMS audit events (./kms-live.tsx).
 const LIVE: ReadonlySet<string> = new Set([
   ...Object.keys(access),
   ...Object.keys(bindings),
+  ...Object.keys(kms),
+  ...Object.keys(mcpServers),
+  ...Object.keys(mcpAccess),
   "hub/notifications",
   "secrets/syncs",
 ]);

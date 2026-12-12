@@ -71,18 +71,16 @@ async fn create_env(db: &Database, org: Uuid, project: Uuid, name: &str) -> sql:
     .await
 }
 
-/// The versions of the migration files on disk, in order. Numbers can have gaps while
-/// other PRs hold their numbers, so the test compares versions, not a count.
+/// The number of migration files in `migrations/`.
+/// The version of every migration file (`0042_name.sql` is 42), in order. Numbers are handed out per pull
+/// request, so the list may skip some.
 fn migration_versions() -> Vec<i64> {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
     let mut versions: Vec<i64> = std::fs::read_dir(dir)
         .expect("read migrations folder")
         .filter_map(|e| {
-            let path = e.ok()?.path();
-            if path.extension()? != "sql" {
-                return None;
-            }
-            path.file_name()?.to_str()?.split('_').next()?.parse().ok()
+            let name = e.ok()?.file_name().to_string_lossy().into_owned();
+            name.strip_suffix(".sql")?.split('_').next()?.parse().ok()
         })
         .collect();
     versions.sort_unstable();
@@ -118,7 +116,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
         .fetch_one(&mut admin)
         .await
         .unwrap();
-    assert_eq!(count, migration_versions().len() as i64);
+    assert_eq!(count, applied.len() as i64);
 
     let tables: Vec<(String, String, bool, bool)> = sql::query_as(
         "SELECT c.relname::text, pg_get_userbyid(c.relowner)::text, c.relrowsecurity, c.relforcerowsecurity
@@ -163,7 +161,15 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "integration_sync_jobs",
             "integration_syncs",
             "invites",
+            "kms_key_grants",
+            "kms_key_versions",
+            "kms_keys",
+            "kms_usage",
+            "mcp_access_rules",
             "mcp_clients",
+            "mcp_requests",
+            "mcp_server_tools",
+            "mcp_servers",
             "mcp_tool_settings",
             "memberships",
             "notification_cursors",
@@ -192,7 +198,8 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "secrets",
             "sign_in_passes",
             "users",
-            "workload_identities"
+            "workload_identities",
+            "workspace_holds"
         ]
     );
     for (name, owner, rls, force) in tables.iter().cloned() {
@@ -205,7 +212,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 57);
+    assert_eq!(policies, 66);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -830,6 +837,14 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "groups",
             "integration_connections",
             "integration_syncs",
+            "kms_key_grants",
+            "kms_key_versions",
+            "kms_keys",
+            "kms_usage",
+            "mcp_access_rules",
+            "mcp_requests",
+            "mcp_server_tools",
+            "mcp_servers",
             "memberships",
             "notification_rules",
             "oauth_connection_grants",
@@ -848,7 +863,8 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "secret_versions",
             "secrets",
             "sign_in_passes",
-            "workload_identities"
+            "workload_identities",
+            "workspace_holds"
         ]
     );
     admin.close().await.unwrap();

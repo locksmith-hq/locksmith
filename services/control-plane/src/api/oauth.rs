@@ -692,6 +692,16 @@ async fn exchange(
                 if !clients::pkce_matches(verifier.expose_secret(), &challenge) {
                     return Err(TokenError::Grant("code_verifier does not match"));
                 }
+                // Only once the code and its verifier are proven: no agent signs in to a
+                // workspace whose holds stop agents, and the refusal rolls back, so the code
+                // stays unused. A forged code learns nothing about the workspace's holds.
+                if crate::holds::active(&mut *c, org_id)
+                    .await?
+                    .stopping(crate::holds::stop::AGENTS)
+                    .is_some()
+                {
+                    return Err(super::agents::held_error().into());
+                }
                 let agent_id: Uuid = row.try_get("agent_id")?;
                 let (secret, hash) = agents::new_enrollment(org_id, agent_id).await?;
                 let updated = sql::query(

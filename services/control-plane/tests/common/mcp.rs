@@ -1,0 +1,310 @@
+//! The MCP servers' test world (`/v1/mcp-servers`): a workspace with secrets, members, agents, projects and groups,
+//! servers and rules, and the gateway's decisions call. Used by `mcp_servers.rs` and `mcp_policy_matrix.rs`.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::http::StatusCode;
+use ls_control_plane::auth::{OrgRole, ServiceToken};
+use ls_control_plane::db::sql;
+use ls_control_plane::project_access::{
+    AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
+};
+use secrecy::SecretString;
+use serde_json::{Value, json};
+use sqlx_postgres::PgConnection;
+use uuid::Uuid;
+
+use super::people::{Call, ORG, Reply, World};
+
+// A test-only token value.
+pub const TOKEN: &str = "test-only-gateway-service-token-0123456789";
+pub const SERVERS: &str = "/v1/mcp-servers";
+
+/// Project roles from `project_members` rows given to a person directly, as the paid build reads them; owners and
+/// admins are admins everywhere. The open build makes no member a project's admin.
+pub struct RowAccess;
+
+impl ProjectAccessSource for RowAccess {
+    fn scope<'a>(
+        &'a self,
+        c: &'a mut PgConnection,
+        caller: Caller,
+    ) -> AccessFuture<'a, ProjectScope> {
+        Box::pin(async move {
+            if caller.user.is_none()
+                || matches!(
+                    caller.org_role,
+                    None | Some(OrgRole::Owner | OrgRole::Admin)
+                )
+            {
+                return Ok(ProjectScope {
+                    everywhere: Some(ProjectRole::Admin),
+                    projects: BTreeMap::new(),
+                });
+            }
+            let rows: Vec<(Uuid, String)> =
+                sql::query_as("SELECT project_id, role FROM project_members WHERE user_id = $1")
+                    .bind(caller.user)
+                    .fetch_all(c)
+                    .await?;
+            let projects = rows
+                .into_iter()
+                .map(|(p, r)| {
+                    let role = match r.as_str() {
+                        "admin" => ProjectRole::Admin,
+                        "developer" => ProjectRole::Developer,
+                        _ => ProjectRole::Viewer,
+                    };
+                    (p, role)
+                })
+                .collect();
+            Ok(ProjectScope {
+                everywhere: None,
+                projects,
+            })
+        })
+    }
+}
+
+pub async fn world() -> World {
+    World::start_with(|s| {
+        s.with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
+            .with_project_access(Arc::new(RowAccess))
+    })
+    .await
+}
+
+/// A workspace olga owns, with a project, an environment and three secrets.
+pub struct Org {
+    pub id: Uuid,
+    pub secrets: [Uuid; 3],
+}
+
+pub async fn workspace(w: &World, name: &str) -> Org {
+    w.person("olga").await;
+    let r = w
+        .as_("olga")
+        .post("/v1/orgs", json!({ "name": name }))
+        .await;
+    let id = w
+        .internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
+        .await;
+    let mut c = w.pg.admin().await;
+    let project: Uuid =
+        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'p') RETURNING id")
+            .bind(id)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    let env: Uuid = sql::query_scalar(
+        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'e') RETURNING id",
+    )
+    .bind(id)
+    .bind(project)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let mut secrets = [Uuid::nil(); 3];
+    for (i, name) in ["one", "two", "three"].into_iter().enumerate() {
+        secrets[i] = sql::query_scalar(
+            "INSERT INTO secrets (org_id, project_id, environment_id, name) \
+             VALUES ($1, $2, $3, $4) RETURNING id",
+        )
+        .bind(id)
+        .bind(project)
+        .bind(env)
+        .bind(name)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    }
+    Org { id, secrets }
+}
+
+/// A member of `org` with `role`.
+pub async fn member(w: &World, org: Uuid, subject: &str, role: &str) -> Uuid {
+    let p = w.person(subject).await;
+    w.plant(org, p.id, role).await;
+    p.id
+}
+
+/// An agent, connected by `person` when given (a user agent), else a service agent.
+pub async fn agent(w: &World, org: Uuid, name: &str, person: Option<Uuid>) -> Uuid {
+    let mut c = w.pg.admin().await;
+    let id: Uuid = sql::query_scalar(
+        "INSERT INTO agents (org_id, name, enrollment_hash) VALUES ($1, $2, '$argon2id$stub') \
+         RETURNING id",
+    )
+    .bind(org)
+    .bind(name)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    if let Some(p) = person {
+        sql::query(
+            "INSERT INTO agent_profiles (org_id, agent_id, connected_by, connected_at) \
+             VALUES ($1, $2, $3, now())",
+        )
+        .bind(org)
+        .bind(id)
+        .bind(p)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    }
+    id
+}
+
+pub async fn project(w: &World, org: Uuid, name: &str) -> Uuid {
+    let mut c = w.pg.admin().await;
+    sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, $2) RETURNING id")
+        .bind(org)
+        .bind(name)
+        .fetch_one(&mut c)
+        .await
+        .unwrap()
+}
+
+pub async fn group_of(w: &World, org: Uuid, name: &str, members: &[Uuid]) -> Uuid {
+    let mut c = w.pg.admin().await;
+    let g: Uuid =
+        sql::query_scalar("INSERT INTO groups (org_id, name) VALUES ($1, $2) RETURNING id")
+            .bind(org)
+            .bind(name)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    for m in members {
+        sql::query("INSERT INTO group_members (org_id, group_id, user_id) VALUES ($1, $2, $3)")
+            .bind(org)
+            .bind(g)
+            .bind(m)
+            .execute(&mut c)
+            .await
+            .unwrap();
+    }
+    g
+}
+
+pub fn custom(slug: &str, secret: Uuid) -> Value {
+    json!({
+        "slug": slug, "display_name": slug, "url": format!("https://mcp.example.com/{slug}"),
+        "credential": { "auth": "secret_header", "secret_id": secret },
+    })
+}
+
+pub fn open_server(slug: &str) -> Value {
+    json!({
+        "slug": slug, "display_name": slug, "url": format!("https://mcp.example.com/{slug}"),
+        "credential": { "auth": "none" },
+    })
+}
+
+/// A person's call in the org.
+pub fn as_in<'w>(w: &'w World, who: &str, org: Uuid) -> Call<'w> {
+    w.as_(who).org(org)
+}
+
+/// Olga connects a server and gets its uuid.
+pub async fn connect(w: &World, org: Uuid, body: Value) -> Uuid {
+    let r = as_in(w, "olga", org).post(SERVERS, body).await;
+    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
+        .await
+}
+
+pub fn rules_uri(server: Uuid) -> String {
+    format!("{SERVERS}/{server}/rules")
+}
+
+pub async fn add_rule(w: &World, who: &str, org: Uuid, server: Uuid, rule: Value) -> Reply {
+    as_in(w, who, org).post(&rules_uri(server), rule).await
+}
+
+/// Olga adds a rule and gets its uuid.
+pub async fn rule(w: &World, org: Uuid, server: Uuid, body: Value) -> Uuid {
+    let r = add_rule(w, "olga", org, server, body).await;
+    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
+        .await
+}
+
+#[track_caller]
+pub fn problem(r: &Reply, status: StatusCode, kind: &str) {
+    assert_eq!(r.status, status, "{}", r.body);
+    assert_eq!(
+        r.body["type"],
+        format!("urn:locksmith:problem:{kind}"),
+        "{}",
+        r.body
+    );
+}
+
+/// The gateway's call: the service token and the org it names.
+pub fn gateway(w: &World, org: Uuid) -> Call<'_> {
+    w.anonymous()
+        .header("authorization", &format!("Bearer {TOKEN}"))
+        .header(ORG, &org.to_string())
+}
+
+pub fn sha(c: char) -> String {
+    std::iter::repeat_n(c, 64).collect()
+}
+
+pub fn seen(name: &str, hash: char) -> Value {
+    json!({ "name": name, "description_sha256": sha(hash) })
+}
+
+pub async fn decisions(w: &World, org: Uuid, server: Uuid, agent: Uuid, tools: Value) -> Value {
+    let r = gateway(w, org)
+        .post(
+            &format!("/internal/v1/gateway/mcp-servers/{server}/decisions"),
+            json!({ "agent_id": agent, "tools": tools }),
+        )
+        .await;
+    r.expect(StatusCode::OK).body
+}
+
+/// `name -> (decision, reason)` of an answer's tools.
+pub fn by_tool(answer: &Value) -> BTreeMap<String, (String, Option<String>)> {
+    answer["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["name"].as_str().unwrap().to_owned(),
+                (
+                    t["decision"].as_str().unwrap().to_owned(),
+                    t["reason"].as_str().map(str::to_owned),
+                ),
+            )
+        })
+        .collect()
+}
+
+pub fn d(decision: &str) -> (String, Option<String>) {
+    (decision.to_owned(), None)
+}
+
+pub fn hidden(reason: &str) -> (String, Option<String>) {
+    ("hide".to_owned(), Some(reason.to_owned()))
+}
+
+pub async fn review(w: &World, org: Uuid, server: Uuid, tool: &str, risk: &str) {
+    as_in(w, "olga", org)
+        .put(
+            &format!("{SERVERS}/{server}/tools/{tool}/risk"),
+            json!({ "risk": risk }),
+        )
+        .await
+        .expect(StatusCode::OK);
+}
+
+pub async fn kinds(w: &World, org: Uuid) -> Vec<String> {
+    w.ledger(org)
+        .await
+        .into_iter()
+        .map(|e| e.0)
+        .filter(|k| k.starts_with("mcp."))
+        .collect()
+}

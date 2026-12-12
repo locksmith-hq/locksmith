@@ -45,6 +45,7 @@ async fn extra_migrations_apply_after_the_public_ones_in_their_own_table() {
         .await
         .expect("migrations apply");
     let mut admin = pg.admin().await;
+    // The newest version, not a count: numbers are handed out per pull request, so the list may skip some.
     let public: i64 = sql::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
         .fetch_one(&mut admin)
         .await

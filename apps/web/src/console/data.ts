@@ -1,5 +1,5 @@
 // Sample data for the console. Nothing here is read from a control plane.
-import type { AgentProfile } from "@locksmith/control-plane-client";
+import type { AgentProfile, WorkspaceHold } from "@locksmith/control-plane-client";
 import type { IconName } from "./kit";
 import { NOW } from "./time";
 
@@ -7,6 +7,8 @@ import { NOW } from "./time";
 export const live = { on: false };
 /** Whether every agent of the workspace is paused (T8): read from the API when connected; sample data starts unpaused. */
 export const agentPause = { on: false };
+/** The holds on the workspace (billing, an admin, a security quarantine, a quota): read from the API; none on sample data. */
+export const holds: { items: WorkspaceHold[] } = { items: [] };
 
 /** A built-in policy the workspace enforces (owner decisions GP-1 to GP-7). Every policy ships on. */
 export interface PolicyState {
@@ -664,6 +666,13 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["platforms", "Agent platforms", "run"],
     ["grants", "Grants", "key"],
     ["bindings", "Bindings", "relay"],
+    ["mcp-servers", "MCP servers", "s_terminal"],
+    // Owners and admins only (navModel): every agent on every server.
+    ["mcp-access", "Access map", "grid"],
+    ["mcp-mine", "My access", "key"],
+    ["mcp-activity", "Tool calls", "doc"],
+    // Listed only in a build that has the requests inbox (navModel's `mcpRequests`).
+    ["mcp-requests", "Requests", "token"],
     ["activity", "Activity", "doc"],
     ["settings", "Settings", "s_window"],
   ],
@@ -675,6 +684,7 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["rotation", "Rotation", "rotate", "Lifecycle"],
     ["syncs", "Syncs", "relay", "Lifecycle"],
     ["access", "Agent access", "s_terminal", "Access"],
+    ["mcp", "MCP tools", "token", "Access"],
     ["members", "Members", "sessions", "Access"],
     ["machines", "Machines", "run", "Access"],
     ["approvals", "Approvals", "token", "Access"],

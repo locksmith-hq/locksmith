@@ -89,12 +89,14 @@
       <a href="architecture-schema-agents.html">Agents</a>
       <a href="architecture-schema-agent-sign-in.html">Agent sign-in and MCP</a>
       <a href="architecture-schema-gateway.html">Gateway</a>
+      <a href="architecture-schema-mcp.html">MCP servers and access</a>
       <a href="architecture-schema-oauth.html">OAuth connections</a>
       <a href="architecture-schema-audit-ledger.html">Audit ledger</a>
       <a href="architecture-schema-audit-streaming.html">Audit streaming</a>
       <a href="architecture-schema-notifications.html">Notifications</a>
       <a href="architecture-schema-plans.html" aria-current="page">Plans and limits</a>
       <a href="architecture-schema-share-links.html">Share links</a>
+      <a href="architecture-schema-kms.html">KMS keys</a>
       <a href="architecture-schema-integrations.html">Integrations</a>
       <a href="architecture-schema-retention.html">Deleted rows</a>
     </nav>
@@ -102,7 +104,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 724" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-plans-title architecture-schema-plans-desc">
         <title id="architecture-schema-plans-title">Locksmith schema: plans, limits and announcements</title>
-        <desc id="architecture-schema-plans-desc">Database schema diagram of the plans and org_plans tables with their column types and constraints; org_plans.plan_id references plans.id; and the announcements table, for every workspace.</desc>
+        <desc id="architecture-schema-plans-desc">Database schema diagram of the plans and org_plans tables with their column types and constraints; org_plans.plan_id references plans.id; the announcements table, for every workspace; and workspace_holds, what stops a workspace (billing, an admin, a quarantine, a quota) and why.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -197,6 +199,54 @@
         <rect x="908" y="276" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
         <text x="918" y="285" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
         <text x="1068" y="284" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <!-- Table: public.workspace_holds -->
+        <rect x="760" y="332" width="320" height="244" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="760" y="332" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="760" y="352" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="760" y1="360" x2="1080" y2="360" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="772" y="350" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.workspace_holds</text>
+        <rect x="1028" y="340" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="1048" y="349" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="760" y="360" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="772" y="376" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">id</text>
+        <rect x="908" y="368" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="918" y="377" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="1068" y="376" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid</text>
+        <text x="772" y="400" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">org_id</text>
+        <rect x="908" y="392" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="918" y="401" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="932" y="392" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="942" y="401" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1068" y="400" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → orgs</text>
+        <rect x="760" y="408" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="772" y="424" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">key</text>
+        <rect x="908" y="416" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="918" y="425" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1068" y="424" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <text x="772" y="448" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">stops</text>
+        <rect x="908" y="440" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="918" y="449" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1068" y="448" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text[]</text>
+        <rect x="760" y="456" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="772" y="472" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">reason</text>
+        <rect x="908" y="464" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="918" y="473" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1068" y="472" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <text x="772" y="496" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">placed_at</text>
+        <rect x="908" y="488" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="918" y="497" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1068" y="496" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <rect x="760" y="504" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="772" y="520" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">placed_by</text>
+        <rect x="908" y="512" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="918" y="521" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1068" y="520" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <text x="772" y="544" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">lifted_at</text>
+        <text x="1068" y="544" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <rect x="760" y="552" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="772" y="568" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">lifted_by</text>
+        <text x="1068" y="568" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <text x="760" y="592" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">At most one live hold per (org_id, key); stops are checked by every write, agent sign-in and the gateway.</text>
         <!-- Table: public.announcements -->
         <rect x="200" y="332" width="320" height="292" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="200" y="332" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>

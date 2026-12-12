@@ -15,6 +15,21 @@ use super::hop::{self, HopDeps, HopError};
 use crate::auth::AgentIdentity;
 use crate::config::McpUpstream;
 
+/// Longest title passed to a policy, in characters (the control plane's limit).
+const MAX_TITLE: usize = 200;
+
+/// Lowercase hex SHA-256 of `text`.
+fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
 /// Most pages read for one catalogue; more is treated as an upstream fault (fail closed).
 const MAX_PAGES: usize = 16;
 
@@ -50,6 +65,13 @@ impl Catalogue {
             .iter()
             .map(|t| CatalogueEntry {
                 name: t.name.to_string(),
+                title: t
+                    .title
+                    .clone()
+                    .or_else(|| t.annotations.as_ref().and_then(|a| a.title.clone()))
+                    .map(|s| s.chars().take(MAX_TITLE).collect()),
+                // Only a digest of the description leaves the gateway, never its text.
+                description_sha256: t.description.as_deref().map(sha256_hex),
                 read_only_hint: t.annotations.as_ref().and_then(|a| a.read_only_hint),
                 destructive_hint: t.annotations.as_ref().and_then(|a| a.destructive_hint),
             })

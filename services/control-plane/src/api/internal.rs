@@ -1361,6 +1361,9 @@ pub struct NewMcpUpstreamCall {
     /// The verified agent token's `jti`, so the event is tagged with the session it belongs to
     /// (`session_id`). Never stored: the ledger gets the session's id only.
     pub token_jti: Option<Uuid>,
+    /// The MCP access rule that decided the call, when an org server's rules did.
+    #[serde(default)]
+    pub rule_id: Option<Uuid>,
 }
 
 /// Whether `name` is a configured upstream name: `[a-z0-9-]{1,32}`.
@@ -1431,6 +1434,9 @@ impl NewMcpUpstreamCall {
         }
         if let Some(a) = self.attempt_id {
             attrs = attrs.id(attr::ATTEMPT_ID, a);
+        }
+        if let Some(r) = self.rule_id {
+            attrs = attrs.id(attr::RULE_ID, r);
         }
         let event = Event {
             kind: match self.phase {
@@ -1707,4 +1713,34 @@ pub async fn revoked_agent_clients(
         })
         .await?;
     Ok(Json(RevokedAgentClientSet { items }))
+}
+
+#[cfg(test)]
+mod mcp_upstream_call_tests {
+    use super::*;
+
+    fn call(rule_id: Option<Uuid>) -> NewMcpUpstreamCall {
+        let mut body = serde_json::json!({
+            "phase": "call",
+            "agent_id": Uuid::from_u128(1),
+            "upstream": "docs",
+            "tool": "read",
+            "decision": "allow",
+            "outcome": "pending",
+        });
+        if let Some(r) = rule_id {
+            body["rule_id"] = r.to_string().into();
+        }
+        serde_json::from_value(body).unwrap()
+    }
+
+    #[test]
+    fn the_deciding_rule_is_recorded_when_sent() {
+        let rule = Uuid::from_u128(7);
+        let (event, _) = call(Some(rule)).into_event(Uuid::from_u128(2)).unwrap();
+        let attrs = event.attrs.stored().to_json();
+        assert_eq!(attrs["rule_id"]["id"], rule.to_string(), "{attrs}");
+        let (event, _) = call(None).into_event(Uuid::from_u128(2)).unwrap();
+        assert!(event.attrs.stored().to_json().get("rule_id").is_none());
+    }
 }

@@ -163,7 +163,7 @@ pub async fn seal_and_wrap(
 }
 
 /// A KMS failure as a problem. `WrapError` carries no token, DEK or response body.
-fn kms_error(e: WrapError) -> ApiError {
+pub(crate) fn kms_error(e: WrapError) -> ApiError {
     match e {
         WrapError::Transport(_) => {
             tracing::warn!(error = %e, "KMS unavailable while wrapping a DEK");

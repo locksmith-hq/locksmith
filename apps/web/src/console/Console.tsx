@@ -61,6 +61,7 @@ import { signOut } from "./auth";
 import { isLive, pollingAllowed, send, signInCodes, startWorkspace, switchOrg, warmSeal, write } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { paid, type AccessPick } from "./paid";
+import { shownHolds } from "./holds";
 import { ProjectEnvironments } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
@@ -115,6 +116,7 @@ import {
 import type { AgentProfile } from "@locksmith/control-plane-client";
 import { liveReady, pageFor, withoutSampleOnly } from "./pages";
 import { LiveIntegrations } from "./pages/integrations";
+import { AgentMcpAccessSection } from "./pages/mcp-access";
 import { useSecrets } from "./pages/gateway-data";
 import { useNotices } from "./pages/platform-store";
 import { AnnouncementMenu } from "./Announcements";
@@ -199,6 +201,23 @@ const LEVEL = {
 } as const;
 
 /** The bell in the top bar: the newest notifications at a glance. The full text is one click away, in the center. */
+function HoldNotice() {
+  const shown = shownHolds(seed.holds.items, paid.holdOwners);
+  if (!shown.length) return null;
+  return (
+    <Alert className="mb-6 *:[svg]:text-(--warning-text)" role="status">
+      <Icon name="alert" />
+      <AlertDescription>
+        {shown.map((h) => (
+          <p key={h.key} className="m-0">
+            {h.reason}
+          </p>
+        ))}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 function NoticeMenu() {
   const [notices, setNotices] = useNotices();
   const [open, setOpen] = useState(false);
@@ -821,6 +840,7 @@ export function Console() {
     isAdmin,
     // A self-hosted install has no bill: its billing page is the licence page, when the build has one.
     billing: !selfHosted() || !!paid.billing,
+    mcpRequests: "mcp/requests" in paid.pages,
   });
   const here = current(nav, route);
   // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
@@ -1206,6 +1226,8 @@ export function Console() {
             <main className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
               {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
               {paid.Banner && <paid.Banner isAdmin={isAdmin} owner={viewer.role === "Owner"} />}
+              {/* Why changes are stopped, when a hold stops them (a quarantine, a quota, an admin). */}
+              <HoldNotice />
               {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
               {here && tabs.length > 0 && (
                 <>
@@ -1216,8 +1238,10 @@ export function Console() {
                         {tabs.map((t) => (
                           <TabsTrigger key={t.id} value={t.id} asChild>
                             <a href={t.href}>
-                              {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets". */}
-                              {t.label === here.page.label ? `All ${t.label.toLowerCase()}` : t.label}
+                              {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets" (an acronym keeps its case: "All MCP servers"). */}
+                              {t.label === here.page.label
+                                ? `All ${t.label.replace(/^[A-Z][a-z]/, (c) => c.toLowerCase())}`
+                                : t.label}
                             </a>
                           </TabsTrigger>
                         ))}
@@ -1261,7 +1285,8 @@ export function Console() {
                   ) : tab === "settings" ? (
                     <GatewaySettings db={db} owner={viewer.role === "Owner"} />
                   ) : (
-                    <Soon id="access" tab={tab} sub={route[2]} say={say} />
+                    // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
+                    <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
                   )
                 ) : HubPage ? (
                   <HubPage sub={route[1]} say={say} />
@@ -4160,6 +4185,7 @@ function Agents({ db }: { db: Db }) {
                 </dl>
                 <AgentGrants db={db} agent={a.name} />
                 <AgentSessions db={db} agent={a.name} />
+                <AgentMcpAccessSection agent={a.name} />
               </SheetBody>
               <SheetFooter className="mt-auto flex-row flex-wrap items-center gap-2 border-t border-border">
                 <AgentBlockButton

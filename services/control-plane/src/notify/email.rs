@@ -465,6 +465,8 @@ mod tests {
             reason: Some("denied_burst".into()),
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: "/app/scan/detections".into(),
+            hold: None,
+            stops: None,
         };
         let mail = render(&alert, "Acme", None, None);
         let shield = mail
@@ -496,6 +498,8 @@ mod tests {
             secret_name: None,
             host: None,
             reason: None,
+            hold: None,
+            stops: None,
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: "/access/agents".into(),
         }
@@ -513,6 +517,8 @@ mod tests {
             reason: Some("sign_in_failures".into()),
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: "/app/scan/detections".into(),
+            hold: None,
+            stops: None,
         };
         let mail = render(&alert, "Dana", None, None);
         assert_eq!(

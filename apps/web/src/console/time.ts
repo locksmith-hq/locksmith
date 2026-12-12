@@ -30,3 +30,31 @@ export const inTime = (ts: number | null) => {
   if (h < 24) return `in ${h}h`;
   return `in ${Math.round(s / DAY)}d`;
 };
+
+// Absolute times. The console shows every date and time in the viewer's own time zone, the one their browser
+// reports, never in UTC: limits that reset on a UTC boundary are still shown as the local moment they reset.
+const DATE_TIME: Intl.DateTimeFormatOptions = {
+  dateStyle: "medium",
+  timeStyle: "short",
+};
+/** "Dec 12, 2026, 3:04 PM" in the viewer's time zone and locale. */
+export const localDateTime = (ts: number) => new Intl.DateTimeFormat(undefined, DATE_TIME).format(ts * 1000);
+/** "Dec 12" in the viewer's time zone and locale. */
+export const localDay = (ts: number) =>
+  new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(ts * 1000);
+/** The viewer's time zone, as the browser names it ("Asia/Jerusalem"). */
+export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** The start of the viewer's local day `ago` days before the one holding `ts`, epoch seconds. Steps by calendar day,
+ * so a day that is 23 or 25 hours long (a clock change) still starts at local midnight. */
+export const localDayStart = (ts: number, ago = 0) => {
+  const d = new Date(ts * 1000);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - ago);
+  return d.getTime() / 1000;
+};
+/** When a monthly plan counter resets: the start of the next calendar month in UTC, which the server counts by. Show
+ * it with `localDateTime`, so the viewer sees their own clock's moment. */
+export const monthlyReset = (ts: number) => {
+  const d = new Date(ts * 1000);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000;
+};

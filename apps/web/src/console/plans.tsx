@@ -240,7 +240,9 @@ export function gateOf(route: string[]): Feature | undefined {
   if (page === "secrets" && tab === "rotation") return "rotation";
   if (page === "secrets" && tab === "dynamic") return "dynamic";
   if (page === "secrets" && tab === "approvals") return "approvals";
-  if (page === "scan" && tab === "webhooks") return "securityResponse";
-  if (page === "scan" && tab && ["overview", "decoys", "detections"].includes(tab)) return "security";
+  // Products other than Secrets live under #/app/{product}/{tab}.
+  const app = page === "app" ? route[1] : undefined;
+  if (app === "scan" && tab === "webhooks") return "securityResponse";
+  if (app === "scan" && tab && ["overview", "decoys", "detections"].includes(tab)) return "security";
   return undefined;
 }

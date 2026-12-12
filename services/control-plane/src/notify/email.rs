@@ -403,7 +403,7 @@ mod tests {
             host: None,
             reason: Some("sign_in_failures".into()),
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
-            link: "/scan/detections".into(),
+            link: "/app/scan/detections".into(),
         };
         let mail = render(&alert, "Dana", None);
         assert_eq!(

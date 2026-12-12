@@ -99,8 +99,8 @@ impl Kind {
             Self::GrantRevoked => "/access/grants",
             Self::RelayDenied | Self::GitDenied => "/access/activity/blocked",
             Self::BindingPinned => "/access/bindings",
-            Self::HoneyTriggered => "/scan/decoys",
-            Self::SecurityAlert => "/scan/detections",
+            Self::HoneyTriggered => "/app/scan/decoys",
+            Self::SecurityAlert => "/app/scan/detections",
             Self::SignInPassGiven => "/members",
             Self::Test => "/notifications",
         }

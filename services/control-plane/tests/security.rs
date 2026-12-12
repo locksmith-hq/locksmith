@@ -254,7 +254,7 @@ async fn an_agent_reaching_for_a_decoy_is_refused_named_and_reported_once() {
     let page = inbox(&s.w).await;
     let honey = of_kind(&page, "honey.triggered");
     assert_eq!(honey.len(), 1);
-    assert_eq!(honey[0]["payload"]["link"], "/scan/decoys");
+    assert_eq!(honey[0]["payload"]["link"], "/app/scan/decoys");
     let body = honey[0]["body"].as_str().unwrap();
     assert!(
         body.starts_with("deploy-bot used a decoy secret (development / GITHUB_TOKEN)."),
@@ -337,7 +337,7 @@ async fn a_security_alert_reaches_the_owner_by_name_and_says_what_to_do() {
         "{titles:?}"
     );
     for a in &alerts {
-        assert_eq!(a["payload"]["link"], "/scan/detections");
+        assert_eq!(a["payload"]["link"], "/app/scan/detections");
         assert_eq!(a["level"], "urgent");
     }
     let burst = alerts

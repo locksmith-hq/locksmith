@@ -6890,6 +6890,10 @@
                   "format": "date-time",
                   "type": "string"
                 },
+                "decoy": {
+                  "description": "A decoy planted by Security watch: every use is refused and raises an alert. Not one of the\nworkspace's own secrets, so the console's counts leave it out. Only workspace owners and\nadmins are told: to everyone else a decoy reads `false`, like any real secret, so nobody\nwho can list secrets can step around it.",
+                  "type": "boolean"
+                },
                 "description": {
                   "type": "string"
                 },
@@ -6941,6 +6945,7 @@
                 "description",
                 "version_count",
                 "restricted",
+                "decoy",
                 "created_at",
                 "updated_at"
               ],
@@ -8589,6 +8594,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "decoy": {
+            "description": "A decoy planted by Security watch: every use is refused and raises an alert. Not one of the\nworkspace's own secrets, so the console's counts leave it out. Only workspace owners and\nadmins are told: to everyone else a decoy reads `false`, like any real secret, so nobody\nwho can list secrets can step around it.",
+            "type": "boolean"
+          },
           "description": {
             "type": "string"
           },
@@ -8640,6 +8649,7 @@
           "description",
           "version_count",
           "restricted",
+          "decoy",
           "created_at",
           "updated_at"
         ],

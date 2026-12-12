@@ -260,8 +260,9 @@ pub struct AgentAccess {
     /// Token ids whose sessions were revoked within the last hour; the gateway refuses them.
     pub revoked_jtis: Vec<Uuid>,
     /// Agents blocked from the console right now: blocked on their own (`agents.blocked_until`
-    /// in the future), or connected by a person whose agents are blocked
-    /// (`memberships.agents_blocked_until`). The gateway refuses every token of theirs.
+    /// in the future), connected by a person whose agents are blocked
+    /// (`memberships.agents_blocked_until`), or connected by a person who is no longer a member
+    /// of the workspace. The gateway refuses every token of theirs.
     pub blocked_agents: Vec<Uuid>,
 }
 

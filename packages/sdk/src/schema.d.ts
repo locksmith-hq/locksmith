@@ -3098,8 +3098,9 @@ export interface components {
             agents_paused: boolean;
             /**
              * @description Agents blocked from the console right now: blocked on their own (`agents.blocked_until`
-             *     in the future), or connected by a person whose agents are blocked
-             *     (`memberships.agents_blocked_until`). The gateway refuses every token of theirs.
+             *     in the future), connected by a person whose agents are blocked
+             *     (`memberships.agents_blocked_until`), or connected by a person who is no longer a member
+             *     of the workspace. The gateway refuses every token of theirs.
              */
             blocked_agents: string[];
             /**

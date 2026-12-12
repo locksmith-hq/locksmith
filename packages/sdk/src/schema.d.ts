@@ -5498,8 +5498,10 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 /**
-                 * @description A decoy planted by Security watch: it looks like any secret to an agent, and every use is
-                 *     refused and raises an alert. Not one of the workspace's own secrets, so counts leave it out.
+                 * @description A decoy planted by Security watch: every use is refused and raises an alert. Not one of the
+                 *     workspace's own secrets, so the console's counts leave it out. Only workspace owners and
+                 *     admins are told: to everyone else a decoy reads `false`, like any real secret, so nobody
+                 *     who can list secrets can step around it.
                  */
                 decoy: boolean;
                 description: string;
@@ -6077,8 +6079,10 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /**
-             * @description A decoy planted by Security watch: it looks like any secret to an agent, and every use is
-             *     refused and raises an alert. Not one of the workspace's own secrets, so counts leave it out.
+             * @description A decoy planted by Security watch: every use is refused and raises an alert. Not one of the
+             *     workspace's own secrets, so the console's counts leave it out. Only workspace owners and
+             *     admins are told: to everyone else a decoy reads `false`, like any real secret, so nobody
+             *     who can list secrets can step around it.
              */
             decoy: boolean;
             description: string;

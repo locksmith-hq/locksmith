@@ -6891,7 +6891,7 @@
                   "type": "string"
                 },
                 "decoy": {
-                  "description": "A decoy planted by Security watch: it looks like any secret to an agent, and every use is\nrefused and raises an alert. Not one of the workspace's own secrets, so counts leave it out.",
+                  "description": "A decoy planted by Security watch: every use is refused and raises an alert. Not one of the\nworkspace's own secrets, so the console's counts leave it out. Only workspace owners and\nadmins are told: to everyone else a decoy reads `false`, like any real secret, so nobody\nwho can list secrets can step around it.",
                   "type": "boolean"
                 },
                 "description": {
@@ -8595,7 +8595,7 @@
             "type": "string"
           },
           "decoy": {
-            "description": "A decoy planted by Security watch: it looks like any secret to an agent, and every use is\nrefused and raises an alert. Not one of the workspace's own secrets, so counts leave it out.",
+            "description": "A decoy planted by Security watch: every use is refused and raises an alert. Not one of the\nworkspace's own secrets, so the console's counts leave it out. Only workspace owners and\nadmins are told: to everyone else a decoy reads `false`, like any real secret, so nobody\nwho can list secrets can step around it.",
             "type": "boolean"
           },
           "description": {

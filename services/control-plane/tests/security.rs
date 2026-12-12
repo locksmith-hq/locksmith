@@ -353,12 +353,11 @@ async fn a_security_alert_reaches_the_owner_by_name_and_says_what_to_do() {
     );
 }
 
-#[tokio::test]
-async fn the_secret_list_marks_a_decoy_so_counts_can_leave_it_out() {
-    let s = setup().await;
-    plant(&s, "GITHUB_TOKEN", "github_pat").await;
+/// `(name, decoy)` of each secret in the setup's environment, listed by `who` in Bob's workspace.
+async fn decoy_flags(s: &Setup, who: &str) -> Vec<(String, bool)> {
     let page =
-        s.w.as_("bob")
+        s.w.as_(who)
+            .org(s.bob.org)
             .get(&format!(
                 "/v1/projects/{}/environments/{}/secrets",
                 s.project, s.env
@@ -378,10 +377,28 @@ async fn the_secret_list_marks_a_decoy_so_counts_can_leave_it_out() {
         })
         .collect();
     seen.sort();
+    seen
+}
+
+#[tokio::test]
+async fn only_owners_and_admins_are_told_which_secret_is_a_decoy() {
+    let s = setup().await;
+    plant(&s, "GITHUB_TOKEN", "github_pat").await;
+    let flagged = [
+        ("GITHUB_TOKEN".to_owned(), true),
+        ("STRIPE_KEY".to_owned(), false),
+    ];
+    assert_eq!(decoy_flags(&s, "bob").await, flagged);
+    let admin = s.w.person("ada").await;
+    s.w.plant(s.bob.org, admin.id, "admin").await;
+    assert_eq!(decoy_flags(&s, "ada").await, flagged);
+    // To a member a decoy reads like any real secret, so it cannot be stepped around.
+    let member = s.w.person("mia").await;
+    s.w.plant(s.bob.org, member.id, "member").await;
     assert_eq!(
-        seen,
+        decoy_flags(&s, "mia").await,
         [
-            ("GITHUB_TOKEN".to_owned(), true),
+            ("GITHUB_TOKEN".to_owned(), false),
             ("STRIPE_KEY".to_owned(), false)
         ]
     );

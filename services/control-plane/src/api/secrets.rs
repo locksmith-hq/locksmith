@@ -39,8 +39,10 @@ pub struct Secret {
     /// Only the workspace's owners and admins, the project's admins and those granted it reach
     /// it (PK-3). Its environment can be restricted as a whole too.
     pub restricted: bool,
-    /// A decoy planted by Security watch: it looks like any secret to an agent, and every use is
-    /// refused and raises an alert. Not one of the workspace's own secrets, so counts leave it out.
+    /// A decoy planted by Security watch: every use is refused and raises an alert. Not one of the
+    /// workspace's own secrets, so the console's counts leave it out. Only workspace owners and
+    /// admins are told: to everyone else a decoy reads `false`, like any real secret, so nobody
+    /// who can list secrets can step around it.
     pub decoy: bool,
     /// When an agent last used it through the gateway, to the minute; `null` when never.
     #[serde(with = "time::serde::rfc3339::option")]
@@ -70,6 +72,14 @@ macro_rules! version_count_col {
           WHERE v.org_id = secrets.org_id AND v.secret_id = secrets.id) AS version_count, \
           secrets.restricted, secrets.kind = 'honey' AS decoy, secrets.last_used_at, "
     };
+}
+
+/// The secret as the caller may see it: `decoy` only for those who manage the workspace.
+fn for_caller(mut secret: Secret, org: &OrgBinding) -> Secret {
+    if !crate::agent_rights::manages_workspace(org) {
+        secret.decoy = false;
+    }
+    secret
 }
 
 fn from_row(r: &sql::PgRow) -> sql::Result<Secret> {
@@ -193,7 +203,7 @@ pub async fn get_one(
             })
         })
         .await?;
-    Ok(Json(row))
+    Ok(Json(for_caller(row, &org)))
 }
 
 #[utoipa::path(
@@ -275,6 +285,7 @@ pub async fn list(
             })
         })
         .await?;
+    let rows = rows.into_iter().map(|s| for_caller(s, &org)).collect();
     Ok(Json(Paged::new(rows, page, |s| s.id)))
 }
 
@@ -326,7 +337,7 @@ pub async fn patch(
             })
         })
         .await?;
-    Ok(Json(row))
+    Ok(Json(for_caller(row, &org)))
 }
 
 #[utoipa::path(

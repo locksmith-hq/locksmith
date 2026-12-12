@@ -17,8 +17,8 @@ import {
 } from "./kms-view";
 
 const DAY = 86_400;
-// Noon UTC, so "today" has room on both sides.
-const NOW = Date.UTC(2026, 11, 12, 12) / 1000;
+// Local noon, so "today" has room on both sides in any time zone.
+const NOW = new Date(2026, 11, 12, 12).getTime() / 1000;
 
 test("a page holds ten rows by default, and a page past the end shows the last one", () => {
   const rows = Array.from({ length: 23 }, (_, i) => i + 1);
@@ -136,11 +136,11 @@ test("the log narrows by search, result, operation, key, client and time window"
   expect(ids("", { when: ["Any time"] }).length).toBe(5);
 });
 
-test("operations per day count uses only, by UTC day, oldest first, and can keep one key's", () => {
+test("operations per day count uses only, by local day, oldest first, and can keep one key's", () => {
   const days = dailyOps(log, NOW, 7);
   expect(days.length).toBe(7);
   expect(days.map((d) => d.ago)).toEqual([6, 5, 4, 3, 2, 1, 0]);
-  expect(days[6]).toMatchObject({ day: Date.UTC(2026, 11, 12) / 1000, ok: 1, refused: 2 });
+  expect(days[6]).toMatchObject({ day: new Date(2026, 11, 12).getTime() / 1000, ok: 1, refused: 2 });
   expect(days[3]).toMatchObject({ ok: 1, refused: 0 });
   // The person's change 20 days ago is neither a use nor in the window.
   expect(days.reduce((n, d) => n + d.ok + d.refused, 0)).toBe(4);

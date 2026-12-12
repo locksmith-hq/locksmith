@@ -219,7 +219,7 @@ test("settings show the plan's KMS usage", async () => {
   render(<LiveSettings say={vi.fn()} />);
   const keys = await screen.findByRole("meter", { name: "Keys" });
   expect([keys.getAttribute("aria-valuenow"), keys.getAttribute("aria-valuemax")]).toEqual(["2", "3"]);
-  const ops = screen.getByRole("meter", { name: "Operations this month (UTC)" });
+  const ops = screen.getByRole("meter", { name: "Operations this month" });
   expect([ops.getAttribute("aria-valuenow"), ops.getAttribute("aria-valuemax")]).toEqual(["10", "1000"]);
 });
 

@@ -21,7 +21,20 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { AuditEvent, KmsGrant, KmsKey, KmsKeyVersion } from "@locksmith/control-plane-client";
 import { Dropdown, Option } from "../../Dropdown";
-import { Crumbs, Empty, Head, Icon, NOW, Switch, ago, inTime, plural, type PageProps } from "../kit";
+import {
+  Crumbs,
+  Empty,
+  Head,
+  Icon,
+  NOW,
+  Switch,
+  ago,
+  inTime,
+  localDateTime,
+  monthlyReset,
+  plural,
+  type PageProps,
+} from "../kit";
 import { agentNames, refName, send } from "../live";
 import { projects } from "../data";
 import { useScope } from "../scope";
@@ -153,7 +166,8 @@ function UsageNote({ usage }: { usage: KmsUsage | null }) {
     <Alert variant="destructive" className="mb-4" role="status">
       <AlertDescription>
         <b>Operations limit reached.</b> This workspace used all {usage!.operationsLimit!.toLocaleString()} key
-        operations its plan allows this month. Agents&apos; operations are refused until the month ends (UTC).
+        operations its plan allows this month. Agents&apos; operations are refused until the count resets on{" "}
+        {localDateTime(monthlyReset(NOW))}.
       </AlertDescription>
     </Alert>
   );
@@ -1351,7 +1365,10 @@ export function LiveSettings(_: PageProps) {
         {usage ? (
           <div className="grid gap-4 sm:grid-cols-2">
             <PlanLine label="Keys" used={usage.keys} limit={usage.keysLimit} />
-            <PlanLine label="Operations this month (UTC)" used={usage.operations} limit={usage.operationsLimit} />
+            <PlanLine label="Operations this month" used={usage.operations} limit={usage.operationsLimit} />
+            <p className="text-muted-foreground sm:col-span-2">
+              The operations count resets on {localDateTime(monthlyReset(NOW))}, your time.
+            </p>
           </div>
         ) : (
           <p className="text-muted-foreground">

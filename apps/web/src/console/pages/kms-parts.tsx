@@ -20,7 +20,7 @@ import { Pill } from "@locksmith-hq/ui/pill";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Dropdown, Option } from "../../Dropdown";
-import { Icon, ago, inTime, plural } from "../kit";
+import { Icon, ago, inTime, localDateTime, localDay, plural } from "../kit";
 import { USAGE_LABEL, opLabel, safetyOf, specInfo, type LogRow } from "./kms-live-data";
 import {
   PAGE_SIZE,
@@ -357,7 +357,6 @@ const USAGE_CHART: ChartConfig = {
   refused: { label: "Refused", color: "var(--chart-5)" },
 };
 const axis = { tickLine: false, axisLine: false, tickMargin: 8 } as const;
-const dayLabel = (t: number) => new Date(t * 1000).toLocaleDateString("en", { month: "short", day: "numeric" });
 
 /** Operations per day, succeeded and refused stacked, from the log rows read. */
 export function UsageChart({
@@ -371,7 +370,10 @@ export function UsageChart({
   keyId?: string;
   span?: number;
 }) {
-  const data = dailyOps(rows, now, span, keyId).map((d) => ({ ...d, label: dayLabel(d.day) }));
+  const data = dailyOps(rows, now, span, keyId).map((d) => ({
+    ...d,
+    label: localDay(d.day),
+  }));
   const total = data.reduce((a, d) => a + d.ok + d.refused, 0);
   return (
     <figure className="kms-chart m-0">
@@ -413,7 +415,7 @@ function LogTable({ rows, links, hideKey }: { rows: LogRow[]; links: LogLinks; h
     return {
       id: r.id,
       bad: r.result !== "ok",
-      time: <span title={new Date(r.at * 1000).toISOString()}>{ago(r.at)}</span>,
+      time: <span title={localDateTime(r.at)}>{ago(r.at)}</span>,
       who: ch ? (
         <a className="mono" href={ch}>
           {r.who}

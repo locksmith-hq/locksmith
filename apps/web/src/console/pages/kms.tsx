@@ -29,6 +29,8 @@ import {
   ago,
   createStore,
   inTime,
+  localDateTime,
+  monthlyReset,
   plural,
   type IconName,
   type PageProps,
@@ -1208,10 +1210,11 @@ function Settings({ say }: PageProps) {
         <h2 id="kms-plan">Plan usage</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <Meter label="Keys" value={kms.keys.length} max={PLAN.keys} />
-          <Meter label="Operations this month (UTC)" value={PLAN.operations} max={PLAN.operationsLimit} />
+          <Meter label="Operations this month" value={PLAN.operations} max={PLAN.operationsLimit} />
         </div>
         <p className="text-muted-foreground mt-3">
-          Every key type is available on every plan, the post-quantum ones included. Only successful operations count.
+          Every key type is available on every plan, the post-quantum ones included. Only successful operations count,
+          and the count resets on {localDateTime(monthlyReset(NOW))}, your time.
         </p>
       </Card>
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-keys">

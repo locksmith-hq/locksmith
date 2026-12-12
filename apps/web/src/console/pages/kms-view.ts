@@ -1,6 +1,7 @@
 // What the KMS pages show of a list: the filters they offer, which rows pass them, the page of rows on screen, the
 // summary over the keys and the operations per day. Pure, so the sample pages (./kms.tsx) and the live ones
 // (./kms-live.tsx) filter and page the same way, and the rules are tested without rendering.
+import { localDayStart } from "../time";
 import { opLabel, safetyOf, specInfo, USAGE_LABEL, type LogRow } from "./kms-live-data";
 
 const DAY = 86_400;
@@ -209,28 +210,27 @@ export function filterLog(rows: readonly LogRow[], q: string, picks: Picks, now:
 /** One day of a key's (or every key's) operations: `ago` days before `now`, its successful and refused uses. */
 interface DayCount {
   ago: number;
-  /** The day's start, Unix seconds (UTC midnight). */
+  /** The day's start, Unix seconds (midnight in the viewer's time zone). */
   day: number;
   ok: number;
   refused: number;
 }
 
 /**
- * The uses (operations by clients) of the last `days` UTC days, oldest first, today last. `keyId` keeps one key's.
- * Changes to keys and access are not uses.
+ * The uses (operations by clients) of the last `days` days in the viewer's time zone, oldest first, today last.
+ * `keyId` keeps one key's. Changes to keys and access are not uses.
  */
 export function dailyOps(rows: readonly LogRow[], now: number, days: number, keyId?: string): DayCount[] {
-  const today = Math.floor(now / DAY) * DAY;
   const out: DayCount[] = Array.from({ length: days }, (_, i) => ({
     ago: days - 1 - i,
-    day: today - (days - 1 - i) * DAY,
+    day: localDayStart(now, days - 1 - i),
     ok: 0,
     refused: 0,
   }));
+  const byDay = new Map(out.map((d) => [d.day, d]));
   for (const r of rows) {
     if (r.by !== "agent" || (keyId !== undefined && r.keyId !== keyId)) continue;
-    const ago = (today - Math.floor(r.at / DAY) * DAY) / DAY;
-    const d = ago >= 0 ? out[days - 1 - ago] : undefined;
+    const d = byDay.get(localDayStart(r.at));
     if (!d) continue;
     if (r.result === "ok") d.ok++;
     else d.refused++;

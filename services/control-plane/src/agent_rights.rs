@@ -80,6 +80,25 @@ pub async fn agent_people(
     }))
 }
 
+/// A SQL condition, true when the agent aliased `a` (an `agents` row) is a person's agent and that
+/// person is no longer a member of its workspace: the same rule as [`person_left`] and the
+/// gateway's `blocked_agents`. List routes leave such agents, their sessions and their clients out,
+/// so a removed member's agents leave other members' lists and the live-session counts. A service
+/// agent (no person) never matches.
+macro_rules! agent_person_left {
+    () => {
+        "EXISTS (SELECT 1 FROM (SELECT coalesce( \
+           (SELECT lp.connected_by FROM agent_profiles lp \
+            WHERE lp.org_id = a.org_id AND lp.agent_id = a.id), \
+           (SELECT lo.created_by FROM agent_oauth_codes lo \
+            WHERE lo.agent_id = a.id ORDER BY lo.created_at LIMIT 1)) AS person) lw \
+         WHERE lw.person IS NOT NULL AND NOT EXISTS ( \
+           SELECT 1 FROM memberships lm \
+           WHERE lm.org_id = a.org_id AND lm.user_id = lw.person))"
+    };
+}
+pub(crate) use agent_person_left;
+
 /// Whether the agent is a person's agent and that person is no longer a member of the bound
 /// workspace. Their agents end with their membership: no token is minted for them, and the gateway
 /// refuses them. A service agent (no person) never counts.

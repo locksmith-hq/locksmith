@@ -665,3 +665,128 @@ async fn only_owners_and_admins_pause_or_resume_and_a_member_hears_403_first() {
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
     }
 }
+
+/// Trial 7 (L2): once a member is removed, the agents they connected leave every list: the
+/// Agents page, the sessions (so the Home page's live counts) and the MCP clients. A service agent
+/// and the agents of people still in the workspace stay. The session page still opens by id.
+#[tokio::test]
+async fn a_removed_members_agents_leave_the_agent_session_and_client_lists() {
+    let w = World::start().await;
+    let bob = w.person("bob").await;
+    let noah = w.person("noah").await;
+    let mia = w.person("mia").await;
+    w.plant(bob.org, noah.id, "member").await;
+    w.plant(bob.org, mia.id, "admin").await;
+    let noahs = agent(&w, bob.org, "Noah's Claude").await;
+    let old = agent(&w, bob.org, "Noah's Cursor").await;
+    let mias = agent(&w, bob.org, "Mia's Claude").await;
+    let ci = agent(&w, bob.org, "ci").await;
+    {
+        let mut c = w.pg.admin().await;
+        for (agent, person) in [(noahs, noah.id), (mias, mia.id)] {
+            sql::query(
+                "INSERT INTO agent_profiles (org_id, agent_id, connected_by, connected_at) \
+                 VALUES ($1, $2, $3, now())",
+            )
+            .bind(bob.org)
+            .bind(agent)
+            .bind(person)
+            .execute(&mut c)
+            .await
+            .unwrap();
+        }
+        // Connected before profiles existed: its person comes from its sign-in code.
+        sql::query(
+            "INSERT INTO agent_oauth_codes (org_id, agent_id, code_hash, client_id, redirect_uri, \
+             code_challenge, created_by, expires_at) \
+             VALUES ($1, $2, repeat('b', 64), 'c', 'cursor://cb', repeat('A', 43), $3, now())",
+        )
+        .bind(bob.org)
+        .bind(old)
+        .bind(noah.id)
+        .execute(&mut c)
+        .await
+        .unwrap();
+        for (agent, name) in [
+            (noahs, "noah-client"),
+            (mias, "mia-client"),
+            (ci, "ci-client"),
+        ] {
+            let id = agent.to_string();
+            sql::query(
+                "INSERT INTO mcp_clients (org_id, layer, client_id, principal, client_name) \
+                 VALUES ($1, 'agent', $2, $2, $3)",
+            )
+            .bind(bob.org)
+            .bind(&id)
+            .bind(name)
+            .execute(&mut c)
+            .await
+            .unwrap();
+        }
+    }
+    let noahs_session = fresh(&w, (bob.org, noahs), "mcp").await;
+    fresh(&w, (bob.org, old), "http").await;
+    fresh(&w, (bob.org, mias), "mcp").await;
+    fresh(&w, (bob.org, ci), "http").await;
+
+    let names = |body: &Value, field: &str| -> Vec<String> {
+        let mut v: Vec<String> = body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i[field].as_str().unwrap().to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    let org = bob.org;
+    let lists = |who: &'static str| {
+        let w = &w;
+        async move {
+            let as_ = || w.as_(who).org(org);
+            let agents = as_().get("/v1/agents").await.expect(StatusCode::OK).body;
+            let live = as_().get(SESSIONS).await.expect(StatusCode::OK).body;
+            let clients = as_()
+                .get("/v1/mcp/clients")
+                .await
+                .expect(StatusCode::OK)
+                .body;
+            (
+                names(&agents, "name"),
+                names(&live, "agent_name"),
+                names(&clients, "client_name"),
+            )
+        }
+    };
+
+    // While Noah is a member, his agents are listed with everyone else's.
+    let (agents, live, clients) = lists("bob").await;
+    let all = ["Mia's Claude", "Noah's Claude", "Noah's Cursor", "ci"];
+    assert_eq!(agents, all);
+    assert_eq!(live, all);
+    assert_eq!(clients, ["ci-client", "mia-client", "noah-client"]);
+
+    w.exec(
+        "DELETE FROM memberships WHERE org_id = $1 AND user_id = $2",
+        &[bob.org, noah.id],
+    )
+    .await;
+
+    // Removed: his agents, their live sessions and their clients leave the owner's and an
+    // admin's lists alike. The service agent and Mia's agent stay.
+    for who in ["bob", "mia"] {
+        let (agents, live, clients) = lists(who).await;
+        assert_eq!(agents, ["Mia's Claude", "ci"], "{who}");
+        assert_eq!(live, ["Mia's Claude", "ci"], "{who}");
+        assert_eq!(clients, ["ci-client", "mia-client"], "{who}");
+    }
+
+    // The session page still opens a session of his by its id.
+    let public = w.public_id("agent_sessions", noahs_session).await;
+    let one = w.as_("bob").get(&format!("{SESSIONS}/{public}")).await;
+    assert_eq!(
+        one.expect(StatusCode::OK).body["agent_name"],
+        "Noah's Claude"
+    );
+}

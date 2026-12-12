@@ -476,7 +476,7 @@ export const settings = [
     group: "gateway",
     default: "loopback only",
     meaning:
-      "Public host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header. Add the gateway's public host name when agents use its MCP endpoint. From 0.1.1 the host of `LOCKSMITH_GATEWAY_PUBLIC_URL` is accepted by itself, so list only other names.",
+      "Public host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header. Add the gateway's public host name when agents use its MCP endpoint.",
   },
 ];
 

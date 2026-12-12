@@ -146,7 +146,7 @@ function Sel({
 
 /** Shown in place of a page whose reads the viewer may not make. */
 const Refused = ({ title, sub, children }: { title: string; sub: string; children: ReactNode }) => (
-  <section>
+  <section className="kms-page">
     <Head title={title} sub={sub} />
     <Empty icon="lock">{children}</Empty>
   </section>
@@ -364,7 +364,7 @@ export function LiveKeys({ say, sub }: PageProps) {
     };
   });
   return (
-    <section>
+    <section className="kms-page">
       <Head title="Keys" sub={KEYS_SUB}>
         <Button type="button" disabled={adding || projectNames.length === 0} onClick={() => setAdding(true)}>
           <Icon name="plus" />
@@ -645,7 +645,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
   });
 
   return (
-    <section className="kms-stack">
+    <section className="kms-page kms-stack">
       <div>
         <Crumbs trail={[["Keys", KEYS], [k.name]]} />
         <Head
@@ -1016,7 +1016,7 @@ export function LiveClients({ say, sub }: PageProps) {
     ),
   }));
   return (
-    <section>
+    <section className="kms-page">
       <Head title="Clients" sub={CLIENTS_SUB}>
         <Button asChild variant="outline">
           <a href="#/access/agents">
@@ -1155,7 +1155,7 @@ function LiveClientDetail({
     };
   });
   return (
-    <section className="kms-stack">
+    <section className="kms-page kms-stack">
       <div>
         <Crumbs trail={[["Clients", CLIENTS], [name]]} />
         <Head title={name} sub="An agent of this workspace. It uses keys through the gateway and never holds one." />
@@ -1325,7 +1325,7 @@ export function LiveActivity(_: PageProps) {
     );
   const { rows, links } = logOf(log.events, keys);
   return (
-    <section>
+    <section className="kms-page">
       <Head title="Activity" sub={ACTIVITY_SUB} />
       <Failed message={log.failed} />
       {log.loaded && (
@@ -1357,7 +1357,7 @@ const PlanLine = ({ label, used, limit }: { label: string; used: number; limit: 
 export function LiveSettings(_: PageProps) {
   const usage = useUsage();
   return (
-    <section className="kms-stack">
+    <section className="kms-page kms-stack">
       <Head title="Settings" sub="How keys are kept, and what your plan allows." />
       <UsageNote usage={usage} />
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-plan">

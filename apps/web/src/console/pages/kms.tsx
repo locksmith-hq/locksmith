@@ -459,7 +459,7 @@ function Sel({
 
 function NotFound({ what, list, href, name }: { what: string; list: string; href: string; name: string }) {
   return (
-    <section>
+    <section className="kms-page">
       <Crumbs trail={[[list, href], [name]]} />
       <Head title={`No ${what} named ${name}`} sub={`It may have been removed, or the address is mistyped.`}>
         <Button asChild>
@@ -528,7 +528,7 @@ function Keys({ say, sub }: PageProps) {
     };
   });
   return (
-    <section>
+    <section className="kms-page">
       <Head title="Keys" sub="The encryption and signing keys Locksmith holds for your apps.">
         <Button type="button" disabled={adding} onClick={() => setAdding(true)}>
           <Icon name="plus" />
@@ -656,7 +656,7 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
     aria: (o) => `${c.name} may ${opLabel(o).toLowerCase()} with ${k.name}`,
   }));
   return (
-    <section className="kms-stack">
+    <section className="kms-page kms-stack">
       <div>
         <Crumbs trail={[["Keys", back], [k.name]]} />
         <Head
@@ -928,7 +928,7 @@ function ClientDetail({ name, say }: { name: string; say: (n: string) => void })
     );
   };
   return (
-    <section className="kms-stack">
+    <section className="kms-page kms-stack">
       <div>
         <Crumbs trail={[["Clients", back], [c.name]]} />
         <Head title={c.name} sub={c.about} />
@@ -1079,7 +1079,7 @@ function Clients({ say, sub }: PageProps) {
     };
   });
   return (
-    <section>
+    <section className="kms-page">
       <Head title="Clients" sub="The apps, jobs and agents that may use keys, and what each one may do with them.">
         <Button type="button" disabled={adding} onClick={() => setAdding(true)}>
           <Icon name="plus" />
@@ -1161,7 +1161,7 @@ function Clients({ say, sub }: PageProps) {
 function Activity({ say }: PageProps) {
   const kms = useKms(say);
   return (
-    <section>
+    <section className="kms-page">
       <Head
         title="Activity"
         sub="Every encrypt, decrypt, sign and verify request, and every change made in this console."
@@ -1197,7 +1197,7 @@ function Settings({ say }: PageProps) {
   );
   return (
     <form
-      className="settings kms-stack"
+      className="settings kms-page kms-stack"
       onSubmit={(ev) => {
         ev.preventDefault();
         kms.setCfg(s);

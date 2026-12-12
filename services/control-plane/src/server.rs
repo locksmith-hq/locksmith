@@ -156,7 +156,10 @@ where
     // deployment ran `locksmith-migrate` before starting this version.
     let database = Database::connect_lazy(app_options, PoolSettings::default());
     let readiness = Arc::new(DbReadiness::new());
-    let probe = database.spawn_readiness_probe(readiness.clone(), PROBE_INTERVAL);
+    // An on-demand database (LOCKSMITH_DB_ON_DEMAND=1, a serverless database that pauses when idle) is reached only
+    // because of a request: the probe and the background jobs below wait for one.
+    let on_demand = config.db_on_demand;
+    let probe = database.spawn_readiness_probe(readiness.clone(), PROBE_INTERVAL, on_demand);
     let migrations = match owner_options {
         Some(owner) => Some(tokio::spawn(migrate::run_until_done(
             owner,
@@ -480,7 +483,10 @@ where
         }
     };
     let notifications = {
-        let (db, console) = (database.clone(), state.console_url().map(str::to_owned));
+        let (db, console) = (
+            database.for_background(),
+            state.console_url().map(str::to_owned),
+        );
         tokio::spawn(async move {
             // The first pass waits a minute: migrations may still be running at start.
             let first = tokio::time::Instant::now() + NOTIFY_EVERY;
@@ -488,6 +494,9 @@ where
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tick.tick().await;
+                if on_demand && !db.used_within(db::ON_DEMAND_WINDOW) {
+                    continue;
+                }
                 crate::notify::run_all(&db, mailer.as_ref(), console.as_deref()).await;
             }
         })
@@ -495,7 +504,11 @@ where
     // Syncs with auto_sync run by themselves after a change (only where a gateway is connected to run them).
     let auto_syncs = state.sync_runner().cloned().map(|runner| {
         let ready = readiness.clone();
-        crate::sync_auto::AutoSync::new(database.clone(), runner).spawn(move || ready.is_migrated())
+        let db = database.for_background();
+        let used = db.clone();
+        crate::sync_auto::AutoSync::new(db, runner).spawn(move || {
+            ready.is_migrated() && (!on_demand || used.used_within(db::ON_DEMAND_WINDOW))
+        })
     });
     let router = build(state);
 

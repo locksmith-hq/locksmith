@@ -205,3 +205,14 @@ async fn cors_preflight_allows_only_tauri_origins() {
         .unwrap();
     assert!(bad.headers().get("access-control-allow-origin").is_none());
 }
+
+/// A request with no credential that names a row by public id is refused without looking the
+/// id up, so an attempt from outside never reaches the database (here, one that cannot connect).
+#[tokio::test]
+async fn an_unsigned_request_with_a_public_id_is_refused_without_the_database() {
+    let req = get_req("/v1/projects/prj_83nuRe423j3Xn4/environments", None);
+    assert_eq!(
+        status(common::unreachable_app(), req).await,
+        StatusCode::UNAUTHORIZED
+    );
+}

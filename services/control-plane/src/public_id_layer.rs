@@ -7,7 +7,9 @@
 //!   row's public id.
 //!
 //! Both look ids up in `public_ids` (migration 0057), which holds every row's pair, deleted rows included. A public id
-//! with no row becomes a fresh uuid that names nothing, so the handler answers as it does for an unknown id.
+//! with no row becomes a fresh uuid that names nothing, so the handler answers as it does for an unknown id. A request
+//! with no credential (no bearer token, no dev org header) is not looked up: its ids become such uuids too, and the
+//! handler refuses it before reading anything, so an attempt from outside never touches the database.
 //!
 //! A uuid with no public id that is still in a response is a leak. A debug build (local runs and tests) panics naming
 //! where it was, so a test that reaches it fails; a release build logs where it was and sends it.
@@ -37,6 +39,14 @@ pub fn applies(path: &str) -> bool {
         && !path.starts_with("/v1/oauth")
         && path != "/v1/agent-tokens"
         && path != "/v1/workload-tokens"
+}
+
+/// Whether a request carries something that can sign it in: a bearer token, or the dev-only org header where dev auth
+/// is on. The `/v1` routes that take none (an invite preview, a share link, a password reset, the setup claim) name
+/// nothing by public id.
+fn credentialed(state: &AppState, headers: &axum::http::HeaderMap) -> bool {
+    headers.contains_key(header::AUTHORIZATION)
+        || (state.dev_auth() && headers.contains_key(crate::auth::DEV_ORG_HEADER))
 }
 
 /// The middleware (`axum::middleware::from_fn_with_state`).
@@ -108,7 +118,13 @@ async fn to_internal(state: &AppState, req: Request) -> Result<Request, ApiError
         return Ok(Request::from_parts(parts, body));
     }
 
-    let found = uuids_of(state, wanted.into_iter().collect()).await?;
+    // A request with no credential is refused before it reads anything, so its ids are not looked up either: they
+    // become uuids that name nothing, as unknown ids do. An attempt from outside then never reaches the database.
+    let found = if credentialed(state, &parts.headers) {
+        uuids_of(state, wanted.into_iter().collect()).await?
+    } else {
+        HashMap::new()
+    };
     // A public id that names no row becomes a uuid that names none either.
     let swap = |s: &str| -> Option<String> {
         requested(s).then(|| {

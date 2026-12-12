@@ -633,7 +633,7 @@ async fn readyz_follows_migrations_and_database() {
         max_connections: 2,
         ..PoolSettings::default()
     });
-    let probe = db.spawn_readiness_probe(readiness.clone(), Duration::from_millis(200));
+    let probe = db.spawn_readiness_probe(readiness.clone(), Duration::from_millis(200), false);
     let state = AppState::new(false, readiness.clone(), db.clone());
 
     // Not migrated: the app role does not even exist yet.

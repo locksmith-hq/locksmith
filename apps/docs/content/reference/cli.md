@@ -81,8 +81,8 @@ nav: smith CLI
 |---|---|---|
 | `LOCKSMITH_CONTROL_PLANE_URL` | `--control-plane-url` | The server: the address you open the console at (`LOCKSMITH_URL` on a self-hosted install). `https`, or `http` on loopback only. For `--agent` and `--workload`, and for `--user` from the release after 0.1.0-beta.7. |
 | `LOCKSMITH_GATEWAY_URL` | `--gateway-url` | The gateway (`LOCKSMITH_GATEWAY_URL` on a self-hosted install). For `--agent` and `--workload`. |
-| `LOCKSMITH_OIDC_ISSUER` | `--issuer` | For `--user`: the sign-in issuer. Unset, smith asks the server for it (from the release after 0.1.0-beta.7; earlier versions need it set). |
-| `LOCKSMITH_OIDC_CLIENT_ID` | `--client-id` | For `--user`: the sign-in client. On a self-hosted install it is `smith-cli`, the default from the release after 0.1.0-beta.7. |
+| `SMITH_OIDC_ISSUER` | `--issuer` | For `--user`: the sign-in issuer. Unset, smith asks the server for it. Both come in the release after 0.1.0-beta.7; earlier versions read `LOCKSMITH_OIDC_ISSUER` and need it set. |
+| `SMITH_OIDC_CLIENT_ID` | `--client-id` | For `--user`: the sign-in client. On a self-hosted install it is `smith-cli`, the default from the release after 0.1.0-beta.7 (earlier versions read `LOCKSMITH_OIDC_CLIENT_ID`). |
 
 ## Sign in as a user
 
@@ -100,7 +100,7 @@ smith reads the sign-in issuer from the server. To give it yourself, set the iss
 install the issuer is `LOCKSMITH_AUTH_URL` followed by `/realms/locksmith`.
 
 ```sh
-LOCKSMITH_OIDC_ISSUER=https://auth.example.com/realms/locksmith LOCKSMITH_OIDC_CLIENT_ID=smith-cli smith login --user
+smith login --user --issuer https://auth.example.com/realms/locksmith --client-id smith-cli
 ```
 
 > [!SELF-HOSTED]

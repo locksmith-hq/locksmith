@@ -11,6 +11,8 @@ import { useState, type FormEvent } from "react";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
 import type { AuthService, Provider } from "./auth";
+import { selfHosted } from "./runtimeSettings";
+import { METHOD_NOT_ALLOWED, NotAllowedPage, problemType } from "./EmailCode";
 
 const CHOICES: Record<Provider, string> = {
   github: "Continue with GitHub",
@@ -169,6 +171,8 @@ export function SignIn({
   const [sso, setSso] = useState(false);
   const purpose = linkPurpose(location.hash);
   const linkFirst = !!purpose && !!auth.signUp;
+  // A self-hosted install lets in only the users it invites: an account comes from an invite or setup link.
+  const openSignUp = !!auth.signUp && !selfHosted();
   // Hovering the mark unlocks it, as on the console sidebar and the design-system site.
   const [open, setOpen] = useState(false);
   const [appearance, setAppearance] = useAppearance();
@@ -238,7 +242,7 @@ export function SignIn({
         )}
         {sso && auth.singleSignOn ? null : linkFirst ? (
           <p className="m-0 mt-1.5 text-sm text-muted-foreground">Already have an account? Sign in with it above.</p>
-        ) : auth.signUp ? (
+        ) : openSignUp ? (
           <p className="m-0 mt-1.5 text-sm text-muted-foreground">
             New to Locksmith?{" "}
             <Button variant="link" className="h-auto p-0" onClick={() => void auth.signUp?.()}>
@@ -253,4 +257,13 @@ export function SignIn({
       </Card>
     </main>
   );
+}
+
+/**
+ * The page for a sign-in the workspace refuses by its method (such as one that requires single sign-on): how to sign
+ * in, with a way to sign out. Undefined for any other error, which the caller handles as before.
+ */
+export function refusedSignInPage(e: unknown, signOut: () => void, openPersonal?: () => void) {
+  if (problemType(e) !== METHOD_NOT_ALLOWED) return undefined;
+  return <NotAllowedPage detail={(e as Error).message} signOut={signOut} openPersonal={openPersonal} />;
 }

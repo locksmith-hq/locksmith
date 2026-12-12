@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { SignIn } from "./SignIn";
+import { refusedSignInPage, SignIn } from "./SignIn";
 import { createAuth, safeReturnTo, type AuthService } from "./auth";
 
 const ISS = "http://localhost:8180/realms/locksmith";
@@ -418,6 +418,26 @@ test("the sign-in page of a Cognito deployment offers Google and email only", ()
   expect(screen.getByText("Access is invite-only.")).toBeInTheDocument();
 });
 
+test("a self-hosted install's sign-in page is invite-only, but its links still lead with Create an account", () => {
+  vi.stubEnv("VITE_SINGLE_WORKSPACE", "1");
+  try {
+    const { unmount } = render(<SignIn auth={mk()} />);
+    expect(screen.queryByRole("button", { name: "Create an account" })).toBeNull();
+    expect(screen.queryByText(/New to Locksmith/)).toBeNull();
+    expect(screen.getByText("Access is invite-only.")).toBeInTheDocument();
+    unmount();
+    for (const hash of ["#/invite/abc-123", "#/setup/abc_123"]) {
+      window.history.replaceState(null, "", `/${hash}`);
+      const page = render(<SignIn auth={mk()} />);
+      expect(screen.getAllByRole("button")[0]).toHaveTextContent("Create an account");
+      page.unmount();
+    }
+  } finally {
+    window.history.replaceState(null, "", "/");
+    vi.unstubAllEnvs();
+  }
+});
+
 test("an invite's address goes to the issuer as login_hint, on sign-in and sign-up", async () => {
   window.history.replaceState(null, "", "/#/invite/abc-123");
   render(<SignIn auth={mk()} invite={{ email: "bob@acme.test" }} />);
@@ -501,4 +521,19 @@ test("single sign-on says when Locksmith can't be reached, rather than that it i
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByText("Locksmith couldn't be reached. Try again.")).toBeInTheDocument();
   expect(nav).toHaveLength(0);
+});
+
+test("a workspace that refuses the sign-in's method shows how to sign in, with Sign out", () => {
+  const refused = Object.assign(
+    new Error("This workspace requires single sign-on. Sign out, then sign in with your company account."),
+    { problem: { type: "urn:locksmith:problem:sign-in-method-not-allowed" } },
+  );
+  const signOut = vi.fn();
+  render(refusedSignInPage(refused, signOut)!);
+  expect(screen.getByText("Sign in another way")).toBeInTheDocument();
+  expect(screen.getByText(/requires single sign-on/)).toBeInTheDocument();
+  expect(screen.queryByText("The console could not open")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(signOut).toHaveBeenCalledOnce();
+  expect(refusedSignInPage(new Error("boom"), signOut)).toBeUndefined();
 });

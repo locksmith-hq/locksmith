@@ -21,7 +21,7 @@ der = { version = "0.8", features = ["std", "oid", "pem", "time", "derive"] }
 spki = { version = "0.8", features = ["std"] }
 const-oid = { version = "0.10", features = ["db"] }
 sha2 = "0.10"
-getrandom = "0.2"
+getrandom = "0.4"
 hex = "0.4"
 time = { version = "0.3.55" }
 zeroize = { version = "1", features = ["derive"] }

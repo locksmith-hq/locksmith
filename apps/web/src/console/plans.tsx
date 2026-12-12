@@ -118,7 +118,7 @@ export const FEATURES = {
     key: "security_response",
     title: "Security response",
     about:
-      "Spot agents probing for secrets, tune every detection, send security events to post-quantum signed webhooks, and quarantine an agent the moment it touches a decoy.",
+      "Spot agents probing for secrets, tune every detection, send security events to signed webhooks, and quarantine an agent the moment it touches a decoy.",
   },
 } as const satisfies Record<string, { plan: PlanId; key: string; title: string; about: string }>;
 export type Feature = keyof typeof FEATURES;

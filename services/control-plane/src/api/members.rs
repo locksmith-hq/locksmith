@@ -1070,6 +1070,7 @@ fn invite_mail(
             .clone()
             .unwrap_or_else(|| "Locksmith".to_owned()),
         product: "Invite".to_owned(),
+        icon: None,
         tone: Tone::Brand,
         title: title.clone(),
         body: body.clone(),

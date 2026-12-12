@@ -57,6 +57,28 @@ struct Parts {
     middle: String,
     action: String,
     tail: String,
+    icons: Icons,
+}
+
+/// Per icon, what fills the icon slots in one tone, and the picture they name.
+#[derive(Deserialize)]
+struct Icons {
+    shield: IconParts,
+}
+
+#[derive(Deserialize)]
+struct IconParts {
+    preload: String,
+    html: String,
+    image: InlineImage,
+}
+
+/// A small picture before the product, above the title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Icon {
+    /// Beside "Security".
+    Shield,
 }
 
 fn template() -> &'static Template {
@@ -70,6 +92,27 @@ fn template() -> &'static Template {
 /// The logo, sent inline with every email (the HTML names it as `cid:`).
 pub fn inline_images() -> &'static [InlineImage] {
     &template().inline
+}
+
+/// The pictures one email names: the logo, and its icon in its tone when it has one.
+pub fn inline_images_for(c: &Content) -> &'static [InlineImage] {
+    static WITH_SHIELD: OnceLock<[Vec<InlineImage>; 3]> = OnceLock::new();
+    let Some(Icon::Shield) = c.icon else {
+        return inline_images();
+    };
+    let with = WITH_SHIELD.get_or_init(|| {
+        let t = template();
+        [&t.tones.brand, &t.tones.warning, &t.tones.urgent].map(|parts| {
+            let mut v = t.inline.clone();
+            v.push(parts.icons.shield.image.clone());
+            v
+        })
+    });
+    match c.tone {
+        Tone::Brand => &with[0],
+        Tone::Warning => &with[1],
+        Tone::Urgent => &with[2],
+    }
 }
 
 /// How loud the line above the title is.
@@ -96,6 +139,8 @@ impl From<Level> for Tone {
 pub struct Content {
     pub workspace: String,
     pub product: String,
+    #[serde(default)]
+    pub icon: Option<Icon>,
     pub tone: Tone,
     pub title: String,
     pub body: String,
@@ -176,6 +221,13 @@ pub fn html(c: &Content) -> String {
         Tone::Urgent => &t.tones.urgent,
     };
     let (line, pad) = preview(&c.body, &t.preview);
+    let (icon_preload, icon) = match c.icon {
+        Some(Icon::Shield) => (
+            parts.icons.shield.preload.as_str(),
+            parts.icons.shield.html.as_str(),
+        ),
+        None => ("", ""),
+    };
     let mut out = String::with_capacity(parts.head.len() + parts.tail.len() + 4096);
     fill(
         &mut out,
@@ -183,7 +235,9 @@ pub fn html(c: &Content) -> String {
         &[
             ("@@LS_PREVIEW_PAD@@", &pad),
             ("@@LS_PREVIEW@@", &line),
+            ("@@LS_ICON_PRELOAD@@", icon_preload),
             ("@@LS_WORKSPACE@@", &escape(&c.workspace)),
+            ("@@LS_ICON@@", icon),
             ("@@LS_PRODUCT@@", &escape(&c.product)),
             ("@@LS_TITLE@@", &escape(&c.title)),
             ("@@LS_BODY@@", &escape(&c.body)),
@@ -217,6 +271,8 @@ pub struct Rendered {
     pub subject: String,
     pub html: String,
     pub text: String,
+    /// The pictures the HTML names, sent inline with it.
+    pub inline: &'static [InlineImage],
 }
 
 /// A console address for a payload's route, or `None` when the deployment did not say where its
@@ -318,20 +374,22 @@ pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Render
     };
     text.push_str(&format!("\n--\n{footer}\n"));
 
-    let html = html(&Content {
+    let content = Content {
         workspace: workspace.to_owned(),
         product: product.to_owned(),
+        icon: (product == "Security").then_some(Icon::Shield),
         tone: level.into(),
         title,
         body,
         rows,
         href,
         footer: footer.to_owned(),
-    });
+    };
     Rendered {
         subject,
-        html,
+        html: html(&content),
         text,
+        inline: inline_images_for(&content),
     }
 }
 
@@ -372,6 +430,36 @@ mod tests {
             assert_eq!(image.content_type, "image/png");
             assert!(image.content.starts_with("iVBOR"));
         }
+    }
+
+    #[test]
+    fn a_security_email_shows_the_shield_and_sends_it_and_others_do_not() {
+        let alert = Payload {
+            kind: Kind::SecurityAlert,
+            actor: None,
+            object_name: Some("deploy-bot".into()),
+            count: Some(12),
+            secret_name: None,
+            host: None,
+            reason: Some("denied_burst".into()),
+            occurred_at: "2026-12-03T10:00:00.000Z".into(),
+            link: "/app/scan/detections".into(),
+        };
+        let mail = render(&alert, "Acme", None);
+        let shield = mail
+            .inline
+            .iter()
+            .find(|i| i.content_id.starts_with("locksmith-shield-"))
+            .expect("the shield travels with a security email");
+        assert!(shield.content.starts_with("iVBOR"));
+        assert!(mail.html.contains(&format!("cid:{}", shield.content_id)));
+        assert!(!mail.html.contains("@@LS_"));
+
+        let other = render(&paused(), "Acme", None);
+        let ids: Vec<&str> = other.inline.iter().map(|i| i.content_id.as_str()).collect();
+        assert_eq!(ids, ["locksmith-logo"]);
+        assert!(!other.html.contains("locksmith-shield"));
+        assert!(!other.html.contains("@@LS_"));
     }
 
     fn paused() -> Payload {

@@ -96,7 +96,7 @@ async fn run(
                 html: mail.html,
                 text: mail.text,
                 idempotency_key: row.id.to_string(),
-                inline: email::inline_images(),
+                inline: mail.inline,
             })
             .await;
         match sent {

@@ -226,6 +226,9 @@ where
                     config::ENV_AUDIT_CHECKPOINT_ML_DSA_SEED
                 );
             }
+            if let Some(key) = signer.public_key() {
+                state = state.with_checkpoint_key(key);
+            }
             Some(
                 CheckpointJob::new(database.for_background(), signer, Schedule::default())
                     .on_demand(on_demand)

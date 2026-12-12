@@ -313,15 +313,21 @@ async fn pausing_and_resuming_every_agent_is_recorded_once_per_change() {
     let w = World::start().await;
     let x = org_with_agent(&w, "pause-x").await;
     let y = org_with_agent(&w, "pause-y").await;
-    let get = async |org: Uuid| w.anonymous().dev(org).get(PAUSE).await.body;
+    let get = async |org: Uuid| w.anonymous().dev(org).get(PAUSE).await.body["paused"].clone();
     let put = async |body: Value| w.anonymous().dev(x.0).put(PAUSE, body).await;
-    assert_eq!(get(x.0).await, json!({ "paused": false }));
+    assert_eq!(
+        w.anonymous().dev(x.0).get(PAUSE).await.body,
+        json!({ "paused": false, "held_by": [], "can_resume": false })
+    );
     for _ in 0..2 {
         let r = put(json!({ "paused": true })).await;
-        assert_eq!(r.expect(StatusCode::OK).body, json!({ "paused": true }));
+        let body = r.expect(StatusCode::OK).body;
+        assert_eq!(body["paused"], true);
+        assert_eq!(body["can_resume"], true);
+        assert_eq!(body["held_by"][0]["key"], "admin.agents");
     }
-    assert_eq!(get(x.0).await, json!({ "paused": true }));
-    assert_eq!(get(y.0).await, json!({ "paused": false }));
+    assert_eq!(get(x.0).await, true);
+    assert_eq!(get(y.0).await, false);
     assert_eq!(
         w.count(
             "workspace_holds",
@@ -331,7 +337,11 @@ async fn pausing_and_resuming_every_agent_is_recorded_once_per_change() {
         .await,
         1
     );
-    put(json!({ "paused": false })).await.expect(StatusCode::OK);
+    let resumed = put(json!({ "paused": false }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(resumed["paused"], false);
     // The pause is the workspace's `admin.agents` hold: each change is recorded as the hold and as
     // the pause people know.
     let org = Some(format!("org:{}", x.0));
@@ -578,4 +588,80 @@ async fn a_profile_says_who_connected_an_agent_from_what_and_hides_addresses_fro
         .get("/v1/agent-profiles")
         .await
         .expect(StatusCode::UNAUTHORIZED);
+}
+
+/// Place a hold on `org` as a service would (billing, security), or as an admin did.
+async fn hold(w: &World, org: Uuid, key: &str, stops: &[&str]) {
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "INSERT INTO workspace_holds (org_id, key, stops, reason, placed_by) \
+         VALUES ($1, $2, $3, $4, 'service:test')",
+    )
+    .bind(org)
+    .bind(key)
+    .bind(stops.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
+    .bind(format!("Held by {key}."))
+    .execute(&mut c)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn resume_lets_agents_work_under_any_admin_hold_and_says_what_else_stops_them() {
+    let w = World::start().await;
+    let x = org_with_agent(&w, "resume-x").await;
+    let put = async |body: Value| w.anonymous().dev(x.0).put(PAUSE, body).await;
+    // An admin freeze stops changes and agents: Resume lets agents work and keeps the freeze.
+    let freeze = w
+        .anonymous()
+        .dev(x.0)
+        .put(
+            "/v1/orgs/current/holds/admin.freeze",
+            json!({ "stops": ["agents", "changes"], "reason": "Incident review." }),
+        )
+        .await;
+    freeze.expect(StatusCode::OK);
+    let before = w.anonymous().dev(x.0).get(PAUSE).await.body;
+    assert_eq!(before["paused"], true);
+    assert_eq!(before["can_resume"], true);
+    let after = put(json!({ "paused": false }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(
+        after,
+        json!({ "paused": false, "held_by": [], "can_resume": false })
+    );
+    let holds = w
+        .anonymous()
+        .dev(x.0)
+        .get("/v1/orgs/current/holds")
+        .await
+        .body;
+    assert_eq!(holds["items"].as_array().unwrap().len(), 1);
+    assert_eq!(holds["items"][0]["key"], "admin.freeze");
+    assert_eq!(holds["items"][0]["stops"], json!(["changes"]));
+    // A service's hold is not the admin's to lift: Resume changes nothing and says why.
+    put(json!({ "paused": true })).await.expect(StatusCode::OK);
+    hold(&w, x.0, "billing.suspension", &["agents", "relay"]).await;
+    let state = w.anonymous().dev(x.0).get(PAUSE).await.body;
+    assert_eq!(state["can_resume"], false);
+    assert_eq!(state["held_by"].as_array().unwrap().len(), 2);
+    let refused = put(json!({ "paused": false })).await;
+    assert_eq!(refused.status, StatusCode::LOCKED, "{}", refused.body);
+    assert_eq!(refused.body["detail"], "Held by billing.suspension.");
+    let still = w.anonymous().dev(x.0).get(PAUSE).await.body;
+    assert_eq!(still["held_by"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn only_owners_and_admins_pause_or_resume_and_a_member_hears_403_first() {
+    let w = World::start().await;
+    let owner = w.person("olivia").await;
+    let member = w.person("mia").await;
+    w.plant(owner.org, member.id, "member").await;
+    for body in [json!({ "paused": true }), json!({ "paused": "yes" })] {
+        let r = w.as_("mia").org(owner.org).put(PAUSE, body).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    }
 }

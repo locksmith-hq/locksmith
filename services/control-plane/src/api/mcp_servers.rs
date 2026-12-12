@@ -1308,8 +1308,15 @@ fn plan_groups() -> ApiError {
 fn not_yours() -> ApiError {
     ApiError::new(
         Kind::PolicyDenied,
-        "Only the workspace's owners and admins, the server's stewards, a project's admins for their project, \
-         or the person who connected an agent (to narrow it) change this server's rules.",
+        "Only workspace owners and admins, or this server's stewards, change this rule.",
+    )
+}
+
+fn not_your_agent() -> ApiError {
+    ApiError::new(
+        Kind::PolicyDenied,
+        "Only workspace owners and admins, this server's stewards, or the user who connected the agent \
+         (to narrow what it may do) change its rules.",
     )
 }
 
@@ -1411,7 +1418,11 @@ async fn may_write_rule(
         (SubjectKind::Project, Some(project_id)) => {
             let reach = access.require_open(c, project_id).await?;
             if !policy::manages_production(&access.caller(), &reach.scope, project_id) {
-                return Err(not_yours());
+                return Err(policy::not_a_project_manager(
+                    &reach.scope,
+                    project_id,
+                    "set this project's rules on this server (or ask one of its stewards)",
+                ));
             }
             if rule.effect == RuleEffect::Deny {
                 return Ok(true);
@@ -1460,7 +1471,7 @@ async fn may_write_rule(
                     .await?;
             match (connected_by.flatten(), org.user) {
                 (Some(by), Some(me)) if by == me => Ok(false),
-                _ => Err(not_yours()),
+                _ => Err(not_your_agent()),
             }
         }
         _ => Err(not_yours()),

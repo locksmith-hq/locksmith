@@ -774,6 +774,22 @@ async fn members_read_and_only_owners_and_admins_make_or_issue() {
         )
         .await
         .expect(StatusCode::FORBIDDEN);
+    // Who asks is checked before what is asked: a body that would not do is still a 403.
+    for body in [
+        json!({}),
+        json!({ "csr": "not a request", "validity_days": 0 }),
+    ] {
+        s.w.as_("bob")
+            .org(alice.org)
+            .post(&format!("/v1/pki/authorities/{id}/certificates"), body)
+            .await
+            .expect(StatusCode::FORBIDDEN);
+    }
+    s.w.as_("bob")
+        .org(alice.org)
+        .post("/v1/pki/authorities", json!({ "name": 7 }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
     s.w.as_("bob")
         .org(alice.org)
         .post(&format!("/v1/pki/authorities/{id}/disable"), json!({}))

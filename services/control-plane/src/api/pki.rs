@@ -621,9 +621,10 @@ pub async fn get_authority(
 pub async fn create_authority(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiJson(input): ApiJson<NewAuthority>,
+    input: Result<ApiJson<NewAuthority>, ApiError>,
 ) -> Result<Response, ApiError> {
     require_manager(&org)?;
+    let ApiJson(input) = input?;
     let name = check_name(&input.name)?;
     let alg = algorithm(input.algorithm.as_deref())?;
     let subject = input.subject.subject();
@@ -1017,10 +1018,11 @@ pub async fn disable_authority(
     State(state): State<AppState>,
     org: OrgBinding,
     ApiPath(ca_id_ref): ApiPath<String>,
-    ApiQuery(query): ApiQuery<DisableQuery>,
+    query: Result<ApiQuery<DisableQuery>, ApiError>,
 ) -> Result<Json<Authority>, ApiError> {
-    let ca_id = resolve(&state, org, Pid::CertificateAuthority, &ca_id_ref).await?;
     require_manager(&org)?;
+    let ca_id = resolve(&state, org, Pid::CertificateAuthority, &ca_id_ref).await?;
+    let ApiQuery(query) = query?;
     let reason = match query.reason.as_deref() {
         None => None,
         Some(r) => Some(Reason::from_key(r.trim()).ok_or_else(|| {
@@ -1212,8 +1214,8 @@ pub async fn activate_external(
     certificate_pem: &str,
     chain_pem: &str,
 ) -> Result<Authority, ApiError> {
-    let ca_id = resolve(state, org, Pid::CertificateAuthority, ca_ref).await?;
     require_manager(&org)?;
+    let ca_id = resolve(state, org, Pid::CertificateAuthority, ca_ref).await?;
     let cert = Certificate::from_pem(certificate_pem)
         .map_err(|_| ApiError::validation("`certificate` is not a PEM certificate"))?;
     let above = ls_pki::pem::split_blocks(chain_pem)
@@ -1478,10 +1480,11 @@ pub async fn issue(
     State(state): State<AppState>,
     org: OrgBinding,
     ApiPath(ca_id_ref): ApiPath<String>,
-    ApiJson(input): ApiJson<NewCertificate>,
+    input: Result<ApiJson<NewCertificate>, ApiError>,
 ) -> Result<Response, ApiError> {
-    let ca_id = resolve(&state, org, Pid::CertificateAuthority, &ca_id_ref).await?;
     require_manager(&org)?;
+    let ca_id = resolve(&state, org, Pid::CertificateAuthority, &ca_id_ref).await?;
+    let ApiJson(input) = input?;
     let profile = profile(input.profile.as_deref())?;
     let lifetime = input.validity_days.unwrap_or(DEFAULT_LEAF_DAYS);
     if lifetime == 0 {
@@ -1616,10 +1619,11 @@ pub async fn revoke(
     State(state): State<AppState>,
     org: OrgBinding,
     ApiPath(id_ref): ApiPath<String>,
-    ApiJson(input): ApiJson<Revocation>,
+    input: Result<ApiJson<Revocation>, ApiError>,
 ) -> Result<Json<IssuedCertificate>, ApiError> {
-    let id = resolve(&state, org, Pid::Certificate, &id_ref).await?;
     require_manager(&org)?;
+    let id = resolve(&state, org, Pid::Certificate, &id_ref).await?;
+    let ApiJson(input) = input?;
     let reason = match input.reason.as_deref() {
         None => Reason::Unspecified,
         Some(r) => Reason::from_key(r.trim()).ok_or_else(|| {

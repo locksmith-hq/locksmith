@@ -16,7 +16,8 @@
 //! where it was, so a test that reaches it fails; a release build logs where it was and sends it.
 //!
 //! Left alone: `/internal` (service calls name rows by uuid), the OAuth flows and the token endpoints machines call
-//! (`/v1/oauth`, `/v1/agent-tokens`, `/v1/workload-tokens`), and the `/mcp` endpoint. The uuids sealing binds a value
+//! (`/v1/oauth`, `/v1/agent-tokens`, `/v1/workload-tokens`), the `/mcp` endpoint, and the ledger copy
+//! (`/v1/audit/ledger`, owners and admins only), whose chain digests cover the ids the ledger holds. The uuids sealing binds a value
 //! to travel as base64 (`*_ref` fields), which this layer neither reads nor changes.
 
 use std::collections::{BTreeSet, HashMap};
@@ -40,6 +41,8 @@ pub fn applies(path: &str) -> bool {
         && !path.starts_with("/v1/oauth")
         && path != "/v1/agent-tokens"
         && path != "/v1/workload-tokens"
+        // The ledger copy: its digests cover the ledger's own ids, so they stay as they are.
+        && path != "/v1/audit/ledger"
 }
 
 /// Whether a request carries a credential that holds: a human bearer token that verifies against the issuer's keys,

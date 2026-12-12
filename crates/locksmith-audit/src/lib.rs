@@ -33,6 +33,7 @@ use sqlx_postgres::{PgConnectOptions, PgConnection};
 use uuid::Uuid;
 
 pub mod export;
+pub mod pull;
 pub mod sink;
 
 /// A failure to run verify or export at all (as opposed to a ledger that fails verification).
@@ -41,6 +42,8 @@ pub enum Error {
     Config(String),
     Io(String),
     Db(String),
+    /// The Locksmith API (`pull`): unreachable, refused, or an answer that is not the ledger.
+    Api(String),
 }
 
 impl fmt::Display for Error {
@@ -49,6 +52,7 @@ impl fmt::Display for Error {
             Self::Config(m) => write!(f, "verifier config: {m}"),
             Self::Io(m) => write!(f, "export directory: {m}"),
             Self::Db(m) => write!(f, "database: {m}"),
+            Self::Api(m) => write!(f, "api: {m}"),
         }
     }
 }

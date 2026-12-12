@@ -111,6 +111,19 @@ pub fn manages_production(caller: &Caller, scope: &ProjectScope, project_id: Uui
     }
 }
 
+/// The refusal for one who does not manage the project ([`manages_production`]), naming the role
+/// that does. Where the caller's project role comes from the whole workspace (the open build, where
+/// every member is an admin of every project by default), a project admin role of their own would
+/// not help, so it names only the workspace's owners and admins.
+pub fn not_a_project_manager(scope: &ProjectScope, project_id: Uuid, what: &str) -> ApiError {
+    let detail = if scope.projects.contains_key(&project_id) {
+        format!("Only workspace owners and admins, or this project's admins, {what}.")
+    } else {
+        format!("Only workspace owners and admins {what}.")
+    };
+    ApiError::new(crate::problem::Kind::PolicyDenied, detail)
+}
+
 /// Whether the caller may use and write production secrets of the project: they manage it,
 /// the workspace turned `protect_production` off, or they hold unexpired production access on
 /// the project, themselves or through one of their groups.
@@ -580,6 +593,31 @@ pub async fn revoke_unmanaged_production_grants(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_refusal_names_project_admins_only_where_the_role_is_the_projects_own() {
+        let p = Uuid::from_u128(7);
+        let open = ProjectScope {
+            everywhere: Some(ProjectRole::Admin),
+            projects: BTreeMap::new(),
+        };
+        assert_eq!(
+            not_a_project_manager(&open, p, "manage this project's keys").detail,
+            Some("Only workspace owners and admins manage this project's keys.".into())
+        );
+        let own = ProjectScope {
+            everywhere: None,
+            projects: BTreeMap::from([(p, ProjectRole::Developer)]),
+        };
+        assert_eq!(
+            not_a_project_manager(&own, p, "manage this project's keys").detail,
+            Some(
+                "Only workspace owners and admins, or this project's admins, manage this project's keys."
+                    .into()
+            )
+        );
+    }
+
     use super::*;
 
     fn caller(user: bool, role: Option<OrgRole>) -> Caller {

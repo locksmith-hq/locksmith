@@ -402,6 +402,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "drop_production_first_use_pins",
         include_str!("../migrations/0079_drop_production_first_use_pins.sql"),
     ),
+    (
+        80,
+        "upgrade_bindings_and_connection_targets",
+        include_str!("../migrations/0080_upgrade_bindings_and_connection_targets.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

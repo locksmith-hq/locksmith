@@ -32,6 +32,8 @@ const ORG: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_000000000001);
 const AGENT: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a1);
 const KEY: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000e1);
 const KEK: [u8; 32] = [0x42; 32];
+/// The key's public id, the id agents are given.
+const PUBLIC: &str = "kms_AbCdEfGhIjKlMn";
 
 /// The gateway's key service, counting every unwrap.
 struct Counting {
@@ -88,6 +90,7 @@ async fn material(spec: KeySpec, primary: u32, min: u32, ops: &[Operation]) -> K
     }
     KmsMaterial {
         key_id: KEY,
+        public_id: Some(PUBLIC.to_owned()),
         spec: spec.as_str().to_owned(),
         state: "enabled".to_owned(),
         primary_version: primary,
@@ -100,7 +103,7 @@ async fn material(spec: KeySpec, primary: u32, min: u32, ops: &[Operation]) -> K
 
 /// A ring built outside the gateway from the same seeds.
 fn local_ring(spec: KeySpec, primary: u32, min: u32) -> KeyRing {
-    let mut ring = KeyRing::new(*KEY.as_bytes(), spec, primary, min);
+    let mut ring = KeyRing::new(ls_kms::token_key_id(PUBLIC), spec, primary, min);
     for v in min..=primary {
         ring.insert(
             v,
@@ -124,7 +127,7 @@ struct StubKms {
 impl KmsSource for StubKms {
     fn material(
         &self,
-        key_id: Uuid,
+        key: KeyRef,
         agent_id: Uuid,
         version: Option<u32>,
     ) -> BoxFuture<'_, Result<KmsMaterial, Internal>> {
@@ -133,7 +136,7 @@ impl KmsSource for StubKms {
         Box::pin(async move {
             assert_eq!(agent_id, AGENT);
             match m {
-                Some(m) if m.key_id == key_id => Ok(m),
+                Some(m) if key.names(&m) => Ok(m),
                 _ => Err(Internal::NotFound),
             }
         })
@@ -235,13 +238,13 @@ impl Harness {
     }
 
     async fn call(&self, op: &str, body: Value) -> (StatusCode, Value, HeaderMap) {
-        self.call_as(Some(&self.token), KEY, op, body).await
+        self.call_as(Some(&self.token), PUBLIC, op, body).await
     }
 
     async fn call_as(
         &self,
         token: Option<&str>,
-        key: Uuid,
+        key: &str,
         op: &str,
         body: Value,
     ) -> (StatusCode, Value, HeaderMap) {
@@ -415,7 +418,7 @@ async fn post_quantum_signatures_verify_everywhere() {
         let pk = local_ring(spec, 1, 1).public_key(1).unwrap();
         assert!(
             ls_kms::verify_token(
-                *KEY.as_bytes(),
+                &[ls_kms::token_key_id(PUBLIC)],
                 spec,
                 |_| Some(pk.clone()),
                 b"release v1.2.3",
@@ -563,7 +566,7 @@ async fn requests_are_checked_before_any_key_is_fetched() {
         material(KeySpec::Aes256Gcm, 1, 1, KeySpec::Aes256Gcm.operations()).await,
     ));
     let (status, _, _) = h
-        .call_as(None, KEY, "encrypt", json!({"plaintext": b64(b"x")}))
+        .call_as(None, PUBLIC, "encrypt", json!({"plaintext": b64(b"x")}))
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, body, _) = h.call("export", json!({})).await;
@@ -594,7 +597,7 @@ async fn requests_are_checked_before_any_key_is_fetched() {
     let (status, body, _) = h
         .call_as(
             Some(&h.token),
-            Uuid::now_v7(),
+            &Uuid::now_v7().to_string(),
             "encrypt",
             json!({"plaintext": b64(b"x")}),
         )
@@ -746,5 +749,136 @@ async fn the_plan_operations_limit_refuses_and_is_recorded() {
     assert_eq!(
         (status, refused["error"].as_str()),
         (StatusCode::FORBIDDEN, Some("no_grant"))
+    );
+}
+
+#[tokio::test]
+async fn the_public_id_names_the_key_and_tokens_never_carry_the_uuid() {
+    let h = Harness::start(Some(
+        material(KeySpec::Aes256Gcm, 1, 1, KeySpec::Aes256Gcm.operations()).await,
+    ));
+    let (status, enc, _) = h
+        .call("encrypt", json!({"plaintext": b64(b"by public id")}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{enc}");
+    let ct = unb64(&enc["ciphertext"]);
+    assert!(
+        !ct.windows(16).any(|w| w == KEY.as_bytes()),
+        "the ciphertext carries the internal id"
+    );
+    assert_eq!(
+        ls_kms::TokenHeader::parse(&ct).unwrap().key_id,
+        ls_kms::token_key_id(PUBLIC)
+    );
+    // The uuid still names the key, for older callers.
+    let (status, dec, _) = h
+        .call_as(
+            Some(&h.token),
+            &KEY.to_string(),
+            "decrypt",
+            json!({"ciphertext": enc["ciphertext"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{dec}");
+    assert_eq!(unb64(&dec["plaintext"]), b"by public id");
+    // The ledger names the key by its uuid, as the control plane expects.
+    assert!(h.uses().iter().all(|u| u.key_id == KEY));
+}
+
+#[tokio::test]
+async fn ciphertexts_made_under_the_uuid_still_open() {
+    let mut before = KeyRing::new(*KEY.as_bytes(), KeySpec::Aes256Gcm, 1, 1);
+    before
+        .insert(
+            1,
+            KeyMaterial::from_seed(KeySpec::Aes256Gcm, SecretKey32::from_bytes(seed(1))),
+        )
+        .unwrap();
+    let old = before.encrypt(b"made before", b"ctx").unwrap();
+    let h = Harness::start(Some(
+        material(KeySpec::Aes256Gcm, 1, 1, KeySpec::Aes256Gcm.operations()).await,
+    ));
+    let (status, dec, _) = h
+        .call(
+            "decrypt",
+            json!({"ciphertext": b64(&old), "context": b64(b"ctx")}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{dec}");
+    assert_eq!(unb64(&dec["plaintext"]), b"made before");
+    // re_encrypt moves it to the public-id header.
+    let (status, re, _) = h
+        .call(
+            "re_encrypt",
+            json!({"ciphertext": b64(&old), "context": b64(b"ctx")}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{re}");
+    assert!(
+        !unb64(&re["ciphertext"])
+            .windows(16)
+            .any(|w| w == KEY.as_bytes())
+    );
+}
+
+#[tokio::test]
+async fn ids_that_are_neither_shape_are_refused_before_the_control_plane() {
+    let h = Harness::start(Some(
+        material(KeySpec::Aes256Gcm, 1, 1, KeySpec::Aes256Gcm.operations()).await,
+    ));
+    for bad in [
+        "kms_short",
+        "sec_AbCdEfGhIjKlMn",
+        "kms_AbCdEfGhIjKl%2Fx",
+        "kms_AbCdEfGhIjKlMn..",
+        "not-a-key",
+    ] {
+        let (status, body, _) = h
+            .call_as(
+                Some(&h.token),
+                bad,
+                "encrypt",
+                json!({"plaintext": b64(b"x")}),
+            )
+            .await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (StatusCode::NOT_FOUND, Some("key_not_found")),
+            "{bad}"
+        );
+    }
+    assert!(h.kms.asked.lock().unwrap().is_empty());
+    // Another key's public id: the control plane answers for nothing the agent named.
+    let (status, _, _) = h
+        .call_as(
+            Some(&h.token),
+            "kms_ZzZzZzZzZzZzZz",
+            "encrypt",
+            json!({"plaintext": b64(b"x")}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(h.uses().is_empty());
+}
+
+#[tokio::test]
+async fn an_older_control_plane_without_public_ids_keeps_the_uuid_header() {
+    let mut m = material(KeySpec::Aes256Gcm, 1, 1, KeySpec::Aes256Gcm.operations()).await;
+    m.public_id = None;
+    let h = Harness::start(Some(m));
+    let (status, enc, _) = h
+        .call_as(
+            Some(&h.token),
+            &KEY.to_string(),
+            "encrypt",
+            json!({"plaintext": b64(b"x")}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{enc}");
+    assert_eq!(
+        ls_kms::TokenHeader::parse(&unb64(&enc["ciphertext"]))
+            .unwrap()
+            .key_id,
+        *KEY.as_bytes()
     );
 }

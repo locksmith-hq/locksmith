@@ -104,6 +104,8 @@ pub struct DataKey {
 /// `Clone`: it holds the secrets.
 pub struct KeyRing {
     key_id: [u8; 16],
+    /// Another id the ring's tokens may name: tokens made before the key's id changed.
+    also_reads: Option<[u8; 16]>,
     spec: KeySpec,
     primary: u32,
     min_version: u32,
@@ -116,11 +118,25 @@ impl KeyRing {
     pub fn new(key_id: [u8; 16], spec: KeySpec, primary: u32, min_version: u32) -> Self {
         Self {
             key_id,
+            also_reads: None,
             spec,
             primary,
             min_version: min_version.max(1),
             versions: Vec::new(),
         }
+    }
+
+    /// Also open and verify tokens that name `key_id`: tokens made under the key's earlier id.
+    /// New tokens always name [`KeyRing::key_id`].
+    pub fn also_reading(mut self, key_id: [u8; 16]) -> Self {
+        if key_id != self.key_id {
+            self.also_reads = Some(key_id);
+        }
+        self
+    }
+
+    fn names_this_key(&self, key_id: &[u8; 16]) -> bool {
+        *key_id == self.key_id || self.also_reads.as_ref() == Some(key_id)
     }
 
     /// Add one version. Its material must be of the ring's spec.
@@ -161,7 +177,7 @@ impl KeyRing {
         if header.kind != kind {
             return Err(KmsError::Malformed);
         }
-        if header.key_id != self.key_id || header.spec != self.spec {
+        if !self.names_this_key(&header.key_id) || header.spec != self.spec {
             return Err(KmsError::WrongKey);
         }
         if header.key_version < self.min_version {
@@ -373,11 +389,26 @@ pub fn encrypt_with_public_key(
     Ok(out)
 }
 
+/// The id a key's tokens name in their header: 16 bytes derived from the key's public id
+/// (`kms_...`), so a ciphertext, signature or MAC never carries the server's internal id. One-way:
+/// a holder of a token learns nothing it could not learn from the public id.
+pub fn token_key_id(public_id: &str) -> [u8; 16] {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::new()
+        .chain_update(b"locksmith-kms-token-key-id-v1\0")
+        .chain_update(public_id.as_bytes())
+        .finalize();
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&d[..16]);
+    out
+}
+
 /// Check a signature token with the public key of the version it names. `public_key_of` gives
-/// the public key of a version of key `key_id` (or `None` when that version is unknown or
-/// retired). Needs no secret: the API answers verify calls with this.
+/// the public key of a version of the key (or `None` when that version is unknown or retired).
+/// `key_ids` are the ids the key's tokens may name (its [`token_key_id`], and its earlier id for
+/// tokens made before). Needs no secret: the API answers verify calls with this.
 pub fn verify_token(
-    key_id: [u8; 16],
+    key_ids: &[[u8; 16]],
     spec: KeySpec,
     public_key_of: impl FnOnce(u32) -> Option<Vec<u8>>,
     message: &[u8],
@@ -390,7 +421,7 @@ pub fn verify_token(
     if header.kind != TokenKind::Signature {
         return Err(KmsError::Malformed);
     }
-    if header.key_id != key_id || header.spec != spec {
+    if !key_ids.contains(&header.key_id) || header.spec != spec {
         return Err(KmsError::WrongKey);
     }
     let pk = public_key_of(header.key_version).ok_or(KmsError::VersionUnavailable)?;

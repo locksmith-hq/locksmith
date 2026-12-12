@@ -3003,6 +3003,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "public_id": {
+            "description": "The key's public id (`kms_...`), the id agents are given. New tokens name\n`ls_kms::token_key_id` of it, never `key_id`.",
+            "type": "string"
+          },
           "spec": {
             "type": "string"
           },
@@ -3020,6 +3024,7 @@
         },
         "required": [
           "key_id",
+          "public_id",
           "project_id",
           "spec",
           "state",
@@ -11385,12 +11390,11 @@
         "operationId": "get_internal_kms_key_material",
         "parameters": [
           {
-            "description": "Key id",
+            "description": "The key's public id (`kms_...`), or its uuid",
             "in": "path",
             "name": "key_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           },

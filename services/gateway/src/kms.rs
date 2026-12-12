@@ -1,6 +1,11 @@
 //! `POST /v1/kms/keys/{key_id}/{operation}`: an agent uses a Locksmith KMS key without ever
 //! holding it.
 //!
+//! `key_id` is the key's public id (`kms_...`), the id the console and the API show; the
+//! internal uuid still works for older callers. Anything else is a `404 key_not_found` before the
+//! control plane is asked. New tokens name [`ls_kms::token_key_id`] of the public id in their
+//! header, never the uuid; tokens made before still open and verify.
+//!
 //! The control plane only wraps key versions; the gateway is the only place a version is
 //! unwrapped, exactly as for secret data keys. Order of checks: agent token, operation name, body
 //! shape and sizes, then the key's material from the control plane
@@ -48,6 +53,10 @@ const MAX_MATERIAL: usize = 64 * 1024;
 #[derive(Debug, Clone, Deserialize)]
 pub struct KmsMaterial {
     pub key_id: Uuid,
+    /// The key's public id. Absent only from a control plane older than this gateway: its
+    /// tokens then keep naming the uuid.
+    #[serde(default)]
+    pub public_id: Option<String>,
     pub spec: String,
     pub state: String,
     pub primary_version: u32,
@@ -91,11 +100,47 @@ pub enum RecordError {
     Unavailable,
 }
 
+/// A key as the agent named it: its public id or its uuid. Checked before anything is asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyRef {
+    Public(String),
+    Uuid(Uuid),
+}
+
+impl KeyRef {
+    /// `kms_` and 14 to 32 ASCII letters and digits, or a uuid. Anything else names no key.
+    pub fn parse(s: &str) -> Option<Self> {
+        if let Some(tail) = s.strip_prefix("kms_") {
+            return ((14..=32).contains(&tail.len())
+                && tail.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .then(|| Self::Public(s.to_owned()));
+        }
+        Uuid::parse_str(s).ok().map(Self::Uuid)
+    }
+
+    /// Whether the control plane's answer is about this key.
+    fn names(&self, m: &KmsMaterial) -> bool {
+        match self {
+            Self::Uuid(id) => m.key_id == *id,
+            Self::Public(p) => m.public_id.as_deref() == Some(p.as_str()),
+        }
+    }
+}
+
+impl std::fmt::Display for KeyRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Public(p) => f.write_str(p),
+            Self::Uuid(u) => write!(f, "{u}"),
+        }
+    }
+}
+
 /// Where the gateway reads key material and records uses: the control plane in production.
 pub trait KmsSource: Send + Sync {
     fn material(
         &self,
-        key_id: Uuid,
+        key: KeyRef,
         agent_id: Uuid,
         version: Option<u32>,
     ) -> BoxFuture<'_, Result<KmsMaterial, Internal>>;
@@ -105,12 +150,13 @@ pub trait KmsSource: Send + Sync {
 impl KmsSource for ControlPlane {
     fn material(
         &self,
-        key_id: Uuid,
+        key: KeyRef,
         agent_id: Uuid,
         version: Option<u32>,
     ) -> BoxFuture<'_, Result<KmsMaterial, Internal>> {
         Box::pin(async move {
-            let mut path = format!("internal/v1/kms/keys/{key_id}/material?agent_id={agent_id}");
+            // `key` is a uuid or `kms_` and letters and digits: safe in a path as it is.
+            let mut path = format!("internal/v1/kms/keys/{key}/material?agent_id={agent_id}");
             if let Some(v) = version {
                 path.push_str(&format!("&version={v}"));
             }
@@ -523,7 +569,16 @@ async fn ring(
 ) -> Result<KeyRing, ()> {
     let org = relay.decryptor().org_id();
     let unwrapper = relay.decryptor().unwrapper();
-    let mut ring = KeyRing::new(*m.key_id.as_bytes(), spec, m.primary_version, m.min_version);
+    let mut ring = match &m.public_id {
+        Some(p) => KeyRing::new(
+            ls_kms::token_key_id(p),
+            spec,
+            m.primary_version,
+            m.min_version,
+        )
+        .also_reading(*m.key_id.as_bytes()),
+        None => KeyRing::new(*m.key_id.as_bytes(), spec, m.primary_version, m.min_version),
+    };
     for v in m.versions.iter().filter(|v| needed.contains(&v.version)) {
         let blob = B64.decode(&v.wrapped_key).map_err(|_| ())?;
         let wrapped = WrappedDek::from_bytes(blob).map_err(|_| ())?;
@@ -569,7 +624,7 @@ async fn record(relay: &Relay, kms: &dyn KmsSource, use_: KmsUse) -> bool {
 /// The handler. See the module docs for the order of checks.
 pub async fn handle(
     relay: Arc<Relay>,
-    key_id: Uuid,
+    key: &str,
     operation: &str,
     headers: HeaderMap,
     body: Bytes,
@@ -587,6 +642,9 @@ pub async fn handle(
     };
     let Some(op) = Operation::parse(operation) else {
         return error(StatusCode::NOT_FOUND, "unknown_operation", &request_id);
+    };
+    let Some(key) = KeyRef::parse(key) else {
+        return error(StatusCode::NOT_FOUND, "key_not_found", &request_id);
     };
     let req: OpRequest = if body.iter().all(u8::is_ascii_whitespace) {
         OpRequest::default()
@@ -606,8 +664,8 @@ pub async fn handle(
         }
         _ => None,
     };
-    let m = match kms.material(key_id, agent.agent_id, asked).await {
-        Ok(m) if m.key_id == key_id => m,
+    let m = match kms.material(key.clone(), agent.agent_id, asked).await {
+        Ok(m) if key.names(&m) => m,
         Ok(_) => return error(StatusCode::BAD_GATEWAY, "key_service_error", &request_id),
         Err(Internal::NotFound) => {
             return error(StatusCode::NOT_FOUND, "key_not_found", &request_id);
@@ -619,6 +677,7 @@ pub async fn handle(
             return error(StatusCode::SERVICE_UNAVAILABLE, "unavailable", &request_id);
         }
     };
+    let key_id = m.key_id;
     let use_of = |r: &Refusal, version: Option<u32>| KmsUse {
         agent_id: agent.agent_id,
         key_id,
@@ -693,12 +752,12 @@ pub async fn handle(
 /// The route.
 pub async fn route(
     State(state): State<crate::app::AppState>,
-    Path((key_id, operation)): Path<(Uuid, String)>,
+    Path((key, operation)): Path<(String, String)>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     match state.relay() {
-        Some(relay) => handle(relay, key_id, &operation, headers, body).await,
+        Some(relay) => handle(relay, &key, &operation, headers, body).await,
         None => error(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",

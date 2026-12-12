@@ -369,6 +369,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/pki/issuances/{issuance_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Gateway: what to sign for an issuance, once and within a minute of it being written */
+        get: operations["read_certificate_issuance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/reseal/pending": {
         parameters: {
             query?: never;
@@ -1762,6 +1779,160 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/pki/authorities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's certificate authorities */
+        get: operations["list_certificate_authorities"];
+        put?: never;
+        /** Make a root (no parent) or an intermediate (a parent signs it). Workspace owners and admins. */
+        post: operations["create_certificate_authority"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/authorities/{ca_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One certificate authority, with its certificate */
+        get: operations["get_certificate_authority"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/authorities/{ca_id}/certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue a certificate from a certificate request. Workspace owners and admins. */
+        post: operations["issue_certificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/authorities/{ca_id}/chain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The authority's certificate and every one above it up to the root (PEM): what clients trust */
+        get: operations["get_certificate_authority_chain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/authorities/{ca_id}/crl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The authority's current revocation list (DER), signed again when it has less than a day left */
+        get: operations["get_certificate_revocation_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/authorities/{ca_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn an authority off: it issues nothing more. An intermediate is also revoked: it goes on its parent's revocation list, signed again at once. Owners and admins. */
+        post: operations["disable_certificate_authority"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Certificates the workspace's authorities issued */
+        get: operations["list_certificates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/certificates/{certificate_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One issued certificate, with its chain */
+        get: operations["get_certificate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pki/certificates/{certificate_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke a certificate: it goes on its authority's revocation list, signed again at once. Owners and admins. */
+        post: operations["revoke_certificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/policies": {
         parameters: {
             query?: never;
@@ -2712,6 +2883,64 @@ export interface components {
              */
             truncated_at?: number | null;
         };
+        /** @description A certificate authority. Its key is never here; its certificate is public. */
+        Authority: {
+            /**
+             * @description `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `ml-dsa-65+ecdsa-p256` or `ecdsa-p256`.
+             * @example ml-dsa-65
+             */
+            algorithm: string;
+            /** @description Its certificate (PEM). */
+            certificate_pem?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            crl_url?: string | null;
+            /** @description The DNS names it may never issue for. */
+            excluded_dns: string[];
+            /** @description SHA-256 of its certificate, lower-case hex. */
+            fingerprint?: string | null;
+            /** @example ca_83nuRe423j3Xn4 */
+            id: string;
+            /**
+             * @description `root`, `intermediate` or `external` (an outside root certifies it).
+             * @example root
+             */
+            kind: string;
+            name: string;
+            /** Format: date-time */
+            not_after?: string | null;
+            /** Format: date-time */
+            not_before?: string | null;
+            /** @description The authority that signed it (an intermediate). */
+            parent_id?: string | null;
+            /**
+             * Format: int32
+             * @description How many intermediates may follow it; null is no limit.
+             */
+            path_len?: number | null;
+            /** @description The DNS names it may issue for (and every name under them). Empty: any name its own issuer allows. */
+            permitted_dns: string[];
+            /** @description Whether its signatures are post-quantum (every algorithm but `ecdsa-p256`). */
+            post_quantum: boolean;
+            /** @description While pending: the certificate request for the outside root's owner to sign (PEM). */
+            request_pem?: string | null;
+            revocation_reason?: string | null;
+            /**
+             * Format: date-time
+             * @description For a turned-off intermediate: when it went on its parent's revocation list, and why.
+             */
+            revoked_at?: string | null;
+            /**
+             * @description `pending` (an external authority waiting for its certificate), `active` or `disabled`.
+             * @example active
+             */
+            status: string;
+            /** @description Its distinguished name, as in its certificate (or its request, while pending). */
+            subject: string;
+        };
+        AuthorityList: {
+            items: components["schemas"]["Authority"][];
+        };
         /** @description The Connect page's approval, as the signed-in person. */
         AuthorizeRequest: {
             client_id: string;
@@ -2809,6 +3038,16 @@ export interface components {
          * @enum {string}
          */
         BlockDuration: "1h" | "24h" | "indefinite";
+        CertificateList: {
+            items: components["schemas"]["IssuedCertificate"][];
+        };
+        /** @description The names a certificate is for. */
+        CertificateNames: {
+            dns?: string[];
+            email?: string[];
+            ip?: string[];
+            uri?: string[];
+        };
         /** @enum {string} */
         Channel: "inbox" | "email" | "slack";
         /** @description RFC 7591 client metadata. Unknown fields are ignored. */
@@ -3057,6 +3296,49 @@ export interface components {
         InvitePreview: {
             /** @description The address the invite was sent to: the sign-in page fills it in. */
             email: string;
+        };
+        /** @description A certificate an authority issued. */
+        IssuedCertificate: {
+            ca_id: string;
+            /** @description The certificate (PEM). */
+            certificate_pem: string;
+            /** @description The certificate followed by every authority above it, up to the root (PEM): what a server presents. */
+            chain_pem: string;
+            common_name?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @description SHA-256 of the certificate, lower-case hex. */
+            fingerprint: string;
+            /** @example crt_83nuRe423j3Xn4 */
+            id: string;
+            /**
+             * @description The certificate's key: `ml-dsa-65`, `ecdsa-p256`, `rsa-3072`, ...
+             * @example ml-dsa-65
+             */
+            key_type: string;
+            names: components["schemas"]["CertificateNames"];
+            /** Format: date-time */
+            not_after: string;
+            /** Format: date-time */
+            not_before: string;
+            /** @description Whether its key is post-quantum. */
+            post_quantum: boolean;
+            /**
+             * @description `server`, `client` or `server_client`.
+             * @example server
+             */
+            profile: string;
+            revocation_reason?: string | null;
+            /** Format: date-time */
+            revoked_at?: string | null;
+            /** @description Lower-case hex. */
+            serial: string;
+            /**
+             * @description `active`, `expired` or `revoked`.
+             * @example active
+             */
+            state: string;
+            subject: string;
         };
         /** @description One public key in the JWKS: a composite `AKP` key (draft-ietf-jose-pq-composite-sigs). */
         Jwk: {
@@ -3362,6 +3644,31 @@ export interface components {
              */
             token_jti?: string | null;
         };
+        NewAuthority: {
+            /** @description Default `ml-dsa-65`. */
+            algorithm?: string | null;
+            /** @description Where relying parties will fetch its revocation list (you serve the file `GET .../crl` answers). */
+            crl_url?: string | null;
+            excluded_dns?: string[];
+            /** @description What the workspace calls it (1 to 100 characters, unique in the workspace). */
+            name: string;
+            /** @description The authority that signs it: makes an intermediate. Without one, a root. */
+            parent_id?: string | null;
+            /**
+             * Format: int32
+             * @description How many intermediates may follow it. Default: no limit for a root, 0 for an intermediate.
+             */
+            path_len?: number | null;
+            /** @description The DNS names it may issue for, and every name under them. */
+            permitted_dns?: string[];
+            subject: components["schemas"]["NewSubject"];
+            /**
+             * Format: int32
+             * @description Default 3650 for a root, 1825 for an intermediate (at most 25 and 10 years). An intermediate never outlives
+             *     its parent.
+             */
+            validity_days?: number | null;
+        };
         /** @description Body of `PUT /v1/me/avatar`. */
         NewAvatar: {
             /**
@@ -3369,6 +3676,18 @@ export interface components {
              *     and scales the chosen file to a small square before it sends it.
              */
             avatar: string;
+        };
+        NewCertificate: {
+            /** @description The certificate request (PEM `CERTIFICATE REQUEST`), signed by the key the certificate is for. */
+            csr: string;
+            names?: components["schemas"]["CertificateNames"] | null;
+            /** @description `server` (default), `client` or `server_client`. */
+            profile?: string | null;
+            /**
+             * Format: int32
+             * @description Default 90, at most 398. Never past the authority's own end.
+             */
+            validity_days?: number | null;
         };
         NewConnection: {
             /** @description One of the provider's sign-in methods. */
@@ -3681,6 +4000,17 @@ export interface components {
             max_views: number;
             pasted?: components["schemas"]["PastedValue"] | null;
             secret?: components["schemas"]["SharedSecret"] | null;
+        };
+        /** @description The parts of a distinguished name people fill in. */
+        NewSubject: {
+            /** @example Acme Root CA */
+            common_name: string;
+            /** @description Two-letter country code. */
+            country?: string | null;
+            locality?: string | null;
+            organization?: string | null;
+            organizational_unit?: string | null;
+            state?: string | null;
         };
         NewSync: {
             auto_sync?: boolean;
@@ -4578,6 +4908,13 @@ export interface components {
         };
         Restriction: {
             restricted: boolean;
+        };
+        Revocation: {
+            /**
+             * @description `unspecified` (default), `key_compromise`, `ca_compromise`, `affiliation_changed`, `superseded`,
+             *     `cessation_of_operation` or `privilege_withdrawn`.
+             */
+            reason?: string | null;
         };
         /** @description One agent whose MCP access was revoked. */
         RevokedAgentClient: {
@@ -6223,6 +6560,65 @@ export interface operations {
             };
             /** @description Unsupported media type */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_certificate_issuance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Issuance id */
+                issuance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The issuance: the authority's wrapped key and chain, and the certificate or list to sign */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12781,6 +13177,683 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_certificate_authorities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorityList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_certificate_authority: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAuthority"];
+            };
+        };
+        responses: {
+            /** @description Made and active */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Authority"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_certificate_authority: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Authority id (`ca_...`) */
+                ca_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The authority */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Authority"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    issue_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The issuing authority (`ca_...`) */
+                ca_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCertificate"];
+            };
+        };
+        responses: {
+            /** @description Issued */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCertificate"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_certificate_authority_chain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Authority id (`ca_...`) */
+                ca_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PEM, the authority first and the root last */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pem-certificate-chain": string;
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_certificate_revocation_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Authority id (`ca_...`) */
+                ca_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description DER */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pkix-crl": number[];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    disable_certificate_authority: {
+        parameters: {
+            query?: {
+                /**
+                 * @description For an intermediate: `cessation_of_operation` (the default), `key_compromise`, `ca_compromise`,
+                 *     `superseded`, `affiliation_changed`, `privilege_withdrawn` or `unspecified`. A root takes none: it is on
+                 *     no list, so take it out of trust stores instead.
+                 */
+                reason?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Authority id (`ca_...`) */
+                ca_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Turned off */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Authority"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_certificates: {
+        parameters: {
+            query?: {
+                /** @description Only this authority's certificates. */
+                ca_id?: string;
+                /** @description Only certificates that are not revoked and expire within this many days (expired ones included). */
+                expires_within_days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first (soonest to expire first with `expires_within_days`) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Certificate id (`crt_...`) */
+                certificate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The certificate */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCertificate"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revoke_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Certificate id (`crt_...`) */
+                certificate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Revocation"];
+            };
+        };
+        responses: {
+            /** @description Revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCertificate"];
+                };
             };
             /** @description Invalid request */
             400: {

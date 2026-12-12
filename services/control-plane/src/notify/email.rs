@@ -283,11 +283,15 @@ fn console_link(console_url: Option<&str>, route: &str) -> Option<String> {
     Some(format!("{base}/#{slash}{route}"))
 }
 
-/// A time as an email shows it: `Thu, 03 Dec 2026 10:00:00 GMT`.
-fn when(occurred_at: &str) -> String {
+/// A time as an email shows it: in the reader's saved time zone (`Thu, 03 Dec 2026 12:00:00 IST`)
+/// when they have one Locksmith knows, else `Thu, 03 Dec 2026 10:00:00 GMT`.
+fn when(occurred_at: &str, time_zone: Option<&str>) -> String {
     let Ok(at) = OffsetDateTime::parse(occurred_at, &Rfc3339) else {
         return occurred_at.to_owned();
     };
+    if let Some(local) = time_zone.and_then(|tz| in_zone(at, tz)) {
+        return local;
+    }
     let at = at.to_offset(time::UtcOffset::UTC);
     let weekday = &at.weekday().to_string()[..3];
     let month = &at.month().to_string()[..3];
@@ -301,10 +305,27 @@ fn when(occurred_at: &str) -> String {
     )
 }
 
+/// `at` in the named IANA zone, with the zone's abbreviation (or its UTC offset where it has none).
+fn in_zone(at: OffsetDateTime, tz: &str) -> Option<String> {
+    let zone = jiff::tz::TimeZone::get(tz).ok()?;
+    let ts = jiff::Timestamp::from_second(at.unix_timestamp()).ok()?;
+    Some(
+        ts.to_zoned_datetime(zone)
+            .strftime("%a, %d %b %Y %H:%M:%S %Z")
+            .to_string(),
+    )
+}
+
 /// The email for one notification, written from the allow-listed payload only (the same words
 /// as the inbox). `workspace` is the org's name, shown so a person in several workspaces knows
-/// which one.
-pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Rendered {
+/// which one. `time_zone` is the reader's saved IANA zone, which times are shown in (GMT without
+/// one).
+pub fn render(
+    p: &Payload,
+    workspace: &str,
+    time_zone: Option<&str>,
+    console_url: Option<&str>,
+) -> Rendered {
     let Described {
         title,
         body,
@@ -312,7 +333,7 @@ pub fn render(p: &Payload, workspace: &str, console_url: Option<&str>) -> Render
         product,
     } = describe(p);
     let href = console_link(console_url, &p.link);
-    let when = when(&p.occurred_at);
+    let when = when(&p.occurred_at, time_zone);
     let by = p.actor.as_ref().map(|a| match a.kind {
         ActorType::Service => "Locksmith",
         _ => a.name.as_str(),
@@ -445,7 +466,7 @@ mod tests {
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: "/app/scan/detections".into(),
         };
-        let mail = render(&alert, "Acme", None);
+        let mail = render(&alert, "Acme", None, None);
         let shield = mail
             .inline
             .iter()
@@ -455,7 +476,7 @@ mod tests {
         assert!(mail.html.contains(&format!("cid:{}", shield.content_id)));
         assert!(!mail.html.contains("@@LS_"));
 
-        let other = render(&paused(), "Acme", None);
+        let other = render(&paused(), "Acme", None, None);
         let ids: Vec<&str> = other.inline.iter().map(|i| i.content_id.as_str()).collect();
         assert_eq!(ids, ["locksmith-logo"]);
         assert!(!other.html.contains("locksmith-shield"));
@@ -493,7 +514,7 @@ mod tests {
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: "/app/scan/detections".into(),
         };
-        let mail = render(&alert, "Dana", None);
+        let mail = render(&alert, "Dana", None, None);
         assert_eq!(
             mail.subject,
             "Action needed: Repeated failed sign-ins for dana@acme.test"
@@ -508,14 +529,19 @@ mod tests {
             count: Some(12),
             ..alert
         };
-        let mail = render(&burst, "Acme", None);
+        let mail = render(&burst, "Acme", None, None);
         assert!(mail.html.contains("Requests refused"), "{}", mail.html);
         assert!(mail.text.contains(FOOTER));
     }
 
     #[test]
     fn writes_the_subject_the_text_and_the_link() {
-        let mail = render(&paused(), "Acme", Some("https://console.example.test/"));
+        let mail = render(
+            &paused(),
+            "Acme",
+            None,
+            Some("https://console.example.test/"),
+        );
         assert_eq!(mail.subject, "Action needed: All agents are paused");
         assert_eq!(
             mail.text,
@@ -531,8 +557,29 @@ mod tests {
     }
 
     #[test]
+    fn times_are_shown_in_the_readers_saved_zone_and_gmt_without_one() {
+        let jerusalem = render(&paused(), "Acme", Some("Asia/Jerusalem"), None);
+        assert!(
+            jerusalem.text.contains("Thu, 03 Dec 2026 12:00:00 IST"),
+            "{}",
+            jerusalem.text
+        );
+        assert!(jerusalem.html.contains("12:00:00 IST"));
+        let ny = render(&paused(), "Acme", Some("America/New_York"), None);
+        assert!(
+            ny.text.contains("Thu, 03 Dec 2026 05:00:00 EST"),
+            "{}",
+            ny.text
+        );
+        for none in [None, Some("Mars/Olympus"), Some("")] {
+            let mail = render(&paused(), "Acme", none, None);
+            assert!(mail.text.contains("Thu, 03 Dec 2026 10:00:00 GMT"));
+        }
+    }
+
+    #[test]
     fn without_a_console_address_there_is_no_button() {
-        let mail = render(&paused(), "Acme", None);
+        let mail = render(&paused(), "Acme", None, None);
         assert!(!mail.html.contains("Open in Locksmith"));
         assert!(!mail.text.contains("Open in Locksmith"));
     }
@@ -542,25 +589,25 @@ mod tests {
         let mut p = paused();
         p.kind = Kind::SessionRevoked;
         p.object_name = Some("<img src=x>\r\nBcc: evil@example.test".into());
-        let mail = render(&p, "A & B", None);
+        let mail = render(&p, "A & B", None, None);
         assert!(!mail.subject.contains('\n') && !mail.subject.contains('\r'));
         assert!(mail.html.contains("&lt;img src=x&gt;"));
         assert!(!mail.html.contains("<img src=x>"));
         assert!(mail.html.contains("A &amp; B"));
         p.object_name = Some("n".repeat(500));
-        assert_eq!(render(&p, "Acme", None).subject.chars().count(), 200);
+        assert_eq!(render(&p, "Acme", None, None).subject.chars().count(), 200);
     }
 
     #[test]
     fn a_time_that_does_not_parse_is_shown_as_stored() {
         assert_eq!(
-            when("2026-12-06T23:59:59.999Z"),
+            when("2026-12-06T23:59:59.999Z", None),
             "Sun, 06 Dec 2026 23:59:59 GMT"
         );
         assert_eq!(
-            when("2026-12-03T12:00:00+02:00"),
+            when("2026-12-03T12:00:00+02:00", None),
             "Thu, 03 Dec 2026 10:00:00 GMT"
         );
-        assert_eq!(when("soon"), "soon");
+        assert_eq!(when("soon", None), "soon");
     }
 }

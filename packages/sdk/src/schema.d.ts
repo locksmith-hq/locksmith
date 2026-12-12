@@ -1148,7 +1148,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change the signed-in user's display name */
+        /** Change the signed-in user's display name or time zone */
         patch: operations["patch_me"];
         trace?: never;
     };
@@ -3221,6 +3221,11 @@ export interface components {
             issuer: string;
             /** @description How the user signed in for this request's token. */
             login: components["schemas"]["LoginMethod"];
+            /**
+             * @description The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails
+             *     show times in it. Null until a console saves one, and emails then show GMT.
+             */
+            time_zone: string | null;
             /** @description The user's public id (`usr_` and 14 characters). */
             user_id: string;
         };
@@ -4164,7 +4169,7 @@ export interface components {
             description?: string | null;
             name?: string | null;
         };
-        /** @description Body of `PATCH /v1/me`. Only the display name can change. */
+        /** @description Body of `PATCH /v1/me`: the display name and the time zone. Fields left out stay. */
         PatchMe: {
             /**
              * @description The new display name (trimmed, 1 to 100 characters), or null to go back to the name the
@@ -4173,6 +4178,12 @@ export interface components {
             display_name?: string | null;
             /** @description Refused with `403`: the email comes from the sign-in provider and cannot be changed here. */
             email?: string | null;
+            /**
+             * @description The browser's IANA time zone (`Asia/Jerusalem`), which emails then show times in, or null to
+             *     go back to GMT. A console sends it when the browser's zone differs from the saved one. Left
+             *     out, it stays.
+             */
+            time_zone?: string | null;
         };
         PatchMember: {
             role: components["schemas"]["OrgRole"];

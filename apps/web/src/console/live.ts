@@ -60,6 +60,16 @@ let currentOrg = "";
 let currentOrgRef = "";
 
 /** Remembers, in this browser only, which organization to open next time. An id is not a secret. */
+/** The browser's IANA time zone (`Asia/Jerusalem`), or undefined when it gives none. */
+function browserTimeZone(): string | undefined {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return zone && zone.length <= 64 ? zone : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function rememberOrg(orgId: string) {
   try {
     localStorage.setItem(ORG_KEY, orgId);
@@ -1329,6 +1339,13 @@ export async function load(
   if (me && !me.display_name && signedInName && signedInName !== viewer?.email && signedInName.length <= 100)
     void Promise.resolve()
       .then(() => api.setDisplayName(signedInName))
+      .catch(() => undefined);
+  // Emails cannot read the browser, so save its time zone for them whenever it differs from the saved one (a
+  // laptop that travelled, or the first sign-in). Emails show times in it; without one they show GMT.
+  const zone = browserTimeZone();
+  if (me && zone && me.time_zone !== zone)
+    void Promise.resolve()
+      .then(() => api.setTimeZone(zone))
       .catch(() => undefined);
   seed.account.askEverySignIn = me?.ask_every_sign_in ?? false;
   const rules = await Promise.resolve()

@@ -487,6 +487,8 @@ export interface Client {
   getMe(): Promise<Me>;
   /** Change the display name, or go back to the sign-in provider's with null. The email cannot be changed. */
   setDisplayName(name: string | null): Promise<Me>;
+  /** Save the browser's IANA time zone (`Asia/Jerusalem`), which emails show times in, or go back to GMT with null. */
+  setTimeZone(timeZone: string | null): Promise<Me>;
   /** Set the signed-in user's picture (an image data URL), or remove it with null. */
   setMyAvatar(avatar: string | null): Promise<Me>;
   /** Set a project's picture (project admins), or remove it with null. */
@@ -787,6 +789,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     setOrgIcon: async (icon) => (await run(c.PUT("/v1/orgs/current/icon", { body: { icon } }))).icon,
     getMe: () => run(c.GET("/v1/me")),
     setDisplayName: (display_name) => run(c.PATCH("/v1/me", { body: { display_name } })),
+    setTimeZone: (time_zone) => run(c.PATCH("/v1/me", { body: { time_zone } })),
     setMyAvatar: (avatar) =>
       avatar === null ? run(c.DELETE("/v1/me/avatar")) : run(c.PUT("/v1/me/avatar", { body: { avatar } })),
     setProjectAvatar: (project_id, avatar) =>

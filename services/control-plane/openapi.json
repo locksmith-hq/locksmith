@@ -2545,6 +2545,13 @@
             "$ref": "#/components/schemas/LoginMethod",
             "description": "How the user signed in for this request's token."
           },
+          "time_zone": {
+            "description": "The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails\nshow times in it. Null until a console saves one, and emails then show GMT.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "user_id": {
             "description": "The user's public id (`usr_` and 14 characters).",
             "type": "string"
@@ -2557,6 +2564,7 @@
           "display_name",
           "avatar",
           "login",
+          "time_zone",
           "ask_every_sign_in",
           "issuer",
           "created_at"
@@ -5093,7 +5101,7 @@
       },
       "PatchMe": {
         "additionalProperties": false,
-        "description": "Body of `PATCH /v1/me`. Only the display name can change.",
+        "description": "Body of `PATCH /v1/me`: the display name and the time zone. Fields left out stay.",
         "properties": {
           "display_name": {
             "description": "The new display name (trimmed, 1 to 100 characters), or null to go back to the name the\nsign-in provider gives. Left out, it stays.",
@@ -5104,6 +5112,13 @@
           },
           "email": {
             "description": "Refused with `403`: the email comes from the sign-in provider and cannot be changed here.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "time_zone": {
+            "description": "The browser's IANA time zone (`Asia/Jerusalem`), which emails then show times in, or null to\ngo back to GMT. A console sends it when the browser's zone differs from the saved one. Left\nout, it stays.",
             "type": [
               "string",
               "null"
@@ -13632,7 +13647,7 @@
             "description": "Service unavailable"
           }
         },
-        "summary": "Change the signed-in user's display name",
+        "summary": "Change the signed-in user's display name or time zone",
         "tags": [
           "me"
         ]

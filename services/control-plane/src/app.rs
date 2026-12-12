@@ -148,6 +148,7 @@ pub struct AppState {
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
+    flags: Arc<dyn ls_flags::FlagReader>,
 }
 
 impl AppState {
@@ -174,6 +175,7 @@ impl AppState {
             agent_oauth: None,
             mailer: None,
             single: None,
+            flags: Arc::new(ls_flags::Flags::code_defaults()),
         }
     }
 
@@ -364,6 +366,18 @@ impl AppState {
     pub fn with_mailer(mut self, mailer: Arc<dyn Mailer>) -> Self {
         self.mailer = Some(mailer);
         self
+    }
+
+    /// Read release toggles from `flags` (a hosted build's store). Without one, every flag answers with the
+    /// default written in the code.
+    pub fn with_flags(mut self, flags: Arc<dyn ls_flags::FlagReader>) -> Self {
+        self.flags = flags;
+        self
+    }
+
+    /// The release toggles.
+    pub fn flags(&self) -> &Arc<dyn ls_flags::FlagReader> {
+        &self.flags
     }
 
     /// The mail transport, if one is configured.

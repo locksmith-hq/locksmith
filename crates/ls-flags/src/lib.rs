@@ -18,7 +18,7 @@ mod eval;
 mod flag;
 mod source;
 
-pub use cache::{DEFAULT_REFRESH, DEFAULT_TIMEOUT, Flags};
+pub use cache::{DEFAULT_REFRESH, DEFAULT_TIMEOUT, FlagReader, Flags};
 pub use eval::{ErrorCode, Evaluation, FlagType, Reason, evaluate};
 pub use flag::{Flag, FlagError, FlagKind, FlagSet, FlagState, validate_key};
 pub use source::{CodeDefaults, FlagSource, SourceError, StaticSource};

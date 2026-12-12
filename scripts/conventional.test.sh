@@ -31,6 +31,7 @@ notes() {
 * docs: support the latest beta in SECURITY.md by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1029
 * test(e2e-web): find the member row by email by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1028
 * Link the landing page by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1016
+* design-system: version packages by @github-actions[bot] in https://github.com/locksmith-hq/locksmith/pull/933
 
 ## New Contributors
 * @someone made their first contribution in https://github.com/locksmith-hq/locksmith/pull/1016

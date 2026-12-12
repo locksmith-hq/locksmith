@@ -41,7 +41,7 @@ TITLE = re.compile(
     r"^(?P<type>[a-z]+)(?:\((?P<scope>[^()\s]+)\))?(?P<bang>!)?: (?P<subject>\S.*)$"
 )
 ENTRY = re.compile(
-    r"^\* (?P<title>.+?) by @\S+(?:, @\S+)*(?: and @\S+)? in (?P<url>https://\S+/pull/(?P<num>\d+))$"
+    r"^\* (?P<title>.+?) by @(?P<author>\S+?)(?:, @\S+)*(?: and @\S+)? in (?P<url>https://\S+/pull/(?P<num>\d+))$"
 )
 HEADING = re.compile(r"^#{2,3} (?P<name>.+?)\s*$")
 
@@ -89,7 +89,8 @@ def entries(notes):
             heading = h["name"]
             continue
         e = ENTRY.match(line.strip())
-        if e:
+        # The design system's version pull requests (changesets, by GitHub Actions): the kit has its own changelog.
+        if e and e["author"] != "github-actions[bot]":
             yield e["title"], e["url"], e["num"], heading
 
 

@@ -61,16 +61,19 @@ pub struct LoginArgs {
     /// the pod's service account token; mount a projected token with the policy audience).
     #[arg(long, env = ls_connector::WORKLOAD_TOKEN_FILE_ENV, requires = "workload")]
     pub token_file: Option<std::path::PathBuf>,
-    /// Control plane base URL (`https`, or `http` on loopback only). Agent and workload login.
+    /// Control plane base URL (`https`, or `http` on loopback only). Agent and workload login;
+    /// with `--user`, where the sign-in service's address is read from (unless --issuer).
     #[arg(long, env = CONTROL_PLANE_ENV)]
     pub control_plane_url: Option<String>,
     /// Gateway base URL (`https`, or `http` on loopback only). Agent and workload login.
     #[arg(long, env = GATEWAY_ENV)]
     pub gateway_url: Option<String>,
     /// OIDC issuer URL for `--user` (Keycloak realm layout; `https`, or `http` on loopback).
+    /// Default: the one the server at --control-plane-url publishes.
     #[arg(long, env = "LOCKSMITH_OIDC_ISSUER", requires = "user")]
     pub issuer: Option<String>,
-    /// OAuth client id for `--user` (the issuer client must allow the device grant).
+    /// OAuth client id for `--user` (the issuer client must allow the device grant with PKCE).
+    /// Default: `smith-cli`, the bundled sign-in service's client.
     #[arg(long, env = "LOCKSMITH_OIDC_CLIENT_ID", requires = "user")]
     pub client_id: Option<String>,
 }
@@ -82,6 +85,64 @@ pub enum Workload {
     Github,
     /// Kubernetes projected service account token file.
     Kubernetes,
+}
+
+/// `smith kms <operation> <key>`: run an operation with a KMS key through the gateway. The key
+/// never leaves the gateway; inputs and outputs are base64, as the gateway takes them.
+#[derive(Args)]
+pub struct KmsArgs {
+    /// encrypt, decrypt, re_encrypt, generate_data_key, sign, verify, generate_mac or verify_mac.
+    pub operation: String,
+    /// The key's id from the console (`kms_...`).
+    pub key: String,
+    /// Base64 plaintext to encrypt.
+    #[arg(long)]
+    pub plaintext: Option<String>,
+    /// Base64 ciphertext to decrypt or re-encrypt.
+    #[arg(long)]
+    pub ciphertext: Option<String>,
+    /// Base64 encryption context; the same context is needed again to decrypt.
+    #[arg(long)]
+    pub context: Option<String>,
+    /// Base64 context for the new ciphertext of `re_encrypt` (default: --context).
+    #[arg(long)]
+    pub new_context: Option<String>,
+    /// Base64 message to sign, verify or MAC.
+    #[arg(long)]
+    pub message: Option<String>,
+    /// Base64 signature to verify.
+    #[arg(long)]
+    pub signature: Option<String>,
+    /// Base64 MAC to verify.
+    #[arg(long)]
+    pub mac: Option<String>,
+}
+
+pub fn kms(a: KmsArgs) -> Result<ExitCode, Fail> {
+    let st = State::load_fresh()?;
+    let mut body = serde_json::Map::new();
+    for (name, v) in [
+        ("plaintext", a.plaintext),
+        ("ciphertext", a.ciphertext),
+        ("context", a.context),
+        ("new_context", a.new_context),
+        ("message", a.message),
+        ("signature", a.signature),
+        ("mac", a.mac),
+    ] {
+        if let Some(v) = v {
+            body.insert(name.to_owned(), v.into());
+        }
+    }
+    let out = ls_connector::kms_call(
+        &st,
+        a.key.trim(),
+        a.operation.trim(),
+        &serde_json::Value::Object(body),
+    )?;
+    // The answer is JSON either way: base64 fields and the key version.
+    println!("{out}");
+    Ok(ExitCode::Ok)
 }
 
 #[derive(Args)]
@@ -156,7 +217,7 @@ fn enrollment_secret() -> Result<SecretString, Fail> {
 
 pub fn login(json: bool, a: LoginArgs) -> Result<ExitCode, Fail> {
     if a.user {
-        return crate::user_login::run(json, a.issuer, a.client_id);
+        return crate::user_login::run(json, a.issuer, a.client_id, a.control_plane_url);
     }
     let (Some(control_plane_url), Some(gateway_url)) = (&a.control_plane_url, &a.gateway_url)
     else {

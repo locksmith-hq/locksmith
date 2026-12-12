@@ -4117,6 +4117,11 @@ export interface components {
             primary_version: number;
             /** Format: uuid */
             project_id: string;
+            /**
+             * @description The key's public id (`kms_...`), the id agents are given. New tokens name
+             *     `ls_kms::token_key_id` of it, never `key_id`.
+             */
+            public_id: string;
             spec: string;
             /** @description `enabled`, `disabled` or `pending_deletion`. Only `enabled` carries versions. */
             state: string;
@@ -7680,7 +7685,7 @@ export interface operations {
                 "X-Locksmith-Org": string;
             };
             path: {
-                /** @description Key id */
+                /** @description The key's public id (`kms_...`), or its uuid */
                 key_id: string;
             };
             cookie?: never;

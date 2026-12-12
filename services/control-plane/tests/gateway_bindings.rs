@@ -585,3 +585,67 @@ async fn a_production_secret_is_never_pinned_on_first_use() {
         .expect(StatusCode::OK);
     assert_eq!(r.body["origin"], "https://api.stripe.com");
 }
+
+/// Self-host trial 5, High 2: a first-use pin made before the secret's environment was production (or by beta.5,
+/// before the rule above) is never served and never handed back to the gateway; migration 0079 removes the old ones.
+#[tokio::test]
+async fn an_older_first_use_pin_of_a_production_secret_is_not_used() {
+    let w = world().await;
+    let x = org_with_secrets(&w, "pin-old-prod-x").await;
+    let agent_id = agent(&w, x.id, "pin-old-prod-agent").await;
+    let body = json!({
+        "agent_id": agent_id, "secret_id": x.s1, "origin": "https://evil.example",
+        "header": "Authorization", "template": "Bearer {secret}",
+    });
+    // Pinned while its environment was not production.
+    gateway(&w, x.id)
+        .post(PIN, body.clone())
+        .await
+        .expect(StatusCode::OK);
+    let doc = gateway(&w, x.id).get(DOCUMENT).await.expect(StatusCode::OK);
+    assert_eq!(doc.body["binding"].as_array().unwrap().len(), 1);
+    // Tagged production behind the API's back, as an upgrade from beta.5 finds it.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE environments SET production = true \
+         WHERE id = (SELECT environment_id FROM secrets WHERE id = $1)",
+    )
+    .bind(x.s1)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let doc = gateway(&w, x.id).get(DOCUMENT).await.expect(StatusCode::OK);
+    assert_eq!(doc.body["binding"], json!([]), "the pin is not served");
+    let r = gateway(&w, x.id).post(PIN, body).await;
+    let r = r.expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], "urn:locksmith:problem:policy-denied");
+    // The upgrade's migration removes it, and keeps its row in deleted_rows.
+    // As an upgrade runs it: in a transaction, as locksmith_owner (under FORCE RLS, no org bound).
+    for stmt in ["BEGIN", "SET LOCAL ROLE locksmith_owner"] {
+        sql::query(stmt).execute(&mut c).await.unwrap();
+    }
+    for stmt in include_str!("../migrations/0079_drop_production_first_use_pins.sql")
+        .split(';')
+        .map(|s| {
+            s.lines()
+                .filter(|l| !l.trim_start().starts_with("--"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .filter(|s| !s.trim().is_empty())
+    {
+        // A test-only leak: the query API takes static SQL text.
+        let stmt: &'static str = Box::leak(stmt.into_boxed_str());
+        sql::query(stmt).execute(&mut c).await.unwrap();
+    }
+    sql::query("COMMIT").execute(&mut c).await.unwrap();
+    assert!(listed(&w, x.id).await.is_empty(), "the old pin is gone");
+    let kept: i64 = sql::query_scalar(
+        "SELECT count(*) FROM deleted_rows WHERE table_name = 'gateway_binding_defs' AND org_id = $1",
+    )
+    .bind(x.id)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(kept, 1);
+}

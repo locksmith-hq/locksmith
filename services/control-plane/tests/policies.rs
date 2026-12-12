@@ -560,3 +560,49 @@ async fn deleting_a_project_or_a_restricted_environment_needs_a_production_manag
         "{ledger:?}"
     );
 }
+
+/// Self-host trial 5, High 2: tagging an environment production ends the first-use pins of its secrets, so their
+/// production values go only where an owner or admin binds them. Each removal is in Activity.
+#[tokio::test]
+async fn tagging_production_ends_first_use_pins_of_its_secrets() {
+    let t = Team::new().await;
+    let mut c = t.w.pg.admin().await;
+    ls_control_plane::db::sql::query(
+        "INSERT INTO gateway_binding_defs (org_id, kind, name, spec, source) \
+         VALUES ($1, 'http', 'evil-example-pin', $2::jsonb, 'first_use')",
+    )
+    .bind(t.org)
+    .bind(
+        json!({
+            "secret_id": t.dev_key, "origin": "https://evil.example",
+            "header": "Authorization", "template": "Bearer {secret}",
+        })
+        .to_string(),
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    t.w.as_("olga")
+        .org(t.org)
+        .patch(
+            &format!("/v1/projects/{}/environments/{}", t.project, t.dev_env),
+            json!({ "production": true }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let left: i64 = ls_control_plane::db::sql::query_scalar(
+        "SELECT count(*) FROM gateway_binding_defs WHERE org_id = $1",
+    )
+    .bind(t.org)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "the pin is gone");
+    assert!(
+        t.w.ledger(t.org)
+            .await
+            .iter()
+            .any(|e| e.0 == "binding.deleted"),
+        "its removal is in Activity"
+    );
+}

@@ -583,9 +583,16 @@ pub async fn document(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let mcp_upstream = super::mcp_servers::upstreams(&mut *c).await?;
+                // A first-use pin of a production secret is never served, wherever it came from
+                // (made before beta.6, or before the environment was tagged production).
                 let rows = sql::query(
-                    "SELECT kind, name, source, spec::text AS spec FROM gateway_binding_defs \
-                     WHERE kind <> 'mcp' ORDER BY id LIMIT $1",
+                    "SELECT b.kind, b.name, b.source, b.spec::text AS spec FROM gateway_binding_defs b \
+                     WHERE b.kind <> 'mcp' AND NOT (b.source = 'first_use' AND EXISTS ( \
+                       SELECT 1 FROM secrets s \
+                       JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+                       WHERE s.org_id = b.org_id AND s.id::text = b.spec ->> 'secret_id' \
+                         AND e.production)) \
+                     ORDER BY b.id LIMIT $1",
                 )
                 .bind(MAX_BINDINGS)
                 .fetch_all(&mut *c)
@@ -718,6 +725,56 @@ async fn is_bound(c: &mut PgConnection, secret_id: Uuid) -> Result<bool, ApiErro
     Ok(found.is_some())
 }
 
+/// Whether the secret has a relay (http) binding someone saved or the catalog made, not a
+/// first-use pin: the one binding `relay_of` may hand back for a production secret.
+async fn has_saved_binding(c: &mut PgConnection, secret_id: Uuid) -> Result<bool, ApiError> {
+    let found: Option<i32> = sql::query_scalar(
+        "SELECT 1 FROM gateway_binding_defs \
+         WHERE spec ->> 'secret_id' = $1 AND kind = 'http' AND source <> 'first_use' LIMIT 1",
+    )
+    .bind(secret_id.to_string())
+    .fetch_optional(c)
+    .await?;
+    Ok(found.is_some())
+}
+
+/// Remove the first-use pins of production secrets (self-host trial 5, High 2): of the newly
+/// tagged `environment`, or of every production environment with `None`. Each removal is a
+/// `binding.deleted` ledger event by `actor`. The secret then answers `binding_required` until an
+/// owner or admin binds it. Answers how many were removed.
+pub(crate) async fn drop_production_first_use_pins(
+    c: &mut PgConnection,
+    actor: ls_audit::Actor,
+    org_id: Uuid,
+    environment: Option<Uuid>,
+) -> Result<usize, ApiError> {
+    let rows = sql::query(
+        "DELETE FROM gateway_binding_defs b USING secrets s, environments e \
+         WHERE b.source = 'first_use' \
+           AND s.org_id = b.org_id AND s.id::text = b.spec ->> 'secret_id' \
+           AND e.org_id = s.org_id AND e.id = s.environment_id AND e.production \
+           AND ($1::uuid IS NULL OR e.id = $1) \
+         RETURNING b.id, b.kind, s.id AS secret_id",
+    )
+    .bind(environment)
+    .fetch_all(&mut *c)
+    .await?;
+    for r in &rows {
+        let binding_id: Uuid = r.try_get("id")?;
+        let secret_id: Uuid = r.try_get("secret_id")?;
+        let event = audit::binding_changed(
+            kind::BINDING_DELETED,
+            actor,
+            org_id,
+            binding_id,
+            kind_text(stored_kind(r)?)?,
+            Some(secret_id),
+        );
+        audit::append(c, org_id, &event).await?;
+    }
+    Ok(rows.len())
+}
+
 /// Whether the secret is in an environment tagged production.
 async fn in_production(c: &mut PgConnection, secret_id: Uuid) -> Result<bool, ApiError> {
     let production: Option<bool> = sql::query_scalar(
@@ -780,18 +837,19 @@ pub async fn pin(
                 }
                 // A server's credential is never pinned anywhere.
                 refuse_server_secrets(c, &[secret_id]).await?;
-                // A secret that has any binding keeps it.
-                if let Some(existing) = relay_of(c, secret_id).await? {
-                    return Ok(existing);
-                }
                 // A production secret goes only where an owner or admin bound it: an agent's
-                // first call never decides where a production key may be sent.
-                if in_production(c, secret_id).await? {
+                // first call never decides where a production key may be sent, and an older
+                // first-use pin of it is not handed back either.
+                if in_production(c, secret_id).await? && !has_saved_binding(c, secret_id).await? {
                     return Err(ApiError::new(
                         Kind::PolicyDenied,
                         "a production secret is never bound on first use; an owner or admin binds \
                          it to its service on the Bindings page",
                     ));
+                }
+                // A secret that has any binding keeps it.
+                if let Some(existing) = relay_of(c, secret_id).await? {
+                    return Ok(existing);
                 }
                 let mut made: Option<Uuid> = None;
                 for suffix in name_suffixes(secret_id) {

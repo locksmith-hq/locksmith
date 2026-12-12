@@ -329,6 +329,15 @@ pub async fn patch(
                         Some(environment_id),
                     )
                     .await?;
+                    // ...and first-use pins of its secrets end: a production key goes only where
+                    // an owner or admin bound it.
+                    super::gateway_bindings::drop_production_first_use_pins(
+                        c,
+                        org.actor(),
+                        org.org_id,
+                        Some(environment_id),
+                    )
+                    .await?;
                 }
                 let event = audit::environment_event(
                     kind::ENVIRONMENT_CHANGED,

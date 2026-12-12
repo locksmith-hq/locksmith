@@ -123,7 +123,7 @@ Read by `locksmith serve gateway` (the `gateway` service). Set them in `compose.
 | `LOCKSMITH_GATEWAY_INTERNAL_HOSTS` | *compose*: `LOCKSMITH_INTERNAL_HOSTS`; otherwise empty | The internal hosts and networks bindings may reach (see `LOCKSMITH_INTERNAL_HOSTS`). A wrong entry stops the gateway at start, naming this setting. |
 | `LOCKSMITH_GATEWAY_PUBLIC_URL` | unset | The gateway's public `https` URL. Set, MCP clients that call the gateway's `/mcp` are told where to sign in. |
 | `LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER` | the gateway forwards `/v1/oauth` to the server | The agent sign-in issuer MCP clients should use, when they reach the server's `/v1/oauth` directly. Needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. |
-| `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS` | loopback and the host of `LOCKSMITH_GATEWAY_PUBLIC_URL` | More host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header, for agents that reach the gateway under another name. From 0.1.1 the host of `LOCKSMITH_GATEWAY_PUBLIC_URL` is always accepted; on 0.1.0 add it here. |
+| `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS` | loopback only | Public host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header. Add the gateway's public host name when agents use its MCP endpoint. From 0.1.1 the host of `LOCKSMITH_GATEWAY_PUBLIC_URL` is accepted by itself, so list only other names. |
 
 <!-- settings-reference:end -->
 

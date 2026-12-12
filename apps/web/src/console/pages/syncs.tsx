@@ -24,6 +24,7 @@ import { providerIcon } from "@locksmith/integrations";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { pollingAllowed, send } from "../live";
+import { members } from "../data";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
 
@@ -47,13 +48,22 @@ const ERRORS: Record<string, string> = {
   transient: "The other system did not answer. Run it again.",
   unsupported: "This system cannot be synced to yet.",
   egress_denied:
-    "The other system's address is private or internal. On a self-hosted install, list its host in LOCKSMITH_INTERNAL_HOSTS and have a workspace owner or admin save the connection; otherwise use its public address.",
+    "The other system's address is private or internal. On a self-hosted install, list its host in LOCKSMITH_INTERNAL_HOSTS and have a workspace owner or admin press Save again on the connection; otherwise use its public address.",
   decrypt: "A value could not be opened. Save it again, then run the sync.",
   some_keys_failed: "Some keys could not be written; the others were.",
   gateway_unavailable: "The gateway did not answer. Run it again.",
   gateway_malformed: "The gateway gave an answer Locksmith could not read. Run it again.",
   gateway_setup: "Locksmith is not set up to reach the gateway. Ask whoever runs it to set the gateway address.",
 };
+
+/** A connection to a self-hosted instance: one of its settings is an address. */
+const pointsSomewhere = (c: Pick<Connection, "config">) => Object.values(c.config).some((v) => /^https?:\/\//.test(v));
+
+/**
+ * Whether the viewer is a workspace owner or admin (the first member is the viewer). Only their save lets a
+ * connection's syncs reach this install's internal hosts; another manager's save would take that away.
+ */
+const workspaceAdmin = () => ["Owner", "Admin"].includes(members[0]?.role ?? "");
 
 const errorText = (code: string | null | undefined) => (code ? (ERRORS[code] ?? `It failed (${code}).`) : "");
 
@@ -485,6 +495,25 @@ export function LiveSyncs({ project, say }: PageProps) {
     return () => clearInterval(t);
   }, [due, p]);
 
+  // An owner or admin saving a connection again makes its target theirs (an upgrade from beta.5 left older ones
+  // without it, and a project admin's connection never has it).
+  const [saving, setSaving] = useState<string | null>(null);
+  const saveAgain = (c: Connection) => {
+    setSaving(c.id);
+    send((r) => r.updateConnection(c.id, { config: c.config })).then(
+      (done) => {
+        setSaving(null);
+        if (!done) return;
+        setConnections((all) => all.map((x) => (x.id === done.id ? done : x)));
+        say(`Saved ${c.name}. Run its syncs again.`);
+      },
+      (e: Error) => {
+        setSaving(null);
+        say(e.message);
+      },
+    );
+  };
+
   const run = (y: LiveSync) => {
     setRunning(y.id);
     send((r) => r.runSync(p, y.id)).then(
@@ -670,6 +699,19 @@ export function LiveSyncs({ project, say }: PageProps) {
                   </TableCell>
                   <TableCell>{c.syncs}</TableCell>
                   <TableCell className="text-right">
+                    {pointsSomewhere(c) && workspaceAdmin() && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        type="button"
+                        disabled={saving === c.id}
+                        aria-label={`Save ${c.name} again`}
+                        title="Saves where this connection points, as yours: its syncs may then reach this install's internal hosts."
+                        onClick={() => saveAgain(c)}
+                      >
+                        {saving === c.id ? "Saving" : "Save again"}
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="sm"

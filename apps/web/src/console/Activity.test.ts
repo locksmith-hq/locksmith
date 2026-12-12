@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Agent, Event, Member, Secret } from "./data";
-import { auditFilterOf, matchesSample, type Lookup } from "./Activity";
+import { auditFilterOf, eventLabel, matchesSample, type Lookup } from "./Activity";
 
 const agent = (name: string, type: "person" | "service", email?: string, product?: string): Agent => ({
   name,
@@ -116,6 +116,17 @@ describe("auditFilterOf", () => {
     expect(auditFilterOf({ f: {}, q: "", scope: ["web"] }, l)).toEqual({ project: ["p2"] });
     expect(auditFilterOf({ f: { project: ["pay"] }, q: "", scope: ["web"] }, l)).toBeNull();
     expect(auditFilterOf({ f: { env: ["staging"] }, q: "", scope: ["web"] }, l)).toBeNull();
+  });
+});
+
+describe("eventLabel", () => {
+  test("a relay outcome reads as used only when the call went out", () => {
+    expect(eventLabel("relay.outcome", "ok")).toBe("Secret used");
+    expect(eventLabel("relay.outcome", "denied")).toBe("Secret use refused");
+    expect(eventLabel("relay.outcome", "no_grant")).toBe("Secret use refused");
+    expect(eventLabel("relay.outcome", "upstream_timeout")).toBe("Secret use failed");
+    expect(eventLabel("relay.denied", "no_grant")).toBe("Secret use refused");
+    expect(eventLabel("something.new", "ok")).toBe("something.new");
   });
 });
 

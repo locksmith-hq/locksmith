@@ -281,6 +281,10 @@ pub mod kind {
     /// A sync ran (outcome `ok` or `error`): the ids above, the counts written (`created`, `updated`, `deleted`,
     /// `failed`) and, when it failed, `reason`. Never a key name or a value.
     pub const INTEGRATION_SYNC_RAN: Code = Code::new("integration.sync_ran");
+    /// A sync wrote one secret's value to another system (security review 2026-12-11, M2). Targets the secret;
+    /// records the version sent, `change` (`created` or `updated` there), the sync's ids, the provider and the `host`
+    /// written to. Never the key's name or its value.
+    pub const SECRET_SYNCED: Code = Code::new("secret.synced");
     /// Security watch: a decoy secret was made (its template in `reason`; never its value).
     pub const DECOY_CREATED: Code = Code::new("decoy.created");
     /// Security watch: someone or something reached for a decoy secret. Always refused.
@@ -442,6 +446,7 @@ pub mod kind {
         INTEGRATION_SYNC_CHANGED,
         INTEGRATION_SYNC_DELETED,
         INTEGRATION_SYNC_RAN,
+        SECRET_SYNCED,
         DECOY_CREATED,
         HONEY_TRIGGERED,
         SECURITY_ALERT,
@@ -602,6 +607,8 @@ pub mod attr {
     pub const UPDATED: Code = Code::new("updated");
     pub const DELETED: Code = Code::new("deleted");
     pub const FAILED: Code = Code::new("failed");
+    /// What a sync did to one entry on the other system: `created` or `updated`.
+    pub const CHANGE: Code = Code::new("change");
     /// Which network a relayed call went to: `internal` for one of a self-hosted install's
     /// internal hosts (absent: the public internet, or a host the binding itself allows).
     pub const NETWORK: Code = Code::new("network");
@@ -707,6 +714,7 @@ pub mod attr {
         UPDATED,
         DELETED,
         FAILED,
+        CHANGE,
         NETWORK,
         RULE,
         COUNT,

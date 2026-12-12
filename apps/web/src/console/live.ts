@@ -23,6 +23,7 @@ import {
   type KmsKey,
   type KmsKeyUpdate,
   type KmsKeyVersion,
+  type ConnectionUpdate,
   type NewConnection,
   type NewSync,
   type Sync,
@@ -731,6 +732,10 @@ export const remote = {
   },
   createConnection(project: string, body: Omit<NewConnection, "project_id">): Promise<Connection> {
     return api!.createConnection({ ...body, project_id: id("project", project) });
+  },
+  /** Save a connection's settings again: an owner's or admin's save lets its syncs reach the install's internal hosts. */
+  updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection> {
+    return api!.updateConnection(connectionId, body);
   },
   deleteConnection(connectionId: string): Promise<void> {
     return api!.deleteConnection(connectionId);

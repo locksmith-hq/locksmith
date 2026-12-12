@@ -852,6 +852,13 @@ async fn pin_first_use(relay: &Relay, agent_id: Uuid, candidate: &Binding) -> Re
         }
         Ok(_) | Err(crate::pin::PinError::Refused) => Err(denied()),
         Err(crate::pin::PinError::Production) => {
+            // The grant may have ended since the cached read above (a production tag revokes grants a non-manager
+            // gave): the missing grant is the reason to give, not the missing binding.
+            let now = time::OffsetDateTime::now_utc();
+            match relay.grants.grants_uncached(agent_id).await {
+                Ok(g) if !allows_relay(&g, candidate.secret_id, now) => return Err(no_grant()),
+                _ => {}
+            }
             tracing::info!("first-use pin refused: the secret is in production");
             Err(Failure::new(
                 Outcome::Denied,
@@ -3804,6 +3811,28 @@ mod tests {
             );
             h.assert_attempts_closed();
         }
+    }
+
+    /// Self-host trial 5, Medium 7: a production tag revokes the grant, but the gateway's cached grant set still has
+    /// it. The control plane refuses the pin as production; the fresh read says why: no grant.
+    #[tokio::test]
+    async fn a_grant_revoked_since_the_cached_read_answers_no_grant_not_binding_required() {
+        let pinner = StubPinner::new(PinAnswer::Production);
+        let h = harness(pin_setup(pinner.clone())).await;
+        let (status, raw) = h.relay_get(UNBOUND, "https://pin.test/x").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(String::from_utf8_lossy(&raw).contains("binding_required"));
+        // Revoked: the cache (TTL in front of the stub) still serves the old set to step 3.
+        h.grants.set(AGENT, Vec::new());
+        let (status, raw) = h.relay_get(UNBOUND, "https://pin.test/x").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(
+            String::from_utf8_lossy(&raw).contains("\"no_grant\""),
+            "{}",
+            String::from_utf8_lossy(&raw)
+        );
+        assert_eq!(h.kms_calls().await, 0, "nothing decrypted");
+        h.assert_attempts_closed();
     }
 
     #[test]

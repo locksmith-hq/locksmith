@@ -109,10 +109,28 @@ async fn create_then_unchanged_then_update() {
         (plan.count(Action::Unchanged), plan.count(Action::Update)),
         (1, 1)
     );
-    runtime::apply_sync(&p, &Scope::new(), &plan, &want2, &r.managed, fast())
+    let r2 = runtime::apply_sync(&p, &Scope::new(), &plan, &want2, &r.managed, fast())
         .await
         .unwrap();
     assert_eq!(p.value("B").as_deref(), Some("changed"));
+    // What was written, for the audit trail: the two creates, then only the changed key.
+    let written = |r: &runtime::Report| {
+        r.written
+            .iter()
+            .map(|w| (w.remote.clone(), w.local.clone(), w.created))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        written(&r),
+        vec![
+            ("A".to_owned(), Some("A".to_owned()), true),
+            ("B".to_owned(), Some("B".to_owned()), true)
+        ]
+    );
+    assert_eq!(
+        written(&r2),
+        vec![("B".to_owned(), Some("B".to_owned()), false)]
+    );
 }
 
 #[tokio::test]

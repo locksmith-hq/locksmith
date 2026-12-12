@@ -1075,6 +1075,31 @@ pub fn integration_event(kind: Code, actor: Actor, f: &IntegrationFacts) -> Even
     admin(kind, actor, Target::Org(f.org_id), integration_attrs(f))
 }
 
+/// `secret.synced`: a sync wrote `secret`'s `version` to the other system (`change`: created or updated there), at
+/// `host` when the provider's address is known.
+pub fn secret_synced(
+    actor: Actor,
+    f: &IntegrationFacts,
+    secret: Uuid,
+    version: u32,
+    change: Code,
+    host: Option<&Host>,
+) -> Event {
+    let mut attrs = integration_attrs(f)
+        .int(attr::VERSION, i64::from(version))
+        .code(attr::CHANGE, change);
+    if let Some(h) = host {
+        attrs = attrs.host(attr::HOST, h.clone());
+    }
+    Event {
+        kind: kind::SECRET_SYNCED,
+        actor,
+        target: Some(Target::Secret(secret)),
+        outcome: outcome::OK,
+        attrs,
+    }
+}
+
 /// What one sync run did, in counts.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RunCounts {
@@ -1090,6 +1115,7 @@ pub fn integration_sync_ran(
     f: &IntegrationFacts,
     counts: RunCounts,
     failure: Option<Code>,
+    host: Option<&Host>,
 ) -> Event {
     let mut attrs = integration_attrs(f)
         .int(attr::CREATED, counts.created)
@@ -1098,6 +1124,9 @@ pub fn integration_sync_ran(
         .int(attr::FAILED, counts.failed);
     if let Some(r) = failure {
         attrs = attrs.code(attr::REASON, r);
+    }
+    if let Some(h) = host {
+        attrs = attrs.host(attr::HOST, h.clone());
     }
     Event {
         kind: kind::INTEGRATION_SYNC_RAN,

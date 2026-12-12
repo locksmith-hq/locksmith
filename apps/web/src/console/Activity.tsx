@@ -74,6 +74,7 @@ const KIND_LABEL: Record<string, string> = {
   "integration.sync_changed": "Sync changed",
   "integration.sync_deleted": "Sync removed",
   "integration.sync_ran": "Sync ran",
+  "secret.synced": "Secret sent by a sync",
   "kms.key_created": "Key created",
   "kms.key_changed": "Key changed",
   "kms.key_rotated": "Key rotated",
@@ -256,6 +257,19 @@ export function auditFilterOf(p: Picks, l: Lookup, now = Date.now() / 1000): Aud
   return out;
 }
 
+/** Gateway outcomes that are a policy refusal: nothing was sent (as the gateway's `Outcome::is_denial`). */
+const REFUSALS = new Set(["no_grant", "grants_unavailable", "denied", "denied_address"]);
+
+/**
+ * A row's words: the code's label, except that a relay outcome which is not `ok` never reads as "Secret used". A
+ * first-use pin the API refused, say, closes its attempt as `denied`: nothing was sent.
+ */
+export function eventLabel(kind: string, outcome: string): string {
+  if (kind === "relay.outcome" && outcome !== "ok" && outcome !== "pending")
+    return REFUSALS.has(outcome) ? "Secret use refused" : "Secret use failed";
+  return KIND_LABEL[kind] ?? kind;
+}
+
 // Sample events say what happened in words; these are the words of each group.
 const SAMPLE_GROUP: Record<string, string> = {
   "Secret used": "Secret use (gateway)",
@@ -332,7 +346,7 @@ const Log = ({ events, empty = "Nothing in the ledger yet." }: { events: Event[]
   ) : (
     <ol className="m-0 list-none p-0" aria-label="Activity">
       {events.map((e) => {
-        const label = KIND_LABEL[e.label] ?? e.label;
+        const label = eventLabel(e.label, e.outcome);
         const kind =
           e.outcome === "pending"
             ? "pending"

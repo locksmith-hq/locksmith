@@ -46,6 +46,18 @@ pub struct RunReport {
     /// The remote names this sync manages after the run.
     #[serde(default)]
     pub managed: Vec<String>,
+    /// Each secret whose value the run wrote (an older gateway sends none).
+    #[serde(default)]
+    pub written: Vec<WrittenSecret>,
+}
+
+/// One secret a run wrote to the other system: by id and version, never its name or value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WrittenSecret {
+    pub secret_id: Uuid,
+    pub version: u32,
+    /// `created` or `updated` on the other system.
+    pub change: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -160,6 +160,7 @@ pub struct AppState {
     ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
     ca_signer: Option<Arc<dyn crate::pki::CaSigner>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
+    deliverer: Option<Arc<dyn crate::delivery::Deliverer>>,
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
@@ -191,6 +192,7 @@ impl AppState {
             ca_keys: None,
             ca_signer: None,
             sync_runner: None,
+            deliverer: None,
             agent_oauth: None,
             mailer: None,
             single: None,
@@ -405,6 +407,16 @@ impl AppState {
 
     pub fn sync_runner(&self) -> Option<&Arc<dyn SyncRunner>> {
         self.sync_runner.as_ref()
+    }
+
+    /// Where deliveries with a saved credential are sent from (the gateway, [`crate::delivery`]).
+    pub fn with_deliverer(mut self, deliverer: Arc<dyn crate::delivery::Deliverer>) -> Self {
+        self.deliverer = Some(deliverer);
+        self
+    }
+
+    pub fn deliverer(&self) -> Option<&Arc<dyn crate::delivery::Deliverer>> {
+        self.deliverer.as_ref()
     }
 
     pub fn seal_keys(&self) -> Option<&Arc<dyn SealKeySource>> {

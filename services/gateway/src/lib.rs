@@ -17,6 +17,7 @@ pub mod bindings_publish;
 pub mod client_meta;
 pub mod config;
 pub mod decrypt;
+pub mod delivery;
 pub mod egress;
 pub mod git;
 pub mod grants;

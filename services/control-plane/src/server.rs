@@ -273,6 +273,13 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        match crate::delivery::GatewayDeliverer::new(url, token) {
+            Ok(g) => state = state.with_deliverer(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
     }
     match config.gateway_service_token {
         Some(token) => state = state.with_service_token(ServiceToken::new(token)),

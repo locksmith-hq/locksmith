@@ -325,8 +325,12 @@ impl Database {
         let pool = self.pool.clone();
         let used = self.used.clone();
         tokio::spawn(async move {
+            // The first probe always runs (a start has usually just migrated, so the database is awake), so `/readyz`
+            // turns ready without waiting for a request. After that an on-demand probe runs only while requests use
+            // the database, and an idle one keeps its last answer.
+            let mut probed = false;
             loop {
-                if on_demand && !used.within(ON_DEMAND_WINDOW) {
+                if on_demand && probed && !used.within(ON_DEMAND_WINDOW) {
                     tokio::time::sleep(every).await;
                     continue;
                 }
@@ -334,6 +338,7 @@ impl Database {
                     .await
                     .is_ok_and(|r| r.is_ok());
                 readiness.reachable.store(ok, Ordering::Release);
+                probed = probed || ok;
                 tokio::time::sleep(every).await;
             }
         })
@@ -451,5 +456,66 @@ impl DbReadiness {
 impl Readiness for DbReadiness {
     fn is_ready(&self) -> bool {
         self.is_migrated() && self.is_reachable()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_use_counts_only_within_its_window() {
+        let used = LastUse::new();
+        assert!(!used.within(Duration::from_secs(3600)), "never used");
+        used.mark();
+        assert!(used.within(ON_DEMAND_WINDOW));
+
+        // A use made at the first millisecond of a clock started twice the window ago is past it.
+        let start = Instant::now()
+            .checked_sub(ON_DEMAND_WINDOW * 2)
+            .expect("the monotonic clock runs longer than four minutes");
+        let old = LastUse {
+            start,
+            at_ms: AtomicU64::new(1),
+        };
+        assert!(!old.within(ON_DEMAND_WINDOW));
+    }
+
+    fn unreachable() -> Database {
+        let url: SecretString = "postgres://nobody@127.0.0.1:1/none".to_owned().into();
+        Database::connect_lazy(
+            connect_options(&url).unwrap(),
+            PoolSettings {
+                acquire_timeout: Duration::from_millis(200),
+                ..PoolSettings::default()
+            },
+        )
+    }
+
+    async fn touch(db: &Database) {
+        let _: Result<(), sql::Error> = db
+            .without_org(|c| {
+                Box::pin(async move { sql::query("SELECT 1").execute(c).await.map(|_| ()) })
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn background_work_is_not_a_use_and_request_work_is() {
+        let db = unreachable();
+        touch(&db.for_background()).await;
+        assert!(
+            !db.used_within(ON_DEMAND_WINDOW),
+            "a background job does not count"
+        );
+        touch(&db).await;
+        assert!(
+            db.used_within(ON_DEMAND_WINDOW),
+            "request work counts, even when it fails"
+        );
+        assert!(
+            db.for_background().used_within(ON_DEMAND_WINDOW),
+            "both handles share one record"
+        );
     }
 }

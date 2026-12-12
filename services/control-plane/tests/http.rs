@@ -216,3 +216,18 @@ async fn an_unsigned_request_with_a_public_id_is_refused_without_the_database() 
         StatusCode::UNAUTHORIZED
     );
 }
+
+/// A made-up bearer token is no credential either: it does not verify, so the id is not looked up
+/// and the request is refused without the database.
+#[tokio::test]
+async fn a_made_up_token_with_a_public_id_is_refused_without_the_database() {
+    let req = Request::builder()
+        .uri("/v1/projects/prj_83nuRe423j3Xn4/environments")
+        .header("authorization", "Bearer x")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        status(common::unreachable_app(), req).await,
+        StatusCode::UNAUTHORIZED
+    );
+}

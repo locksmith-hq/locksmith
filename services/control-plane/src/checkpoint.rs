@@ -248,6 +248,7 @@ pub struct CheckpointJob {
     db: Database,
     signer: Arc<dyn CheckpointSigner>,
     schedule: Schedule,
+    on_demand: bool,
 }
 
 impl CheckpointJob {
@@ -256,7 +257,16 @@ impl CheckpointJob {
             db,
             signer,
             schedule,
+            on_demand: false,
         }
+    }
+
+    /// With an on-demand database (`LOCKSMITH_DB_ON_DEMAND=1`), run a pass only within
+    /// [`crate::db::ON_DEMAND_WINDOW`] of a request that used the database, so the job never wakes a paused one.
+    /// Pass it a [`Database::for_background`] handle, so its own passes do not count as a use.
+    pub fn on_demand(mut self, on: bool) -> Self {
+        self.on_demand = on;
+        self
     }
 
     /// Examine every org with a chain once, checkpointing those that are due. Orgs another pass
@@ -308,6 +318,9 @@ impl CheckpointJob {
             loop {
                 tick.tick().await;
                 if !readiness.is_migrated() {
+                    continue;
+                }
+                if self.on_demand && !self.db.used_within(crate::db::ON_DEMAND_WINDOW) {
                     continue;
                 }
                 if let Err(e) = self.run_pass().await {

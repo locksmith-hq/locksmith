@@ -227,7 +227,8 @@ where
                 );
             }
             Some(
-                CheckpointJob::new(database.clone(), signer, Schedule::default())
+                CheckpointJob::new(database.for_background(), signer, Schedule::default())
+                    .on_demand(on_demand)
                     .spawn(readiness.clone()),
             )
         }
@@ -475,7 +476,7 @@ where
             );
             tracing::info!("one-workspace install: sign-up is invite-only");
             Some(tokio::spawn(crate::install::announce_setup(
-                database.clone(),
+                database.for_background(),
                 readiness.clone(),
                 single,
                 console,

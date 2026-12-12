@@ -3,6 +3,7 @@ import { DAY, NOW } from "../kit";
 import {
   SAMPLE_AUTHORITIES as A,
   SAMPLE_CERTIFICATES as C,
+  algorithmName,
   authorityStatus,
   canIssue,
   canSignIntermediate,
@@ -83,4 +84,10 @@ test("on sample data, making, issuing and revoking change the rows", async () =>
   expect(certStatus(c)).toBe("Valid");
   const r = await revoke(c.id, "superseded");
   expect(certStatus(r)).toBe("Revoked");
+});
+
+test("key names read as people write them", () => {
+  expect(algorithmName("ml-dsa-65")).toBe("ML-DSA-65");
+  expect(algorithmName("rsa-3072")).toBe("RSA 3072");
+  expect(algorithmName("ecdsa-p384")).toBe("ECDSA P-384");
 });

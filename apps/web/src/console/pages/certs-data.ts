@@ -111,7 +111,7 @@ const label = (list: [string, string, ...string[]][], id: string | null | undefi
   list.find((x) => x[0] === id)?.[1] ?? id ?? "";
 /** "ml-dsa-65" -> "ML-DSA-65", "rsa-3072" -> "RSA 3072": an algorithm or a certificate's key, as people write it. */
 export const algorithmName = (id: string) =>
-  label(ALGORITHMS, id) ||
+  ALGORITHMS.find((x) => x[0] === id)?.[1] ??
   id
     .replace(/^rsa-(\d+)$/, "RSA $1")
     .replace(/^ecdsa-p(\d+)$/, "ECDSA P-$1")

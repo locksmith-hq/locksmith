@@ -340,9 +340,10 @@ fn shaped(path: &str, pattern: &str) -> bool {
     }
 }
 
-/// Writes that stay open while `changes` is stopped: signing in and out, the person's own
-/// settings, reading notices, and every write that makes a workspace safer or lifts a hold
-/// (revoking, blocking, pausing, removing).
+/// Writes that stay open while `changes` is stopped: signing in and out, getting a locked-out
+/// member signed in, the person's own settings, reading notices, and every write that makes a
+/// workspace safer or lifts a hold (revoking, rotating a leaked secret, blocking, pausing,
+/// removing access). Deleting the workspace itself stays refused: a hold keeps every row.
 pub fn changes_exempt(method: &Method, path: &str) -> bool {
     const ANY: &[&str] = &[
         "/v1/auth",
@@ -375,6 +376,16 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         (Method::DELETE, "/v1/agent-scope-grants/*"),
         (Method::DELETE, "/v1/projects/*/production-access/*"),
         (Method::POST, "/v1/mcp/clients/*/revoke"),
+        (Method::DELETE, "/v1/agents/*"),
+        (Method::POST, "/v1/agents/*/enrollment-secret"),
+        (Method::DELETE, "/v1/workload-identities/*"),
+        (Method::DELETE, "/v1/gateway-bindings/*"),
+        (Method::DELETE, "/v1/connections/*"),
+        (
+            Method::POST,
+            "/v1/orgs/current/members/*/password-reset-link",
+        ),
+        (Method::POST, "/v1/orgs/current/members/*/sign-in-pass"),
     ];
     ANY.iter().any(|p| under(path, p)) || SHAPED.iter().any(|(m, p)| m == method && shaped(path, p))
 }
@@ -513,7 +524,30 @@ mod tests {
         assert!(!open(Method::POST, "/v1/projects"));
         assert!(!open(Method::PATCH, "/v1/orgs/current/members/u1"));
         assert!(!open(Method::PATCH, "/v1/orgs/o1"));
-        assert!(!open(Method::DELETE, "/v1/orgs/o1"));
+        assert!(
+            !open(Method::DELETE, "/v1/orgs/o1"),
+            "deleting the workspace stays refused"
+        );
+        for (m, p) in [
+            (Method::DELETE, "/v1/agents/a1"),
+            (Method::POST, "/v1/agents/a1/enrollment-secret"),
+            (Method::DELETE, "/v1/workload-identities/w1"),
+            (Method::DELETE, "/v1/gateway-bindings/b1"),
+            (Method::DELETE, "/v1/connections/c1"),
+            (
+                Method::POST,
+                "/v1/orgs/current/members/u1/password-reset-link",
+            ),
+            (Method::POST, "/v1/orgs/current/members/u1/sign-in-pass"),
+        ] {
+            assert!(
+                open(m.clone(), p),
+                "{m} {p} revokes access or signs someone in"
+            );
+        }
+        assert!(!open(Method::PATCH, "/v1/connections/c1"));
+        assert!(!open(Method::PUT, "/v1/gateway-bindings/b1"));
+        assert!(!open(Method::POST, "/v1/agents/a1/grants"));
         assert!(!open(Method::POST, "/v1/shares"));
         assert!(
             !open(Method::POST, "/v1/mesh"),

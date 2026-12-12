@@ -664,11 +664,6 @@ async fn exchange(
     let redirect_uri = field("redirect_uri").unwrap_or_default().to_owned();
     let verifier = SecretString::from(field("code_verifier").unwrap_or_default().to_owned());
     let signer_state = state.clone();
-    // No agent signs in to a workspace whose holds stop agents; the code stays unused.
-    let holds = state.hold_gate().holds(state, org_id).await?;
-    if holds.stopping(crate::holds::stop::AGENTS).is_some() {
-        return Err(super::agents::held_error().into());
-    }
     let (minted, secret) = state
         .db()
         .with_org(org_id, move |c| {
@@ -696,6 +691,16 @@ async fn exchange(
                 let challenge: String = row.try_get("code_challenge")?;
                 if !clients::pkce_matches(verifier.expose_secret(), &challenge) {
                     return Err(TokenError::Grant("code_verifier does not match"));
+                }
+                // Only once the code and its verifier are proven: no agent signs in to a
+                // workspace whose holds stop agents, and the refusal rolls back, so the code
+                // stays unused. A forged code learns nothing about the workspace's holds.
+                if crate::holds::active(&mut *c, org_id)
+                    .await?
+                    .stopping(crate::holds::stop::AGENTS)
+                    .is_some()
+                {
+                    return Err(super::agents::held_error().into());
                 }
                 let agent_id: Uuid = row.try_get("agent_id")?;
                 let (secret, hash) = agents::new_enrollment(org_id, agent_id).await?;

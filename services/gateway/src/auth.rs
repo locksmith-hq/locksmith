@@ -364,6 +364,16 @@ impl AgentAuth {
         access.check_agent(agent_id, jti).await.map_err(refused)
     }
 
+    /// Whether the gateway may use a key for this org's agents: refused with
+    /// [`AuthError::Held`] while a hold stops the relay (a reached quota). Every path that
+    /// relays a request with a key runs it after the agent was checked.
+    pub async fn check_relay(&self) -> Result<(), AuthError> {
+        let Some(access) = &self.access else {
+            return Ok(());
+        };
+        access.check_relay().await.map_err(refused)
+    }
+
     fn lock(&self) -> MutexGuard<'_, KeyState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -871,6 +881,7 @@ mod tests {
             paused: false,
             revoked: [jti].into(),
             blocked: Default::default(),
+            agents_held: false,
             relay_held: false,
         });
         assert_eq!(a.verify(&t).await, Err(AuthError::Revoked));
@@ -883,6 +894,7 @@ mod tests {
             paused: true,
             revoked: Default::default(),
             blocked: Default::default(),
+            agents_held: false,
             relay_held: false,
         });
         assert_eq!(a.verify(&token(&s)).await, Err(AuthError::Paused));
@@ -897,6 +909,29 @@ mod tests {
         src.fail.store(false, Ordering::SeqCst);
         src.set(AccessState::default());
         assert!(a.verify(&t).await.is_ok(), "resume restores the same token");
+
+        // A reached quota stops only the relay: the token still verifies (MCP, grants, the
+        // Postgres listener keep working), and only a relay is refused.
+        src.set(AccessState {
+            relay_held: true,
+            ..AccessState::default()
+        });
+        assert!(a.verify(&t).await.is_ok(), "a quota leaves sign-in working");
+        assert_eq!(a.check_access(Uuid::nil(), None).await, Ok(()));
+        assert_eq!(a.check_relay().await, Err(AuthError::Held));
+
+        // A suspension stops every agent request.
+        src.set(AccessState {
+            agents_held: true,
+            ..AccessState::default()
+        });
+        assert_eq!(a.verify(&t).await, Err(AuthError::Held));
+        src.set(AccessState::default());
+        assert_eq!(
+            a.check_relay().await,
+            Ok(()),
+            "lifting the hold restores the relay"
+        );
     }
 
     /// A blocked agent is refused by `verify`, but the MCP endpoint's check lets it in, marked
@@ -925,6 +960,7 @@ mod tests {
             paused: false,
             revoked: Default::default(),
             blocked: [agent].into(),
+            agents_held: false,
             relay_held: false,
         });
         assert_eq!(a.verify(&t).await, Err(AuthError::Blocked));
@@ -936,6 +972,7 @@ mod tests {
             paused: true,
             revoked: Default::default(),
             blocked: [agent].into(),
+            agents_held: false,
             relay_held: false,
         });
         assert_eq!(
@@ -969,6 +1006,7 @@ mod tests {
             paused: true,
             revoked: Default::default(),
             blocked: Default::default(),
+            agents_held: false,
             relay_held: false,
         });
         assert_eq!(a.verify(&token(&s)).await, Err(AuthError::Paused));

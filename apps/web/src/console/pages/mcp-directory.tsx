@@ -18,7 +18,8 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@locksmith-hq/ui/sheet";
-import type { McpCatalogEntry, McpRegistryServer, McpServer } from "@locksmith/control-plane-client";
+import type { McpCatalogEntry, McpProbe, McpRegistryServer, McpServer } from "@locksmith/control-plane-client";
+import { Spinner } from "@locksmith-hq/ui/spinner";
 import { ExternalLink } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "../kit";
@@ -52,6 +53,8 @@ export function McpDirectory({
   onConnect,
   searchRegistry,
   onConnectRegistry,
+  probe,
+  onConnectProbed,
   onCustom,
   onClose,
 }: {
@@ -64,6 +67,10 @@ export function McpDirectory({
   searchRegistry?: (q: string) => Promise<McpRegistryServer[]>;
   /** Connect a registry server: the caller opens a custom server's form, filled in. */
   onConnectRegistry?: (e: McpRegistryServer) => void;
+  /** Try an address pasted in the search box: how the server signs in, and what is known about it. */
+  probe?: (url: string) => Promise<McpProbe>;
+  /** Connect an address that was tried: the caller opens a custom server's form, filled in. */
+  onConnectProbed?: (p: McpProbe) => void;
   /** Add a server by its address. */
   onCustom: () => void;
   onClose: () => void;
@@ -89,7 +96,28 @@ export function McpDirectory({
       clearTimeout(t);
     };
   }, [q, searchRegistry]);
-  const shown = catalog.filter((e) => matches(e, q));
+  const [trying, setTrying] = useState(false);
+  const [tried, setTried] = useState<{ url: string; problem?: string; oauth?: string } | null>(null);
+  const address = /^https:\/\/\S+$/i.test(q.trim()) ? q.trim() : null;
+  const tryAddress = (url: string) => {
+    if (!probe) return;
+    setTrying(true);
+    setTried(null);
+    probe(url).then(
+      (p) => {
+        setTrying(false);
+        const known = p.catalog_key ? catalog.find((e) => e.catalog_key === p.catalog_key) : undefined;
+        if (known) setPicked(known);
+        else if (p.sign_in === "oauth") setTried({ url, oauth: p.display_name });
+        else onConnectProbed?.(p);
+      },
+      (e: Error) => {
+        setTrying(false);
+        setTried({ url, problem: e.message });
+      },
+    );
+  };
+  const shown = address ? [] : catalog.filter((e) => matches(e, q));
   const connected = (e: McpCatalogEntry) => servers.filter((s) => s.catalog_key === e.catalog_key).length;
   return (
     <>
@@ -109,11 +137,38 @@ export function McpDirectory({
                 autoFocus
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
-                placeholder="Search servers"
+                placeholder="Search servers, or paste an https address"
                 aria-label="Search servers"
               />
             </InputGroup>
-            {shown.length === 0 && registry.length === 0 && (
+            {address && probe && (
+              <section aria-label="This address" className="grid gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="justify-start"
+                  disabled={trying}
+                  onClick={() => tryAddress(address)}
+                >
+                  {trying ? <Spinner /> : <Icon name="plus" />}
+                  {trying ? "Trying the address…" : "Try this address"}
+                </Button>
+                <p className="m-0 text-[12px] text-muted-foreground">
+                  The gateway connects with no credential to find out how the server signs in, its name and its tools.
+                </p>
+                {tried?.url === address && tried.problem && (
+                  <p role="alert" className="m-0 text-[13px] text-destructive">
+                    {tried.problem.charAt(0).toUpperCase() + tried.problem.slice(1)}
+                  </p>
+                )}
+                {tried?.url === address && tried.oauth && (
+                  <p role="status" className="m-0 text-[13px]">
+                    {tried.oauth} signs users in with OAuth, which Locksmith does not support yet.
+                  </p>
+                )}
+              </section>
+            )}
+            {!address && shown.length === 0 && registry.length === 0 && (
               <EmptyState kind="no-results" size="compact" title="No server matches">
                 Try another name, or add a custom server.
               </EmptyState>
@@ -152,7 +207,7 @@ export function McpDirectory({
                 </section>
               );
             })}
-            {registry.length > 0 && (
+            {!address && registry.length > 0 && (
               <section aria-label="From the MCP Registry" className="grid gap-1">
                 <h3 className="m-0 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
                   From the MCP Registry

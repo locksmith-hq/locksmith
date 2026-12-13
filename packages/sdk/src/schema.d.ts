@@ -1512,6 +1512,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp-servers/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try an MCP server's address before connecting it
+         * @description Owners and admins. The gateway tries the URL with no credential: the answer says whether the server needs no sign-in (with its tools), a key or an OAuth sign-in, and what the curated directory or the MCP Registry knows about that URL. Nothing is saved but the audited try. A URL that cannot be reached is a `422` with the reason.
+         */
+        post: operations["probe_mcp_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-servers/{server_id}": {
         parameters: {
             query?: never;
@@ -4510,6 +4530,31 @@ export interface components {
             reachable: boolean;
             server_id: string;
         };
+        McpProbe: {
+            /** @description The curated directory's entry for this URL: connect it with this `catalog_key`. */
+            catalog_key: string | null;
+            /** @description A name to show, from the directory, the registry or the host. */
+            display_name: string;
+            registry: components["schemas"]["McpRegistryServer"] | null;
+            sign_in: components["schemas"]["McpSignIn"];
+            /** @description A free slug made from that name. */
+            slug: string;
+            /** @description The tools it listed when it needs no sign-in; empty otherwise. */
+            tools: components["schemas"]["McpProbeTool"][];
+            url: string;
+        };
+        McpProbeRequest: {
+            /** @description The server's streamable HTTP endpoint, `https` only. */
+            url: string;
+        };
+        /** @description A tool an open server listed. */
+        McpProbeTool: {
+            description: string | null;
+            destructive_hint: boolean | null;
+            name: string;
+            read_only_hint: boolean | null;
+            title: string | null;
+        };
         McpRegistryList: {
             items: components["schemas"]["McpRegistryServer"][];
             /**
@@ -4663,6 +4708,11 @@ export interface components {
             serving: boolean;
             slug: string;
         };
+        /**
+         * @description How the server signs agents in, as the try found it.
+         * @enum {string}
+         */
+        McpSignIn: "none" | "key" | "oauth";
         McpTool: {
             /**
              * Format: date-time
@@ -4746,7 +4796,7 @@ export interface components {
          *     (phase `outcome`, outcome `error`; the gateway's hop error slugs).
          * @enum {string}
          */
-        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_timeout" | "redaction_failed" | "internal";
+        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "redaction_failed" | "internal";
         /** @description The signed-in user's profile. */
         Me: {
             /** @description The user asks for a code by email at every sign-in (`PUT /v1/me/sign-in-code/setting`). */
@@ -13417,6 +13467,93 @@ export interface operations {
             };
             /** @description Email verification required */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    probe_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpProbe"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

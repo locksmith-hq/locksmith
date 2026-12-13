@@ -13,7 +13,7 @@ use super::extract::ApiQuery;
 use super::responses::ListErrors;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
-use crate::db::sql::{self, Row};
+use crate::db::sql::{self, PgRow, Row};
 use crate::mcp_registry;
 use crate::problem::ApiError;
 
@@ -68,6 +68,35 @@ pub struct McpRegistryList {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub mirrored_at: Option<time::OffsetDateTime>,
+}
+
+/// The columns [`server_of`] reads.
+pub(crate) const COLUMNS: &str = "key, name, title, description, version, url, website_url, repository_url, header, \
+                                  header_secret, header_hint, icon, icon_type";
+
+/// One mirrored row as the API serves it.
+pub(crate) fn server_of(r: &PgRow) -> Result<McpRegistryServer, ApiError> {
+    let name: String = r.try_get("name")?;
+    let icon: Option<Vec<u8>> = r.try_get("icon")?;
+    let icon_type: Option<String> = r.try_get("icon_type")?;
+    Ok(McpRegistryServer {
+        listing_id: r.try_get("key")?,
+        publisher: mcp_registry::publisher(&name),
+        name,
+        title: r.try_get("title")?,
+        description: r.try_get("description")?,
+        version: r.try_get("version")?,
+        url: r.try_get("url")?,
+        website_url: r.try_get("website_url")?,
+        repository_url: r.try_get("repository_url")?,
+        header: r.try_get("header")?,
+        header_is_credential: r.try_get("header_secret")?,
+        header_hint: r.try_get("header_hint")?,
+        icon: match (icon, icon_type) {
+            (Some(b), Some(t)) => Some(format!("data:{t};base64,{}", B64.encode(b))),
+            _ => None,
+        },
+    })
 }
 
 /// `%`, `_` and `\` as themselves in a `LIKE` pattern.
@@ -133,30 +162,10 @@ pub async fn list(
                     sql::query_scalar("SELECT max(mirrored_at) FROM mcp_registry_servers")
                         .fetch_one(&mut *c)
                         .await?;
-                let mut items = Vec::with_capacity(rows.len());
-                for r in rows {
-                    let name: String = r.try_get("name")?;
-                    let icon: Option<Vec<u8>> = r.try_get("icon")?;
-                    let icon_type: Option<String> = r.try_get("icon_type")?;
-                    items.push(McpRegistryServer {
-                        listing_id: r.try_get("key")?,
-                        publisher: mcp_registry::publisher(&name),
-                        name,
-                        title: r.try_get("title")?,
-                        description: r.try_get("description")?,
-                        version: r.try_get("version")?,
-                        url: r.try_get("url")?,
-                        website_url: r.try_get("website_url")?,
-                        repository_url: r.try_get("repository_url")?,
-                        header: r.try_get("header")?,
-                        header_is_credential: r.try_get("header_secret")?,
-                        header_hint: r.try_get("header_hint")?,
-                        icon: match (icon, icon_type) {
-                            (Some(b), Some(t)) => Some(format!("data:{t};base64,{}", B64.encode(b))),
-                            _ => None,
-                        },
-                    });
-                }
+                let items = rows
+                    .iter()
+                    .map(server_of)
+                    .collect::<Result<Vec<_>, ApiError>>()?;
                 Ok::<_, ApiError>(McpRegistryList { items, mirrored_at })
             })
         })

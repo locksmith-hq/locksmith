@@ -1280,6 +1280,10 @@ pub enum McpUpstreamReason {
     SecretUnusable,
     UpstreamError,
     UpstreamUnsupported,
+    /// The upstream refused the credential (HTTP 401 or 403).
+    UpstreamUnauthorized,
+    /// The upstream wants an OAuth sign-in, which the gateway does not drive.
+    UpstreamOauthRequired,
     UpstreamTimeout,
     RedactionFailed,
     Internal,
@@ -1301,6 +1305,8 @@ impl McpUpstreamReason {
             Self::SecretUnusable => Code::new("secret_unusable"),
             Self::UpstreamError => Code::new("upstream_error"),
             Self::UpstreamUnsupported => Code::new("upstream_unsupported"),
+            Self::UpstreamUnauthorized => Code::new("upstream_unauthorized"),
+            Self::UpstreamOauthRequired => Code::new("upstream_oauth_required"),
             Self::UpstreamTimeout => Code::new("upstream_timeout"),
             Self::RedactionFailed => Code::new("redaction_failed"),
             Self::Internal => Code::new("internal"),

@@ -29,6 +29,7 @@ pub(crate) mod integrations;
 mod internal;
 pub(crate) mod kms;
 mod mcp;
+pub mod mcp_probe;
 pub mod mcp_registry;
 pub mod mcp_servers;
 mod me;
@@ -156,6 +157,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(mcp_servers::set_icon))
         .routes(routes!(mcp_servers::check_connection))
+        .routes(routes!(mcp_probe::probe))
         .routes(routes!(mcp_servers::tools))
         .routes(routes!(mcp_servers::review))
         .routes(routes!(mcp_servers::rules, mcp_servers::create_rule))

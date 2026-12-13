@@ -269,6 +269,14 @@ const ENTRIES: &[Entry] = &[
     ),
 ];
 
+/// The entry served at this URL, a trailing `/` either way.
+pub fn by_url(url: &str) -> Option<&'static Entry> {
+    let want = url.trim_end_matches('/');
+    ENTRIES
+        .iter()
+        .find(|e| e.url.trim_end_matches('/').eq_ignore_ascii_case(want))
+}
+
 /// The entry with this key.
 pub fn find(key: &str) -> Option<&'static Entry> {
     ENTRIES.iter().find(|e| e.key == key)

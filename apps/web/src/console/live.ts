@@ -585,6 +585,9 @@ export const remote = {
   checkMcpServerConnection(serverId: string) {
     return api!.checkMcpServerConnection(serverId);
   },
+  probeMcpServer(url: string) {
+    return api!.probeMcpServer(url);
+  },
   setMcpServerIcon(serverId: string, icon: string | null) {
     return api!.setMcpServerIcon(serverId, icon);
   },

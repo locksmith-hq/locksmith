@@ -169,6 +169,7 @@ export type McpClient = components["schemas"]["McpClient"];
 /** A server the org can connect from the catalog: its URL and credential shape. */
 export type McpCatalogEntry = components["schemas"]["McpCatalogEntry"];
 export type McpRegistryServer = components["schemas"]["McpRegistryServer"];
+export type McpProbe = components["schemas"]["McpProbe"];
 /** An upstream MCP server the org connected. Its credential names a secret, never a value. */
 export type McpServer = components["schemas"]["McpServer"];
 export type NewMcpServer = components["schemas"]["NewMcpServer"];
@@ -513,6 +514,8 @@ export interface Client {
   updateMcpServer(serverId: string, body: McpServerPatch): Promise<McpServer>;
   /** Owners, admins and the server's stewards: the gateway checks the server now; returns it with its new status. */
   checkMcpServerConnection(serverId: string): Promise<McpServer>;
+  /** Owners and admins: the gateway tries an address with no credential and says how the server signs in. */
+  probeMcpServer(url: string): Promise<McpProbe>;
   /** A custom server's logo: a PNG, JPEG or WebP data URL, or `null` to remove it. Owners and admins only. */
   setMcpServerIcon(serverId: string, icon: string | null): Promise<McpServer>;
   deleteMcpServer(serverId: string): Promise<void>;
@@ -899,6 +902,7 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       run(c.PATCH("/v1/mcp-servers/{server_id}", { params: { path: { server_id } }, body })),
     checkMcpServerConnection: (server_id) =>
       run(c.POST("/v1/mcp-servers/{server_id}/connection-check", { params: { path: { server_id } } })),
+    probeMcpServer: (url) => run(c.POST("/v1/mcp-servers/probe", { body: { url } })),
     setMcpServerIcon: (server_id, icon) =>
       run(c.PUT("/v1/mcp-servers/{server_id}/icon", { params: { path: { server_id } }, body: { icon } })),
     deleteMcpServer: async (server_id) => {

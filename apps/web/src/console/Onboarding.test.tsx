@@ -22,13 +22,12 @@ beforeEach(() => {
   })) as unknown as typeof window.matchMedia;
 });
 
-it("shows the steps with the next one's action first", () => {
+it("shows each step in a few words with its action", () => {
   render(<Onboarding workspace="acme" steps={steps} />);
   expect(screen.getByRole("heading", { name: "Onboarding to Locksmith" })).toBeTruthy();
   expect(screen.getByRole("progressbar", { name: "1 of 3 onboarding steps done" })).toBeTruthy();
-  expect(screen.getByText("About b")).toBeTruthy();
-  expect(screen.queryByText("About c")).toBeNull();
   expect(screen.getByRole("link", { name: "Do b" }).getAttribute("href")).toBe("#/b");
+  expect(screen.queryByText("About b")).toBeNull();
 });
 
 it("folds into the ring and opens again", () => {

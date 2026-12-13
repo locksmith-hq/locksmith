@@ -63,6 +63,16 @@ export function useOnboardingSteps(i: { secrets: Secret[]; agents: Agent[]; memb
 
 const two = (n: number) => String(n).padStart(2, "0");
 
+// The panel is small, so each step gets a few words and a one-word action; the page it opens explains the rest.
+const SHORT: Record<string, [string, string]> = {
+  secret: ["Add a secret", "Add"],
+  connect: ["Connect an AI tool", "Connect"],
+  access: ["Give an agent access", "Grant"],
+  invite: ["Invite a user", "Invite"],
+  "sign-in": ["Turn on 2FA or SSO", "Set up"],
+};
+const short = (s: SetupStep) => SHORT[s.id] ?? [s.title, s.action];
+
 export function Onboarding({
   workspace,
   steps,
@@ -146,16 +156,14 @@ export function Onboarding({
       <div className="onb-scan" aria-hidden="true" />
       <header className="onb-head">
         <span className="onb-ring">
-          <ProgressRing value={(done / steps.length) * 100} size={44} label={label} tone={all ? "live" : undefined} />
+          <ProgressRing value={(done / steps.length) * 100} size={48} label={label} tone={all ? "live" : undefined} />
           <span className="onb-ring-n" aria-hidden="true">
             {done}/{steps.length}
           </span>
         </span>
         <span className="onb-titles">
           <h2 id="onb-title">Onboarding to Locksmith</h2>
-          <span className="onb-sub">
-            {all ? "Every step is done. Your agents are set up." : `Step ${two(done + 1)} of ${two(steps.length)}`}
-          </span>
+          <span className="onb-sub">{all ? "All set" : `${done} of ${steps.length} done`}</span>
         </span>
         <span className="onb-tools">
           <Button
@@ -181,7 +189,7 @@ export function Onboarding({
       {asking ? (
         <div className="onb-ask" role="alertdialog" aria-labelledby="onb-ask-title">
           <p id="onb-ask-title">
-            <b>Turn off onboarding?</b> It won't come back in this workspace. The steps stay on the pages they link to.
+            <b>Turn off onboarding?</b> It won't come back.
           </p>
           <div className="onb-ask-actions">
             <Button variant="outline" size="sm" onClick={() => setAsking(false)}>
@@ -206,15 +214,16 @@ export function Onboarding({
                 {s.done ? <Check /> : two(i + 1)}
               </span>
               <span className="onb-step-body">
-                <span className="onb-step-title">
-                  {s.title}
+                <span className="onb-step-title" title={s.title}>
+                  {short(s)[0]}
                   {s.done && <span className="sr-only"> (done)</span>}
                 </span>
-                {s === next && <span className="onb-step-text">{s.text}</span>}
               </span>
               {!s.done && (
                 <Button asChild variant={s === next ? "default" : "ghost"} size="sm" className="onb-go">
-                  <a href={s.href}>{s.action}</a>
+                  <a href={s.href} aria-label={s.action}>
+                    {short(s)[1]}
+                  </a>
                 </Button>
               )}
             </li>

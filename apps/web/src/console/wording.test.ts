@@ -88,13 +88,10 @@ test("the words it reads are what is on screen, not comments, keys or comparison
   expect(found).toEqual(["Person", "Add people", "One person here", "people"]);
 });
 
-// Strings another open pull request rewrites (#1089 reworks Settings.tsx). Drop each once that change is on main.
-const FIXED_ELSEWHERE = ["Only owners and admins change how people sign in."];
-
 test('console text says "user", never "person" or "people"', () => {
   const hits = sources(root).flatMap((file) =>
     visibleStrings(file, readFileSync(file, "utf8"))
-      .filter((s) => WORD.test(s.text) && !FIXED_ELSEWHERE.includes(s.text.trim()))
+      .filter((s) => WORD.test(s.text))
       .map((s) => `${relative(root, file)}:${s.line}: ${s.text.trim().slice(0, 120)}`),
   );
   expect(hits).toEqual([]);

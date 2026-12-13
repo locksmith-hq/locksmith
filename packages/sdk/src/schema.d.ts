@@ -3701,6 +3701,11 @@ export interface components {
          * @enum {string}
          */
         BlockDuration: "1h" | "24h" | "indefinite";
+        /**
+         * @description The directory's groups, in the order the console lists them.
+         * @enum {string}
+         */
+        Category: "developer_tools" | "data_and_analytics" | "payments" | "productivity" | "ai_and_automation";
         CertificateList: {
             items: components["schemas"]["IssuedCertificate"][];
         };
@@ -4367,12 +4372,18 @@ export interface components {
             auth: components["schemas"]["ServerAuth"];
             /** @description What `catalog_key` names when a server is connected from this entry. */
             catalog_key: string;
+            category: components["schemas"]["Category"];
             credential_hint: string;
             display_name: string;
             docs_url: string;
             header: string | null;
+            /** @description Listed but not connectable yet: the server signs in only with OAuth. */
+            oauth_only: boolean;
+            publisher: string;
+            summary: string;
             template: string | null;
             url: string;
+            website_url: string;
         };
         /** @description A client that signed in to an MCP server. Never carries a token. */
         McpClient: {

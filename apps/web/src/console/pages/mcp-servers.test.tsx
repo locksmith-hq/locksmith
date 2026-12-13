@@ -74,6 +74,26 @@ const fake = {
       template: "Bearer {secret}",
       docs_url: "https://docs.stripe.com/mcp",
       credential_hint: "A Stripe agent API key",
+      publisher: "Stripe",
+      summary: "Customers, products, payments, invoices and refunds.",
+      category: "payments" as const,
+      website_url: "https://docs.stripe.com/mcp",
+      oauth_only: false,
+    },
+    {
+      catalog_key: "notion",
+      display_name: "Notion",
+      url: "https://mcp.notion.com/mcp",
+      auth: "none" as const,
+      header: null,
+      template: null,
+      docs_url: "https://developers.notion.com/docs/mcp",
+      credential_hint: "Signs in with OAuth",
+      publisher: "Notion",
+      summary: "Search, read and update pages and databases.",
+      category: "productivity" as const,
+      website_url: "https://www.notion.com",
+      oauth_only: true,
     },
   ]),
   listMcpServers: vi.fn(async () => [server]),
@@ -122,11 +142,10 @@ afterEach(() => {
   location.hash = "";
 });
 
-test("the list shows catalog cards and connected servers; an admin turns a server off", async () => {
+test("the list shows connected servers; an admin turns a server off", async () => {
   const say = vi.fn();
   render(<McpServers say={say} />);
-  expect(await screen.findByRole("button", { name: "Connect Stripe" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: /Add custom server/ })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /Add server/ })).toBeTruthy();
   expect(await screen.findByText("GitHub")).toBeTruthy();
   await waitFor(() => expect(fake.listMcpServerTools).toHaveBeenCalledWith("s1"));
   fireEvent.click(screen.getByRole("switch", { name: "GitHub on" }));
@@ -138,8 +157,7 @@ test("a member sees the servers but no way to connect or switch them", async () 
   members[0]!.role = "Member";
   render(<McpServers say={vi.fn()} />);
   expect(await screen.findByText("GitHub")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Connect Stripe" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /Add custom server/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Add server/ })).toBeNull();
   expect(screen.getByRole("switch", { name: "GitHub on" })).toBeDisabled();
 });
 
@@ -333,9 +351,46 @@ test("an admin changes or removes a custom server's logo from its settings", asy
   await waitFor(() => expect(say).toHaveBeenCalledWith("Removed the logo of Billing tools"));
 });
 
-test("the custom server form offers a logo upload, and a catalog one does not", async () => {
+test("Add server opens the directory: search, a server's details, then its connect form", async () => {
   render(<McpServers say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Stripe" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  expect(within(panel).getByRole("region", { name: "Payments" })).toBeTruthy();
+  expect(within(panel).getByRole("button", { name: /Notion.*Soon/ })).toBeTruthy();
+  fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), { target: { value: "invoice" } });
+  expect(within(panel).queryByRole("button", { name: /Notion/ })).toBeNull();
+  fireEvent.click(within(panel).getByRole("button", { name: /Stripe/ }));
+  const detail = await screen.findByRole("dialog", { name: "Stripe" });
+  expect(within(detail).getByText(/A Stripe agent API key, kept as a secret in Locksmith/)).toBeTruthy();
+  expect(
+    within(detail)
+      .getByRole("link", { name: /Website/ })
+      .getAttribute("href"),
+  ).toBe("https://docs.stripe.com/mcp");
+  fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
   expect(await screen.findByRole("form", { name: "Connect Stripe" })).toBeTruthy();
+  // A directory server's logo comes with the directory: no upload.
   expect(screen.queryByRole("button", { name: /Upload picture/ })).toBeNull();
+});
+
+test("a server that signs in only with OAuth says so and cannot be connected yet", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Add an MCP server" })).getByRole("button", { name: /Notion/ }),
+  );
+  const detail = await screen.findByRole("dialog", { name: "Notion" });
+  expect(within(detail).getByText(/signs in with OAuth/)).toBeTruthy();
+  expect(within(detail).getByRole("button", { name: "Connect" })).toBeDisabled();
+});
+
+test("Custom server opens the form with a logo upload", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Add an MCP server" })).getByRole("button", {
+      name: /Custom server/,
+    }),
+  );
+  expect(await screen.findByRole("form", { name: "Add a custom server" })).toBeTruthy();
 });

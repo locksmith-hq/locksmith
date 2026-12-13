@@ -1,0 +1,257 @@
+// Smith MCP's directory: the side panel behind Add server. It lists the curated servers by category, each with its
+// company's mark, publisher and what it does, plus a custom server by address. Picking one opens its detail panel:
+// what it does, how the gateway signs in to it, its links, and Connect. A server that signs in only with OAuth is
+// listed so people find it, but says it cannot be connected yet.
+import { Badge } from "@locksmith-hq/ui/badge";
+import { Button } from "@locksmith-hq/ui/button";
+import { EmptyState } from "@locksmith-hq/ui/empty-state";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
+import {
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@locksmith-hq/ui/sheet";
+import type { McpCatalogEntry, McpServer } from "@locksmith/control-plane-client";
+import { ExternalLink } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Icon } from "../kit";
+import { ServerLogo } from "./mcp-logo";
+
+type Category = McpCatalogEntry["category"];
+
+/** The directory's groups, in the order the API sorts them. */
+export const CATEGORY_LABELS: Record<Category, string> = {
+  developer_tools: "Developer tools",
+  data_and_analytics: "Data and analytics",
+  payments: "Payments",
+  productivity: "Productivity",
+  ai_and_automation: "AI and automation",
+};
+
+const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[];
+
+/** Whether an entry matches the search: its name, publisher, summary or category. */
+export const matches = (e: McpCatalogEntry, q: string) => {
+  const needle = q.trim().toLowerCase();
+  if (!needle) return true;
+  return [e.display_name, e.publisher, e.summary, CATEGORY_LABELS[e.category]].some((t) =>
+    t.toLowerCase().includes(needle),
+  );
+};
+
+/** How the gateway signs in to an entry, in a few words. */
+export const signInOf = (e: McpCatalogEntry) =>
+  e.oauth_only
+    ? "OAuth"
+    : e.auth === "none"
+      ? "No sign-in"
+      : `${e.credential_hint}, sent in the ${e.header ?? "Authorization"} header`;
+
+export function McpDirectory({
+  catalog,
+  servers,
+  onConnect,
+  onCustom,
+  onClose,
+}: {
+  catalog: readonly McpCatalogEntry[];
+  /** The workspace's servers: an entry already connected says so. */
+  servers: readonly McpServer[];
+  /** Connect this entry: the caller opens its form. */
+  onConnect: (e: McpCatalogEntry) => void;
+  /** Add a server by its address. */
+  onCustom: () => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [picked, setPicked] = useState<McpCatalogEntry | null>(null);
+  const shown = catalog.filter((e) => matches(e, q));
+  const connected = (e: McpCatalogEntry) => servers.filter((s) => s.catalog_key === e.catalog_key).length;
+  return (
+    <>
+      <Sheet open={!picked} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>Add an MCP server</SheetTitle>
+            <SheetDescription>Pick a server from Smith MCP, or add one by its address.</SheetDescription>
+          </SheetHeader>
+          <SheetBody className="grid content-start gap-5">
+            <InputGroup>
+              <InputGroupAddon>
+                <Icon name="search" />
+              </InputGroupAddon>
+              <InputGroupInput
+                autoFocus
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search servers"
+                aria-label="Search servers"
+              />
+            </InputGroup>
+            {shown.length === 0 && (
+              <EmptyState kind="no-results" size="compact" title="No server matches">
+                Try another name, or add a custom server.
+              </EmptyState>
+            )}
+            {CATEGORIES.map((c) => {
+              const list = shown.filter((e) => e.category === c);
+              if (list.length === 0) return null;
+              return (
+                <section key={c} aria-label={CATEGORY_LABELS[c]} className="grid gap-1">
+                  <h3 className="m-0 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
+                    {CATEGORY_LABELS[c]}
+                  </h3>
+                  <ul className="m-0 grid list-none gap-0.5 p-0">
+                    {list.map((e) => (
+                      <li key={e.catalog_key}>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="flex h-auto w-full items-center justify-start gap-3 px-2 py-2 text-left font-normal"
+                          onClick={() => setPicked(e)}
+                        >
+                          <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={24} />
+                          <span className="grid min-w-0 flex-1 gap-0.5">
+                            <span className="truncate font-medium text-foreground">{e.display_name}</span>
+                            <span className="truncate text-[12px] text-muted-foreground">{e.summary}</span>
+                          </span>
+                          {connected(e) > 0 ? (
+                            <Badge variant="secondary">Connected</Badge>
+                          ) : (
+                            e.oauth_only && <Badge variant="outline">Soon</Badge>
+                          )}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+            <section aria-label="Custom" className="grid gap-1">
+              <h3 className="m-0 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
+                Custom
+              </h3>
+              <Button
+                type="button"
+                variant="ghost"
+                className="flex h-auto w-full items-center justify-start gap-3 px-2 py-2 text-left font-normal"
+                onClick={onCustom}
+              >
+                <span
+                  aria-hidden="true"
+                  className="grid size-6 flex-none place-items-center rounded-[5px] bg-muted text-muted-foreground"
+                >
+                  <Icon name="plus" />
+                </span>
+                <span className="grid min-w-0 flex-1 gap-0.5">
+                  <span className="truncate font-medium text-foreground">Custom server</span>
+                  <span className="truncate text-[12px] text-muted-foreground">
+                    Any remote MCP server, by its https address.
+                  </span>
+                </span>
+              </Button>
+            </section>
+          </SheetBody>
+        </SheetContent>
+      </Sheet>
+      {picked && (
+        <ServerDetail
+          entry={picked}
+          connected={connected(picked)}
+          onBack={() => setPicked(null)}
+          onConnect={() => onConnect(picked)}
+        />
+      )}
+    </>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-1">
+      <dt className="text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">{label}</dt>
+      <dd className="m-0 text-sm">{children}</dd>
+    </div>
+  );
+}
+
+/** One directory entry: what it does, how the gateway signs in, its links, and Connect. */
+export function ServerDetail({
+  entry: e,
+  connected,
+  onBack,
+  onConnect,
+}: {
+  entry: McpCatalogEntry;
+  /** How many of the workspace's servers came from this entry. */
+  connected: number;
+  onBack: () => void;
+  onConnect: () => void;
+}) {
+  const link = (href: string, text: string) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-1 underline underline-offset-3"
+    >
+      {text} <ExternalLink className="size-3" aria-hidden />
+    </a>
+  );
+  return (
+    <Sheet open onOpenChange={(o) => !o && onBack()}>
+      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
+        <SheetHeader>
+          <SheetTitle className="flex items-center gap-2.5">
+            <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={28} />
+            {e.display_name}
+          </SheetTitle>
+          <SheetDescription>{e.summary}</SheetDescription>
+        </SheetHeader>
+        <SheetBody>
+          <dl className="m-0 grid gap-5">
+            <Fact label="Publisher">{e.publisher}</Fact>
+            <Fact label="Sign-in">
+              {e.oauth_only ? (
+                <>{e.display_name} signs in with OAuth. Connecting it through the gateway is coming soon.</>
+              ) : e.auth === "none" ? (
+                "None. The server takes no credential."
+              ) : (
+                <>
+                  {e.credential_hint}, kept as a secret in Locksmith. The gateway sends it in the{" "}
+                  <span className="mono">{e.header}</span> header, so agents never hold it.
+                </>
+              )}
+            </Fact>
+            <Fact label="Tools">
+              {connected > 0
+                ? `Connected ${connected === 1 ? "once" : `${connected} times`}. Each server's Tools tab lists them.`
+                : "Listed when you connect it. Nobody can call one until you add an access rule."}
+            </Fact>
+            <Fact label="Address">
+              <span className="mono break-all">{e.url}</span>
+            </Fact>
+            <Fact label="Links">
+              <span className="flex flex-wrap gap-x-4 gap-y-1">
+                {link(e.website_url, "Website")}
+                {e.docs_url !== e.website_url && link(e.docs_url, "Documentation")}
+              </span>
+            </Fact>
+          </dl>
+        </SheetBody>
+        <SheetFooter className="flex-row border-t">
+          <Button type="button" disabled={e.oauth_only} onClick={onConnect}>
+            Connect
+          </Button>
+          <Button type="button" variant="outline" onClick={onBack}>
+            Back
+          </Button>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
+  );
+}

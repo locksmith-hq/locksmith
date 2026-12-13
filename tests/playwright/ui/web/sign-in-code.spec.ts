@@ -78,7 +78,7 @@ test("a workspace that requires a code refuses its console until the code is ent
   await expect(page.getByRole("banner", { name: "Workspace" })).toContainText(name);
 
   // Requiring the code asks the owner for one first, so they cannot shut themselves out.
-  await open(page, "#/settings");
+  await open(page, "#/settings/sign-in");
   await page.getByRole("switch", { name: "Require a code by email" }).click();
   let after = Date.now() - 1000;
   await page.getByRole("button", { name: "Save" }).click();

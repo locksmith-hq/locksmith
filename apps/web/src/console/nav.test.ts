@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { current, navModel, pageRedirect, scopeHref, type NavInput } from "./nav";
+import { current, navModel, pageRedirect, scopeHref, settingsTab, type NavInput } from "./nav";
 import { products, spaces } from "./data";
 
 const input = (over: Partial<NavInput> = {}): NavInput => ({
@@ -213,4 +213,23 @@ test("Certificates and Administration have icons of their own", () => {
   expect([...n.products, ...n.planned].find((p) => p.id === "certs")?.icon).toBe("certificate");
   // No two products, nor Administration, share an icon.
   expect(new Set([...icons, n.workspace.icon]).size).toBe(icons.length + 1);
+});
+
+test("Administration > Settings: one tab each for General, Sign-in, Single sign-on, User provisioning, Audit and Holds", () => {
+  expect(tabs("workspace", "Settings")).toEqual([
+    "#/settings",
+    "#/settings/sign-in",
+    "#/settings/sso",
+    "#/settings/scim",
+    "#/settings/audit",
+    "#/settings/holds",
+  ]);
+  expect(where("settings")).toEqual(["Administration", "Settings", "General"]);
+  expect(where("settings/sso")).toEqual(["Administration", "Settings", "Single sign-on"]);
+  expect(where("settings/nope")).toEqual(["Administration", "Settings", "General"]);
+  // A personal workspace has no holds of its own.
+  expect(tabs("workspace", "Settings", { holds: false })).not.toContain("#/settings/holds");
+  expect(settingsTab(["settings", "scim"])).toBe("scim");
+  expect(settingsTab(["settings"])).toBe("general");
+  expect(settingsTab(["settings", "nope"])).toBe("general");
 });

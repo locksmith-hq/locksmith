@@ -67,8 +67,8 @@ fails with "The sign-in service could not read the identity provider's discovery
 
 ## 3. Verify your domain
 
-Sign in as an owner or admin and open **Administration > Settings**. Under **Sign-in**, choose **Single sign-on >
-Set up**.
+Sign in as an owner or admin and open **Administration > Settings > Single sign-on** (or press ⌘K or Ctrl+K and
+type "sso"). Choose **Set up**.
 
 1. Under **Domains**, choose **Add a domain** and enter your company's email domain (for example `example.com`).
    Free email domains are refused.
@@ -97,7 +97,7 @@ so a broken provider never locks the install out.
 
 ## User provisioning
 
-With **User provisioning** (SCIM) under **Administration > Settings > Sign-in**, your directory creates and removes
+With **User provisioning** (SCIM), under **Administration > Settings > User provisioning**, your directory creates and removes
 users and groups. Give your directory the full SCIM address, which starts with your `LOCKSMITH_URL` (for example
 `https://locksmith.example.com/scim/v2`), and the token the console shows once.
 

@@ -1,0 +1,107 @@
+// What the ⌘K search lists: every page and tab the sidebar offers this viewer, plus the settings people look for by
+// name (single sign-on, SCIM, the licence...). Pure, so page-search.test.ts checks it; PageSearch.tsx draws it.
+import type { Nav } from "./nav";
+
+export interface Entry {
+  /** What the row says. */
+  title: string;
+  /** Where it is, as the sidebar names it ("Administration / Settings"). */
+  where: string;
+  href: string;
+  group: "Pages" | "Settings";
+  /** Other words that find it. */
+  keywords: string[];
+}
+
+/** Words that find a page or tab, by its address. */
+const PAGE_WORDS: Record<string, string[]> = {
+  "#/billing": ["licence", "license", "plan", "billing", "upgrade", "seats", "subscription"],
+  "#/members": ["users", "invite", "members", "roles", "team"],
+  "#/mcp": ["connect", "ai tool", "claude", "cursor", "codex", "mcp"],
+  "#/activity": ["audit", "log", "events", "history"],
+  "#/notifications": ["alerts", "inbox"],
+  "#/account": ["profile", "my account", "password", "avatar", "picture"],
+};
+
+/** Settings found by name, with the Settings tab that holds each. */
+const SETTINGS: { tab: string; title: string; keywords: string[] }[] = [
+  { tab: "general", title: "Workspace name and icon", keywords: ["rename", "logo", "region", "organization"] },
+  { tab: "general", title: "Delete workspace", keywords: ["delete", "close", "remove organization"] },
+  { tab: "sign-in", title: "Sign-in methods", keywords: ["login", "password", "google", "github"] },
+  {
+    tab: "sign-in",
+    title: "Require a code by email",
+    keywords: ["2fa", "mfa", "two-factor", "second step", "otp", "email code"],
+  },
+  {
+    tab: "sso",
+    title: "Single sign-on",
+    keywords: ["sso", "saml", "oidc", "okta", "entra", "identity provider", "idp", "domain"],
+  },
+  { tab: "scim", title: "User provisioning", keywords: ["scim", "directory", "provisioning", "sync users"] },
+  { tab: "audit", title: "Audit file export", keywords: ["audit", "export", "ledger", "download"] },
+  { tab: "audit", title: "Audit streaming", keywords: ["siem", "stream", "audit", "webhook"] },
+  { tab: "holds", title: "Holds", keywords: ["pause", "hold", "stop", "quarantine", "freeze"] },
+];
+
+export function searchEntries(nav: Nav, o: { planned: boolean }): Entry[] {
+  const out: Entry[] = [];
+  const page = (title: string, where: string, href: string, extra: string[] = []) =>
+    out.push({ title, where, href, group: "Pages", keywords: [...(PAGE_WORDS[href] ?? []), ...extra] });
+  for (const t of nav.top) page(t.label, "", t.href);
+  for (const product of [...nav.products, nav.workspace, ...(o.planned ? nav.planned : [])])
+    for (const pg of product.pages) {
+      // A page with tabs: the page (its first tab), then each other tab under it.
+      const [first, ...rest] = pg.sections;
+      if (!first) continue;
+      page(pg.label, product.name, first.href, [product.name]);
+      if (pg.id === "settings" && product === nav.workspace) continue; // its tabs are listed as settings below
+      for (const s of rest) page(s.label, `${product.name} / ${pg.label}`, s.href, [pg.label]);
+    }
+  page("User settings", "", "#/account");
+  // The settings an owner or admin looks for, on the tabs this workspace has.
+  const settings = nav.workspace.pages.find((p) => p.id === "settings");
+  for (const s of SETTINGS) {
+    const tab = settings?.sections.find((x) => x.id === s.tab);
+    if (tab)
+      out.push({
+        title: s.title,
+        where: `Administration / Settings / ${tab.label}`,
+        href: tab.href,
+        group: "Settings",
+        keywords: s.keywords,
+      });
+  }
+  return out;
+}
+
+/** An entry's value for the command menu: its title, then where it is. */
+export const valueOf = (e: Entry) => `${e.title} · ${e.where}`;
+
+/**
+ * How well a search matches an entry, for the command menu's filter: 0 hides it. Every typed word must start a word of
+ * the title, a keyword or where it is ("sso" finds Single sign-on by its keyword, never Sessions by scattered letters).
+ */
+export function matchScore(value: string, search: string, keywords: string[] = []): number {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return 1;
+  const [title = "", where = ""] = value.toLowerCase().split(" · ");
+  const starts = (text: string, w: string) => text.startsWith(w) || text.split(/[\s/-]+/).some((x) => x.startsWith(w));
+  const kw = keywords.map((k) => k.toLowerCase());
+  let score = 1;
+  for (const w of words) {
+    const s = title.startsWith(w)
+      ? 1
+      : starts(title, w)
+        ? 0.9
+        : kw.some((k) => k === w)
+          ? 0.85
+          : kw.some((k) => starts(k, w))
+            ? 0.7
+            : starts(where, w)
+              ? 0.4
+              : 0;
+    score = Math.min(score, s);
+  }
+  return score;
+}

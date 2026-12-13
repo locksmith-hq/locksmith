@@ -58,7 +58,7 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
-import { current, navModel, pageRedirect, scopeHref } from "./nav";
+import { current, navModel, pageRedirect, scopeHref, settingsTab } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
 import { Head, Icon, agentLogoOf, Logo, Switch, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
 import { Loader as KitLoader } from "@locksmith-hq/ui/loader";
@@ -83,6 +83,8 @@ import { ProjectEnvironments } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
 import { Settings } from "./Settings";
+import { PageSearch } from "./PageSearch";
+import { searchEntries } from "./page-search";
 import { Activity, ActivityLog, WorkspaceActivity } from "./Activity";
 import { Grants } from "./Grants";
 import { AgentPlatforms } from "./AgentPlatforms";
@@ -860,6 +862,8 @@ export function Console() {
     // A self-hosted install has no bill: its billing page is the licence page, when the build has one.
     billing: !selfHosted() || !!paid.billing,
     mcpRequests: "mcp/requests" in paid.pages,
+    // A personal workspace has no holds of its own.
+    holds: !(seed.live.on && seed.signInRules.personal),
   });
   const here = current(nav, route);
   // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
@@ -1254,6 +1258,7 @@ export function Console() {
                     Resume agents
                   </Button>
                 )}
+                <PageSearch entries={searchEntries(nav, { planned: !selfHosted() })} />
                 <AnnouncementMenu />
                 <NoticeMenu />
                 <Workspace at={at} limit={wsLimit} />
@@ -1371,6 +1376,7 @@ export function Console() {
                   ) : page === "settings" ? (
                     <Settings
                       key={ws.name}
+                      tab={settingsTab(route)}
                       ws={ws}
                       say={say}
                       canManage={isAdmin}

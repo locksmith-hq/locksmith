@@ -3,7 +3,7 @@
 // email, locksmith-roadmap docs/design/email-codes-and-sign-in-rules.md) and the audit export are real.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Card } from "@locksmith-hq/ui/card";
-import { Switch, warn } from "./kit";
+import { Head, Switch, warn } from "./kit";
 import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
@@ -70,6 +70,7 @@ const REGIONS: Record<string, string> = {
 const regionLabel = (code: string) => (REGIONS[code] ? `${REGIONS[code]} (${code})` : code);
 
 export function Settings({
+  tab = "general",
   ws,
   say,
   canManage = true,
@@ -77,6 +78,8 @@ export function Settings({
   holds = [],
   setHolds = () => {},
 }: {
+  /** The open tab (nav.ts SETTINGS_TABS): each shows only its own settings. */
+  tab?: string;
   ws: seed.Workspace;
   say: (note: string) => void;
   canManage?: boolean;
@@ -200,107 +203,202 @@ export function Settings({
         save();
       }}
     >
-      <div className="screen-head">
-        <div>
-          <h1>Settings</h1>
-          <p className="lede">
-            {org
-              ? `The name of ${name} and how its users sign in.`
-              : "Your personal workspace: its name and how you sign in."}
-          </p>
-        </div>
-      </div>
-
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="set-general">
-        <h2 id="set-general">General</h2>
-        <SettingRow
-          title={org && !selfHosted() ? "Organization name" : "Workspace name"}
-          about={
-            selfHosted()
-              ? "Shown in the selector at the top right."
-              : "Shown in the selector at the top right and on invoices."
-          }
-        >
-          <Input aria-label="Name" value={s.name} onChange={(e) => set("name", e.target.value)} required />
-        </SettingRow>
-        <SettingRow
-          title="Icon"
-          about="Your logo, shown beside the name in the workspace selector. PNG, JPG, SVG or WebP, up to 64 KB."
-        >
-          <span className="icon-ctl">
-            <WorkspaceIcon w={{ name: s.name || name, icon: ws.icon }} />
-            <Button asChild variant="outline" size="sm">
-              <label>
-                Upload
-                <input
-                  type="file"
-                  accept={ICON_TYPES.join(",")}
-                  className="sr-only"
-                  aria-label="Upload a workspace icon"
-                  onChange={(e) => upload(e.target.files?.[0])}
-                />
-              </label>
-            </Button>
-            {ws.icon && (
-              <Button variant="ghost" size="sm" type="button" onClick={removeIcon}>
-                Remove
-              </Button>
-            )}
-            {iconProblem && (
-              <span role="alert" className="icon-problem">
-                {iconProblem}
+      {tab === "general" && (
+        <>
+          <Head
+            title="General"
+            sub={
+              org
+                ? `The name of ${name}, its icon and where its data is kept.`
+                : "Your personal workspace: its name and icon."
+            }
+          />
+          <Card variant="panel" className="panel block" role="region" aria-label="General">
+            <SettingRow
+              title={org && !selfHosted() ? "Organization name" : "Workspace name"}
+              about={
+                selfHosted()
+                  ? "Shown in the selector at the top right."
+                  : "Shown in the selector at the top right and on invoices."
+              }
+            >
+              <Input aria-label="Name" value={s.name} onChange={(e) => set("name", e.target.value)} required />
+            </SettingRow>
+            <SettingRow
+              title="Icon"
+              about="Your logo, shown beside the name in the workspace selector. PNG, JPG, SVG or WebP, up to 64 KB."
+            >
+              <span className="icon-ctl">
+                <WorkspaceIcon w={{ name: s.name || name, icon: ws.icon }} />
+                <Button asChild variant="outline" size="sm">
+                  <label>
+                    Upload
+                    <input
+                      type="file"
+                      accept={ICON_TYPES.join(",")}
+                      className="sr-only"
+                      aria-label="Upload a workspace icon"
+                      onChange={(e) => upload(e.target.files?.[0])}
+                    />
+                  </label>
+                </Button>
+                {ws.icon && (
+                  <Button variant="ghost" size="sm" type="button" onClick={removeIcon}>
+                    Remove
+                  </Button>
+                )}
+                {iconProblem && (
+                  <span role="alert" className="icon-problem">
+                    {iconProblem}
+                  </span>
+                )}
               </span>
+            </SettingRow>
+            {/* A self-hosted install keeps its data where it runs: there is no region to show. */}
+            {!selfHosted() && (
+              <SettingRow
+                title="Region"
+                about="Where this workspace's data is stored. It is chosen when the workspace is created and cannot be changed."
+              >
+                <span className="set-fixed">{regionLabel(ws.region ?? "us-east-1")}</span>
+              </SettingRow>
             )}
-          </span>
-        </SettingRow>
-        {/* A self-hosted install keeps its data where it runs: there is no region to show. */}
-        {!selfHosted() && (
-          <SettingRow
-            title="Region"
-            about="Where this workspace's data is stored. It is chosen when the workspace is created and cannot be changed."
-          >
-            <span className="set-fixed">{regionLabel(ws.region ?? "us-east-1")}</span>
-          </SettingRow>
-        )}
-      </Card>
+          </Card>
+          {/* A self-hosted install is its one workspace: there is nothing to delete it from. */}
+          {!selfHosted() && (
+            <Card variant="panel" className="panel danger-zone block" role="region" aria-labelledby="set-danger">
+              <h2 id="set-danger">Delete {org && !selfHosted() ? "this organization" : "this workspace"}</h2>
+              <p className="text-muted-foreground">
+                {seed.live.on
+                  ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets, and your personal workspace cannot be deleted.`
+                  : `Deletes every project, secret, grant and connection in ${name}. Agents lose access at once. This cannot be undone, so export what you need first.`}
+              </p>
+              <div className="set-form flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
+                <Input
+                  aria-label={`Type ${name} to confirm`}
+                  placeholder={`Type ${name} to confirm`}
+                  value={confirm}
+                  onChange={(e) => setConfirm(e.target.value)}
+                  autoComplete="off"
+                />
+                <Button
+                  variant="destructive"
+                  type="button"
+                  disabled={confirm !== name}
+                  onClick={() =>
+                    write(
+                      (r) => r.deleteOrg(),
+                      () => {}, // on sample data there is nothing to delete
+                      warn,
+                    )
+                  }
+                >
+                  Delete {name}
+                </Button>
+              </div>
+            </Card>
+          )}
+        </>
+      )}
 
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="set-signin">
-        <h2 id="set-signin">Sign-in</h2>
-        {fixed && (
-          <p className="text-muted-foreground">
-            {r.personal
-              ? "Your personal workspace follows your own sign-in settings, under User settings."
-              : "Only owners and admins change how people sign in."}
-          </p>
-        )}
-        {!fixed && anyLocked && (
-          <p className="text-muted-foreground">Only owners turn the code off or let a sign-in method back in.</p>
-        )}
-        <SettingRow title="Email and password">{toggle("password", "Allow email and password")}</SettingRow>
-        {offered("google") && <SettingRow title="Google">{toggle("google", "Allow Google sign-in")}</SettingRow>}
-        {offered("github") && <SettingRow title="GitHub">{toggle("github", "Allow GitHub sign-in")}</SettingRow>}
-        <SettingRow
-          title="Require a code by email"
-          about={
-            r.canSend
-              ? "After signing in, everyone enters a 6-digit code we email them, whichever way they signed in."
-              : "This Locksmith cannot send email, so it cannot require a code. Set up email first."
-          }
-        >
-          {toggle("emailCode", "Require a code by email", !r.canSend && !s.emailCode)}
-        </SettingRow>
-        <SettingRow title="Single sign-on" about={FEATURES.sso.about} badge={<GateBadge feature="sso" />}>
-          <Paid feature="sso" action="Set up" />
-        </SettingRow>
-        <SettingRow title="User provisioning" about={FEATURES.scim.about} badge={<GateBadge feature="scim" />}>
-          <Paid feature="scim" action="Set up" />
-        </SettingRow>
-        {noSignIn && (
-          <Alert variant="destructive">
-            <AlertDescription>Every sign-in method is off. Turn one on, or nobody can sign in.</AlertDescription>
-          </Alert>
-        )}
-      </Card>
+      {tab === "sign-in" && (
+        <>
+          <Head title="Sign-in" sub="How users sign in to this workspace." />
+          <Card variant="panel" className="panel block" role="region" aria-label="Sign-in methods">
+            {fixed && (
+              <p className="text-muted-foreground">
+                {r.personal
+                  ? "Your personal workspace follows your own sign-in settings, under User settings."
+                  : "Only owners and admins change how users sign in."}
+              </p>
+            )}
+            {!fixed && anyLocked && (
+              <p className="text-muted-foreground">Only owners turn the code off or let a sign-in method back in.</p>
+            )}
+            <SettingRow title="Email and password">{toggle("password", "Allow email and password")}</SettingRow>
+            {offered("google") && <SettingRow title="Google">{toggle("google", "Allow Google sign-in")}</SettingRow>}
+            {offered("github") && <SettingRow title="GitHub">{toggle("github", "Allow GitHub sign-in")}</SettingRow>}
+            <SettingRow
+              title="Require a code by email"
+              about={
+                r.canSend
+                  ? "After signing in, everyone enters a 6-digit code we email them, whichever way they signed in."
+                  : "This Locksmith cannot send email, so it cannot require a code. Set up email first."
+              }
+            >
+              {toggle("emailCode", "Require a code by email", !r.canSend && !s.emailCode)}
+            </SettingRow>
+            {noSignIn && (
+              <Alert variant="destructive">
+                <AlertDescription>Every sign-in method is off. Turn one on, or nobody can sign in.</AlertDescription>
+              </Alert>
+            )}
+          </Card>
+        </>
+      )}
+
+      {tab === "sso" && (
+        <>
+          <Head title="Single sign-on" sub={FEATURES.sso.about} />
+          <Card variant="panel" className="panel block" role="region" aria-label="Single sign-on">
+            <SettingRow
+              title="Identity provider"
+              about="OIDC or SAML, such as Okta, Microsoft Entra ID or Google Workspace."
+              badge={<GateBadge feature="sso" />}
+            >
+              <Paid feature="sso" action="Set up" />
+            </SettingRow>
+          </Card>
+        </>
+      )}
+
+      {tab === "scim" && (
+        <>
+          <Head title="User provisioning" sub={FEATURES.scim.about} />
+          <Card variant="panel" className="panel block" role="region" aria-label="User provisioning">
+            <SettingRow
+              title="SCIM"
+              about="The SCIM 2.0 address and token your identity provider uses."
+              badge={<GateBadge feature="scim" />}
+            >
+              <Paid feature="scim" action="Set up" />
+            </SettingRow>
+          </Card>
+        </>
+      )}
+
+      {tab === "audit" && (
+        <>
+          <Head title="Audit" sub="Take the audit ledger out of Locksmith, as a file or as a stream." />
+          <Card variant="panel" className="panel block" role="region" aria-label="Audit">
+            <SettingRow
+              title="Audit file export"
+              about="Export the audit ledger as a file, with its proof that nothing was changed. In every plan."
+            >
+              <Button variant="outline" size="sm" type="button" onClick={exportAudit} disabled={exporting}>
+                {exporting ? "Exporting…" : "Export"}
+              </Button>
+            </SettingRow>
+            <SettingRow
+              title="Audit streaming"
+              about={FEATURES.streaming.about}
+              badge={<GateBadge feature="streaming" />}
+            >
+              <Paid feature="streaming" action="Set up" />
+            </SettingRow>
+          </Card>
+        </>
+      )}
+
+      {tab === "holds" && (
+        <>
+          <Head
+            title="Holds"
+            sub="A hold stops changes, agents or relayed requests until it is lifted. Signing in, reading, export and unlock keep working."
+          />
+          <HoldsCard holds={holds} setHolds={setHolds} canManage={canManage} say={say} />
+        </>
+      )}
 
       <EmailCodeDialog
         api={signInCodes()}
@@ -312,60 +410,6 @@ export function Settings({
         }}
         cancel={() => setNeedsCode(null)}
       />
-
-      {(canManage || holds.length > 0) && !(seed.live.on && r.personal) && (
-        <HoldsCard holds={holds} setHolds={setHolds} canManage={canManage} say={say} />
-      )}
-
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="set-audit">
-        <h2 id="set-audit">Audit</h2>
-        <SettingRow
-          title="Audit file export"
-          about="Export the audit ledger as a file, with its proof that nothing was changed. In every plan."
-        >
-          <Button variant="outline" size="sm" type="button" onClick={exportAudit} disabled={exporting}>
-            {exporting ? "Exporting…" : "Export"}
-          </Button>
-        </SettingRow>
-        <SettingRow title="Audit streaming" about={FEATURES.streaming.about} badge={<GateBadge feature="streaming" />}>
-          <Paid feature="streaming" action="Set up" />
-        </SettingRow>
-      </Card>
-
-      {/* A self-hosted install is its one workspace: there is nothing to delete it from. */}
-      {!selfHosted() && (
-        <Card variant="panel" className="panel danger-zone block" role="region" aria-labelledby="set-danger">
-          <h2 id="set-danger">Delete {org && !selfHosted() ? "this organization" : "this workspace"}</h2>
-          <p className="text-muted-foreground">
-            {seed.live.on
-              ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets, and your personal workspace cannot be deleted.`
-              : `Deletes every project, secret, grant and connection in ${name}. Agents lose access at once. This cannot be undone, so export what you need first.`}
-          </p>
-          <div className="set-form flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
-            <Input
-              aria-label={`Type ${name} to confirm`}
-              placeholder={`Type ${name} to confirm`}
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              autoComplete="off"
-            />
-            <Button
-              variant="destructive"
-              type="button"
-              disabled={confirm !== name}
-              onClick={() =>
-                write(
-                  (r) => r.deleteOrg(),
-                  () => {}, // on sample data there is nothing to delete
-                  warn,
-                )
-              }
-            >
-              Delete {name}
-            </Button>
-          </div>
-        </Card>
-      )}
 
       {dirty && (
         <div className="savebar" role="status">

@@ -33,7 +33,7 @@ ls-gateway = { path = "../gateway" }
 axum = "0.8.9"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
 # The console's public settings (`/config.json`) and files.
-base64 = "0.22"
+base64 = "0.23"
 bytes = "1"
 # The console's Content-Security-Policy hashes its inline script.
 sha2 = "0.10"

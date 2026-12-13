@@ -38,7 +38,7 @@ uuid = { workspace = true, features = ["v4", "v5", "v7", "serde"] }
 http = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
-base64 = "0.22"
+base64 = "0.23"
 # Not the sqlx facade: it pulls sqlx-sqlite into resolution, which conflicts with ls-vault's
 # rusqlite (see crates/a0-spikes/Cargo.toml). `_rt-tokio` is the facade's `runtime-tokio`.
 # TLS to Postgres (ring, as elsewhere): the cloud database (Aurora) is reached with sslmode=verify-full and

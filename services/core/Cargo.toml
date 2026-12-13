@@ -46,7 +46,7 @@ uuid = { workspace = true, features = ["serde"] }
 ls-envelope = { path = "../../crates/ls-envelope" }
 # The one bearer parser (case-insensitive scheme).
 ls-service = { path = "../../crates/ls-service" }
-base64 = "0.22"
+base64 = "0.23"
 ls-crypto = { path = "../../crates/ls-crypto" }
 ls-pki = { path = "../../crates/ls-pki" }
 # Same version ls-envelope uses; only for random handles and DEK ids.

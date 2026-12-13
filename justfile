@@ -19,6 +19,7 @@ lint:
     cargo clippy --workspace --all-targets -- -D warnings
     npm run lint
     bash scripts/old-ui-check.sh
+    bash scripts/dev-stack.test.sh
 
 # a0-spikes' rls tests need `just up` (like ls-e2e); its header and lint tests run here.
 test-rust:
@@ -104,6 +105,10 @@ install-hooks:
 
 dev app:
     npm run build -w apps/{{app}}
+
+# Live-reload dev loop with presets; default `web`, `just dev-stack list` lists them, `--plan` only checks. See docs/dev-stack.md.
+dev-stack *args:
+    bash scripts/dev-stack.sh {{args}}
 
 # Build and install Locksmith.app (smith, locksmithd, locksmith-mcp, desktop) locally on macOS.
 desktop-install:

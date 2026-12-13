@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Public-readiness check (g1-go-public). Seconds-long hygiene, no network.
-# Usage: public-check.sh [all|licenses|docs|links|denylist|canary]
+# Usage: public-check.sh [all|licenses|docs|links|denylist|accounts|canary]
 # ROOT overrides the repo root (used by the test script).
 set -uo pipefail
 ROOT="${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -81,6 +81,24 @@ check_denylist() {
   rm -f "$files"
 }
 
+# AWS account IDs: a real one never belongs here (docs/public-private-boundary.md). The denylist cannot know every real
+# ID, so this finds any 12-digit number written as an account (in an ARN, an ECR host, `account_id: ...`, `<id>:role/`)
+# and fails unless it is one of the documented fake IDs in scripts/public-aws-fake-ids.txt. Only the file is printed.
+check_accounts() {
+  local fakes=scripts/public-aws-fake-ids.txt files f hit id
+  [ -f "$fakes" ] || { bad "$fakes missing"; return; }
+  files="$(mktemp)"
+  list_files | grep -vE '^(node_modules|target)/|/(node_modules|target)/|(^|/)(package-lock\.json|Cargo\.lock)$|^scripts/(public-aws-fake-ids\.txt|public-check\.test\.sh)$' \
+    | while IFS= read -r f; do [ -f "$f" ] && printf '%s\0' "$f"; done > "$files"
+  local re='arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:[0-9]{12}:|[Aa][Cc][Cc][Oo][Uu][Nn][Tt][-_ ]?[Ii][Dd][^0-9A-Za-z]{1,4}[0-9]{12}([^0-9]|$)|[0-9]{12}\.dkr\.ecr|[0-9]{12}:(role|user|root)\b'
+  while IFS= read -r hit; do
+    f="${hit%%:*}"
+    id="$(printf '%s' "${hit#*:}" | grep -oE '[0-9]{12}' | head -n1)"
+    grep -qxF "$id" "$fakes" || bad "AWS account ID that is not a documented fake in $f (use 123456789012, or keep the real one in locksmith-cloud)"
+  done < <(xargs -0 grep -IEo -H -e "$re" -- < "$files" 2>/dev/null | sort -u)
+  rm -f "$files"
+}
+
 check_canary() {
   command -v gitleaks >/dev/null 2>&1 || { echo "public-check: gitleaks not installed, canary scan skipped" >&2; return; }
   # Scan a copy of the tracked/untracked-but-not-ignored files, so build output (target/, node_modules/) is skipped.
@@ -106,9 +124,11 @@ case "$mode" in
   docs) check_docs ;;
   links) check_links ;;
   denylist) check_denylist ;;
+  accounts) check_accounts ;;
+  push) check_denylist; check_accounts ;;
   canary) check_canary ;;
-  all) check_licenses; check_docs; check_links; check_denylist; check_canary ;;
-  *) echo "usage: $0 [all|licenses|docs|links|denylist|canary]" >&2; exit 2 ;;
+  all) check_licenses; check_docs; check_links; check_denylist; check_accounts; check_canary ;;
+  *) echo "usage: $0 [all|licenses|docs|links|denylist|accounts|push|canary]" >&2; exit 2 ;;
 esac
 [ "$fail" = 0 ] && echo "public-check: OK"
 exit "$fail"

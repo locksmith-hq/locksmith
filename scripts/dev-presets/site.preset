@@ -1,0 +1,3 @@
+# Dev-stack preset (see docs/dev-stack.md). Sourced by scripts/dev-stack.sh; set only the keys you need.
+DESCRIPTION='marketing site only (Vite :5174); no Docker, no backend'
+SITE=1

@@ -13,7 +13,7 @@ mk() { # fresh minimal scratch tree
   S="$(mktemp -d)"
   for f in README.md CONTRIBUTING.md CODE_OF_CONDUCT.md SECURITY.md LICENSE LICENSE-APACHE THIRD_PARTY.md; do echo "x $f" > "$S/$f"; done
   mkdir -p "$S/scripts" "$S/crates/a"
-  cp "$HERE/public-denylist.txt" "$S/scripts/"
+  cp "$HERE/public-denylist.txt" "$HERE/public-aws-fake-ids.txt" "$S/scripts/"
   : > "$S/scripts/public-denylist.allow"
   printf '[workspace]\nmembers=["crates/a"]\n[workspace.package]\nlicense = "Apache-2.0"\n' > "$S/Cargo.toml"
   printf '[package]\nname="a"\nlicense.workspace = true\n' > "$S/crates/a/Cargo.toml"
@@ -37,6 +37,15 @@ if run "$S" denylist; then no "ECR account URL fails"; else ok "ECR account URL 
 
 S=$(mk); echo "999988887777" > "$S/scripts/public-denylist.local"; echo "acct 999988887777" >> "$S/README.md"
 if run "$S" denylist; then no "local literal denylist fails"; else ok "local literal denylist fails"; fi; rm -rf "$S"
+
+S=$(mk); echo "role arn:aws:iam::210987654321:role/deploy" >> "$S/README.md"
+if run "$S" accounts; then no "non-fake AWS account ID in an ARN fails"; else ok "non-fake AWS account ID in an ARN fails"; fi; rm -rf "$S"
+
+S=$(mk); echo "account_id = 210987654321" >> "$S/README.md"
+if run "$S" accounts; then no "non-fake AWS account_id fails"; else ok "non-fake AWS account_id fails"; fi; rm -rf "$S"
+
+S=$(mk); echo "arn:aws:iam::123456789012:role/x and account_id = 111122223333" >> "$S/README.md"
+if run "$S" accounts; then ok "documented fake AWS account IDs pass"; else no "documented fake AWS account IDs pass"; fi; rm -rf "$S"
 
 S=$(mk); echo "[gone](docs/missing.md)" >> "$S/README.md"
 if run "$S" links; then no "broken link fails"; else ok "broken link fails"; fi; rm -rf "$S"

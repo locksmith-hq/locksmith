@@ -48,7 +48,7 @@ export interface NavInput {
   billing?: boolean;
   /** A self-hosted install: its billing page is the licence page, so it is called Licence. */
   selfHosted?: boolean;
-  /** Whether MCP servers has a Requests tab: only in a build that has the requests inbox (see paid.ts). */
+  /** Whether Smith MCP has a Requests tab: only in a build that has the requests inbox (see paid.ts). */
   mcpRequests?: boolean;
   /** Whether Settings has a Holds tab (not on a personal workspace, which has no holds of its own). */
   holds?: boolean;
@@ -71,7 +71,7 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
     ["agents", "Agents", ["agents", "platforms"]],
     ["grants", "Grants", ["grants"]],
     ["bindings", "Bindings", ["bindings"]],
-    ["mcp-servers", "MCP servers", ["mcp-servers", "mcp-access", "mcp-mine", "mcp-activity", "mcp-requests"]],
+    ["mcp-servers", "Smith MCP", ["mcp-servers", "mcp-access", "mcp-mine", "mcp-activity", "mcp-requests"]],
     ["settings", "Policies", ["settings"]],
   ],
   secrets: [

@@ -599,6 +599,11 @@ pub async fn create(
         ),
         None => None,
     };
+    if entry.is_some_and(|e| e.oauth_only) {
+        return Err(ApiError::validation(
+            "that server signs in only with OAuth, which the gateway cannot do yet",
+        ));
+    }
     let url = match (&entry, input.url) {
         (Some(e), None) => e.url.to_owned(),
         (Some(_), Some(_)) => {

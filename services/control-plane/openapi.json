@@ -2636,6 +2636,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "groups": {
+            "description": "The groups (public ids) the user joins when they accept; a group deleted since is left out.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "id": {
             "description": "The invite's public id (`inv_` and 14 characters).",
             "type": "string"
@@ -2646,6 +2653,13 @@
               "string",
               "null"
             ]
+          },
+          "projects": {
+            "description": "The project roles the user gets when they accept; a project deleted since is left out.",
+            "items": {
+              "$ref": "#/components/schemas/InviteProject"
+            },
+            "type": "array"
           },
           "revoked_at": {
             "format": "date-time",
@@ -2666,7 +2680,9 @@
           "created_at",
           "expires_at",
           "accepted_at",
-          "revoked_at"
+          "revoked_at",
+          "groups",
+          "projects"
         ],
         "type": "object"
       },
@@ -2713,6 +2729,24 @@
         "required": [
           "email",
           "workspace",
+          "role"
+        ],
+        "type": "object"
+      },
+      "InviteProject": {
+        "additionalProperties": false,
+        "description": "A role on one project that an invite gives.",
+        "properties": {
+          "project_id": {
+            "description": "The project's public id.",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole"
+          }
+        },
+        "required": [
+          "project_id",
           "role"
         ],
         "type": "object"
@@ -5111,6 +5145,20 @@
             "description": "Trimmed and lower-cased before it is checked: an invite is bound to that exact form.",
             "type": "string"
           },
+          "groups": {
+            "description": "Groups (public ids) the user joins when they accept. Needs groups and project roles in the plan and the build;\notherwise a non-empty list is refused.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "projects": {
+            "description": "Roles on single projects the user gets when they accept, one per project. Same condition as `groups`.",
+            "items": {
+              "$ref": "#/components/schemas/InviteProject"
+            },
+            "type": "array"
+          },
           "role": {
             "$ref": "#/components/schemas/OrgRole"
           }
@@ -6753,6 +6801,13 @@
                   "format": "date-time",
                   "type": "string"
                 },
+                "groups": {
+                  "description": "The groups (public ids) the user joins when they accept; a group deleted since is left out.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "id": {
                   "description": "The invite's public id (`inv_` and 14 characters).",
                   "type": "string"
@@ -6763,6 +6818,13 @@
                     "string",
                     "null"
                   ]
+                },
+                "projects": {
+                  "description": "The project roles the user gets when they accept; a project deleted since is left out.",
+                  "items": {
+                    "$ref": "#/components/schemas/InviteProject"
+                  },
+                  "type": "array"
                 },
                 "revoked_at": {
                   "format": "date-time",
@@ -6783,7 +6845,9 @@
                 "created_at",
                 "expires_at",
                 "accepted_at",
-                "revoked_at"
+                "revoked_at",
+                "groups",
+                "projects"
               ],
               "type": "object"
             },

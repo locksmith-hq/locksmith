@@ -47,6 +47,7 @@ import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { SYNC_CATALOG, providerIcon } from "@locksmith/integrations";
 import { AddConnection } from "./AddConnection";
+import { InviteUsers, type InviteAccess } from "./InviteUsers";
 import { sampleProviders } from "./sampleProviders";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
@@ -1848,9 +1849,8 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
   const [link, setLink] = useState<{ email: string; url: string; emailed: boolean } | null>(null);
   const noGroups = useLocked("groups");
   const Groups = paid.pages["members/groups"];
-  // Every plan lists each user's groups (the API reads them on Free too, often none). Putting a user in a group is
-  // the Team plan's, and needs a groups page to manage them: only then does the invite form offer one.
-  const canSetGroup = !noGroups && (!!Groups || !seed.live.on);
+  // Every plan lists each user's groups (the API reads them on Free too, often none). Giving groups and project roles
+  // at invite is the Team plan's, and needs a build that applies them: only then does Invite users offer them.
   const groupsOf = (u: (typeof users)[number]) => u.groups ?? (u.team ? [u.team] : []);
   // A click anywhere on a row opens the user's page, except on its controls (the role menu, the row's actions) and
   // on anything a control opened in a portal, which is outside the row.
@@ -1878,34 +1878,51 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
   const grantable = roles.filter((r) => owner || r.name !== "Owner");
   const mayManage = (u: (typeof users)[number]) => manager && u.i !== 0 && (owner || u.role !== "Owner");
   const joined = users.length; // users and open invites, as the list shows them
-  const invite = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const email = String(f.get("email")).trim().toLowerCase(),
-      role = String(f.get("role")),
-      team = String(f.get("group") ?? "");
-    const known = users.find((u) => u.email.toLowerCase() === email);
-    if (known) {
-      warn(
-        known.invited
-          ? `${email} already has an open invite. Cancel it first to send a new one.`
-          : `${email} is already a user of this workspace.`,
-      );
-      return;
-    }
-    write(
-      (r) => r.invite(email, role),
-      (made) => {
-        setUsers((us) => [...us, { name: email.split("@")[0]!, email, role, team, seen: NOW, i: -1, invited: true }]);
-        setInviting(false);
-        setLink(
-          made
-            ? { email, url: `${location.origin}${location.pathname}#/invite/${made.token}`, emailed: made.emailed }
-            : null,
-        );
-      },
-      warn,
+  const givesAccess = !noGroups && (!seed.live.on || !!paid.inviteGroups);
+  const [inviteGroups, setInviteGroups] = useState<{ id: string; name: string }[]>([]);
+  const openInvite = () => {
+    setLink(null);
+    setInviting(true);
+    // The groups an invite can give: the paid build's, or the sample's (named by their name).
+    if (!givesAccess) return setInviteGroups([]);
+    if (!seed.live.on) return setInviteGroups(seed.groups.map((g) => ({ id: g.name, name: g.name })));
+    paid.inviteGroups?.().then(setInviteGroups, () => setInviteGroups([]));
+  };
+  const known = new Map(
+    users.map((u) => [u.email.toLowerCase(), u.invited ? ("invited" as const) : ("user" as const)]),
+  );
+  const sendInvite = (email: string, a: InviteAccess) =>
+    new Promise<{ url?: string; emailed?: boolean }>((resolve, reject) =>
+      write(
+        (r) => r.invite(email, a.role, givesAccess ? { groups: a.groups, projects: a.projects } : undefined),
+        (made) =>
+          resolve(
+            // Sample data makes no link, and says it emails one.
+            made
+              ? { url: `${location.origin}${location.pathname}#/invite/${made.token}`, emailed: made.emailed }
+              : { emailed: true },
+          ),
+        (message) => reject(new Error(message)),
+      ),
     );
+  const invited = (made: { email: string; access: InviteAccess }[]) => {
+    if (!made.length) return;
+    setUsers((us) => [
+      ...us,
+      ...made.map(({ email, access }) => {
+        const names = access.groups.map((id) => inviteGroups.find((g) => g.id === id)?.name ?? id);
+        return {
+          name: email.split("@")[0]!,
+          email,
+          role: access.role,
+          team: names.join(", "),
+          groups: names,
+          seen: NOW,
+          i: -1,
+          invited: true,
+        };
+      }),
+    ]);
   };
   return (
     <section>
@@ -1916,12 +1933,12 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
         {at === "users" && manager && (
           <Button
             type="button"
-            onClick={() => setInviting(true)}
+            onClick={openInvite}
             disabled={inviting || full}
             title={full ? `The ${plan} plan has ${cap} users` : undefined}
           >
             <Icon name="plus" />
-            Invite user
+            Invite users
           </Button>
         )}
       </Head>
@@ -1994,68 +2011,29 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
               </p>
               <code className="block break-all">{link.url}</code>
               <Button variant="outline" size="sm" type="button" style={{ marginTop: 12 }} onClick={() => setLink(null)}>
-                I have copied it
+                Close
               </Button>
             </Card>
           )}
           {inviting && (
-            <Card variant="panel" className="panel form mb-4">
-              <form className="contents" onSubmit={invite} aria-label="Invite user">
-                <h2>Invite a user</h2>
-                <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
-                  <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                    Email
-                    <Input
-                      name="email"
-                      type="email"
-                      required
-                      autoFocus
-                      placeholder="name@acme.example"
-                      autoComplete="off"
-                      style={{ width: 260 }}
-                    />
-                  </Label>
-                  <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                    Role
-                    <Dropdown name="role" defaultValue="Member">
-                      {grantable.map((r) => (
-                        <Option key={r.name}>{r.name}</Option>
-                      ))}
-                    </Dropdown>
-                  </Label>
-                  {canSetGroup ? (
-                    <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                      Group
-                      <Dropdown name="group">
-                        {seed.groups.map((g) => (
-                          <Option key={g.name}>{g.name}</Option>
-                        ))}
-                      </Dropdown>
-                    </Label>
-                  ) : (
-                    <span />
-                  )}
-                  <span />
-                  <Button type="submit">Send invite</Button>
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    style={{ justifySelf: "start" }}
-                    onClick={() => setInviting(false)}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-                <p className="hint">
-                  {seed.live.on
-                    ? selfHosted()
-                      ? "You get a link to send them. Locksmith emails it too when this install sends email."
-                      : "You get a link to send them; Locksmith does not email it."
-                    : "They get an email with a link."}{" "}
-                  Until they accept, they are listed as invited and can open nothing.
-                </p>
-              </form>
-            </Card>
+            <InviteUsers
+              roles={grantable.map((r) => r.name)}
+              known={known}
+              projects={seed.projects.map((p) => p.id)}
+              groups={inviteGroups}
+              projectRoles={givesAccess}
+              room={cap === null ? null : Math.max(0, cap - users.length)}
+              emailNote={
+                seed.live.on
+                  ? selfHosted()
+                    ? "Each user gets a link that works once, for 7 days. Locksmith emails it when this install sends email; you can also copy it."
+                    : "Each user gets a link that works once, for 7 days. Copy each link after sending: Locksmith does not email it yet."
+                  : "Each user gets an email with a link that works once, for 7 days."
+              }
+              send={sendInvite}
+              onDone={invited}
+              onClose={() => setInviting(false)}
+            />
           )}
           <div className="table-wrap">
             <Table>

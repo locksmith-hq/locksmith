@@ -19,10 +19,12 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   await expect(page.getByRole("banner", { name: "Workspace" })).toContainText(name);
 
   await open(page, "#/members");
-  await page.getByRole("button", { name: "Invite user" }).click();
-  await page.getByPlaceholder("name@acme.example").fill(USERS.bob.email);
+  await page.getByRole("button", { name: "Invite users" }).click();
+  await page.getByRole("textbox", { name: "Email addresses" }).fill(USERS.bob.email);
   await page.getByRole("button", { name: "Send invite" }).click();
-  const link = (await page.locator("code", { hasText: "#/invite/" }).innerText()).trim();
+  const link = (
+    await page.getByRole("dialog", { name: "Invites sent" }).locator("code", { hasText: "#/invite/" }).innerText()
+  ).trim();
   expect(link).toMatch(/^http:\/\/localhost:5173\/#\/invite\/[\w-]+$/);
 
   // Bob opens the link in his own browser and signs in: he joins and lands in the organization.

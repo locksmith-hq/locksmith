@@ -63,7 +63,7 @@ function Tabs({ at }: { at: string }) {
   return (
     <>
       <PageTabs
-        label="MCP"
+        label="Connect AI tools"
         current={at || "index"}
         className="mb-5"
         items={TABS.map(([k, label]) => ({

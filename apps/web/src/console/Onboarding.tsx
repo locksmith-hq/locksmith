@@ -1,4 +1,4 @@
-// "Locksmith Onboard": the first steps of a workspace, in a small panel at the bottom right of every page for its
+// "Locksmith Setup": the first steps of a workspace, in a small panel at the bottom right of every page for its
 // owners and admins. It folds into a ring that shows how far they got, and it can be turned off for good. Each step
 // ticks itself from what the workspace already holds (setupOf in Dashboard.tsx), so there is nothing to mark by hand.
 import { Check, X } from "lucide-react";
@@ -150,11 +150,11 @@ export function Onboarding({
         variant="outline"
         className="onb-pill"
         data-all={all || undefined}
-        aria-label={`Open Locksmith Onboard, ${label}`}
+        aria-label={`Open Locksmith Setup, ${label}`}
         onClick={() => go("open")}
       >
         <ProgressRing value={(done / steps.length) * 100} size={18} label={label} tone={all ? "live" : undefined} />
-        <span className="onb-pill-name">Onboard</span>
+        <span className="onb-pill-name">Setup</span>
         <span className="onb-count">
           {done}/{steps.length}
         </span>
@@ -176,14 +176,14 @@ export function Onboarding({
           <ProgressRing value={(done / steps.length) * 100} size={28} label={label} tone={all ? "live" : undefined} />
         </span>
         <span className="onb-titles">
-          <h2 id="onb-title">Locksmith Onboard</h2>
+          <h2 id="onb-title">Locksmith Setup</h2>
           <span className="onb-sub">{all ? "All set" : `${done} of ${steps.length} done`}</span>
         </span>
         <Button
           variant="ghost"
           size="icon-sm"
           className="onb-close"
-          aria-label={never ? "Close Locksmith Onboard for good" : "Close Locksmith Onboard"}
+          aria-label={never ? "Close Locksmith Setup for good" : "Close Locksmith Setup"}
           title={never ? "Close for good" : "Close"}
           onClick={() => leave(never ? "off" : "folded")}
         >

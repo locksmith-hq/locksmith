@@ -26,7 +26,7 @@ beforeEach(() => {
 
 it("shows each step in a few words with its action", () => {
   render(<Onboarding workspace="acme" steps={steps} />);
-  expect(screen.getByRole("heading", { name: "Locksmith Onboard" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Locksmith Setup" })).toBeTruthy();
   expect(screen.getByRole("progressbar", { name: "1 of 3 onboarding steps done" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Do b" }).getAttribute("href")).toBe("#/b");
   expect(screen.queryByText("About b")).toBeNull();
@@ -34,34 +34,34 @@ it("shows each step in a few words with its action", () => {
 
 it("closes into the ring and opens again", () => {
   render(<Onboarding workspace="acme" steps={steps} />);
-  fireEvent.click(screen.getByRole("button", { name: "Close Locksmith Onboard" }));
-  const pill = screen.getByRole("button", { name: /Open Locksmith Onboard/ });
+  fireEvent.click(screen.getByRole("button", { name: "Close Locksmith Setup" }));
+  const pill = screen.getByRole("button", { name: /Open Locksmith Setup/ });
   expect(onboardingState("acme")).toBe("folded");
   fireEvent.click(pill);
-  expect(screen.getByRole("heading", { name: "Locksmith Onboard" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Locksmith Setup" })).toBeTruthy();
 });
 
 it("goes for good when closed with Don't show again ticked", () => {
   const { unmount } = render(<Onboarding workspace="acme" steps={steps} />);
   fireEvent.click(screen.getByRole("checkbox", { name: "Don't show again" }));
-  fireEvent.click(screen.getByRole("button", { name: "Close Locksmith Onboard for good" }));
-  expect(screen.queryByRole("heading", { name: "Locksmith Onboard" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close Locksmith Setup for good" }));
+  expect(screen.queryByRole("heading", { name: "Locksmith Setup" })).toBeNull();
   unmount();
   render(<Onboarding workspace="acme" steps={steps} />);
-  expect(screen.queryByRole("heading", { name: "Locksmith Onboard" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Locksmith Setup" })).toBeNull();
   expect(onboardingState("other")).toBe("open");
 });
 
 it("closes into the ring once its animation ends", () => {
   reduced = false;
   render(<Onboarding workspace="acme" steps={steps} />);
-  fireEvent.click(screen.getByRole("button", { name: "Close Locksmith Onboard" }));
-  expect(screen.getByRole("heading", { name: "Locksmith Onboard" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close Locksmith Setup" }));
+  expect(screen.getByRole("heading", { name: "Locksmith Setup" })).toBeTruthy();
   // jsdom has no AnimationEvent, so React listens for the prefixed name there; send both.
   const panel = document.querySelector(".onb")!;
   fireEvent.animationEnd(panel);
   fireEvent(panel, new Event("webkitAnimationEnd", { bubbles: true }));
-  expect(screen.getByRole("button", { name: /Open Locksmith Onboard/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Open Locksmith Setup/ })).toBeTruthy();
 });
 
 it("ticks a step done since the last visit, also in a workspace that started with none done", () => {

@@ -52,6 +52,7 @@ import { live } from "./paid";
 import { PLAN_LIMIT, setLivePlan } from "./plans";
 import { setLiveFlags } from "./flags";
 import { NOW } from "./time";
+import { connectSetup, type SetupProgress } from "./setup-sync";
 
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 const put = <T>(into: T[], rows: T[]) => void into.splice(0, into.length, ...rows);
@@ -1447,6 +1448,14 @@ export async function load(
     .then(() => api.listPolicies())
     .catch(() => null);
   if (policyList) seed.policies.items = policyList.map((p) => ({ policy: p.policy, enabled: p.enabled }));
+  // Setup progress is not needed either: a failed read leaves the panel on this browser's copy.
+  connectSetup(
+    (patch) => api.send("PATCH", "/v1/me/setup", patch),
+    org.id,
+    await Promise.resolve()
+      .then(() => api.send<SetupProgress>("GET", "/v1/me/setup"))
+      .catch(() => null),
+  );
   // The inbox is not needed to open the console: a failed read shows an empty bell, and the next poll tries again.
   const notices = await Promise.resolve()
     .then(() => api.listNotifications())

@@ -13,6 +13,7 @@ import { useClients } from "./pages/platform-store";
 import { useLocked } from "./plans";
 import * as seed from "./data";
 import type { Agent, Member, Secret } from "./data";
+import { blankSetup, saveSetup, serverSetup } from "./setup-sync";
 
 /** How the panel is left in a workspace, in this browser: open, folded into the ring, or off for good. */
 export type OnboardingState = "open" | "folded" | "off";
@@ -38,6 +39,43 @@ function keep(key: string, value: unknown) {
   }
 }
 
+// The chapter the panel shows in each workspace, so a finished one stays on screen until its owner moves on.
+const CHAPTER = "locksmith.console.setup-chapter";
+
+const hydrated = new Set<string>();
+/**
+ * Brings this browser's copy in line with the server's, once per workspace and page load. The server wins; when it
+ * has nothing yet, what this browser already has is sent up, so progress made before the server kept it is not lost.
+ */
+function hydrate(workspace: string) {
+  if (hydrated.has(workspace)) return;
+  hydrated.add(workspace);
+  const s = serverSetup();
+  if (!s) return;
+  if (blankSetup(s)) {
+    const chapter = read<Record<string, number>>(CHAPTER, {})[workspace];
+    const celebrated = read<Record<string, string[]>>(SEEN, {})[workspace] ?? [];
+    const panel = onboardingState(workspace);
+    const audit = read<string[]>(AUDIT, []).includes(workspace);
+    if (panel !== "open" || chapter || celebrated.length || audit)
+      saveSetup({
+        panel,
+        chapter: chapter ?? 0,
+        celebrated,
+        audit_opened: audit || undefined,
+      });
+    return;
+  }
+  keep(KEY, { ...read<Record<string, OnboardingState>>(KEY, {}), [workspace]: s.panel });
+  keep(CHAPTER, { ...read<Record<string, number>>(CHAPTER, {}), [workspace]: s.chapter });
+  // Only when the server has some: an empty list would make every done step celebrate as new.
+  const seen = read<Record<string, string[]>>(SEEN, {})[workspace] ?? [];
+  if (s.celebrated.length)
+    keep(SEEN, { ...read<Record<string, string[]>>(SEEN, {}), [workspace]: [...new Set([...seen, ...s.celebrated])] });
+  const audit = read<string[]>(AUDIT, []);
+  if (s.audit_opened_at && !audit.includes(workspace)) keep(AUDIT, [...audit, workspace]);
+}
+
 /** The panel's state in a workspace. The old Home card's Hide counts as off. */
 export function onboardingState(workspace: string): OnboardingState {
   const hidden = read<string[]>("locksmith.console.setup-hidden", []);
@@ -46,6 +84,11 @@ export function onboardingState(workspace: string): OnboardingState {
 }
 function setOnboardingState(workspace: string, state: OnboardingState) {
   keep(KEY, { ...read<Record<string, OnboardingState>>(KEY, {}), [workspace]: state });
+  saveSetup({ panel: state });
+}
+function setChapter(workspace: string, n: number) {
+  keep(CHAPTER, { ...read<Record<string, number>>(CHAPTER, {}), [workspace]: n });
+  saveSetup({ chapter: n });
 }
 
 /** The workspace's setup steps, from what it holds. */
@@ -59,12 +102,18 @@ export function useOnboardingSteps(i: {
 }) {
   const [clients] = useClients();
   const noSso = useLocked("sso");
-  const [auditSeen, setAuditSeen] = useState(() => read<string[]>(AUDIT, []).includes(i.workspace));
+  const [auditSeen, setAuditSeen] = useState(() => {
+    hydrate(i.workspace);
+    return read<string[]>(AUDIT, []).includes(i.workspace);
+  });
   useEffect(() => {
     const look = () => {
       const seen = read<string[]>(AUDIT, []);
       if (!location.hash.startsWith("#/activity")) return setAuditSeen(seen.includes(i.workspace));
-      if (!seen.includes(i.workspace)) keep(AUDIT, [...seen, i.workspace]);
+      if (!seen.includes(i.workspace)) {
+        keep(AUDIT, [...seen, i.workspace]);
+        saveSetup({ audit_opened: true });
+      }
       setAuditSeen(true);
     };
     look();
@@ -147,9 +196,6 @@ const CHAPTERS: { name: string; tone: string; steps: string[] }[] = [
   { name: "Connect your agents", tone: "agent", steps: ["connect", "access", "call"] },
   { name: "Run it as a team", tone: "info", steps: ["sync", "invite", "sign-in", "audit"] },
 ];
-// The chapter the panel shows in each workspace, so a finished one stays on screen until its owner moves on.
-const CHAPTER = "locksmith.console.setup-chapter";
-
 /** The chapters of these steps, each with only the steps this workspace has. */
 function chaptersOf(steps: SetupStep[]) {
   return CHAPTERS.map((c) => ({
@@ -169,7 +215,10 @@ export function Onboarding({
   /** Tells the shell how tall the panel or its pill is (0 when off), so toasts sit above it. */
   onHeight?: (px: number) => void;
 }) {
-  const [state, setState] = useState<OnboardingState>(() => onboardingState(workspace));
+  const [state, setState] = useState<OnboardingState>(() => {
+    hydrate(workspace);
+    return onboardingState(workspace);
+  });
   // "leaving" plays the way out before the state changes: folding into the ring, or going for good.
   const [leaving, setLeaving] = useState<OnboardingState | null>(null);
   // With "Do not show again" ticked, closing turns it off for good instead of folding it into the ring.
@@ -194,19 +243,20 @@ export function Onboarding({
   // The first visit pins the chapter it opens on, so finishing it shows its end before the next one.
   useEffect(() => {
     if (picked !== undefined) return;
-    keep(CHAPTER, { ...read<Record<string, number>>(CHAPTER, {}), [workspace]: firstOpen });
+    setChapter(workspace, firstOpen);
     setPicked(firstOpen);
   }, [picked, firstOpen, workspace]);
   const chapterDone = chapter.steps.every((s) => s.done);
   const moveOn = () => {
     const to = chapters.findIndex((c, k) => k > at && c.steps.some((s) => !s.done));
     const n = to < 0 ? chapters.length - 1 : to;
-    keep(CHAPTER, { ...read<Record<string, number>>(CHAPTER, {}), [workspace]: n });
+    setChapter(workspace, n);
     setPicked(n);
   };
   const next = chapter.steps.find((s) => !s.done);
 
   useEffect(() => {
+    hydrate(workspace);
     setState(onboardingState(workspace));
     setPicked(read<Record<string, number>>(CHAPTER, {})[workspace]);
     seen.current = new Set(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []);
@@ -236,6 +286,7 @@ export function Onboarding({
     if (!first) setFresh(got);
     seen.current = new Set(now);
     keep(SEEN, { ...read<Record<string, string[]>>(SEEN, {}), [workspace]: now });
+    if (got.length) saveSetup({ celebrated: got });
   }, [doneKey, workspace]);
 
   const go = (to: OnboardingState) => {
@@ -255,7 +306,11 @@ export function Onboarding({
       key={touring?.id ?? "none"}
       open={touring !== null}
       steps={touring?.steps ?? []}
-      onClose={() => setTouring(null)}
+      onClose={(finished) => {
+        // Only a tour played to the end counts as watched.
+        if (finished && touring) saveSetup({ tours: [touring.id] });
+        setTouring(null);
+      }}
     />
   );
   const show = (s: SetupStep) => {

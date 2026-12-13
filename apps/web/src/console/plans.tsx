@@ -82,6 +82,13 @@ export const FEATURES = {
     title: "Single sign-on",
     about: "Users sign in through your identity provider, with OpenID Connect (OIDC).",
   },
+  mcpRequests: {
+    plan: "Enterprise",
+    key: "mcp_approvals",
+    title: "MCP access requests",
+    about:
+      "Members ask for an MCP server or for access to one, and a server's stewards or an admin answer. Owners and admins write rules in every plan.",
+  },
   dynamic: {
     plan: "Enterprise",
     key: "dynamic_secrets",

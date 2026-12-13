@@ -48,7 +48,11 @@ export const GRANT_MAX_ABOUT =
 
 export const EFFECTS: { id: Effect; label: string; about: string }[] = [
   { id: "allow", label: "Allow", about: "Agents can call these tools." },
-  { id: "approve", label: "Needs approval", about: "Each call waits for a user to approve it." },
+  {
+    id: "approve",
+    label: "Needs approval",
+    about: "Agents see these tools, but each call is refused: approving a single call is not available yet.",
+  },
   { id: "deny", label: "Deny", about: "Hidden and refused, whatever other rules say." },
 ];
 export const effectLabel = (e: Effect) => EFFECTS.find((x) => x.id === e)?.label ?? e;

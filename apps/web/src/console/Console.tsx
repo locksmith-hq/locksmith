@@ -43,7 +43,7 @@ import { Dropdown, Option } from "../Dropdown";
 import { localZone, setTimeZonePref, timeTitle, useTimeZonePref } from "./time";
 import { usePaging } from "./pages/kms-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Fragment, Suspense, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { Fragment, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
@@ -1075,6 +1075,26 @@ export function Console() {
     );
     return () => clearInterval(t);
   }, [onSessions]);
+  // Connected, the holds are read again when the viewer opens another page or comes back to the tab (at most every 10
+  // seconds), so a hold placed while the console was open (billing, a quarantine, another admin) shows its notice, and
+  // a lifted one stops showing, without a reload.
+  const holdsReadAt = useRef(Date.now());
+  useEffect(() => {
+    if (!seed.live.on) return;
+    const reread = () => {
+      if (document.visibilityState === "hidden" || Date.now() - holdsReadAt.current < 10_000) return;
+      holdsReadAt.current = Date.now();
+      write(
+        (r) => r.holds(),
+        (now) => now && changeHolds(now),
+        () => {}, // a missed read keeps what is shown; the next page or focus tries again
+      );
+    };
+    reread();
+    window.addEventListener("focus", reread);
+    return () => window.removeEventListener("focus", reread);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- changeHolds only sets state
+  }, [address]);
   const db: Db = {
     sessions,
     secrets,

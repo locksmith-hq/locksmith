@@ -171,16 +171,30 @@ vi.mock("../live", () => ({
   send: (call: (r: typeof fake) => Promise<unknown>) => call(fake),
   isLive: () => true,
   apiIdOf: (_: string, key: string) => `id-${key}`,
-  apiNameOf: () => undefined,
+  // Only the ids the naming test uses are known; every other id stays as the API gave it.
+  apiNameOf: (kind: string, id: string) =>
+    kind === "group" && id === "grp_billing"
+      ? "Billing"
+      : kind === "member" && id === "usr_first"
+        ? members[0]!.email
+        : undefined,
 }));
 
-const { McpServers } = await import("./mcp-servers");
+const { McpServers, subjectName } = await import("./mcp-servers");
 
 const role = members[0]!.role;
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => {
   members[0]!.role = role;
   location.hash = "";
+});
+
+test("a rule's subject reads as a person's or group's name, not an email or a raw id", () => {
+  expect(subjectName("user", "usr_first")).toBe(members[0]!.name);
+  expect(subjectName("group", "grp_billing")).toBe("Billing");
+  // An id the console does not know (a group nobody is in yet) stays as the API gave it.
+  expect(subjectName("group", "grp_unknown")).toBe("grp_unknown");
+  expect(subjectName("user", "usr_gone")).toBe("usr_gone");
 });
 
 test("the list shows connected servers; an admin turns a server off", async () => {
@@ -391,9 +405,28 @@ test("the requests page is the paid inbox when a build has it, and says it is no
   unmount();
   const done = registered("mcp/requests", (p) => <p>Paid inbox {String(p.sub ?? "")}</p>);
   try {
-    render(<McpRequests sub="mrq_1" say={vi.fn()} />);
+    render(
+      <PlanContext.Provider value="Enterprise">
+        <McpRequests sub="mrq_1" say={vi.fn()} />
+      </PlanContext.Provider>,
+    );
     expect(screen.getByText("Paid inbox mrq_1")).toBeTruthy();
     expect(screen.queryByText(/This build has no requests inbox/)).toBeNull();
+  } finally {
+    done();
+  }
+});
+
+test("on a plan without requests the inbox says which plan has them, instead of forms the API refuses", async () => {
+  const done = registered("mcp/requests", () => <p>Paid inbox</p>);
+  try {
+    render(
+      <PlanContext.Provider value="Team">
+        <McpRequests say={vi.fn()} />
+      </PlanContext.Provider>,
+    );
+    expect(screen.getByText("MCP access requests")).toBeTruthy();
+    expect(screen.queryByText("Paid inbox")).toBeNull();
   } finally {
     done();
   }

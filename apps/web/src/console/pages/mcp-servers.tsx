@@ -330,15 +330,24 @@ export function call<T>(f: (r: Api) => Promise<T>): Promise<T> {
 /** Owners and admins change servers and tools; anyone may add the narrower rules the API lets them. */
 export const viewerIsAdmin = () => viewer()?.role === "Owner" || viewer()?.role === "Admin";
 
-const subjectApiKind = (k: SubjectKind) => (k === "user" ? "member" : k === "agent" ? "agent" : "project");
-/** What the console shows for a subject's id: an agent's name, a person's email, a project's name. */
-export const subjectName = (kind: SubjectKind, id: string) =>
-  kind === "group" ? id : (apiNameOf(subjectApiKind(kind), id) ?? id);
+const subjectApiKind = (k: SubjectKind) =>
+  k === "user" ? "member" : k === "agent" ? "agent" : k === "group" ? "group" : "project";
+/** A member's name for their email, when the members list gives one. */
+const memberName = (email: string) => members.find((m) => m.email === email)?.name || email;
+/**
+ * What the console shows for a subject's id: an agent's name, a person's name (their email when they have none),
+ * a group's or a project's name. An id the console does not know stays as it is.
+ */
+export const subjectName = (kind: SubjectKind, id: string) => {
+  const key = apiNameOf(subjectApiKind(kind), id);
+  if (!key) return id;
+  return kind === "user" ? memberName(key) : key;
+};
 /** The API's id for what the form picked (on sample data, the name itself). */
 const subjectId = (kind: SubjectKind, key: string) =>
   kind === "group" ? key : (apiIdOf(subjectApiKind(kind), key) ?? key);
-/** A person's email for a user id the API answers with. */
-const personName = (id: string | null) => (id ? (apiNameOf("member", id) ?? id) : "someone");
+/** A person's name (or email) for a user id the API answers with. */
+const personName = (id: string | null) => (id ? subjectName("user", id) : "someone");
 
 /** Secrets the gateway may sign in with: not bound already, and not used by another server. */
 function useCredentialSecrets(servers: readonly McpServer[], except?: string) {
@@ -1928,6 +1937,15 @@ export function McpServers({ sub, say }: PageProps) {
  */
 export function McpRequests(props: PageProps) {
   const Inbox = paid.pages["mcp/requests"];
+  // A build with the inbox on a plan without requests: say which plan has them, rather than forms the API refuses.
+  const locked = useLocked("mcpRequests");
+  if (Inbox && locked)
+    return (
+      <section>
+        <Head title="Requests" sub="Requests for a new MCP server or for access to one." />
+        <Locked feature="mcpRequests" />
+      </section>
+    );
   if (Inbox) return <Inbox {...props} />;
   return (
     <section>

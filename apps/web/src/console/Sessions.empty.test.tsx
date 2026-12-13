@@ -44,7 +44,7 @@ test("filters picked before the list emptied are still shown when sessions come 
     state: "active",
   };
   const { rerender } = render(<Sessions db={db({ sessions: [one] })} />);
-  fireEvent.click(screen.getByRole("button", { name: "Status" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Ended" }));
   expect(screen.getByRole("button", { name: "Clear filters" })).toBeTruthy();
   rerender(<Sessions db={db()} />);

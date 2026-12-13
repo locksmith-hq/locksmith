@@ -878,9 +878,14 @@ export function Console() {
     holds: !(seed.live.on && seed.signInRules.personal),
   });
   const here = current(nav, route);
-  // An Administration page other than a project's own settings: no project scopes it.
+  // A page no project scopes, so the project switcher would change nothing there: Administration (but a project's own
+  // settings), Integrations, the gateway's Policies, and the products that do not read the scope (Certificates, Access
+  // Broker, Security).
   const workspaceWide =
-    (here?.product?.id === "workspace" && here.page !== nav.projectSettings) || here?.section.id === "integrations";
+    (here?.product?.id === "workspace" && here.page !== nav.projectSettings) ||
+    here?.section.id === "integrations" ||
+    (here?.product?.id === "access" && here.page.id === "settings") ||
+    ["certs", "broker", "scan"].includes(here?.product?.id ?? "");
   // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
   const toTab = pageRedirect(nav, route);
   useEffect(() => {
@@ -1322,6 +1327,12 @@ export function Console() {
                     (lacks(planOf[at]!, gate) ||
                       !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
                     <section>
+                      {/* A page with no tabs draws its own title, so its locked notice needs one here. */}
+                      {here && tabs.length === 0 && (
+                        <PageHeader
+                          title={here.page.id === "overview" && here.product ? here.product.name : here.page.label}
+                        />
+                      )}
                       <Locked feature={gate} />
                     </section>
                   ) : page === "secrets" ? (
@@ -1473,6 +1484,8 @@ export function Console() {
                         }
                       />
                     )
+                  ) : route[0] && route[0] !== "home" ? (
+                    <NotFound />
                   ) : (
                     <Hub db={db} org={ws.org} name={ws.name} admin={isAdmin} />
                   )}
@@ -1532,6 +1545,25 @@ function Hub({ db, org, name, admin }: { db: Db; org: boolean; name: string; adm
   );
 }
 
+/** An address the console has no page for: a mistyped or old link. Says so, rather than showing another page. */
+function NotFound() {
+  return (
+    <section>
+      <EmptyState
+        kind="no-results"
+        title="Page not found"
+        action={
+          <Button asChild variant="outline">
+            <a href="#/home">Back to home</a>
+          </Button>
+        }
+      >
+        This address has no page. The link may be mistyped or out of date.
+      </EmptyState>
+    </section>
+  );
+}
+
 function Soon({
   id,
   tab,
@@ -1548,24 +1580,14 @@ function Soon({
   say: (note: string) => void;
 }) {
   const p = [...seed.products, ...seed.extras].find((x) => x.id === id);
-  if (!p)
-    return (
-      <EmptyState
-        kind="no-results"
-        title="No such product"
-        action={
-          <Button asChild variant="outline">
-            <a href="#/home">Back to home</a>
-          </Button>
-        }
-      />
-    );
+  if (!p) return <NotFound />;
   const key = space ?? p.id;
   const Page = pageFor(`${key}/${tab}`);
   // Connected to the API, a page that still runs on example data says so instead of showing made-up rows.
   const offline = !!Page && seed.live.on && !liveReady(`${key}/${tab}`);
   if (Page && !offline) return <Page project={project} sub={sub} say={say} />;
   const item = seed.spaces[key]?.find(([t]) => t === tab);
+  if (tab && !item && !Page) return <NotFound />;
   const what = item ? `${item[1]} in ${p.name}` : p.name;
   return (
     <section>
@@ -4235,7 +4257,7 @@ export function Agents({ db }: { db: Db }) {
                   >
                     <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "service"} />
                     <span className="grid min-w-0 gap-0.5">
-                      <span className="flex min-w-0 items-center gap-2">
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         <AgentName
                           name={a.name}
                           agent={a}
@@ -4258,11 +4280,14 @@ export function Agents({ db }: { db: Db }) {
                       </span>
                     </span>
                   </Button>
-                  <span className="text-muted-foreground small">{plural(gs.length, "secret")}</span>
-                  <span className="text-right text-muted-foreground small nowrap">
-                    {a.lastSeen === null ? "Never seen" : `Last seen ${ago(a.lastSeen)}`}
+                  {/* On a phone the count and the last sighting stack at the row's end; wider, each has its column. */}
+                  <span className="grid justify-items-end gap-0.5 text-muted-foreground small min-[761px]:contents">
+                    <span>{plural(gs.length, "secret")}</span>
+                    <span className="text-right nowrap">
+                      {a.lastSeen === null ? "Never seen" : `Last seen ${ago(a.lastSeen)}`}
+                    </span>
                   </span>
-                  <span />
+                  <span className="hidden min-[761px]:block" />
                 </div>
               </li>
             );

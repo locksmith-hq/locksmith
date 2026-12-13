@@ -355,34 +355,43 @@ function EnvironmentPage({
     );
   // One save for the whole Settings tab: the name (in every project that has it and in the defaults, so the page
   // keeps meaning one thing), the production mark and whether new projects start with it.
+  // Resolves once the save is done or refused, so the form stays busy (and Save off) until then.
   const save = (next: EnvSettings) =>
-    write(
-      async (r) => {
-        const name = next.name;
-        if (name !== env) for (const p of u.projects) await r.renameEnv(p.id, env, name);
-        if (next.production !== production)
-          for (const p of u.projects) await r.setProduction(p.id, name, next.production);
-        const defaults = nextDefaults(env, next);
-        if (defaults) await r.setDefaultEnvs(defaults);
-      },
-      () => {
-        const name = next.name;
-        const defaults = nextDefaults(env, next);
-        for (const p of u.projects) {
-          p.envs = p.envs.map((e) => (e === env ? name : e));
-          const rest = p.prod.filter((e) => e !== env);
-          p.prod = next.production ? [...rest, name] : rest;
-        }
-        if (defaults) seed.defaults.envs = defaults;
-        if (name !== env)
-          setSecrets((ss) =>
-            ss.map((s) => (s.env === env && u.projects.some((p) => p.id === s.project) ? { ...s, env: name } : s)),
-          );
-        redraw((n) => n + 1);
-        toast.success(`Saved ${name}`);
-        if (name !== env) location.hash = `${href(name)}/settings`;
-      },
-      warn,
+    new Promise<void>((settled) =>
+      write(
+        async (r) => {
+          const name = next.name;
+          if (name !== env) for (const p of u.projects) await r.renameEnv(p.id, env, name);
+          if (next.production !== production)
+            for (const p of u.projects) await r.setProduction(p.id, name, next.production);
+          const defaults = nextDefaults(env, next);
+          if (defaults) await r.setDefaultEnvs(defaults);
+        },
+        () => {
+          const name = next.name;
+          const defaults = nextDefaults(env, next);
+          for (const p of u.projects) {
+            p.envs = p.envs.map((e) => (e === env ? name : e));
+            // Only a changed mark is written, so a project keeps its own mark otherwise.
+            const mark = next.production !== production ? next.production : p.prod.includes(env);
+            const rest = p.prod.filter((e) => e !== env);
+            p.prod = mark ? [...rest, name] : rest;
+          }
+          if (defaults) seed.defaults.envs = defaults;
+          if (name !== env)
+            setSecrets((ss) =>
+              ss.map((s) => (s.env === env && u.projects.some((p) => p.id === s.project) ? { ...s, env: name } : s)),
+            );
+          redraw((n) => n + 1);
+          toast.success(`Saved ${name}`);
+          settled();
+          if (name !== env) location.hash = `${href(name)}/settings`;
+        },
+        (message) => {
+          warn(message);
+          settled();
+        },
+      ),
     );
   const remove = () =>
     write(

@@ -1406,7 +1406,7 @@ export function Console() {
                   ) : page === "projects" ? (
                     <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
                   ) : page === "environments" ? (
-                    <Environments env={route[1]} secrets={db.secrets} />
+                    <Environments env={route[1]} secrets={db.secrets} setSecrets={db.setSecrets} />
                   ) : page === "settings" ? (
                     <Settings
                       key={ws.name}
@@ -3230,33 +3230,10 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
 
   return (
     <section>
-      <Head title="Secrets" sub={p.description} />
-      <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
-        <ToggleGroup type="single" value={env ?? ""} aria-label="Environment">
-          {p.envs.map((v) => (
-            <ToggleGroupItem
-              key={v}
-              size="sm"
-              value={v}
-              onClick={() => {
-                location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
-                setOpen(null);
-              }}
-            >
-              <span className={p.prod.includes(v) ? "text-(--warning-text)" : undefined}>{v}</span>
-              <span className="n">{db.secrets.filter((s) => s.project === id && s.env === v).length}</span>
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-80 [&_[data-slot=input]]:pl-9 max-[860px]:[&_[data-slot=input]]:w-full max-[860px]:flex-1 max-[860px]:basis-full">
-          <span className="sr-only">Find a secret</span>
-          <Icon name="search" />
-          <Input type="search" placeholder="Find a secret" value={q} onChange={(e) => setQ(e.target.value)} />
-        </label>
+      <Head title="Secrets">
         <Button
           type="button"
           variant="outline"
-          className="push"
           onClick={() => {
             setImporting(true);
             warmSeal(id, env);
@@ -3291,6 +3268,29 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           <Icon name="plus" />
           Add secret
         </Button>
+      </Head>
+      <div className="mb-4 flex flex-wrap items-center gap-4">
+        <ToggleGroup type="single" value={env ?? ""} aria-label="Environment">
+          {p.envs.map((v) => (
+            <ToggleGroupItem
+              key={v}
+              size="sm"
+              value={v}
+              onClick={() => {
+                location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
+                setOpen(null);
+              }}
+            >
+              <span className={p.prod.includes(v) ? "text-(--warning-text)" : undefined}>{v}</span>
+              <span className="n">{db.secrets.filter((s) => s.project === id && s.env === v).length}</span>
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-80 [&_[data-slot=input]]:pl-9 max-[860px]:[&_[data-slot=input]]:w-full max-[860px]:flex-1 max-[860px]:basis-full">
+          <span className="sr-only">Find a secret</span>
+          <Icon name="search" />
+          <Input type="search" placeholder="Find a secret" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
       </div>
       {/* A disabled button shows no tooltip, so the reason is written out. */}
       {(role === "Viewer" || prodLocked) && (

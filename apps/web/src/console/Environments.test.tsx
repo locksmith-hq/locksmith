@@ -32,3 +32,16 @@ it("shows one environment's projects with counts", () => {
   for (const p of seed.projects.filter((x) => x.envs.includes(env)))
     expect(screen.getByRole("link", { name: p.id })).toBeTruthy();
 });
+
+it("renames an environment everywhere from the page's menu", () => {
+  const env = "staging";
+  const before = seed.projects.filter((p) => p.envs.includes(env)).map((p) => p.id);
+  render(<Environments env={env} secrets={seed.secrets} />);
+  fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${env}` }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+  const dialog = screen.getByRole("dialog", { name: `Rename ${env}` });
+  fireEvent.change(within(dialog).getByLabelText("New name"), { target: { value: "Pre Prod" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+  for (const id of before) expect(seed.projects.find((p) => p.id === id)!.envs).toContain("pre-prod");
+  expect(seed.defaults.envs.some((e) => e.name === "pre-prod")).toBe(true);
+});

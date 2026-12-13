@@ -495,6 +495,13 @@ export const remote = {
   async setDefaultEnvs(envs: seed.DefaultEnv[]) {
     await api!.setDefaultEnvironments(envs);
   },
+  /** Renames one project's environment; its secrets stay in it. */
+  async renameEnv(project: string, env: string, name: string) {
+    const eid = id("env", `${project}/${env}`);
+    await api!.updateEnvironment(id("project", project), eid, { name });
+    ids.env.delete(`${project}/${env}`);
+    ids.env.set(`${project}/${name}`, eid);
+  },
   async deleteEnv(project: string, env: string) {
     await api!.deleteEnvironment(id("project", project), id("env", `${project}/${env}`));
     ids.env.delete(`${project}/${env}`);

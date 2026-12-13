@@ -27,9 +27,19 @@ import { Crumbs, Head, Icon, Switch, warn } from "./kit";
 import { ago, plural } from "./time";
 import { PictureTile } from "./WorkspaceIcon";
 
-export function Environments({ env, secrets }: { env?: string; secrets: seed.Secret[] }) {
+type SetSecrets = (f: (ss: seed.Secret[]) => seed.Secret[]) => void;
+
+export function Environments({
+  env,
+  secrets,
+  setSecrets = () => {},
+}: {
+  env?: string;
+  secrets: seed.Secret[];
+  setSecrets?: SetSecrets;
+}) {
   return env ? (
-    <EnvironmentPage env={decodeURIComponent(env)} secrets={secrets} />
+    <EnvironmentPage env={decodeURIComponent(env)} secrets={secrets} setSecrets={setSecrets} />
   ) : (
     <EnvironmentList secrets={secrets} />
   );
@@ -258,9 +268,71 @@ function AddEnvironment({
 }
 
 /** One environment name: which projects have an environment by that name, and whether each tags it production. */
-function EnvironmentPage({ env, secrets }: { env: string; secrets: seed.Secret[] }) {
+function EnvironmentPage({
+  env,
+  secrets,
+  setSecrets,
+}: {
+  env: string;
+  secrets: seed.Secret[];
+  setSecrets: SetSecrets;
+}) {
   const u = usage(env, secrets);
   const isDefault = seed.defaults.envs.find((e) => e.name === env);
+  const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [, redraw] = useState(0);
+  const defaults = (next: seed.DefaultEnv[], said: string) =>
+    write(
+      (r) => r.setDefaultEnvs(next),
+      () => {
+        seed.defaults.envs = next;
+        redraw((n) => n + 1);
+        toast.success(said);
+      },
+      warn,
+    );
+  // Renaming changes the name in every project that has it and in the defaults, so the page keeps meaning one thing.
+  const rename = (name: string) =>
+    write(
+      async (r) => {
+        for (const p of u.projects) await r.renameEnv(p.id, env, name);
+        if (isDefault) await r.setDefaultEnvs(seed.defaults.envs.map((e) => (e.name === env ? { ...e, name } : e)));
+      },
+      () => {
+        for (const p of u.projects) {
+          p.envs = p.envs.map((e) => (e === env ? name : e));
+          p.prod = p.prod.map((e) => (e === env ? name : e));
+        }
+        seed.defaults.envs = seed.defaults.envs.map((e) => (e.name === env ? { ...e, name } : e));
+        setSecrets((ss) =>
+          ss.map((s) => (s.env === env && u.projects.some((p) => p.id === s.project) ? { ...s, env: name } : s)),
+        );
+        setRenaming(false);
+        toast.success(`Renamed ${env} to ${name}`);
+        location.hash = href(name);
+      },
+      warn,
+    );
+  const remove = () =>
+    write(
+      async (r) => {
+        for (const p of u.projects) await r.deleteEnv(p.id, env);
+        if (isDefault) await r.setDefaultEnvs(seed.defaults.envs.filter((e) => e.name !== env));
+      },
+      () => {
+        for (const p of u.projects) {
+          p.envs = p.envs.filter((e) => e !== env);
+          p.prod = p.prod.filter((e) => e !== env);
+        }
+        seed.defaults.envs = seed.defaults.envs.filter((e) => e.name !== env);
+        setSecrets((ss) => ss.filter((s) => !(s.env === env && u.projects.some((p) => p.id === s.project))));
+        toast.success(`Deleted ${env}`);
+        location.hash = "#/environments";
+      },
+      warn,
+    );
+  const taken = new Set([...seed.defaults.envs.map((e) => e.name), ...u.projects.flatMap((p) => p.envs)]);
   if (!isDefault && u.projects.length === 0)
     return (
       <EmptyState
@@ -287,7 +359,73 @@ function EnvironmentPage({ env, secrets }: { env: string; secrets: seed.Secret[]
               : "Not a default environment: only projects that added it have it."}
           </span>
         }
+      >
+        <RowActions
+          name={env}
+          actions={[
+            { label: "Rename", run: () => setRenaming(true) },
+            ...(isDefault
+              ? [
+                  {
+                    label: isDefault.production ? "Remove production tag" : "Tag as production",
+                    run: () =>
+                      defaults(
+                        seed.defaults.envs.map((e) => (e === isDefault ? { ...e, production: !e.production } : e)),
+                        isDefault.production ? `${env} is no longer production` : `${env} is tagged production`,
+                      ),
+                  },
+                  ...(seed.defaults.envs.length > 1
+                    ? [
+                        {
+                          label: "Stop adding to new projects",
+                          run: () =>
+                            defaults(
+                              seed.defaults.envs.filter((e) => e !== isDefault),
+                              `New projects will not get ${env}`,
+                            ),
+                        },
+                      ]
+                    : []),
+                ]
+              : [
+                  {
+                    label: "Add to new projects",
+                    run: () =>
+                      defaults(
+                        [...seed.defaults.envs, { name: env, production: false }],
+                        `New projects will get ${env}`,
+                      ),
+                  },
+                ]),
+            { label: "Delete", danger: true, run: () => setDeleting(true) },
+          ]}
+        />
+      </Head>
+      <RenameEnvironment
+        open={renaming}
+        env={env}
+        taken={[...taken].filter((n) => n !== env)}
+        projects={u.projects.length}
+        onClose={() => setRenaming(false)}
+        onRename={rename}
       />
+      {deleting && (
+        <ConfirmDialog
+          open
+          danger
+          title={`Delete ${env}?`}
+          confirmLabel={`Delete ${env}`}
+          confirmText={env}
+          onClose={() => setDeleting(false)}
+          onConfirm={remove}
+        >
+          {u.projects.length
+            ? `It goes from ${plural(u.projects.length, "project")} with its ${plural(u.secrets.length, "secret")}, and agents lose access to them.`
+            : "No project has it."}
+          {isDefault ? " New projects will not get it." : ""} Deleted data is kept for the retention period, then
+          purged.
+        </ConfirmDialog>
+      )}
       <div className="mb-4 grid grid-cols-3 gap-4 max-[860px]:grid-cols-1">
         <Stat label="Projects" value={u.projects.length} note="Have an environment by this name" />
         <Stat label="Secrets" value={u.secrets.length} note="Across those projects" />
@@ -354,5 +492,89 @@ function EnvironmentPage({ env, secrets }: { env: string; secrets: seed.Secret[]
         </div>
       )}
     </section>
+  );
+}
+
+function RenameEnvironment({
+  open,
+  env,
+  taken,
+  projects,
+  onClose,
+  onRename,
+}: {
+  open: boolean;
+  env: string;
+  taken: string[];
+  projects: number;
+  onClose: () => void;
+  onRename: (name: string) => void;
+}) {
+  const [raw, setRaw] = useState(env);
+  const [tried, setTried] = useState(false);
+  const name = envName(raw);
+  const error = !name
+    ? "Enter a name."
+    : name === env
+      ? "That is its name already."
+      : taken.includes(name)
+        ? `${name} already exists.`
+        : null;
+  const close = () => {
+    setRaw(env);
+    setTried(false);
+    onClose();
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTried(true);
+    if (!error) onRename(name);
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && close()}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={submit} className="grid gap-4">
+          <DialogHeader>
+            <DialogTitle>Rename {env}</DialogTitle>
+            <DialogDescription>
+              {projects
+                ? `The new name applies in ${plural(projects, "project")} and for new projects. Secrets, access and syncs stay as they are.`
+                : "The new name applies for new projects."}
+            </DialogDescription>
+          </DialogHeader>
+          <Field data-invalid={(tried && !!error) || undefined}>
+            <FieldLabel htmlFor="env-rename">New name</FieldLabel>
+            <Input
+              id="env-rename"
+              value={raw}
+              onChange={(e) => setRaw(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              autoFocus
+              aria-invalid={(tried && !!error) || undefined}
+            />
+            {tried && error ? (
+              <FieldError>{error}</FieldError>
+            ) : (
+              <FieldDescription>
+                {name && name !== raw.trim() ? (
+                  <>
+                    Saved as <span className="font-mono">{name}</span>.
+                  </>
+                ) : (
+                  "Lowercase letters, digits and dashes."
+                )}
+              </FieldDescription>
+            )}
+          </Field>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit">Rename</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

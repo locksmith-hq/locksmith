@@ -31,6 +31,11 @@ pub struct InstallUpdate {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub checked_at: Option<OffsetDateTime>,
+    /// When the last read of the release list failed (no way out to the internet, an error from GitHub); null when
+    /// the last read worked or none was tried yet. `latest` and `checked_at` still say what the last good read found.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub failed_at: Option<OffsetDateTime>,
 }
 
 #[utoipa::path(
@@ -60,6 +65,7 @@ pub async fn get(
                 latest: newer.as_ref().map(|n| n.version.clone()),
                 url: newer.map(|n| n.url),
                 checked_at,
+                failed_at: check.failed_at(),
             }
         }
         None => InstallUpdate {
@@ -68,6 +74,7 @@ pub async fn get(
             latest: None,
             url: None,
             checked_at: None,
+            failed_at: None,
         },
     }))
 }

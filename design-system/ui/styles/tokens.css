@@ -14,6 +14,8 @@
   --muted-foreground: #66625a;
   --brand: #007a73;
   --brand-text: #006b65;
+  /* Brand text on a brand-weak chip, also when the chip sits on a selected (brand-weak) row: 4.5:1 or more. */
+  --scope-text: #005a55;
   --brand-weak: rgba(0,122,115,0.14);
   --brand-hover: #00665f;
   --brand-foreground: #ffffff;
@@ -125,6 +127,7 @@
   --muted-foreground: #aba69c;
   --brand: #3fd9c8;
   --brand-text: #5fe0d1;
+  --scope-text: #5fe0d1;
   --brand-weak: rgba(63,217,200,0.18);
   --brand-hover: #6ae3d5;
   --brand-foreground: #06302c;
@@ -184,6 +187,7 @@
     --muted-foreground: #aba69c;
     --brand: #3fd9c8;
     --brand-text: #5fe0d1;
+    --scope-text: #5fe0d1;
     --brand-weak: rgba(63,217,200,0.18);
     --brand-hover: #6ae3d5;
     --brand-foreground: #06302c;

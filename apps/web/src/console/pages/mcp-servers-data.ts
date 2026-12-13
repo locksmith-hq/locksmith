@@ -46,7 +46,7 @@ export const GRANT_MAX_ABOUT =
 
 export const EFFECTS: { id: Effect; label: string; about: string }[] = [
   { id: "allow", label: "Allow", about: "Agents can call these tools." },
-  { id: "approve", label: "Needs approval", about: "Each call waits for a person to approve it." },
+  { id: "approve", label: "Needs approval", about: "Each call waits for a user to approve it." },
   { id: "deny", label: "Deny", about: "Hidden and refused, whatever other rules say." },
 ];
 export const effectLabel = (e: Effect) => EFFECTS.find((x) => x.id === e)?.label ?? e;
@@ -54,10 +54,10 @@ export const effectLabel = (e: Effect) => EFFECTS.find((x) => x.id === e)?.label
 /** Who a rule is for, most specific first: the order in which the gateway lets one level decide. */
 export const SUBJECTS: { id: SubjectKind; label: string; named: boolean }[] = [
   { id: "agent", label: "An agent", named: true },
-  { id: "user", label: "A person's agents", named: true },
+  { id: "user", label: "A user's agents", named: true },
   { id: "group", label: "A group's agents", named: true },
   { id: "project", label: "A project's agents", named: true },
-  { id: "user_agents", label: "All agents people connected", named: false },
+  { id: "user_agents", label: "All users' agents", named: false },
   { id: "service_agents", label: "All service agents", named: false },
   { id: "everyone", label: "Every agent", named: false },
 ];
@@ -73,7 +73,7 @@ export function subjectLabel(
     case "everyone":
       return "Every agent";
     case "user_agents":
-      return "All agents people connected";
+      return "All users' agents";
     case "service_agents":
       return "All service agents";
     case "user":

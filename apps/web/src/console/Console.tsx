@@ -19,7 +19,6 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@locksmith-hq/ui/popover";
 import { Collapsible, CollapsibleContent } from "@locksmith-hq/ui/collapsible";
 import { PageHeader } from "@locksmith-hq/ui/page-header";
-import { Tabs, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Label } from "@locksmith-hq/ui/label";
@@ -61,7 +60,8 @@ import { Dashboard } from "./Dashboard";
 import { current, navModel, pageRedirect, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
 import { Head, Icon, agentLogoOf, Logo, Switch, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
-import { Loader as KitLoader } from "@locksmith-hq/ui/loader";
+import { Skeleton } from "@locksmith-hq/ui/skeleton";
+import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import * as seed from "./data";
 import { signOut } from "./auth";
 import {
@@ -559,7 +559,18 @@ const built = (p: seed.Product) => {
 const Word = () => <Wordmark size={18} />;
 
 /** Loading state: the small mark, its dial turning one notch at a time while the bolts draw in and out (all CSS). */
-const Loader = () => <KitLoader className="page-loader" />;
+// While a page's data loads: the page's shape in grey (UX review M7), under the title and tabs the shell already drew.
+const Loader = () => (
+  <div className="page-skeleton grid gap-3" role="status" aria-label="Loading">
+    <Skeleton className="h-8 w-56" />
+    <Skeleton className="h-4 w-96 max-w-full" />
+    <div className="mt-3 grid gap-2 rounded-[14px] border border-border p-3">
+      {[0, 1, 2, 3, 4].map((i) => (
+        <Skeleton key={i} className="h-10 w-full" />
+      ))}
+    </div>
+  </div>
+);
 
 /** Picks who the console is working for: one person, or an organization with members and teams. */
 /** Said where a workspace would be added once the plan's limit is reached, with the way past it. */
@@ -859,9 +870,12 @@ export function Console() {
     isAdmin,
     // A self-hosted install has no bill: its billing page is the licence page, when the build has one.
     billing: !selfHosted() || !!paid.billing,
+    selfHosted: selfHosted(),
     mcpRequests: "mcp/requests" in paid.pages,
   });
   const here = current(nav, route);
+  // An Administration page other than a project's own settings: no project scopes it.
+  const workspaceWide = here?.product?.id === "workspace" && here.page !== nav.projectSettings;
   // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
   const toTab = pageRedirect(nav, route);
   useEffect(() => {
@@ -1191,7 +1205,8 @@ export function Console() {
               <SidebarTrigger className="fold" />
               <nav className="crumbbar" aria-label="Breadcrumb">
                 {/* Workspace / project: the project scope comes first, then the product. */}
-                {(isAdmin || visible.length > 0) && (
+                {/* The project switcher only on pages a project scopes: Administration is about the whole workspace (UX review L1). */}
+                {(isAdmin || visible.length > 0) && !workspaceWide && (
                   <ScopeSwitch
                     // The all-projects pages are about every project, whatever project was picked last.
                     shown={lobby && !only ? "all" : scope}
@@ -1204,7 +1219,7 @@ export function Console() {
                   <>
                     {here.product && (
                       <>
-                        {(isAdmin || visible.length > 0) && <i aria-hidden="true">/</i>}
+                        {(isAdmin || visible.length > 0) && !workspaceWide && <i aria-hidden="true">/</i>}
                         <span>{here.product.name}</span>
                       </>
                     )}
@@ -1262,7 +1277,13 @@ export function Console() {
             <TabBusy value={loaded.where !== where}>
               <main className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
                 {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
-                {paid.Banner && <paid.Banner isAdmin={isAdmin} owner={viewer.role === "Owner"} />}
+                {paid.Banner && (
+                  <paid.Banner
+                    isAdmin={isAdmin}
+                    owner={viewer.role === "Owner"}
+                    compact={page !== "home" && page !== "billing"}
+                  />
+                )}
                 {/* Why changes are stopped, when a hold stops them (a quarantine, a quota, an admin). */}
                 <HoldNotice holds={holds} />
                 {/* A self-hosted install's owners and admins: a newer release is out. */}
@@ -1272,20 +1293,19 @@ export function Console() {
                   <>
                     <PageHeader title={here.page.label} />
                     <div className="page-tabs mb-6 border-b border-border">
-                      <Tabs value={here.section.id}>
-                        <TabsList variant="line" aria-label={here.page.label}>
-                          {tabs.map((t) => (
-                            <TabsTrigger key={t.id} value={t.id} asChild>
-                              <a href={t.href}>
-                                {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets" (an acronym keeps its case: "All MCP servers"). */}
-                                {t.label === here.page.label
-                                  ? `All ${t.label.replace(/^[A-Z][a-z]/, (c) => c.toLowerCase())}`
-                                  : t.label}
-                              </a>
-                            </TabsTrigger>
-                          ))}
-                        </TabsList>
-                      </Tabs>
+                      {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets" (an acronym keeps its case: "All MCP servers"). */}
+                      <PageTabs
+                        label={here.page.label}
+                        current={here.section.id}
+                        items={tabs.map((t) => ({
+                          id: t.id,
+                          href: t.href,
+                          label:
+                            t.label === here.page.label
+                              ? `All ${t.label.replace(/^[A-Z][a-z]/, (c) => c.toLowerCase())}`
+                              : t.label,
+                        }))}
+                      />
                     </div>
                   </>
                 )}
@@ -1721,16 +1741,12 @@ function Integrations({ say }: { say: (note: string) => void }) {
               </div>
               <span className="meta">
                 <span title="Which projects may pick this connection">{c.scope}</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-(--destructive-text)"
-                  type="button"
-                  aria-label={`Remove ${c.name}`}
-                  onClick={() => (c.uses.length ? setRemoving(c.id) : remove(c))}
-                >
-                  Remove
-                </Button>
+                <RowActions
+                  name={c.name}
+                  actions={[
+                    { label: "Remove", run: () => (c.uses.length ? setRemoving(c.id) : remove(c)), danger: true },
+                  ]}
+                />
               </span>
             </li>
           ))}
@@ -1827,28 +1843,43 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
           </Button>
         )}
       </Head>
-      <Tabs value={at} className="mb-5">
-        <TabsList variant="line" aria-label="User Management">
-          <TabsTrigger value="users" asChild>
-            <a href="#/members">
-              Users <span className="n">{joined}</span>
-            </a>
-          </TabsTrigger>
-          <TabsTrigger value="groups" asChild>
-            <a href="#/members/groups">
-              {/* On real data the groups are the paid page's to read; the sample count would be wrong there. */}
-              Groups {!seed.live.on && <span className="n">{seed.groups.length}</span>}
-              <GateBadge feature="groups" />
-            </a>
-          </TabsTrigger>
-          <TabsTrigger value="roles" asChild>
-            <a href="#/members/roles">
-              Roles
-              <GateBadge feature="groups" />
-            </a>
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
+      <PageTabs
+        className="mb-5"
+        label="User Management"
+        current={at}
+        items={[
+          {
+            id: "users",
+            href: "#/members",
+            label: (
+              <>
+                Users <span className="n">{joined}</span>
+              </>
+            ),
+          },
+          {
+            id: "groups",
+            href: "#/members/groups",
+            // On real data the groups are the paid page's to read; the sample count would be wrong there.
+            label: (
+              <>
+                Groups {!seed.live.on && <span className="n">{seed.groups.length}</span>}
+                <GateBadge feature="groups" />
+              </>
+            ),
+          },
+          {
+            id: "roles",
+            href: "#/members/roles",
+            label: (
+              <>
+                Roles
+                <GateBadge feature="groups" />
+              </>
+            ),
+          },
+        ]}
+      />
       <TabLoader />
 
       {at === "users" && full && (
@@ -2502,9 +2533,35 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
 
 function ProjectAccess({ db, id }: { db: Db; id: string }) {
   const rows = db.secrets.filter((s) => s.project === id).flatMap((s) => s.grants.map((g) => ({ s, g })));
+  // The grant whose revoke waits for its confirmation (UX review M6: no red link in the row).
+  const [revoking, setRevoking] = useState<(typeof rows)[number] | null>(null);
   return (
     <section>
       <Head title="Access" sub={`Every agent that can use a secret in ${id}, across its environments.`} />
+      {revoking && (
+        <ConfirmDialog
+          danger
+          open
+          onClose={() => setRevoking(null)}
+          title={`Revoke ${revoking.g.agent}'s access to ${revoking.s.name}?`}
+          confirmLabel="Revoke"
+          onConfirm={() => {
+            const { s, g } = revoking;
+            setRevoking(null);
+            write(
+              (r) => r.revoke(s.id, g.agent),
+              () =>
+                db.setSecrets((ss) =>
+                  ss.map((x) => (x.id === s.id ? { ...x, grants: x.grants.filter((y) => y !== g) } : x)),
+                ),
+              warn,
+            );
+          }}
+        >
+          {revoking.g.agent} can no longer use {revoking.s.name} in {revoking.s.env}. Its live sessions keep what they
+          already read until they end.
+        </ConfirmDialog>
+      )}
       {rows.length === 0 ? (
         <EmptyState title="No agent has access yet">Grant an agent access to a secret in this project.</EmptyState>
       ) : (
@@ -2529,25 +2586,10 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
                   </TableCell>
                   <TableCell className="text-muted-foreground">{until(g.expires)}</TableCell>
                   <TableCell className="num">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-(--destructive-text)"
-                      type="button"
-                      aria-label={`Revoke ${g.agent} from ${s.name} in ${s.env}`}
-                      onClick={() =>
-                        write(
-                          (r) => r.revoke(s.id, g.agent),
-                          () =>
-                            db.setSecrets((ss) =>
-                              ss.map((x) => (x.id === s.id ? { ...x, grants: x.grants.filter((y) => y !== g) } : x)),
-                            ),
-                          warn,
-                        )
-                      }
-                    >
-                      Revoke
-                    </Button>
+                    <RowActions
+                      name={`${g.agent} on ${s.name} in ${s.env}`}
+                      actions={[{ label: "Revoke", run: () => setRevoking({ s, g }), danger: true }]}
+                    />
                   </TableCell>
                 </TableRow>
               ))}
@@ -2631,6 +2673,8 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
                   maxLength={200}
                   value={name}
                   disabled={busy}
+                  // UX review L6: an editable field on the panel's grey reads as disabled; give it the page's white.
+                  className="bg-background dark:bg-background"
                   aria-invalid={taken || !next || undefined}
                   aria-describedby="project-name-hint"
                   onChange={(e) => setName(e.target.value)}
@@ -4175,7 +4219,7 @@ export function Agents({ db }: { db: Db }) {
             const b = blockOf(a);
             return (
               <li key={a.name} className="[&+&]:border-t [&+&]:border-border">
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3.5 py-2.5 pr-4 pl-2 min-[761px]:grid-cols-[minmax(0,1fr)_auto_72px_76px]">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3.5 py-2.5 pr-4 pl-2 min-[761px]:grid-cols-[minmax(0,1fr)_auto_140px_76px]">
                   <Button
                     variant="ghost"
                     type="button"
@@ -4209,7 +4253,9 @@ export function Agents({ db }: { db: Db }) {
                     </span>
                   </Button>
                   <span className="text-muted-foreground small">{plural(gs.length, "secret")}</span>
-                  <span className="text-right text-muted-foreground small nowrap">{ago(a.lastSeen)}</span>
+                  <span className="text-right text-muted-foreground small nowrap">
+                    {a.lastSeen === null ? "Never seen" : `Last seen ${ago(a.lastSeen)}`}
+                  </span>
                   <span />
                 </div>
               </li>

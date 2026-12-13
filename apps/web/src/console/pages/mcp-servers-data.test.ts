@@ -58,7 +58,7 @@ test("a rule reads in plain words", () => {
   expect(subjectLabel(rule({ subject_kind: "agent", subject_id: "id1" }), (_, id) => `name-${id}`)).toBe(
     "Agent name-id1",
   );
-  expect(subjectLabel(rule({ subject_kind: "user_agents" }))).toBe("All agents people connected");
+  expect(subjectLabel(rule({ subject_kind: "user_agents" }))).toBe("All users' agents");
 });
 
 test("the rule body names the subject by its API id and sends only the fields its kind needs", () => {

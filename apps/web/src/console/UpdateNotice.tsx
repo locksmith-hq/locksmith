@@ -5,8 +5,18 @@ import { useEffect, useState } from "react";
 import { write } from "./live";
 import { selfHosted } from "./runtimeSettings";
 
-/** What the server answers: the version it runs and the newest release after it, if any. */
-export type InstallUpdate = { current: string; checking: boolean; latest: string | null; url: string | null };
+/**
+ * What the server answers: the version it runs, the newest release after it (if any), and when the server last read the
+ * release list or last failed to.
+ */
+export type InstallUpdate = {
+  current: string;
+  checking: boolean;
+  latest: string | null;
+  url: string | null;
+  checked_at?: string | null;
+  failed_at?: string | null;
+};
 
 const DISMISSED = "locksmith.update-dismissed";
 
@@ -14,6 +24,14 @@ const DISMISSED = "locksmith.update-dismissed";
 export function shownUpdate(update: InstallUpdate | null, dismissed: string | null) {
   if (!update?.checking || !update.latest || update.latest === dismissed) return null;
   return { latest: update.latest, current: update.current, url: update.url };
+}
+
+/**
+ * True when the server could not read the release list last time and knows of no newer release, so the console says
+ * it could not check instead of staying silent as if the install were up to date.
+ */
+export function couldNotCheck(update: InstallUpdate | null) {
+  return Boolean(update?.checking && update.failed_at && !update.latest);
 }
 
 function readDismissed(): string | null {
@@ -45,7 +63,15 @@ export function UpdateNotice({ isAdmin }: { isAdmin: boolean }) {
   }, [asks]);
 
   const shown = asks ? shownUpdate(update, dismissed) : null;
-  if (!shown) return null;
+  if (!shown) {
+    // Quiet: one muted line, no alert. An install with no way out to the internet is normal.
+    return asks && couldNotCheck(update) ? (
+      <p className="mb-6 text-sm text-muted-foreground" role="status" data-slot="update-notice">
+        Couldn't check for updates: this server could not reach the list of Locksmith releases. It tries again daily;
+        LOCKSMITH_UPDATE_CHECK=0 turns the check off.
+      </p>
+    ) : null;
+  }
   const dismiss = () => {
     try {
       localStorage.setItem(DISMISSED, shown.latest);

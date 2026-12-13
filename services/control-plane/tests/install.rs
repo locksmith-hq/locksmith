@@ -470,6 +470,7 @@ async fn install_owners_and_admins_see_a_newer_release_members_do_not() {
         json!("https://github.com/locksmith-hq/locksmith/releases/tag/v0.3.0-beta.1")
     );
     assert_eq!(seen.body["checked_at"], json!("1970-01-01T00:00:00Z"));
+    assert_eq!(seen.body["failed_at"], json!(null));
 
     w.as_("ada")
         .post(
@@ -499,4 +500,31 @@ async fn install_a_shared_install_does_not_check_for_updates() {
     assert_eq!(seen.body["checking"], json!(false));
     assert_eq!(seen.body["latest"], json!(null));
     assert_eq!(seen.body["current"], json!(env!("CARGO_PKG_VERSION")));
+    assert_eq!(seen.body["failed_at"], json!(null));
+}
+
+#[tokio::test]
+async fn install_says_when_the_release_list_could_not_be_read() {
+    use ls_control_plane::update_check::UpdateCheck;
+    // An install with no way out to GitHub: the check is on, nothing was read, and the console learns that it failed
+    // instead of waiting for an answer forever.
+    let check = UpdateCheck::new("0.1.0").unwrap();
+    check.failed(time::OffsetDateTime::UNIX_EPOCH);
+    let single = Arc::new(SingleWorkspace::new("Acme vault".into()));
+    let token = serde_json::to_value(single.open_setup().unwrap()).unwrap();
+    let w =
+        World::start_with(move |s| s.with_single_workspace(single).with_update_check(check)).await;
+    w.as_("ada")
+        .post(SETUP, json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    let seen = w
+        .as_("ada")
+        .get("/v1/install/update")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(seen.body["checking"], json!(true));
+    assert_eq!(seen.body["latest"], json!(null));
+    assert_eq!(seen.body["checked_at"], json!(null));
+    assert_eq!(seen.body["failed_at"], json!("1970-01-01T00:00:00Z"));
 }

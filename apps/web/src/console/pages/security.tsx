@@ -4,6 +4,8 @@ import { Label } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Button } from "@locksmith-hq/ui/button";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
 import { Dropdown, Option } from "../../Dropdown";
@@ -155,6 +157,7 @@ const MORE_REPOS = ["acme/docs", "acme/mobile", "acme/data-tools"];
 function Sources({ say }: PageProps) {
   const [w, setW] = useWorld();
   const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<(typeof w.sources)[number] | null>(null);
   const rows = w.sources;
   const free = MORE_REPOS.filter((r) => !rows.some((s) => s.name === r));
   const add = (e: React.FormEvent<HTMLFormElement>) => {
@@ -299,19 +302,10 @@ function Sources({ say }: PageProps) {
                         >
                           Scan now
                         </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-(--destructive-text)"
-                          type="button"
-                          aria-label={`Remove ${s.name}`}
-                          onClick={() => {
-                            setW({ ...w, sources: rows.filter((x) => x.id !== s.id) });
-                            say(`Removed ${s.name}`);
-                          }}
-                        >
-                          Remove
-                        </Button>
+                        <RowActions
+                          name={s.name}
+                          actions={[{ label: "Remove", run: () => setRemoving(s), danger: true }]}
+                        />
                       </span>
                     </li>
                   );
@@ -321,6 +315,20 @@ function Sources({ say }: PageProps) {
           );
         })
       )}
+      <ConfirmDialog
+        danger
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        onConfirm={() => {
+          if (!removing) return;
+          setW({ ...w, sources: rows.filter((x) => x.id !== removing.id) });
+          say(`Removed ${removing.name}`);
+        }}
+        title={removing ? `Remove ${removing.name}?` : ""}
+        confirmLabel="Remove"
+      >
+        Locksmith stops scanning it. You can add it again later.
+      </ConfirmDialog>
     </section>
   );
 }
@@ -423,21 +431,21 @@ function Rules({ say }: PageProps) {
                     {n === 0 ? "No findings in these files" : `${plural(n, "finding")} in these files`}
                   </span>
                 </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-(--destructive-text)"
-                  type="button"
-                  aria-label={`Stop ignoring ${p}`}
-                  onClick={() =>
-                    setPaths(
-                      w.paths.filter((y) => y !== p),
-                      (m) => (m ? `Stopped ignoring ${p}. Reopened ${plural(m, "finding")}.` : `Stopped ignoring ${p}`),
-                    )
-                  }
-                >
-                  Remove
-                </Button>
+                {/* Undoes itself by adding the path again, so it needs no confirmation and is not shown in red. */}
+                <RowActions
+                  name={p}
+                  actions={[
+                    {
+                      label: "Stop ignoring",
+                      run: () =>
+                        setPaths(
+                          w.paths.filter((y) => y !== p),
+                          (m) =>
+                            m ? `Stopped ignoring ${p}. Reopened ${plural(m, "finding")}.` : `Stopped ignoring ${p}`,
+                        ),
+                    },
+                  ]}
+                />
               </li>
             );
           })}

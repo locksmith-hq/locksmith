@@ -44,7 +44,7 @@
   clip-path: polygon(5px 0, 100% 0, 100% 100%, 5px 100%, 0 calc(100% - 5px), 0 5px); border-radius: 0 3px 3px 0;
   -webkit-mask: radial-gradient(circle at var(--hole) 50%, transparent 0 2.4px, #000 2.9px); mask: radial-gradient(circle at var(--hole) 50%, transparent 0 2.4px, #000 2.9px); }
 
-.ls-scope { --hole: 8.5px; height: 24px; padding-left: 17px; font: 500 var(--font-size-xs) var(--font-mono); font-variant-ligatures: none; background: var(--brand-weak); color: var(--brand-text); }
+.ls-scope { --hole: 8.5px; height: 24px; padding-left: 17px; font: 500 var(--font-size-xs) var(--font-mono); font-variant-ligatures: none; background: var(--brand-weak); color: var(--scope-text); }
 .ls-scope svg { width: 13px; height: 13px; stroke-width: 1.7; }
 .ls-live-dot { display: inline-block; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 3px var(--live-weak); }
 
@@ -188,8 +188,10 @@
 .ls-session-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--font-size-sm); }
 .ls-session-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .ls-session-aside { display: inline-flex; align-items: center; gap: 6px; padding-top: 2px; font: 500 var(--font-size-sm) var(--font-mono); font-variant-ligatures: none; white-space: nowrap; }
-.ls-session-card:not([data-state="live"]) :is(.ls-session-name, .ls-agent-logo) { opacity: 0.7; }
-.ls-session-card:not([data-state="live"]) .ls-session-name { font-weight: 500; }
+/* An ended session reads quieter: its logo fades, its name turns muted. The name is not faded with opacity, which
+   would also fade muted text inside it (an email) below 4.5:1. */
+.ls-session-card:not([data-state="live"]) .ls-agent-logo { opacity: 0.7; }
+.ls-session-card:not([data-state="live"]) .ls-session-name { color: var(--muted-foreground); font-weight: 500; }
 .ls-session-card:not([data-state="live"]) .ls-scope { background: var(--track); color: var(--muted-foreground); }
 .ls-session-card[data-state="revoked"] .ls-session-aside { color: var(--destructive-text); }
 .ls-session-card[data-state="expired"] .ls-session-aside { color: var(--muted-foreground); }
@@ -402,6 +404,9 @@
 .ls-filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ls-filter-n { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--brand); color: var(--brand-foreground); font: 600 var(--font-size-2xs) var(--font-mono); }
 .ls-filter-opts { display: flex; flex-direction: column; gap: 10px; max-height: 260px; overflow-y: auto; font-weight: 500; }
+.ls-filter-all { display: flex; flex-direction: column; gap: 16px; width: min(320px, calc(100vw - 24px)); max-height: min(70vh, 520px); overflow-y: auto; }
+.ls-filter-all .ls-filter-opts { max-height: 180px; }
+.ls-filter-head { margin: 0 0 8px; font: 600 var(--font-size-xs) var(--font-sans); color: var(--muted-foreground); }
 
 /* ---------- On shadcn: icons from lucide, sized where each sits ---------- */
 :is(.ls-copy-button, .ls-chip button, .ls-scope, .ls-step-pin, .ls-date-life) svg { width: 14px; height: 14px; }

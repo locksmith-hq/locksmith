@@ -1,11 +1,12 @@
 // Lifecycle pages inside one Secret Management project: dynamic secrets, history, rotation, syncs. Sample data only.
 // All four read one store per project (lifecycleStore), so a change on one page shows on the others.
 import { Badge } from "@locksmith-hq/ui/badge";
-import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Label } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Button } from "@locksmith-hq/ui/button";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Input } from "@locksmith-hq/ui/input";
 import { Dropdown, Option } from "../../Dropdown";
 import { Fragment, useState, type FormEvent } from "react";
@@ -167,6 +168,7 @@ function Syncs({ project, say }: PageProps) {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const count = (env: string) => secrets.filter((x) => x.project === p && x.env === env).length;
+  const gone = s.syncs.find((y) => y.id === removing);
   const add = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -264,29 +266,6 @@ function Syncs({ project, say }: PageProps) {
                     </span>{" "}
                     · {plural(count(y.env), "secret")} · last run {ago(y.at)} · via {y.c.name}
                   </p>
-                  {removing === y.id && (
-                    <Alert variant="destructive" style={{ margin: "10px 0 0" }}>
-                      <AlertDescription>
-                        Removing this stops copying {plural(count(y.env), "secret")} to {dest(y.c)}. What is already
-                        there stays and goes stale; Locksmith does not delete it.
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          type="button"
-                          onClick={() => {
-                            up((x) => removeSync(x, y.id));
-                            setRemoving(null);
-                            say("Removed the sync");
-                          }}
-                        >
-                          Remove sync
-                        </Button>
-                        <Button variant="ghost" size="sm" type="button" onClick={() => setRemoving(null)}>
-                          Keep
-                        </Button>
-                      </AlertDescription>
-                    </Alert>
-                  )}
                 </div>
                 <span className="meta">
                   <Switch
@@ -315,22 +294,31 @@ function Syncs({ project, say }: PageProps) {
                   >
                     Sync now
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-(--destructive-text)"
-                    type="button"
-                    aria-label={`Remove sync of ${y.env} to ${y.target}`}
-                    onClick={() => setRemoving(y.id)}
-                  >
-                    Remove
-                  </Button>
+                  <RowActions
+                    name={`the sync of ${y.env} to ${y.target}`}
+                    actions={[{ label: "Remove", run: () => setRemoving(y.id), danger: true }]}
+                  />
                 </span>
               </li>
             );
           })}
         </ul>
       )}
+      <ConfirmDialog
+        danger
+        open={gone !== undefined}
+        onClose={() => setRemoving(null)}
+        onConfirm={() => {
+          if (!gone) return;
+          up((x) => removeSync(x, gone.id));
+          say("Removed the sync");
+        }}
+        title={gone ? `Remove the sync of ${gone.env} to ${gone.target}?` : ""}
+        confirmLabel="Remove sync"
+      >
+        {gone &&
+          `Removing this stops copying ${plural(count(gone.env), "secret")} to ${dest(gone.c)}. What is already there stays and goes stale; Locksmith does not delete it.`}
+      </ConfirmDialog>
     </section>
   );
 }

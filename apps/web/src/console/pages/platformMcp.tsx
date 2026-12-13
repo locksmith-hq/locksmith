@@ -1,5 +1,5 @@
 // MCP: how AI tools connect to Locksmith, in three layers with very different risk. Sample data; nothing is served.
-import { Tabs as KitTabs, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
+import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
@@ -62,18 +62,21 @@ function Tabs({ at }: { at: string }) {
   const [clients] = useClients();
   return (
     <>
-      <KitTabs value={at || "index"} className="mb-5">
-        <TabsList variant="line" aria-label="MCP">
-          {TABS.map(([k, label]) => (
-            <TabsTrigger key={k} value={k || "index"} asChild>
-              <a href={k ? `#/mcp/${k}` : "#/mcp"}>
-                {label}
-                {k === "clients" && <span className="n">{clients.length}</span>}
-              </a>
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </KitTabs>
+      <PageTabs
+        label="MCP"
+        current={at || "index"}
+        className="mb-5"
+        items={TABS.map(([k, label]) => ({
+          id: k || "index",
+          href: k ? `#/mcp/${k}` : "#/mcp",
+          label: (
+            <>
+              {label}
+              {k === "clients" && <span className="n">{clients.length}</span>}
+            </>
+          ),
+        }))}
+      />
       <TabLoader />
     </>
   );
@@ -107,7 +110,7 @@ function Overview() {
   return (
     <>
       <Head
-        title="MCP"
+        title="Connect AI tools"
         sub="Connect your AI tools to Locksmith. They use your secrets through Locksmith and never see the values."
       />
       <Tabs at="" />

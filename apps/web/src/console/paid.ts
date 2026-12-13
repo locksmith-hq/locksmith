@@ -31,7 +31,12 @@ export interface Paid {
    * A notice shown above every page, such as a licence that ends soon or has lapsed. It draws nothing when there is
    * nothing to say, and decides from the viewer's role whether to say it.
    */
-  Banner?: ComponentType<{ isAdmin: boolean; owner: boolean }>;
+  Banner?: ComponentType<{
+    isAdmin: boolean;
+    owner: boolean;
+    /** On every page but Home and the billing or licence page: one short line, not the full notice (UX review M3). */
+    compact?: boolean;
+  }>;
   /**
    * Hold owners whose holds the Banner already explains ("billing"): the open console's hold notice leaves holds with
    * these key owners out, so a held workspace never reads the same thing twice.

@@ -5,6 +5,8 @@ import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Label } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Button } from "@locksmith-hq/ui/button";
 import { Input } from "@locksmith-hq/ui/input";
 import { Dropdown, Option } from "../../Dropdown";
@@ -266,28 +268,10 @@ function Machines({ project, say }: PageProps) {
                     {m.last === null ? "Not yet" : ago(m.last)}
                   </TableCell>
                   <TableCell className="num nowrap">
-                    {ask === m.name ? (
-                      <>
-                        <span className="text-muted-foreground small">Its next request fails.</span>{" "}
-                        <Button variant="destructive" size="sm" type="button" onClick={() => revoke(m.name)}>
-                          Revoke {m.name}
-                        </Button>
-                        <Button variant="ghost" size="sm" type="button" onClick={() => setAsk(null)}>
-                          Keep
-                        </Button>
-                      </>
-                    ) : (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-(--destructive-text)"
-                        type="button"
-                        aria-label={`Revoke ${m.name}`}
-                        onClick={() => setAsk(m.name)}
-                      >
-                        Revoke
-                      </Button>
-                    )}
+                    <RowActions
+                      name={m.name}
+                      actions={[{ label: "Revoke", run: () => setAsk(m.name), danger: true }]}
+                    />
                   </TableCell>
                 </TableRow>
               ))}
@@ -295,6 +279,16 @@ function Machines({ project, say }: PageProps) {
           </Table>
         </div>
       )}
+      <ConfirmDialog
+        danger
+        open={ask !== null}
+        onClose={() => setAsk(null)}
+        onConfirm={() => (ask ? revoke(ask) : undefined)}
+        title={ask ? `Revoke ${ask}?` : ""}
+        confirmLabel="Revoke"
+      >
+        Its next request fails. Add the machine again to give it access back.
+      </ConfirmDialog>
     </section>
   );
 }

@@ -3984,6 +3984,12 @@ export interface components {
             /** @description The version this server runs. */
             current: string;
             /**
+             * Format: date-time
+             * @description When the last read of the release list failed (no way out to the internet, an error from GitHub); null when
+             *     the last read worked or none was tried yet. `latest` and `checked_at` still say what the last good read found.
+             */
+            failed_at: string | null;
+            /**
              * @description The newest release newer than `current`, without the leading `v`; null when there is none or nothing was
              *     read yet.
              */

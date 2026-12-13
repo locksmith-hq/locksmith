@@ -8,6 +8,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
+import { RowActions } from "@locksmith-hq/ui/row-actions";
 import {
   Sheet,
   SheetBody,
@@ -638,16 +639,10 @@ export function LiveSyncs({ project, say }: PageProps) {
                       >
                         {running === y.id ? "Running" : "Run now"}
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        type="button"
-                        className="text-(--destructive-text)"
-                        aria-label={`Remove ${y.name}`}
-                        onClick={() => setRemoving({ kind: "sync", y })}
-                      >
-                        Remove
-                      </Button>
+                      <RowActions
+                        name={y.name}
+                        actions={[{ label: "Remove", run: () => setRemoving({ kind: "sync", y }), danger: true }]}
+                      />
                     </span>
                   </TableCell>
                 </TableRow>
@@ -699,29 +694,25 @@ export function LiveSyncs({ project, say }: PageProps) {
                   </TableCell>
                   <TableCell>{c.syncs}</TableCell>
                   <TableCell className="text-right">
-                    {pointsSomewhere(c) && workspaceAdmin() && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        type="button"
-                        disabled={saving === c.id}
-                        aria-label={`Save ${c.name} again`}
-                        title="Saves where this connection points, as yours: its syncs may then reach this install's internal hosts."
-                        onClick={() => saveAgain(c)}
-                      >
-                        {saving === c.id ? "Saving" : "Save again"}
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      type="button"
-                      className="text-(--destructive-text)"
-                      aria-label={`Remove ${c.name}`}
-                      onClick={() => setRemoving({ kind: "connection", c })}
-                    >
-                      Remove
-                    </Button>
+                    <span className="inline-flex items-center gap-1">
+                      {pointsSomewhere(c) && workspaceAdmin() && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          type="button"
+                          disabled={saving === c.id}
+                          aria-label={`Save ${c.name} again`}
+                          title="Saves where this connection points, as yours: its syncs may then reach this install's internal hosts."
+                          onClick={() => saveAgain(c)}
+                        >
+                          {saving === c.id ? "Saving" : "Save again"}
+                        </Button>
+                      )}
+                      <RowActions
+                        name={c.name}
+                        actions={[{ label: "Remove", run: () => setRemoving({ kind: "connection", c }), danger: true }]}
+                      />
+                    </span>
                   </TableCell>
                 </TableRow>
               ))}
@@ -759,6 +750,7 @@ export function LiveSyncs({ project, say }: PageProps) {
       )}
       {removing && (
         <ConfirmDialog
+          danger
           open
           onClose={() => setRemoving(undefined)}
           title={removing.kind === "sync" ? `Remove ${removing.y.name}?` : `Remove ${removing.c.name}?`}

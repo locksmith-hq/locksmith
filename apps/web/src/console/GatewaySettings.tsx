@@ -27,7 +27,7 @@ export interface GatewaySettingsDb {
 const POLICY_TEXT: Record<PolicyState["policy"], { title: string; on: string; off: string }> = {
   protect_production: {
     title: "Protect production",
-    on: "Members and their agents do not use or change secrets in production environments. Workspace owners and admins and a project's admins can, and they give production access to others from the project's Environments page. A person's access applies to all of their agents.",
+    on: "Members and their agents do not use or change secrets in production environments. Workspace owners and admins and a project's admins can, and they give production access to others from the project's Environments page. A user's access applies to all of their agents.",
     off: "Off: everyone who can use a project's secrets can use and change its production secrets too.",
   },
   service_grants_expire: {
@@ -60,7 +60,7 @@ export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; 
   return (
     <section className="settings">
       <Head
-        title="Settings"
+        title="Policies"
         sub="How the gateway treats agents in this workspace, and the switch that stops them all."
       />
 

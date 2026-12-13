@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 const sync = {
@@ -54,6 +54,7 @@ const fake = {
   listSyncs: vi.fn(async () => [sync]),
   runSync: vi.fn(async () => ({ ...sync, state: "failed", stale: false, last_error: "auth" })),
   setAutoSync: vi.fn(async (_p: string, _id: string, on: boolean) => ({ ...sync, auto_sync: on })),
+  deleteSync: vi.fn(async () => undefined),
 };
 
 const polling = { allowed: true };
@@ -96,6 +97,19 @@ test("automatic runs are turned on from the sync's row", async () => {
   fireEvent.click(screen.getByRole("switch", { name: "Sync staging to web by itself when a secret changes" }));
   await waitFor(() => expect(fake.setAutoSync).toHaveBeenCalledWith(expect.anything(), "y1", true));
   expect(await screen.findByText("Syncs by itself in a few seconds.")).toBeTruthy();
+});
+
+test("a sync is removed from its row's menu, after a confirmation, with no red link on the row", async () => {
+  const say = vi.fn();
+  render(<LiveSyncs project="billing" say={say} />);
+  expect(await screen.findByText(/staging to web/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for staging to web" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Removed the sync"));
+  expect(fake.deleteSync).toHaveBeenCalledWith("y1");
 });
 
 test("someone who does not manage the project gets one note instead of an error and enabled buttons", async () => {

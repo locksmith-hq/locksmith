@@ -254,7 +254,7 @@ export function McpMine(_: PageProps) {
           <h2 className="mt-6 mb-2 text-[15px] font-semibold">Rules that name you</h2>
           {rules.length === 0 ? (
             <p className="text-muted-foreground small">
-              No rule names you, your groups or your agents. Rules for every agent or every person's agents still apply;
+              No rule names you, your groups or your agents. Rules for every agent or every user's agents still apply;
               the map above shows the result.
             </p>
           ) : (

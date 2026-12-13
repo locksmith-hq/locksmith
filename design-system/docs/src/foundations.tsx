@@ -19,7 +19,7 @@ const COLORS: [string, string, string[]][] = [
   [
     "Brand",
     "Teal is Locksmith: the main action, the key tooth, a thrown bolt.",
-    ["brand", "brand-hover", "brand-text", "brand-weak", "brand-border", "brand-foreground"],
+    ["brand", "brand-hover", "brand-text", "scope-text", "brand-weak", "brand-border", "brand-foreground"],
   ],
   ["Agent", "Violet means an agent did it or is doing it.", ["agent", "agent-text", "agent-weak", "agent-border"]],
   [

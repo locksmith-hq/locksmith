@@ -336,6 +336,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
     };
   });
   const rowOf = (row: DataTableRow) => byId.get(row.id);
+  const anyGiven = all.some((r) => r.g.given);
 
   return (
     <section>
@@ -378,6 +379,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
             </Alert>
           )}
           <FilterBar
+            collapsed
             className="mb-4"
             defaultValue={start}
             onChange={(v) => {
@@ -399,7 +401,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
               { key: "access", label: "Access", options: ["Relay", "Delegated credentials"] },
             ]}
           >
-            <InputGroup className="h-8 w-64">
+            <InputGroup className="h-8 w-full sm:w-64">
               <InputGroupAddon>
                 <Search />
               </InputGroupAddon>
@@ -475,7 +477,17 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
                   },
                   { key: "host", label: "Sent to" },
                   { key: "access", label: "How" },
-                  { key: "given", label: "Given", sortable: true, sortBy: (row) => rowOf(row)?.g.given ?? 0 },
+                  // Older grants carry no date: with none dated, a column of "Unknown" says nothing.
+                  ...(anyGiven
+                    ? [
+                        {
+                          key: "given",
+                          label: "Given",
+                          sortable: true,
+                          sortBy: (row: DataTableRow) => rowOf(row)?.g.given ?? 0,
+                        },
+                      ]
+                    : []),
                   {
                     key: "expires",
                     label: "Expires",

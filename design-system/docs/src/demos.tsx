@@ -195,6 +195,7 @@ import { Stepper } from "@locksmith-hq/ui/stepper";
 import { Switch } from "@locksmith-hq/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
+import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { TagsInput } from "@locksmith-hq/ui/tags-input";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { Timeline, TimelineItem, TimelineSubject } from "@locksmith-hq/ui/timeline";
@@ -1791,6 +1792,18 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
         <Muted>Nothing in the last hour.</Muted>
       </TabsContent>
     </Tabs>,
+  ],
+  "page-tabs": [
+    "Tabs that open other pages: links in a nav, the open one marked as the current page. Same look as Tabs.",
+    <PageTabs
+      label="Access"
+      current="sessions"
+      items={[
+        { id: "grants", label: "Grants", href: "#/page-tabs" },
+        { id: "sessions", label: "Sessions", href: "#/page-tabs" },
+        { id: "activity", label: "Activity", href: "#/page-tabs" },
+      ]}
+    />,
   ],
   breadcrumb: [
     "Where this thing lives. The current item is set in mono, like the key itself.",

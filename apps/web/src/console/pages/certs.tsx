@@ -245,7 +245,7 @@ function Overview({ say }: PageProps) {
   const busy = pki.state === "loading";
   return (
     <section>
-      <Head title="Overview" sub="Your own certificate authorities and the certificates they issued.">
+      <Head title="Certificates" sub="Your own certificate authorities and the certificates they issued.">
         <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
       </Head>
       <div className="ct-stats">

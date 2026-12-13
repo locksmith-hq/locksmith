@@ -43,5 +43,5 @@ looks for every encoding of a canary secret in the database, logs, traces and tr
 ## Read next
 
 - [Post-quantum cryptography](post-quantum.md)
-- [Sign-in codes](sign-in-codes.md)
+- [Two-factor authentication (2FA)](sign-in-codes.md)
 - [Report a vulnerability](report-a-vulnerability.md)

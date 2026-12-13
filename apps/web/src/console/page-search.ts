@@ -27,10 +27,10 @@ const PAGE_WORDS: Record<string, string[]> = {
 const SETTINGS: { tab: string; title: string; keywords: string[] }[] = [
   { tab: "general", title: "Workspace name and icon", keywords: ["rename", "logo", "region", "organization"] },
   { tab: "general", title: "Delete workspace", keywords: ["delete", "close", "remove organization"] },
-  { tab: "sign-in", title: "Sign-in methods", keywords: ["login", "password", "google", "github"] },
+  { tab: "sign-in", title: "Sign-in methods", keywords: ["authentication", "login", "password", "google", "github"] },
   {
     tab: "sign-in",
-    title: "Require a code by email",
+    title: "Require two-factor authentication (2FA)",
     keywords: ["2fa", "mfa", "two-factor", "second step", "otp", "email code"],
   },
   {
@@ -38,7 +38,11 @@ const SETTINGS: { tab: string; title: string; keywords: string[] }[] = [
     title: "Single sign-on",
     keywords: ["sso", "saml", "oidc", "okta", "entra", "identity provider", "idp", "domain"],
   },
-  { tab: "scim", title: "User provisioning", keywords: ["scim", "directory", "provisioning", "sync users"] },
+  {
+    tab: "scim",
+    title: "SCIM provisioning",
+    keywords: ["user provisioning", "scim", "directory", "provisioning", "sync users"],
+  },
   { tab: "audit", title: "Audit file export", keywords: ["audit", "export", "ledger", "download"] },
   { tab: "audit", title: "Audit streaming", keywords: ["siem", "stream", "audit", "webhook"] },
   { tab: "holds", title: "Holds", keywords: ["pause", "hold", "stop", "quarantine", "freeze"] },

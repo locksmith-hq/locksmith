@@ -85,7 +85,7 @@ type "sso"). Choose **Set up**.
 3. Copy the **redirect URI** Locksmith shows and add it to the client at your provider. It looks like
    `https://auth.example.com/realms/locksmith/broker/<alias>/endpoint`.
 4. Choose whether **Add people as members** is on. On, someone who signs in through the provider for the first time
-   joins as a Member. Off, only users who were invited, or created by [user provisioning](#user-provisioning), get in.
+   joins as a Member. Off, only users who were invited, or created by [SCIM provisioning](#scim-provisioning), get in.
 
 The client secret is sent once to the sign-in service. Locksmith keeps only the date it was set.
 
@@ -95,9 +95,9 @@ Sign in through your provider yourself before you change any rule. Then, under *
 single sign-on** so that your domain's users must use it. Owners can still sign in with a password and a code by email,
 so a broken provider never locks the install out.
 
-## User provisioning
+## SCIM provisioning
 
-With **User provisioning** (SCIM), under **Administration > Settings > User provisioning**, your directory creates and removes
+With **SCIM provisioning**, under **Administration > Settings > SCIM provisioning**, your directory creates and removes
 users and groups. Give your directory the full SCIM address, which starts with your `LOCKSMITH_URL` (for example
 `https://locksmith.example.com/scim/v2`), and the token the console shows once.
 

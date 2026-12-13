@@ -391,7 +391,7 @@ function Account({
         setSavingCode(false);
         setAskCode(on);
         seed.account.askEverySignIn = on;
-        say(on ? "You'll get a code by email at each sign-in" : "Sign-in code turned off");
+        say(on ? "2FA is on: you'll get a code by email at each sign-in" : "2FA is off");
       },
       (e: unknown) => {
         setSavingCode(false);
@@ -504,18 +504,21 @@ function Account({
         </form>
       </Card>
       <Card variant="panel" className="panel form mb-4" role="region" aria-labelledby="account-security">
-        <h2 id="account-security">Sign-in code</h2>
-        <SettingRow
-          title="Ask for a code by email when I sign in"
-          about="After signing in, enter a 6-digit code we email you, in every workspace. Workspaces can also require it."
-        >
-          <Switch
-            label="Ask for a code by email when I sign in"
-            checked={askCode}
-            disabled={savingCode}
-            onChange={(on) => setAskEverySignIn(on)}
-          />
-        </SettingRow>
+        <h2 id="account-security">Authentication</h2>
+        <p className="text-muted-foreground">How you prove it's you when you sign in, in every workspace.</p>
+        <div style={{ marginTop: 16 }}>
+          <SettingRow
+            title="Two-factor authentication"
+            about="After you sign in, enter a 6-digit code sent to your email. A workspace can also require it for everyone."
+          >
+            <Switch
+              label="Use two-factor authentication"
+              checked={askCode}
+              disabled={savingCode}
+              onChange={(on) => setAskEverySignIn(on)}
+            />
+          </SettingRow>
+        </div>
       </Card>
       <EmailCodeDialog
         api={signInCodes()}

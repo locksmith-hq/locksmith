@@ -238,17 +238,12 @@ export function setupOf(i: SetupInput): SetupStep[] {
   const code = i.canSend;
   steps.push({
     id: "sign-in",
-    title:
-      code && i.sso
-        ? "Require a sign-in code or set up single sign-on"
-        : code
-          ? "Require a sign-in code"
-          : "Set up single sign-on",
+    title: code && i.sso ? "Require 2FA or set up single sign-on" : code ? "Require 2FA" : "Set up single sign-on",
     text:
       code && i.sso
-        ? "Ask for a code by email at every sign-in, or sign in through your identity provider."
+        ? "Require an email verification code after every sign-in, or sign in through your identity provider."
         : code
-          ? "Ask for a code by email at every sign-in."
+          ? "Require an email verification code after every sign-in."
           : "Users sign in through your identity provider.",
     href: "#/settings",
     action: "Open settings",

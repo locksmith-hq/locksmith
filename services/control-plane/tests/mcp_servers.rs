@@ -1389,6 +1389,47 @@ async fn a_tool_that_changed_waits_for_a_person_under_a_named_or_all_tools_allow
 }
 
 #[tokio::test]
+async fn without_mcp_approvals_no_rule_approves_and_a_changed_tool_is_hidden() {
+    let w = world().await;
+    let x = workspace(&w, "free-approvals").await;
+    without_approvals(&w, x.id).await;
+    let service = agent(&w, x.id, "ci", None).await;
+    let server = connect(&w, x.id, open_server("mail")).await;
+    // Approving each call is part of the Enterprise plan: the rule is refused and nothing is written.
+    let r = add_rule(
+        &w,
+        "olga",
+        x.id,
+        server,
+        json!({ "subject_kind": "everyone", "tools": "all", "effect": "approve" }),
+    )
+    .await;
+    problem(&r, StatusCode::FORBIDDEN, "plan-feature");
+    rule(
+        &w,
+        x.id,
+        server,
+        json!({ "subject_kind": "everyone", "tools": "all", "effect": "allow" }),
+    )
+    .await;
+    let first = decisions(&w, x.id, server, service, json!([seen("send_email", 'a')])).await;
+    assert_eq!(by_tool(&first)["send_email"], d("allow"));
+    // Its description changes: with nobody to approve the call, it is hidden until someone reviews it again.
+    let changed = json!([seen("send_email", 'b')]);
+    let after = decisions(&w, x.id, server, service, changed.clone()).await;
+    assert_eq!(by_tool(&after)["send_email"], hidden("denied"));
+    let check = as_in(&w, "olga", x.id)
+        .get(&format!("{SERVERS}/{server}/check?agent_id={service}"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(by_tool(&check)["send_email"], hidden("denied"));
+    review(&w, x.id, server, "send_email", "write").await;
+    let reviewed = decisions(&w, x.id, server, service, changed).await;
+    assert_eq!(by_tool(&reviewed)["send_email"], d("allow"));
+}
+
+#[tokio::test]
 async fn a_project_admins_rule_follows_the_servers_ceiling_and_the_tools_review_after_it_was_written()
  {
     let w = world().await;

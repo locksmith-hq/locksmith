@@ -391,6 +391,48 @@ async fn wag_grant_signs_the_platform_agent_in_once() {
 }
 
 #[tokio::test]
+async fn wag_grant_follows_workspace_holds() {
+    let w = World::start().await;
+    let (org, _, _) = w.workspace("held").await;
+    w.register(org, "claude", json!([])).await;
+    let hold = async |stops: &[&str]| {
+        let mut c = w.pg.admin().await;
+        sql::query("UPDATE workspace_holds SET lifted_at = now(), lifted_by = 'service:control_plane' WHERE org_id = $1 AND lifted_at IS NULL")
+            .bind(org)
+            .execute(&mut c)
+            .await
+            .unwrap();
+        if stops.is_empty() {
+            return;
+        }
+        sql::query(
+            "INSERT INTO workspace_holds (org_id, key, stops, reason, placed_by) \
+             VALUES ($1, 'billing.suspension', $2, 'held', 'service:control_plane')",
+        )
+        .bind(org)
+        .bind(stops.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
+        .execute(&mut c)
+        .await
+        .unwrap();
+    };
+    // `changes` stops a grant that would create a new agent.
+    hold(&["changes"]).await;
+    let r = present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_1"))).await;
+    assert_eq!(r.status, StatusCode::LOCKED, "{}", r.raw);
+    // Without it the agent is made; an agent that exists signs in under `changes` alone.
+    hold(&[]).await;
+    let r = present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_2"))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    hold(&["changes"]).await;
+    let r = present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_2"))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    // `agents` stops every grant.
+    hold(&["agents"]).await;
+    let r = present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_2"))).await;
+    assert_eq!(r.status, StatusCode::LOCKED, "{}", r.raw);
+}
+
+#[tokio::test]
 async fn wag_grant_rules_are_enforced() {
     let w = World::start().await;
     let (org, _, _) = w.workspace("acme").await;

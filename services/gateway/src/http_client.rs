@@ -49,3 +49,20 @@ pub fn build_with_idle(
     }
     b.build().map_err(|_| ClientBuildError)
 }
+
+/// A client for calls to hosts not known in advance (sync providers): every name is resolved
+/// through `resolver`, which checks each address at connect time (no DNS rebinding gap).
+/// Connections are pooled across the calls of one client.
+pub fn build_with_resolver<R: reqwest::dns::Resolve + 'static>(
+    connect_timeout: Duration,
+    timeout: Duration,
+    resolver: R,
+) -> Result<reqwest::Client, ClientBuildError> {
+    ls_http::builder()
+        .map_err(|_| ClientBuildError)?
+        .connect_timeout(connect_timeout)
+        .timeout(timeout)
+        .dns_resolver(resolver)
+        .build()
+        .map_err(|_| ClientBuildError)
+}

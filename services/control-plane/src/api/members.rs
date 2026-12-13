@@ -454,9 +454,7 @@ pub async fn read(
     ApiPath(target): ApiPath<String>,
 ) -> Result<Json<MemberDetail>, ApiError> {
     let target = resolve(&state, org, PublicKind::User, &target).await?;
-    if org.user.is_some_and(|me| me != target)
-        && !matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin))
-    {
+    if org.user.is_some_and(|me| me != target) && !org.is_owner_or_admin() {
         return Err(ApiError::forbidden());
     }
     let org_id = org.org_id;
@@ -733,6 +731,16 @@ pub async fn invite(
                 if let Some(why) = policy.invite_refusal(c, org_id, &email).await? {
                     return Err(ApiError::conflict(why));
                 }
+                // An expired invite no longer holds the address: it is revoked, so the new one may take its
+                // place (the database keeps one open invite per address, migration 0090).
+                sql::query(
+                    "UPDATE invites SET revoked_at = now() WHERE org_id = $1 AND email = $2 \
+                     AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at <= now()",
+                )
+                .bind(org_id)
+                .bind(&email)
+                .execute(&mut *c)
+                .await?;
                 // An open invite holds a place: accepting it later is never refused.
                 plans::room(c, org_id, Counted::Users).await?;
                 let row = sql::query(concat!(
@@ -747,7 +755,18 @@ pub async fn invite(
                 .bind(me)
                 .bind(serde_json::to_string(&access).map_err(|_| ApiError::bare(Kind::Internal))?)
                 .fetch_one(&mut *c)
-                .await?;
+                .await
+                .map_err(|e| {
+                    // Another invite for the address was written at the same moment.
+                    if e.as_database_error().is_some_and(|d| {
+                        d.kind() == sqlx_core::error::ErrorKind::UniqueViolation
+                            && d.constraint() == Some("invites_open_email_uidx")
+                    }) {
+                        ApiError::conflict("this address already has an open invite")
+                    } else {
+                        e.into()
+                    }
+                })?;
                 let invite = invite_from_row(&row)?;
                 let event = audit::member_invited(me, org_id, invite.key, role_text(role)?);
                 audit::append(c, org_id, &event).await?;

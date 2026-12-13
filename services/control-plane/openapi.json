@@ -141,10 +141,15 @@
               "$ref": "#/components/schemas/AccessGrant"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "More exist than one answer lists (at most 1000).",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -1764,10 +1769,15 @@
               "$ref": "#/components/schemas/IssuedCertificate"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "More exist than one answer lists (at most 500).",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -1959,10 +1969,15 @@
               "$ref": "#/components/schemas/Connection"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "More exist than one answer lists (at most 500).",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -2554,15 +2569,6 @@
         ],
         "type": "object"
       },
-      "HumanEventKind": {
-        "description": "The kind of a human audit event NestJS appends for a sign-in flow.",
-        "enum": [
-          "auth.sign_in",
-          "auth.sign_out",
-          "org.personal_created"
-        ],
-        "type": "string"
-      },
       "InstallUpdate": {
         "description": "The running version and the newest release after it.",
         "properties": {
@@ -3138,10 +3144,15 @@
               "$ref": "#/components/schemas/KmsKey"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "More exist than one answer lists (at most 1000).",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -5429,30 +5440,6 @@
         "required": [
           "stops",
           "reason"
-        ],
-        "type": "object"
-      },
-      "NewHumanEvent": {
-        "additionalProperties": false,
-        "description": "One human audit event. A kind, the user and the issuer host only: no subject, email, token\nor claim text can reach the ledger.",
-        "properties": {
-          "issuer": {
-            "description": "The identity provider's host name or IP literal; no scheme, port, path, query or\nuserinfo.",
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/HumanEventKind"
-          },
-          "user_id": {
-            "description": "The human the event is about (the event's actor).",
-            "format": "uuid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "user_id",
-          "issuer"
         ],
         "type": "object"
       },
@@ -9292,17 +9279,22 @@
         "type": "object"
       },
       "SecretVersionList": {
-        "description": "All versions of a secret, oldest first.",
+        "description": "A secret's versions, oldest first: every version, or the newest 1000 when `truncated`.",
         "properties": {
           "items": {
             "items": {
               "$ref": "#/components/schemas/SecretVersion"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "The secret has more versions, older than these.",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -10077,10 +10069,15 @@
               "$ref": "#/components/schemas/Sync"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "More exist than one answer lists (at most 500).",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -11198,125 +11195,6 @@
           }
         ],
         "summary": "Append a relay event to the org's audit ledger (gateway only)",
-        "tags": [
-          "internal"
-        ]
-      }
-    },
-    "/internal/v1/audit/human-events": {
-      "post": {
-        "description": "Appends `auth.sign_in`, `auth.sign_out` or `org.personal_created` for a user to the org's audit ledger, built by the same constructors the control plane uses itself. The issuer is a bare host; a port, path, query, userinfo or placeholder is a `400`, as are unknown fields and kinds.",
-        "operationId": "append_human_audit_event",
-        "parameters": [
-          {
-            "description": "The org the event belongs to",
-            "in": "header",
-            "name": "X-Locksmith-Org",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewHumanEvent"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppendedEvent"
-                }
-              }
-            },
-            "description": "Appended"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Invalid request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Missing or invalid service token or org header"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Email verification required"
-          },
-          "413": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Request body too large"
-          },
-          "415": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Unsupported media type"
-          },
-          "423": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "A workspace hold stops this change; the detail says why"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Service unavailable"
-          }
-        },
-        "security": [
-          {
-            "service_token": []
-          }
-        ],
-        "summary": "Append a human sign-in, sign-out or personal-org event (NestJS API only)",
         "tags": [
           "internal"
         ]
@@ -20108,7 +19986,7 @@
         ]
       },
       "post": {
-        "description": "Owners, admins and the server's stewards add any rule; a project's admins add rules for their project up to the server's `project_grant_max` (and any deny); a member adds deny or approve rules for an agent they connected. A group subject is part of the Team plan.",
+        "description": "Owners, admins and the server's stewards add any rule; a project's admins add rules for their project up to the server's `project_grant_max` (and any deny); a member adds deny or approve rules for an agent they connected. A group subject is part of the Team plan; an `approve` rule, which waits for a person to approve each call, is part of the Enterprise plan.",
         "operationId": "create_mcp_rule",
         "parameters": [
           {

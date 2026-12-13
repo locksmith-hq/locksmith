@@ -392,7 +392,6 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         "/v1/oauth",
         "/v1/password-reset",
         "/v1/setup",
-        "/v1/invites",
         "/v1/shares/open",
         "/v1/me",
         "/v1/announcements/seen",
@@ -406,6 +405,10 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
     ];
     const SHAPED: &[(Method, &str)] = &[
         (Method::POST, "/v1/orgs"),
+        // Reading an invite and joining with it: the org bound is the caller's current one, not the
+        // invite's, so a hold there must not stop them joining another workspace.
+        (Method::POST, "/v1/invites/preview"),
+        (Method::POST, "/v1/invites/accept"),
         (Method::PUT, "/v1/agents/*/block"),
         (Method::DELETE, "/v1/agents/*/block"),
         (Method::PUT, "/v1/orgs/current/members/*/agent-block"),
@@ -504,16 +507,6 @@ pub async fn gate(
     Ok(())
 }
 
-/// `423 workspace-held` when a live hold stops `name`: for checks outside the extractors, such
-/// as minting an agent token or a feature's own stop name.
-pub async fn refuse_if(state: &AppState, org_id: Uuid, name: &str) -> Result<(), ApiError> {
-    let holds = state.hold_gate().holds(state, org_id).await?;
-    match holds.stopping(name) {
-        Some(h) => Err(refused(h)),
-        None => Ok(()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -563,6 +556,9 @@ mod tests {
         assert!(open(Method::DELETE, "/v1/orgs/current/members/u1"));
         assert!(open(Method::PATCH, "/v1/me"));
         assert!(open(Method::POST, "/v1/orgs"));
+        assert!(open(Method::POST, "/v1/invites/preview"));
+        assert!(open(Method::POST, "/v1/invites/accept"));
+        assert!(!open(Method::POST, "/v1/invites/other"));
         assert!(!open(Method::POST, "/v1/projects"));
         assert!(!open(Method::PATCH, "/v1/orgs/current/members/u1"));
         assert!(!open(Method::PATCH, "/v1/orgs/o1"));

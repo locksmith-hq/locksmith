@@ -19,7 +19,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use ls_mcp_server::upstream::CatalogueEntry;
@@ -28,9 +28,7 @@ use uuid::Uuid;
 
 use crate::auth::AgentIdentity;
 use crate::config::McpUpstream;
-use crate::decrypt::{
-    CacheSettings, ControlPlane, Decryptor, DekCache, Internal, ORG_HEADER, Unwrapper,
-};
+use crate::decrypt::{CacheSettings, ControlPlane, Decryptor, DekCache, Internal, Unwrapper};
 use crate::egress::Resolver;
 use crate::internal_hosts::InternalHosts;
 use crate::mcp_upstream::catalogue;
@@ -114,33 +112,18 @@ pub fn router(state: CheckState) -> Router {
     Router::new().route(PATH, post(run)).with_state(state)
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-}
-
 async fn run(
     State(state): State<CheckState>,
     Path(check_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Response {
-    match bearer(&headers) {
-        Some(t) if state.control_plane.is_service_token(t) => {}
-        _ => return StatusCode::UNAUTHORIZED.into_response(),
-    }
-    let Some(org) = headers
-        .get(ORG_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| Uuid::try_parse(v).ok())
-    else {
-        return StatusCode::BAD_REQUEST.into_response();
+    let org = match state
+        .control_plane
+        .admit_internal(state.fixed_org, &headers)
+    {
+        Ok(org) => org,
+        Err(status) => return status.into_response(),
     };
-    if state.fixed_org.is_some_and(|fixed| fixed != org) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     let outcome = tokio::time::timeout(CHECK_LIMIT, carry_out(&state, org, check_id))
         .await
         .unwrap_or(Err(HopError::Timeout.slug()));

@@ -500,6 +500,12 @@ async fn call_decisions_allow_deny_hold_and_hide() {
     assert_eq!(msg["error"]["message"], "tool_denied", "{msg}");
     let msg = rig.call("create_issue").await;
     assert_eq!(msg["error"]["message"], "approval_required", "{msg}");
+    // A final deny, not a call waiting on an approver.
+    assert_eq!(msg["error"]["data"]["denied"], true, "{msg}");
+    assert_eq!(
+        msg["error"]["data"]["reason"], "approval_unavailable",
+        "{msg}"
+    );
 
     // Hidden by the table, hidden by the default, a rule without a tool, an invalid upstream
     // name and a name nobody offers: one and the same answer, byte for byte.

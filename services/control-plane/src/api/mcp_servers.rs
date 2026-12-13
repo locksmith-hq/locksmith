@@ -37,7 +37,7 @@ use super::responses::{
 use super::utc;
 use crate::app::AppState;
 use crate::audit;
-use crate::auth::{OrgBinding, OrgRole, ServiceOrgBinding};
+use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::db::sql::{self, PgRow, Row};
 use crate::gateway_binding_spec as spec;
 use crate::mcp_access::{self, Effect, Risk, Subject, Tools};
@@ -477,7 +477,7 @@ pub enum Power {
 }
 
 pub fn is_admin(org: &OrgBinding) -> bool {
-    org.user.is_none() || matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin))
+    org.is_owner_or_admin()
 }
 
 /// The caller's power on a server whose steward group is `steward_group`.
@@ -1910,6 +1910,21 @@ fn tool_name_ok(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
+/// Whether the workspace's plan approves calls one by one (`Feature::McpApprovals`, Enterprise). Without it an
+/// `approve` rule cannot be written, and a tool that would wait for a person is hidden instead.
+async fn approvals_on(c: &mut PgConnection, org_id: Uuid) -> Result<bool, ApiError> {
+    Ok(crate::plans::read(c, org_id)
+        .await?
+        .has(ls_entitlements::Feature::McpApprovals))
+}
+
+fn plan_approvals() -> ApiError {
+    ApiError::new(
+        Kind::PlanFeature,
+        "Rules that wait for a person to approve each call are part of the Enterprise plan.",
+    )
+}
+
 fn plan_groups() -> ApiError {
     ApiError::new(
         Kind::PlanFeature,
@@ -2112,6 +2127,9 @@ pub async fn add_rule(
     if input.subject_kind == SubjectKind::Group && !groups {
         return Err(plan_groups());
     }
+    if input.effect == RuleEffect::Approve && !approvals_on(c, org.org_id).await? {
+        return Err(plan_approvals());
+    }
     let server = load_server(c, server_id, true).await?;
     require_subject(c, input.subject_kind, input.subject_id).await?;
     let capped = may_write_rule(c, access, org, &server, &input).await?;
@@ -2237,7 +2255,8 @@ pub async fn rules(
     summary = "Add an access rule",
     description = "Owners, admins and the server's stewards add any rule; a project's admins add rules for \
                    their project up to the server's `project_grant_max` (and any deny); a member adds deny or \
-                   approve rules for an agent they connected. A group subject is part of the Team plan.",
+                   approve rules for an agent they connected. A group subject is part of the Team plan; an \
+                   `approve` rule, which waits for a person to approve each call, is part of the Enterprise plan.",
     params(("server_id" = String, Path, description = "Server id")),
     request_body = NewMcpRuleBody,
     responses(
@@ -2395,47 +2414,81 @@ pub async fn caller_of(
     c: &mut PgConnection,
     agent_id: Uuid,
 ) -> Result<mcp_access::Caller, ApiError> {
-    let found: Option<i32> = sql::query_scalar("SELECT 1 FROM agents WHERE id = $1")
-        .bind(agent_id)
-        .fetch_optional(&mut *c)
-        .await?;
-    if found.is_none() {
-        return Err(ApiError::validation(
-            "`agent_id` is not an agent of this org",
-        ));
-    }
-    let person: Option<Uuid> =
-        sql::query_scalar("SELECT connected_by FROM agent_profiles WHERE agent_id = $1")
-            .bind(agent_id)
-            .fetch_optional(&mut *c)
-            .await?
-            .flatten();
-    let groups: Vec<Uuid> = match person {
-        Some(p) => {
-            sql::query_scalar("SELECT group_id FROM group_members WHERE user_id = $1")
-                .bind(p)
-                .fetch_all(&mut *c)
-                .await?
-        }
-        None => Vec::new(),
-    };
-    let projects: Vec<Uuid> = sql::query_scalar(
-        "SELECT project_id FROM agent_scope_grants WHERE agent_id = $1 \
-           AND (expires_at IS NULL OR expires_at > now()) \
-         UNION \
-         SELECT project_id FROM project_members WHERE user_id = $2 OR group_id = ANY($3)",
+    callers_of(c, &[agent_id])
+        .await?
+        .remove(&agent_id)
+        .ok_or_else(|| ApiError::validation("`agent_id` is not an agent of this org"))
+}
+
+/// [`caller_of`] for many agents in four statements whatever their count. An id that is not an agent of the org is
+/// left out.
+async fn callers_of(
+    c: &mut PgConnection,
+    agent_ids: &[Uuid],
+) -> Result<std::collections::BTreeMap<Uuid, mcp_access::Caller>, ApiError> {
+    use std::collections::BTreeMap;
+    let people: Vec<(Uuid, Option<Uuid>)> = sql::query_as(
+        "SELECT a.id, p.connected_by FROM agents a \
+         LEFT JOIN agent_profiles p ON p.agent_id = a.id WHERE a.id = ANY($1)",
     )
-    .bind(agent_id)
-    .bind(person)
-    .bind(&groups)
+    .bind(agent_ids)
     .fetch_all(&mut *c)
     .await?;
-    Ok(mcp_access::Caller {
-        agent: agent_id,
-        person,
-        groups: groups.into_iter().collect(),
-        projects: projects.into_iter().collect(),
-    })
+    let persons: Vec<Uuid> = people.iter().filter_map(|(_, p)| *p).collect();
+    let memberships: Vec<(Uuid, Uuid)> =
+        sql::query_as("SELECT user_id, group_id FROM group_members WHERE user_id = ANY($1)")
+            .bind(&persons)
+            .fetch_all(&mut *c)
+            .await?;
+    let mut groups_of: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+    for (user, group) in &memberships {
+        groups_of.entry(*user).or_default().insert(*group);
+    }
+    let all_groups: Vec<Uuid> = memberships.iter().map(|(_, g)| *g).collect();
+    let scoped: Vec<(Uuid, Uuid)> = sql::query_as(
+        "SELECT agent_id, project_id FROM agent_scope_grants WHERE agent_id = ANY($1) \
+           AND (expires_at IS NULL OR expires_at > now())",
+    )
+    .bind(agent_ids)
+    .fetch_all(&mut *c)
+    .await?;
+    let members: Vec<(Option<Uuid>, Option<Uuid>, Uuid)> = sql::query_as(
+        "SELECT user_id, group_id, project_id FROM project_members \
+         WHERE user_id = ANY($1) OR group_id = ANY($2)",
+    )
+    .bind(&persons)
+    .bind(&all_groups)
+    .fetch_all(&mut *c)
+    .await?;
+    let mut out = BTreeMap::new();
+    for (agent, person) in people {
+        let groups = person
+            .and_then(|p| groups_of.get(&p).cloned())
+            .unwrap_or_default();
+        let mut projects: BTreeSet<Uuid> = scoped
+            .iter()
+            .filter(|(a, _)| *a == agent)
+            .map(|(_, p)| *p)
+            .collect();
+        projects.extend(
+            members
+                .iter()
+                .filter(|(u, g, _)| {
+                    (u.is_some() && *u == person) || g.is_some_and(|g| groups.contains(&g))
+                })
+                .map(|(_, _, p)| *p),
+        );
+        out.insert(
+            agent,
+            mcp_access::Caller {
+                agent,
+                person,
+                groups,
+                projects,
+            },
+        );
+    }
+    Ok(out)
 }
 
 async fn eval_rules(
@@ -2503,7 +2556,7 @@ pub async fn check(
                 let server = load_server(c, server_id, false).await?;
                 // An agent that does not exist answers as one the caller may not see: a `404`, so the answer does
                 // not tell a member which agent ids exist. Managers get `caller_of`'s plain validation error.
-                if !crate::agent_rights::manages_workspace(&org)
+                if !org.manages_workspace()
                     && crate::agent_rights::agent_people(c, q.agent_id)
                         .await?
                         .is_none()
@@ -2526,6 +2579,7 @@ pub async fn check(
                 .await?;
                 let now = OffsetDateTime::now_utc();
                 let enabled = server_on(&server);
+                let approvals = approvals_on(c, org.org_id).await?;
                 let mut answers = Vec::with_capacity(tools.len());
                 for r in &tools {
                     let tool = mcp_access::Tool {
@@ -2534,6 +2588,7 @@ pub async fn check(
                         changed: r.try_get("changed")?,
                     };
                     let d = mcp_access::decide(&caller, enabled, &rules, &tool, now);
+                    let d = mcp_access::without_approvals(d, approvals);
                     answers.push(answer(tool.name, d));
                 }
                 Ok::<_, ApiError>(AccessCheck {
@@ -2729,6 +2784,7 @@ pub async fn decisions(
                 let caller = caller_of(c, input.agent_id).await?;
                 let rules = eval_rules(c, &server).await?;
                 let enabled = server_on(&server);
+                let approvals = approvals_on(c, org_id).await?;
                 let now = OffsetDateTime::now_utc();
                 let listed = !input.tools.is_empty();
                 let tools = record_tools(c, org_id, server_id, input.tools).await?;
@@ -2747,7 +2803,7 @@ pub async fn decisions(
                     .into_iter()
                     .map(|tool| {
                         let d = mcp_access::decide(&caller, enabled, &rules, &tool, now);
-                        answer(tool.name, d)
+                        answer(tool.name, mcp_access::without_approvals(d, approvals))
                     })
                     .collect();
                 Ok::<_, ApiError>(DecisionsAnswer {
@@ -2887,9 +2943,11 @@ struct Everything {
     servers: Vec<McpServer>,
     rules: std::collections::BTreeMap<Uuid, Vec<mcp_access::Rule>>,
     tools: std::collections::BTreeMap<Uuid, Vec<mcp_access::Tool>>,
+    /// The plan approves calls one by one ([`approvals_on`]).
+    approvals: bool,
 }
 
-async fn everything(c: &mut PgConnection) -> Result<Everything, ApiError> {
+async fn everything(c: &mut PgConnection, org_id: Uuid) -> Result<Everything, ApiError> {
     let rows = sql::query(concat!(
         "SELECT ",
         server_columns!(),
@@ -2949,6 +3007,7 @@ async fn everything(c: &mut PgConnection) -> Result<Everything, ApiError> {
         servers,
         rules,
         tools,
+        approvals: approvals_on(c, org_id).await?,
     })
 }
 
@@ -2970,7 +3029,10 @@ impl Everything {
                     .map(|t| {
                         (
                             t.name.clone(),
-                            mcp_access::decide(caller, on, rules, t, now),
+                            mcp_access::without_approvals(
+                                mcp_access::decide(caller, on, rules, t, now),
+                                self.approvals,
+                            ),
                         )
                     })
                     .collect()
@@ -2989,7 +3051,7 @@ async fn may_see_agent(
     agent_id: Uuid,
     caller: &mcp_access::Caller,
 ) -> Result<(), ApiError> {
-    if crate::agent_rights::manages_workspace(org) {
+    if org.manages_workspace() {
         return Ok(());
     }
     let people = crate::agent_rights::agent_people(c, agent_id)
@@ -3134,7 +3196,7 @@ pub async fn agent_access(
                     Err(_) => return Err(ApiError::not_found()),
                 };
                 may_see_agent(c, &org, &access, agent_id, &caller).await?;
-                let all = everything(c).await?;
+                let all = everything(c, org.org_id).await?;
                 let now = OffsetDateTime::now_utc();
                 let servers = all
                     .servers
@@ -3236,7 +3298,7 @@ async fn map_agents(
             .await?
         }
         (Some(project), false) => {
-            if !crate::agent_rights::manages_workspace(org) {
+            if !org.manages_workspace() {
                 access
                     .scope(c)
                     .await?
@@ -3256,7 +3318,7 @@ async fn map_agents(
             .await?
         }
         (None, false) => {
-            crate::agent_rights::require_manager(org)?;
+            org.require_manager()?;
             sql::query_as(agents_where!("ORDER BY a.name LIMIT $1"))
                 .bind(MAX_MAP_AGENTS + 1)
                 .fetch_all(&mut *c)
@@ -3295,11 +3357,16 @@ pub async fn access_map(
                 let mut agents = map_agents(c, &org, &access, &q).await?;
                 let truncated = agents.len() as i64 > MAX_MAP_AGENTS;
                 agents.truncate(MAX_MAP_AGENTS as usize);
-                let all = everything(c).await?;
+                let all = everything(c, org.org_id).await?;
                 let now = OffsetDateTime::now_utc();
                 let mut cells = Vec::with_capacity(agents.len() * all.servers.len());
+                let ids: Vec<Uuid> = agents.iter().map(|(id, _, _)| *id).collect();
+                let callers = callers_of(c, &ids).await?;
                 for (agent_id, _, _) in &agents {
-                    let caller = caller_of(c, *agent_id).await?;
+                    let caller = callers
+                        .get(agent_id)
+                        .cloned()
+                        .ok_or_else(ApiError::not_found)?;
                     for s in &all.servers {
                         let (reachable, tools) = all.decide(&caller, s, now);
                         let mut cell = McpMapCell {
@@ -3374,7 +3441,7 @@ pub async fn rules_across(
             Box::pin(async move {
                 let rows = match (q.project_id, q.mine.unwrap_or(false)) {
                     (Some(project), false) => {
-                        if !crate::agent_rights::manages_workspace(&org) {
+                        if !org.manages_workspace() {
                             access.scope(c).await?.require(
                                 project,
                                 crate::project_access::ProjectRole::Viewer,

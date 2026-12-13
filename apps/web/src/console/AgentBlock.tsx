@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { localDay, localTime, localWeekday, sameShownDay } from "./time";
 import { Ban, ChevronDown } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
@@ -53,11 +54,10 @@ export const endOf = (e: BlockEnd): string | null => ("until" in e ? e.until : n
 export function blockedUntil(block: NonNullable<Block>): string {
   if (!block.until) return "until unblocked";
   const d = new Date(block.until);
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (d.toDateString() === new Date().toDateString()) return `until ${time}`;
-  if (d.getTime() - Date.now() < 6 * 24 * HOUR)
-    return `until ${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
-  return `until ${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+  const time = localTime(d);
+  if (sameShownDay(d, new Date())) return `until ${time}`;
+  if (d.getTime() - Date.now() < 6 * 24 * HOUR) return `until ${localWeekday(d)} ${time}`;
+  return `until ${localDay(d)}, ${time}`;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");

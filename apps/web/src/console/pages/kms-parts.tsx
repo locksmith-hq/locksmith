@@ -18,7 +18,8 @@ import { Pill } from "@locksmith-hq/ui/pill";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Dropdown, Option } from "../../Dropdown";
-import { Icon, ago, inTime, localDateTime, localDay, plural } from "../kit";
+import { Icon, ago, inTime, localDay, plural } from "../kit";
+import { timeTitle } from "../time";
 import { USAGE_LABEL, opLabel, specInfo, type LogRow } from "./kms-live-data";
 import {
   PAGE_SIZE,
@@ -399,7 +400,7 @@ function LogTable({ rows, links, hideKey }: { rows: LogRow[]; links: LogLinks; h
     return {
       id: r.id,
       bad: r.result !== "ok",
-      time: <span title={localDateTime(r.at)}>{ago(r.at)}</span>,
+      time: <span title={timeTitle(r.at)}>{ago(r.at)}</span>,
       who: ch ? (
         <a className="mono" href={ch}>
           {r.who}

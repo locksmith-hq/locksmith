@@ -235,6 +235,7 @@ impl Harness {
             PgListenerOptions {
                 handshake_timeout: handshake,
                 watch_interval,
+                ..PgListenerOptions::default()
             },
         ));
         let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();

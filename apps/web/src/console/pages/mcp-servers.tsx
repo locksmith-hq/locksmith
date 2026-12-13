@@ -2,6 +2,7 @@
 // no agent ever holds the credential. A person reviews each tool's risk, and access rules say which agents may call
 // which tools: allow, allow after a person approves the call, or deny. No rule means no access.
 // Addresses: #/access/mcp-servers, and #/access/mcp-servers/<id>/<tab> for one server.
+import { pickedDate } from "../time";
 import { DocsLink } from "../docs";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -63,7 +64,7 @@ import {
 } from "../kit";
 import { paid } from "../paid";
 import { GateBadge, Locked, useLocked } from "../plans";
-import { sessions } from "../data";
+import { sessions, viewer } from "../data";
 import { useBindings } from "./bindings-data";
 import { useSecrets, type Secret } from "./gateway-data";
 import {
@@ -196,7 +197,7 @@ const sampleApi: Api = {
       checked_at: now(),
       check_problem: null,
       credential_hidden: false,
-      created_by: members[0]?.email ?? null,
+      created_by: viewer()?.email ?? null,
       created_at: now(),
       updated_at: now(),
     };
@@ -263,7 +264,7 @@ const sampleApi: Api = {
   reviewMcpTool: async (id, name, risk) => {
     const t = sampleRows().tools[id]?.find((x) => x.name === name);
     if (!t) return Promise.reject(new Error("No such tool."));
-    Object.assign(t, { risk, reviewed_by: members[0]?.email ?? null, reviewed_at: now(), changed_at: null });
+    Object.assign(t, { risk, reviewed_by: viewer()?.email ?? null, reviewed_at: now(), changed_at: null });
     return { ...t };
   },
   listMcpRules: async (id) => [...(sampleRows().rules[id] ?? [])],
@@ -283,7 +284,7 @@ const sampleApi: Api = {
       effect: body.effect,
       expires_at: body.expires_at ?? null,
       reason: body.reason ?? null,
-      created_by: members[0]?.email ?? null,
+      created_by: viewer()?.email ?? null,
       created_at: now(),
     };
     (sampleRows().rules[id] ??= []).push(r);
@@ -312,7 +313,7 @@ const sampleApi: Api = {
   listMcpRulesNaming: async (scope) =>
     sampleRulesNaming(sampleRows(), {
       projectId: scope.projectId,
-      mine: [members[0]?.email ?? "", ...agents.map((a) => a.name)],
+      mine: [viewer()?.email ?? "", ...agents.map((a) => a.name)],
     }),
   mcpCallEvents: async () => ({ items: sampleCallEvents(), next: null }),
 };
@@ -326,7 +327,7 @@ export function call<T>(f: (r: Api) => Promise<T>): Promise<T> {
 // Who the viewer is, and names for the ids the API answers with.
 
 /** Owners and admins change servers and tools; anyone may add the narrower rules the API lets them. */
-export const viewerIsAdmin = () => members[0]?.role === "Owner" || members[0]?.role === "Admin";
+export const viewerIsAdmin = () => viewer()?.role === "Owner" || viewer()?.role === "Admin";
 
 const subjectApiKind = (k: SubjectKind) => (k === "user" ? "member" : k === "agent" ? "agent" : "project");
 /** What the console shows for a subject's id: an agent's name, a person's email, a project's name. */
@@ -1459,7 +1460,7 @@ function RulesTab({
                       <ItemDescription>
                         {[
                           r.reason,
-                          r.expires_at && !expired(r) ? `Ends ${new Date(r.expires_at).toLocaleDateString()}` : null,
+                          r.expires_at && !expired(r) ? `Ends ${pickedDate(r.expires_at)}` : null,
                           `Added by ${personName(r.created_by)} ${ago(secs(r.created_at))}`,
                         ]
                           .filter(Boolean)

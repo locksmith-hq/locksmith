@@ -1,7 +1,8 @@
 // The Locksmith email look: the console's logo, font and colours, light and dark, as react-email parts.
 // Every Locksmith email uses it: the console's notifications (services/control-plane) and the owner hub's emails, which keep a
-// copy of this file and src/logo.ts in the private locksmith-cloud repo (synced by its scripts/email-brand-sync.sh).
-// So this file imports nothing but react and @react-email/components.
+// copy of this file, src/logo.ts and src/icon.ts in the private locksmith-cloud repo (synced by its
+// scripts/email-brand-sync.sh, which must copy all three). So these files import nothing but react,
+// @react-email/components and node:zlib, and each other.
 //
 // Email clients take inline styles, which are the light theme. Dark mode is a <style> block for the clients that
 // honour prefers-color-scheme (Apple Mail, iOS, Outlook for Mac); the others show light, or invert it themselves.

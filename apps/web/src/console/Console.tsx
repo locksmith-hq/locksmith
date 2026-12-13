@@ -40,8 +40,10 @@ import { Input } from "@locksmith-hq/ui/input";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { Dropdown, Option } from "../Dropdown";
+import { localZone, setTimeZonePref, timeTitle, useTimeZonePref } from "./time";
+import { usePaging } from "./pages/kms-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Fragment, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { Fragment, Suspense, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
@@ -359,7 +361,14 @@ function Selector({
 }
 
 /** The signed-in user: the first member, read when drawn, because signing in replaces the sample rows. */
-const viewerRow = () => seed.members[0]!;
+/** The signed-in person's row; connected, before the members list holds them, a row from their sign-in. */
+const viewerRow = (): seed.Member =>
+  seed.viewer() ?? {
+    name: seed.account.displayName || seed.account.email || "You",
+    email: seed.account.email ?? "",
+    role: "",
+    team: "",
+  };
 
 /** The provider a user signed in with, with its mark. */
 const LOGIN_ICON: Record<string, React.ReactNode> = {
@@ -378,6 +387,7 @@ function Account({
   say: (note: string) => void;
 }) {
   const me = viewerRow();
+  const zonePref = useTimeZonePref();
   const [name, setName] = useState(me.name);
   const [saved, setSaved] = useState(me.name);
   const [saving, setSaving] = useState(false);
@@ -542,6 +552,22 @@ function Account({
           <AppearanceToggle labels value={appearance} onValueChange={setAppearance} />
         </div>
       </Card>
+      <Card variant="panel" className="panel form mb-4">
+        <h2>Time zone</h2>
+        <p className="text-muted-foreground">
+          Times in the console show in this zone. Hover a time to see it in UTC. Kept in this browser.
+        </p>
+        <div style={{ maxWidth: 280, marginTop: 12 }}>
+          <Dropdown
+            aria-label="Time zone"
+            value={zonePref}
+            onChange={(v) => setTimeZonePref(v === "utc" ? "utc" : "local")}
+          >
+            <Option value="local">Browser time ({localZone()})</Option>
+            <Option value="utc">UTC</Option>
+          </Dropdown>
+        </div>
+      </Card>
       <Card variant="panel" className="panel block">
         <h2>Sign out</h2>
         <p className="text-muted-foreground">Ends this browser's session. Agents and their grants are not affected.</p>
@@ -701,6 +727,8 @@ export function Console() {
   const address = useRoute();
   const route = useMemo(() => projectRoute(address, projectNameOf), [address]);
   const [appearance, setAppearance] = useAppearance();
+  // Every page formats times in the zone the viewer chose: re-render the console when they switch it.
+  useTimeZonePref();
   const [sessions, setSessions] = useState(seed.sessions);
   // One copy of secrets and grants for the whole console, shared with the Grants, Policies and Overview pages.
   const [secrets, setSecrets] = useSecrets();
@@ -1680,7 +1708,13 @@ function Soon({
   const Page = pageFor(`${key}/${tab}`);
   // Connected to the API, a page that still runs on example data says so instead of showing made-up rows.
   const offline = !!Page && seed.live.on && !liveReady(`${key}/${tab}`);
-  if (Page && !offline) return <Page project={project} sub={sub} say={say} />;
+  // Some sample pages load when opened (./pages/index.ts): the spinner shows while their code arrives.
+  if (Page && !offline)
+    return (
+      <Suspense fallback={<Loader />}>
+        <Page project={project} sub={sub} say={say} />
+      </Suspense>
+    );
   const item = seed.spaces[key]?.find(([t]) => t === tab);
   if (tab && !item && !Page) return <NotFound />;
   const what = item ? `${item[1]} in ${p.name}` : p.name;
@@ -1923,7 +1957,6 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
           role: access.role,
           team: names.join(", "),
           groups: names,
-          seen: NOW,
           i: -1,
           invited: true,
         };
@@ -2121,7 +2154,13 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                         </Badge>
                       ) : (
                         <span className="text-muted-foreground">
-                          {u.joined ? `Joined ${ago(u.joined)}` : `Active ${ago(u.seen)}`}
+                          {u.joined
+                            ? `Joined ${ago(u.joined)}`
+                            : u.seen !== undefined
+                              ? `Active ${ago(u.seen)}`
+                              : u.invited
+                                ? "Invited"
+                                : ""}
                         </span>
                       )}
                     </TableCell>
@@ -2509,6 +2548,8 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
     (s) =>
       mine.some((p) => p.id === s.project) && `${s.project}/${s.env}/${s.name}`.toLowerCase().includes(q.toLowerCase()),
   );
+  // A workspace can hold thousands of secrets: show them a page at a time, back to the first on a new search.
+  const { view, pager } = usePaging(rows, q, "secret");
   return (
     <section>
       <Head
@@ -2563,7 +2604,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((s) => (
+                {view.rows.map((s) => (
                   <TableRow key={s.id}>
                     <TableCell>
                       <a className="ls-link" href={`#/secrets/${part(s.project)}/secrets/${part(s.env)}`}>
@@ -2573,7 +2614,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                     <TableCell>{s.env}</TableCell>
                     <TableCell className="font-mono">{s.name}</TableCell>
                     <TableCell>v{s.version}</TableCell>
-                    <TableCell>{ago(s.updated)}</TableCell>
+                    <TableCell title={timeTitle(s.updated)}>{ago(s.updated)}</TableCell>
                     <TableCell className="text-right">
                       <RowActions
                         name={s.name}
@@ -2591,6 +2632,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
               </TableBody>
             </Table>
           )}
+          {pager}
         </>
       )}
       {sharing && <ShareSheet open onClose={() => setSharing(null)} secrets={[]} secret={sharing} />}

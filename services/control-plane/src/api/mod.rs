@@ -299,7 +299,6 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(agent_sessions::report))
         .routes(routes!(agent_sessions::access))
         .routes(routes!(internal::append_event))
-        .routes(routes!(internal::append_human_event))
         .routes(routes!(internal::append_agent_refusal))
 }
 
@@ -487,6 +486,15 @@ fn encode_cursor(id: Uuid) -> String {
 fn decode_cursor(cursor: &str) -> Result<Uuid, ()> {
     let bytes = URL_SAFE_NO_PAD.decode(cursor).map_err(|_| ())?;
     Uuid::from_slice(&bytes).map_err(|_| ())
+}
+
+/// Cuts `rows`, fetched with a `LIMIT` of `max + 1`, to `max`: `true` when there were more. For lists that answer
+/// whole with a `truncated` flag instead of paging.
+pub(crate) fn cap<T>(rows: &mut Vec<T>, max: i64) -> bool {
+    let max = usize::try_from(max).unwrap_or(usize::MAX);
+    let more = rows.len() > max;
+    rows.truncate(max);
+    more
 }
 
 /// One page of a list. `next` is absent on the last page.

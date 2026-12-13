@@ -6,7 +6,7 @@
 //! and falls back to X25519 for servers without it, so traffic recorded today cannot be decrypted
 //! later by a quantum computer.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The client could not be set up (TLS configuration). Carries nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,8 +20,15 @@ impl std::fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-/// The shared rustls client configuration.
+/// The shared rustls client configuration. Built once per process (the platform verifier and
+/// provider setup are not free) and cloned for each caller; a clone shares the verifier and the
+/// session-resumption cache.
 pub fn tls_config() -> Result<rustls::ClientConfig, BuildError> {
+    static CONFIG: OnceLock<Result<rustls::ClientConfig, BuildError>> = OnceLock::new();
+    CONFIG.get_or_init(build_tls_config).clone()
+}
+
+fn build_tls_config() -> Result<rustls::ClientConfig, BuildError> {
     use rustls_platform_verifier::BuilderVerifierExt as _;
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     Ok(rustls::ClientConfig::builder_with_provider(provider)
@@ -94,6 +101,14 @@ mod tests {
             .collect();
         assert_eq!(groups.first(), Some(&rustls::NamedGroup::X25519MLKEM768));
         assert!(groups.contains(&rustls::NamedGroup::X25519));
+    }
+
+    /// Built once: every caller gets a clone of the same configuration.
+    #[test]
+    fn tls_config_is_built_once() {
+        let a = tls_config().unwrap();
+        let b = tls_config().unwrap();
+        assert!(Arc::ptr_eq(a.crypto_provider(), b.crypto_provider()));
     }
 
     #[tokio::test]

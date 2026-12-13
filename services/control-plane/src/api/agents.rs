@@ -420,7 +420,9 @@ pub async fn get_one(
                 let row = sql::query(concat!(
                     "SELECT ",
                     agent_cols!(),
-                    " FROM agents WHERE id = $1"
+                    // As in the list: a removed member's agent is gone with them (`404`).
+                    " FROM agents a WHERE id = $1 AND NOT ",
+                    agent_rights::agent_person_left!()
                 ))
                 .bind(agent_id)
                 .fetch_optional(c)
@@ -815,7 +817,7 @@ pub async fn revoke_grant_as(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                if !agent_rights::manages_workspace(&org) {
+                if !org.manages_workspace() {
                     let secret_id: Uuid = sql::query_scalar(
                         "SELECT secret_id FROM agent_grants WHERE id = $1 AND agent_id = $2",
                     )

@@ -18,6 +18,7 @@ import { signedOriginFetch } from "./signed-origin";
 import { codeApi, EmailCodePage, InviteRefusedPage, METHOD_NOT_ALLOWED, problemType, SECOND_STEP } from "./EmailCode";
 import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
+import { localZone } from "./time";
 
 const root = createRoot(document.getElementById("root")!);
 // A self-hosted build reads its settings from the server first (./runtimeSettings.ts); a cloud build has them built in.
@@ -175,7 +176,7 @@ async function open(): Promise<boolean> {
   const mine = visibleOrgs(listed, setting("VITE_SINGLE_WORKSPACE") === "1");
   const browserTimezone = () => {
     try {
-      return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+      return localZone() || undefined;
     } catch {
       return undefined;
     }

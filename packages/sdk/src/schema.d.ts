@@ -175,26 +175,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/internal/v1/audit/human-events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Append a human sign-in, sign-out or personal-org event (NestJS API only)
-         * @description Appends `auth.sign_in`, `auth.sign_out` or `org.personal_created` for a user to the org's audit ledger, built by the same constructors the control plane uses itself. The issuer is a bare host; a port, path, query, userinfo or placeholder is a `400`, as are unknown fields and kinds.
-         */
-        post: operations["append_human_audit_event"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/internal/v1/environments/{environment_id}/reseal-key": {
         parameters: {
             query?: never;
@@ -1614,7 +1594,7 @@ export interface paths {
         put?: never;
         /**
          * Add an access rule
-         * @description Owners, admins and the server's stewards add any rule; a project's admins add rules for their project up to the server's `project_grant_max` (and any deny); a member adds deny or approve rules for an agent they connected. A group subject is part of the Team plan.
+         * @description Owners, admins and the server's stewards add any rule; a project's admins add rules for their project up to the server's `project_grant_max` (and any deny); a member adds deny or approve rules for an agent they connected. A group subject is part of the Team plan; an `approve` rule, which waits for a person to approve each call, is part of the Enterprise plan.
          */
         post: operations["create_mcp_rule"];
         delete?: never;
@@ -3191,6 +3171,8 @@ export interface components {
         };
         AccessGrantList: {
             items: components["schemas"]["AccessGrant"][];
+            /** @description More exist than one answer lists (at most 1000). */
+            truncated: boolean;
         };
         /** @description `PATCH` body: renew (a new end, or `null` for until removed) and/or change what it allows. */
         AccessGrantPatch: {
@@ -3817,6 +3799,8 @@ export interface components {
         Category: "developer_tools" | "data_and_analytics" | "payments" | "productivity" | "ai_and_automation";
         CertificateList: {
             items: components["schemas"]["IssuedCertificate"][];
+            /** @description More exist than one answer lists (at most 500). */
+            truncated: boolean;
         };
         /** @description The names a certificate is for. */
         CertificateNames: {
@@ -3873,6 +3857,8 @@ export interface components {
         };
         ConnectionList: {
             items: components["schemas"]["Connection"][];
+            /** @description More exist than one answer lists (at most 500). */
+            truncated: boolean;
         };
         /** @description Only the fields given change; `config` and `credentials` are replaced as a whole. */
         ConnectionUpdate: {
@@ -4081,11 +4067,6 @@ export interface components {
             /** @description What it stops: `changes`, `agents`, `relay`, or a name a feature checks. */
             stops: string[];
         };
-        /**
-         * @description The kind of a human audit event NestJS appends for a sign-in flow.
-         * @enum {string}
-         */
-        HumanEventKind: "auth.sign_in" | "auth.sign_out" | "org.personal_created";
         /** @description The running version and the newest release after it. */
         InstallUpdate: {
             /**
@@ -4316,6 +4297,8 @@ export interface components {
         };
         KmsKeyList: {
             items: components["schemas"]["KmsKey"][];
+            /** @description More exist than one answer lists (at most 1000). */
+            truncated: boolean;
         };
         /** @description What the gateway needs to run an agent's operation on a key. */
         KmsKeyMaterial: {
@@ -5104,23 +5087,6 @@ export interface components {
             reason: string;
             /** @description `changes`, `agents`, `relay`, or a name a feature checks. */
             stops: string[];
-        };
-        /**
-         * @description One human audit event. A kind, the user and the issuer host only: no subject, email, token
-         *     or claim text can reach the ledger.
-         */
-        NewHumanEvent: {
-            /**
-             * @description The identity provider's host name or IP literal; no scheme, port, path, query or
-             *     userinfo.
-             */
-            issuer: string;
-            kind: components["schemas"]["HumanEventKind"];
-            /**
-             * Format: uuid
-             * @description The human the event is about (the event's actor).
-             */
-            user_id: string;
         };
         NewInvite: {
             /** @description Trimmed and lower-cased before it is checked: an invite is bound to that exact form. */
@@ -6485,9 +6451,11 @@ export interface components {
              */
             version: number;
         };
-        /** @description All versions of a secret, oldest first. */
+        /** @description A secret's versions, oldest first: every version, or the newest 1000 when `truncated`. */
         SecretVersionList: {
             items: components["schemas"]["SecretVersion"][];
+            /** @description The secret has more versions, older than these. */
+            truncated: boolean;
         };
         /**
          * @description The stored envelope of one secret version. Ciphertext and a wrapped data key only: never the
@@ -6775,6 +6743,8 @@ export interface components {
         };
         SyncList: {
             items: components["schemas"]["Sync"][];
+            /** @description More exist than one answer lists (at most 500). */
+            truncated: boolean;
         };
         /** @description How a sync names and writes entries on the other side. */
         SyncSettings: {
@@ -7400,96 +7370,6 @@ export interface operations {
             };
             /** @description `relay.outcome` already recorded for this `attempt_id` with different fields */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Request body too large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unsupported media type */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A workspace hold stops this change; the detail says why */
-            423: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    append_human_audit_event: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description The org the event belongs to */
-                "X-Locksmith-Org": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewHumanEvent"];
-            };
-        };
-        responses: {
-            /** @description Appended */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AppendedEvent"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Missing or invalid service token or org header */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Email verification required */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };

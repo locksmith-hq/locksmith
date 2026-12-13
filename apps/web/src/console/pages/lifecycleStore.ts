@@ -1,4 +1,5 @@
 // Shared sample data for the lifecycle pages: one store per project, so dynamic secrets, history, rotation and syncs agree.
+import { localDateTime } from "../time";
 import { createStore, NOW, MIN, HOUR, DAY, plural, projects, secrets, agents, type IconName } from "../kit";
 import { connections, live, type Connection } from "../data";
 
@@ -7,7 +8,8 @@ export const pid = (p?: string) => p ?? "acme-api";
 export const envsOf = (p: string) => projects.find((x) => x.id === p)?.envs ?? ["production"];
 export const conn = (name: string) => connections.find((c) => c.name === name);
 export const mins = (m: number) => (m % 60 === 0 ? plural(m / 60, "hour") : plural(m, "minute"));
-export const stamp = (t: number) => `${new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+/** A moment in the zone the viewer chose (their browser's by default), labelled with the zone. */
+export const stamp = (t: number) => localDateTime(t, { zone: true });
 export const dest = (c: Connection) =>
   c.provider === "GitHub" ? "GitHub Actions" : c.provider === "AWS" ? "AWS Secrets Manager" : c.provider;
 

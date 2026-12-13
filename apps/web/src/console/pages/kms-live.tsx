@@ -165,7 +165,7 @@ function UsageNote({ usage }: { usage: KmsUsage | null }) {
       <AlertDescription>
         <b>Operations limit reached.</b> This workspace used all {usage!.operationsLimit!.toLocaleString()} key
         operations its plan allows this month. Agents&apos; operations are refused until the count resets on{" "}
-        {localDateTime(monthlyReset(NOW))}.
+        {localDateTime(monthlyReset(NOW), { zone: true })}.
       </AlertDescription>
     </Alert>
   );
@@ -1357,7 +1357,7 @@ export function LiveSettings(_: PageProps) {
             <PlanLine label="Keys" used={usage.keys} limit={usage.keysLimit} />
             <PlanLine label="Operations this month" used={usage.operations} limit={usage.operationsLimit} />
             <p className="text-muted-foreground sm:col-span-2">
-              The operations count resets on {localDateTime(monthlyReset(NOW))}, your time.
+              The operations count resets on {localDateTime(monthlyReset(NOW), { zone: true })}.
             </p>
           </div>
         ) : (

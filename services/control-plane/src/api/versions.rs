@@ -39,10 +39,15 @@ pub struct SecretVersion {
     pub created_at: OffsetDateTime,
 }
 
-/// All versions of a secret, oldest first.
+/// Most versions one list returns: the newest ones.
+const MAX_VERSIONS: i64 = 1000;
+
+/// A secret's versions, oldest first: every version, or the newest 1000 when `truncated`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SecretVersionList {
     pub items: Vec<SecretVersion>,
+    /// The secret has more versions, older than these.
+    pub truncated: bool,
 }
 
 /// Request body of a version write.
@@ -277,7 +282,7 @@ pub async fn list(
     ApiPath((project_id, environment_id, secret_id)): ApiPath<(Uuid, Uuid, Uuid)>,
 ) -> Result<Json<SecretVersionList>, ApiError> {
     let access = state.access(org);
-    let items = state
+    let (items, truncated) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
@@ -291,21 +296,26 @@ pub async fn list(
                     return Err(ApiError::not_found());
                 }
                 require_secret(c, project_id, environment_id, secret_id, false).await?;
-                let rows = sql::query(
+                // The newest first, so a cut keeps the newest; answered oldest first.
+                let mut rows = sql::query(
                     "SELECT version, key_id, created_at \
-                     FROM secret_versions WHERE secret_id = $1 ORDER BY version",
+                     FROM secret_versions WHERE secret_id = $1 ORDER BY version DESC LIMIT $2",
                 )
                 .bind(secret_id)
+                .bind(MAX_VERSIONS + 1)
                 .fetch_all(c)
                 .await?;
-                rows.iter()
+                let truncated = super::cap(&mut rows, MAX_VERSIONS);
+                rows.reverse();
+                let items = rows
+                    .iter()
                     .map(|r| from_row(secret_id, r))
-                    .collect::<sql::Result<Vec<_>>>()
-                    .map_err(ApiError::from)
+                    .collect::<sql::Result<Vec<_>>>()?;
+                Ok::<_, ApiError>((items, truncated))
             })
         })
         .await?;
-    Ok(Json(SecretVersionList { items }))
+    Ok(Json(SecretVersionList { items, truncated }))
 }
 
 #[cfg(test)]

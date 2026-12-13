@@ -24,11 +24,6 @@ impl ServiceToken {
     }
 }
 
-fn bearer(value: &[u8]) -> Option<&[u8]> {
-    let (scheme, rest) = value.split_at_checked(7)?;
-    scheme.eq_ignore_ascii_case(b"bearer ").then_some(rest)
-}
-
 /// Middleware for every route except the probes: 401 unless the bearer token matches.
 pub async fn require_service_token(
     State(state): State<AppState>,
@@ -38,7 +33,7 @@ pub async fn require_service_token(
     let ok = req
         .headers()
         .get(header::AUTHORIZATION)
-        .and_then(|v| bearer(v.as_bytes()))
+        .and_then(|v| ls_service::auth::bearer(v.as_bytes()))
         .is_some_and(|t| state.token().matches(t));
     if ok {
         next.run(req).await

@@ -751,6 +751,8 @@ function covers(r: McpRule, t: McpServerTool): boolean {
 /**
  * The sample console's check for an agent: rules for that agent and every rule that names no one apply, so the page
  * can show how a check reads. The control plane answers the real one, with people, groups and projects too.
+ * Sample data only: connected, the pages ask `GET /v1/mcp-servers/{id}/check` and the access endpoints, and never
+ * call this; it is not a copy of the server's decision to keep in step, only enough to make the sample read right.
  */
 export function sampleCheck(
   server: McpServer,

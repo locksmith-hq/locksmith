@@ -123,7 +123,8 @@ pub async fn world_checked(check: Arc<FakeCheck>) -> World {
     .await
 }
 
-/// A workspace olga owns, with a project, an environment and three secrets.
+/// A workspace olga owns, with a project, an environment and three secrets. It is on the Enterprise plan, so its
+/// rules may wait for a person to approve each call (`mcp_approvals`); [`without_approvals`] takes it off.
 pub struct Org {
     pub id: Uuid,
     pub secrets: [Uuid; 3],
@@ -139,6 +140,11 @@ pub async fn workspace(w: &World, name: &str) -> Org {
         .internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
         .await;
     let mut c = w.pg.admin().await;
+    sql::query("INSERT INTO org_plans (org_id, plan_id) VALUES ($1, 'enterprise')")
+        .bind(id)
+        .execute(&mut c)
+        .await
+        .unwrap();
     let project: Uuid =
         sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'p') RETURNING id")
             .bind(id)
@@ -168,6 +174,15 @@ pub async fn workspace(w: &World, name: &str) -> Org {
         .unwrap();
     }
     Org { id, secrets }
+}
+
+/// Ends the workspace's Enterprise plan: it is on Free, which approves no call one by one.
+pub async fn without_approvals(w: &World, org: Uuid) {
+    w.exec(
+        "UPDATE org_plans SET ends_at = now() - interval '1 second' WHERE org_id = $1",
+        &[org],
+    )
+    .await;
 }
 
 /// A member of `org` with `role`.

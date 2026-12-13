@@ -76,7 +76,7 @@ macro_rules! version_count_col {
 
 /// The secret as the caller may see it: `decoy` only for those who manage the workspace.
 fn for_caller(mut secret: Secret, org: &OrgBinding) -> Secret {
-    if !crate::agent_rights::manages_workspace(org) {
+    if !org.manages_workspace() {
         secret.decoy = false;
     }
     secret

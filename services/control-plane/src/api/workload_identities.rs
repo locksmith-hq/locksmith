@@ -18,7 +18,6 @@ use uuid::Uuid;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors};
 use super::{Page, PageParams, Paged, all, created, deleted_or_404, exists_or_404, one, utc};
-use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit::{self, DEV_AUTH_ACTOR};
 use crate::auth::OrgBinding;
@@ -183,7 +182,7 @@ pub async fn create(
     ApiJson(input): ApiJson<NewWorkloadIdentity>,
 ) -> Result<Response, ApiError> {
     // Trust for CI platforms is a workspace setting: owners and admins only.
-    agent_rights::require_manager(&org)?;
+    org.require_manager()?;
     super::validate_name(&input.name)?;
     let kind = IssuerKind::parse(&input.issuer_kind)
         .ok_or_else(|| ApiError::validation("issuer_kind must be `github`, `oidc` or `wag`"))?;
@@ -423,7 +422,7 @@ pub async fn delete(
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<axum::http::StatusCode, ApiError> {
     // Trust for CI platforms is a workspace setting: owners and admins only.
-    agent_rights::require_manager(&org)?;
+    org.require_manager()?;
     let status = state
         .db()
         .with_org(org, move |c| {

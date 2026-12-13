@@ -285,6 +285,20 @@ fn from_rule(r: &Rule, tool: &Tool) -> Decision {
     }
 }
 
+/// The decision without per-call approvals. Approving a call is an Enterprise feature
+/// (`Feature::McpApprovals`); a build or plan without it has nobody to ask, so a tool that would wait
+/// for a person (an `approve` rule, or an `allow` on a tool whose description changed) is hidden
+/// instead, by the same rule: never let it run unseen.
+pub fn without_approvals(d: Decision, approvals: bool) -> Decision {
+    match d {
+        Decision::Approve { rule } if !approvals => Decision::Hide {
+            reason: HideReason::Denied,
+            rule: Some(rule),
+        },
+        d => d,
+    }
+}
+
 /// The decision for one tool.
 pub fn decide(
     caller: &Caller,

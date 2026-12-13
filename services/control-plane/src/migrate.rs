@@ -452,6 +452,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "invite_candidates",
         include_str!("../migrations/0090_invite_candidates.sql"),
     ),
+    (
+        91,
+        "invite_open_unique",
+        include_str!("../migrations/0091_invite_open_unique.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

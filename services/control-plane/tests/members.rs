@@ -836,6 +836,31 @@ async fn an_address_gets_one_open_invite_and_a_member_none() {
 }
 
 #[tokio::test]
+async fn two_invites_to_one_address_at_once_make_one_and_an_expired_one_is_replaced() {
+    let c = cast().await;
+    let body = json!({ "email": "gina@acme.test", "role": "member" });
+    let (a, b) = tokio::join!(
+        c.w.as_("alice").post(INVITES, body.clone()),
+        c.w.as_("alice").post(INVITES, body.clone())
+    );
+    let mut statuses = [a.status.as_u16(), b.status.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [201, 409]);
+    let open = "email = 'gina@acme.test' AND accepted_at IS NULL AND revoked_at IS NULL";
+    assert_eq!(c.w.count("invites", c.alice.org, open).await, 1);
+    // Once it expires, a new invite takes its place and the old one is revoked, not deleted.
+    c.w.exec(
+        "UPDATE invites SET expires_at = now() - interval '1 second' WHERE org_id = $1",
+        &[c.alice.org],
+    )
+    .await;
+    c.invite("alice", "gina@acme.test", "member").await;
+    assert_eq!(c.w.count("invites", c.alice.org, open).await, 1);
+    let all = "email = 'gina@acme.test'";
+    assert_eq!(c.w.count("invites", c.alice.org, all).await, 2);
+}
+
+#[tokio::test]
 async fn two_accepts_of_one_token_at_once_make_one_membership() {
     let c = cast().await;
     let (_, token) = c.invite("alice", "dave@acme.test", "member").await;

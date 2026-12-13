@@ -12,7 +12,7 @@ import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { NotificationChannels, NotificationRule, NotifyKind } from "@locksmith/control-plane-client";
-import { live, members } from "../data";
+import { live, viewer } from "../data";
 import { remote, write } from "../live";
 import { Crumbs, Empty, Head, Icon, NOW, ago, plural, type IconName, type PageProps, TabLoader } from "../kit";
 import {
@@ -50,7 +50,7 @@ const TABS: [string, string][] = [
 ];
 
 /** Channels and rules are set by owners and admins; a member's notification center is the inbox alone. */
-const sets = () => !live.on || members[0]?.role === "Owner" || members[0]?.role === "Admin";
+const sets = () => !live.on || viewer()?.role === "Owner" || viewer()?.role === "Admin";
 const tabsFor = () => (sets() ? TABS : TABS.filter(([k]) => k === ""));
 
 const FALLBACK: NoticeMeta = {

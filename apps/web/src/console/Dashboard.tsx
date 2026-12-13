@@ -1,5 +1,6 @@
 // Home as a dashboard: banners for what needs someone, counts, and charts of what the console already holds
 // (sessions, secrets, grants, agents, users), so it reads the same on sample data and connected.
+import { localDay, localDayStart, localWeekday } from "./time";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { ChevronLeft, ChevronRight, OctagonAlert, TriangleAlert } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
@@ -46,13 +47,8 @@ export function dashboardOf({ sessions, secrets: all, agents, members, paused, e
   const secrets = all.filter((s) => !s.decoy);
   const grants = secrets.flatMap((s) => s.grants);
   const live = sessions.filter((s) => s.state === "active");
-  const dayStart = (t: number) => {
-    const d = new Date(t * 1000);
-    d.setHours(0, 0, 0, 0);
-    return d.getTime() / 1000;
-  };
-  const today = dayStart(now);
-  const label = (t: number) => new Date(t * 1000).toLocaleDateString("en", { month: "short", day: "numeric" });
+  const today = localDayStart(now);
+  const label = (t: number) => localDay(t);
   // One point per day of the last 14, oldest first; the last is today so far.
   const perDay = Array.from({ length: 14 }, (_, i) => {
     const start = today - (13 - i) * DAY;
@@ -62,7 +58,7 @@ export function dashboardOf({ sessions, secrets: all, agents, members, paused, e
   const heat = Array.from({ length: 7 }, (_, i) => {
     const start = today - (6 - i) * DAY;
     return {
-      day: new Date(start * 1000).toLocaleDateString("en", { weekday: "short" }),
+      day: localWeekday(start),
       hours: Array.from(
         { length: 24 },
         (_, h) => sessions.filter((s) => s.started >= start + h * HOUR && s.started < start + (h + 1) * HOUR).length,

@@ -364,15 +364,23 @@ async fn issue_short_lived_credential(
         return Ok(tool_error("denied", 403));
     }
     let expires_at = short_lived::expiry(now, a.ttl_secs, grant_expires);
-    let minted =
-        match relay
-            .short_lived()
-            .mint(agent.agent_id, agent.org_id, secret_id, expires_at, now)
-        {
-            Ok(m) => m,
-            Err(StoreError::TooMany) => return Ok(tool_error("too_many_credentials", 429)),
-            Err(StoreError::Rng) => return Ok(tool_error("internal", 500)),
-        };
+    let minted = match relay.short_lived().mint(
+        agent.agent_id,
+        agent.org_id,
+        secret_id,
+        expires_at,
+        now,
+    ) {
+        Ok(m) => m,
+        Err(StoreError::TooMany) => return Ok(tool_error("too_many_credentials", 429)),
+        Err(StoreError::Rng) => return Ok(tool_error("internal", 500)),
+        Err(StoreError::NotShared) => {
+            tracing::warn!(
+                "short-lived credential refused: the gateway runs as several instances and no shared credential store is configured"
+            );
+            return Ok(tool_error("short_lived_unavailable", 503));
+        }
+    };
     let scope = minted.scope;
     // Audit first: if the ledger does not take the issue, the credential is never stored.
     let event = RelayEvent {

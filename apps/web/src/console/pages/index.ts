@@ -1,4 +1,5 @@
 // Every console page that is not built into Console.tsx, keyed "<space>/<tab>" (see `spaces` in ../data.ts).
+import { lazy } from "react";
 import type { Pages } from "../kit";
 import { pages as lobby } from "./lobby";
 import { pages as lifecycle } from "./lifecycle";
@@ -8,10 +9,22 @@ import { pages as mcpServers } from "./mcp-servers";
 import { pages as mcpAccess } from "./mcp-access";
 import { pages as certs } from "./certs";
 import { pages as kms } from "./kms";
-import { pages as broker } from "./broker";
-import { pages as security } from "./security";
 import { pages as platform } from "./platform";
 import { paid } from "../paid";
+
+/**
+ * Pages that run on sample data only and show a product of a paid plan (Access Broker, Security): loaded when one is
+ * opened, so the free console's first load does not carry them. Their keys are listed here so the menu knows them
+ * without loading the code; a test checks the list against the modules.
+ */
+export const LAZY_SAMPLE_PAGES = {
+  broker: ["broker/resources", "broker/accounts", "broker/sessions", "broker/recordings", "broker/settings"],
+  security: ["scan/findings", "scan/sources", "scan/rules", "scan/settings"],
+} as const;
+const lazyPages = (keys: readonly string[], load: () => Promise<{ pages: Pages }>): Pages =>
+  Object.fromEntries(keys.map((k) => [k, lazy(() => load().then((m) => ({ default: m.pages[k]! })))]));
+const broker = lazyPages(LAZY_SAMPLE_PAGES.broker, () => import("./broker"));
+const security = lazyPages(LAZY_SAMPLE_PAGES.security, () => import("./security"));
 
 const PAGES: Pages = {
   ...lobby,

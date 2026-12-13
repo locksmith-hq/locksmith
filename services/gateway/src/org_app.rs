@@ -152,7 +152,16 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     .with_revoked_agents(clients)
     .with_aws(shared.aws.clone())
     .with_kms(kms)
-    .with_internal_hosts(shared.internal_hosts.clone());
+    .with_internal_hosts(shared.internal_hosts.clone())
+    // Short-lived credentials live in this process's memory: on a multi-instance gateway another
+    // instance would refuse them, so minting is refused there instead.
+    .with_short_lived(crate::short_lived::ShortLivedStore::for_deployment(
+        crate::short_lived::multi_instance(
+            shared.mcp_stateless,
+            matches!(shared.upkeep, UpkeepMode::Request),
+            |k| std::env::var(k).ok(),
+        ),
+    ));
     if shared.first_use_pins {
         relay = relay.with_pinner(pinner);
     }

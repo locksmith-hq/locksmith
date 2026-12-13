@@ -26,3 +26,13 @@ test("a paid build's setup takes the row's place", () => {
   onEnterprise("sso");
   expect(screen.getByRole("button", { name: "Set up" })).toBeTruthy();
 });
+
+test("the save bar says why Save is off, whichever tab holds the field", async () => {
+  const { fireEvent } = await import("@testing-library/react");
+  const { Settings } = await import("./Settings");
+  const ws = { name: "Acme", org: true } as unknown as Parameters<typeof Settings>[0]["ws"];
+  render(createElement(Settings, { tab: "general", ws, say: () => {} }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: " " } });
+  expect(screen.getByText("The workspace needs a name.")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
+});

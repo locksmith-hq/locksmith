@@ -1,0 +1,48 @@
+import { expect, test } from "vitest";
+import { navModel, type NavInput } from "./nav";
+import { products, spaces } from "./data";
+import { matchScore, searchEntries, valueOf } from "./page-search";
+
+const nav = (over: Partial<NavInput> = {}) =>
+  navModel({
+    spaces,
+    products: products.map((p) => ({ ...p, planned: !p.href })),
+    project: "acme-api",
+    projectAdmin: true,
+    isAdmin: true,
+    ...over,
+  });
+// The entries a search finds with the menu's own filter, best first.
+const find = (word: string, over?: Partial<NavInput>, planned = true) =>
+  searchEntries(nav(over), { planned })
+    .map((e) => [matchScore(valueOf(e), word, e.keywords), e] as const)
+    .filter(([s]) => s > 0)
+    .sort((a, b) => b[0] - a[0])
+    .map(([, e]) => [e.title, e.href]);
+
+test("sso, scim, licence and kms each lead to their page or setting", () => {
+  expect(find("sso")).toEqual([["Single sign-on", "#/settings/sso"]]);
+  expect(find("scim")).toEqual([["User provisioning", "#/settings/scim"]]);
+  expect(find("licence")).toEqual([["Plan and billing", "#/billing"]]);
+  expect(find("kms").map(([, href]) => href)).toContain("#/app/keys/keys");
+});
+
+test("every sidebar page and tab is listed once", () => {
+  const all = searchEntries(nav(), { planned: true });
+  const pages = all.filter((e) => e.group === "Pages").map((e) => e.href);
+  expect(new Set(pages).size).toBe(pages.length);
+  expect(pages).toEqual(expect.arrayContaining(["#/home", "#/access/sessions", "#/access/activity", "#/members"]));
+});
+
+test("members see no workspace settings, and a self-hosted install no planned products", () => {
+  const member = searchEntries(nav({ isAdmin: false }), { planned: true });
+  expect(member.filter((e) => e.group === "Settings")).toEqual([]);
+  expect(find("kms", undefined, false)).toEqual([]);
+  expect(find("pause", { holds: false })).toEqual([]);
+});
+
+test("letters scattered through a word do not match", () => {
+  expect(matchScore("Sessions · Agent Gateway", "sso")).toBe(0);
+  expect(matchScore("Single sign-on · Administration / Settings / Single sign-on", "sign")).toBeGreaterThan(0);
+  expect(matchScore("Grants · Agent Gateway", "agent grants")).toBeGreaterThan(0);
+});

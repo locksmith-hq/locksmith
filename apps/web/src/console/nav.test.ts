@@ -214,3 +214,21 @@ test("Certificates and Administration have icons of their own", () => {
   // No two products, nor Administration, share an icon.
   expect(new Set([...icons, n.workspace.icon]).size).toBe(icons.length + 1);
 });
+
+test("Administration > Settings: one tab each for General, Sign-in, Single sign-on, User provisioning, Audit and Holds", () => {
+  expect(tabs("workspace", "Settings")).toEqual([
+    "#/settings",
+    "#/settings/sign-in",
+    "#/settings/sso",
+    "#/settings/scim",
+    "#/settings/audit",
+    "#/settings/holds",
+  ]);
+  expect(where("settings")).toEqual(["Administration", "Settings", "General"]);
+  expect(where("settings/sso")).toEqual(["Administration", "Settings", "Single sign-on"]);
+  expect(where("settings/nope")).toEqual(["Administration", "Settings", "General"]);
+  // A personal workspace has no holds of its own.
+  expect(tabs("workspace", "Settings", { holds: false })).not.toContain("#/settings/holds");
+  // Its Holds address then opens General, which the console draws.
+  expect(where("settings/holds", { holds: false })).toEqual(["Administration", "Settings", "General"]);
+});

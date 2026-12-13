@@ -44,7 +44,9 @@ import { Fragment, useContext, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
-import { providerIcon } from "@locksmith/integrations";
+import { SYNC_CATALOG, providerIcon } from "@locksmith/integrations";
+import { AddConnection } from "./AddConnection";
+import { sampleProviders } from "./sampleProviders";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
@@ -1613,28 +1615,13 @@ function Integrations({ say }: { say: (note: string) => void }) {
   const [rows, setRows] = useState(seed.connections);
   const [kind, setKind] = useState<seed.Kind | "All">("All");
   const [adding, setAdding] = useState(false);
-  const [newKind, setNewKind] = useState<seed.Kind>("Source and CI");
   const [removing, setRemoving] = useState<string | null>(null);
   const shown = rows.filter((c) => kind === "All" || c.kind === kind);
   // The connection whose Remove waits for its confirmation (UX review M6).
   const gone = rows.find((c) => c.id === removing);
-  const add = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    setRows((r) => [
-      ...r,
-      {
-        id: `c_new${r.length}`,
-        kind: newKind,
-        provider: String(f.get("provider")),
-        name: String(f.get("name")),
-        icon: "relay",
-        uses: [],
-        scope: String(f.get("scope")),
-      },
-    ]);
-    say(`Connected ${f.get("name")}`);
-    setAdding(false);
+  const add = (c: Pick<seed.Connection, "name" | "provider" | "scope" | "kind">) => {
+    setRows((r) => [...r, { ...c, id: `c_new${r.length}`, icon: "relay", uses: [] }]);
+    say(`Connected ${c.name}`);
   };
   const remove = (c: seed.Connection) => {
     setRows((r) => r.filter((x) => x !== c));
@@ -1653,55 +1640,25 @@ function Integrations({ say }: { say: (note: string) => void }) {
         </Button>
       </Head>
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
-          <form className="contents" onSubmit={add} aria-label="Add connection">
-            <h2>Add a connection</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Kind
-                <Dropdown value={newKind} onChange={(e) => setNewKind(e as seed.Kind)}>
-                  {seed.kinds.map((k) => (
-                    <Option key={k}>{k}</Option>
-                  ))}
-                </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                System
-                <Dropdown name="provider" key={newKind}>
-                  {seed.providers[newKind].map((p) => (
-                    <Option key={p} value={p}>
-                      <span className="flex items-center gap-2">
-                        <SyncProviderMark name={p} size={16} />
-                        {p}
-                      </span>
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Name
-                <Input name="name" required autoFocus placeholder="Staging account" autoComplete="off" />
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Who may use it
-                <Dropdown name="scope">
-                  <Option>All projects</Option>
-                  {seed.projects.map((p) => (
-                    <Option key={p.id}>{p.id}</Option>
-                  ))}
-                </Dropdown>
-              </Label>
-              <Button type="submit">Connect</Button>
-              <Button variant="ghost" type="button" style={{ justifySelf: "start" }} onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-            </div>
-            <p className="hint">
-              The next step signs you in to that system. Its credential is kept as a Locksmith secret and rotated like
-              any other; nobody sees it here.
-            </p>
-          </form>
-        </Card>
+        <AddConnection
+          providers={sampleProviders}
+          projects={seed.projects.map((p) => p.id)}
+          onClose={() => setAdding(false)}
+          onConnect={async ({ project, provider, body }) => {
+            const category = SYNC_CATALOG.find((t) => t.id === provider.id)?.category;
+            add({
+              name: body.name,
+              provider: provider.name,
+              scope: project,
+              kind:
+                category === "CI and source control"
+                  ? "Source and CI"
+                  : category === "Data and infrastructure"
+                    ? "Databases"
+                    : "Cloud",
+            });
+          }}
+        />
       )}
       <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
         <ToggleGroup type="single" value={String(kind)} aria-label="Kind">

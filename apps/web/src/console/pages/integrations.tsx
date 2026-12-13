@@ -10,6 +10,7 @@ import type { Connection, IntegrationProvider } from "@locksmith/control-plane-c
 import { useEffect, useState } from "react";
 import { projects } from "../data";
 import { send } from "../live";
+import { AddConnection } from "../AddConnection";
 import { Empty, Head, Icon, plural } from "../kit";
 
 type Row = Connection & { project: string };
@@ -24,6 +25,7 @@ export function LiveIntegrations() {
   const [managed, setManaged] = useState<string[]>([]);
   // Set when the API refused a project's connections (403): the viewer is not that project's admin.
   const [refused, setRefused] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -60,17 +62,31 @@ export function LiveIntegrations() {
     <section>
       <Head
         title="Integrations"
-        sub="Every project's connections to other systems. A connection signs in with one of its project's secrets, so it is added on that project's Syncs page."
+        sub="Every project's connections to other systems. A connection signs in with one of its project's secrets; its syncs are set up on that project's Syncs page."
       >
         {first && (
-          <Button asChild>
-            <a href={`#/secrets/${first}/syncs`}>
-              <Icon name="plus" />
-              Add connection
-            </a>
+          <Button type="button" onClick={() => setAdding(true)}>
+            <Icon name="plus" />
+            Add connection
           </Button>
         )}
       </Head>
+      {adding && (
+        <AddConnection
+          providers={providers}
+          projects={managed}
+          onClose={() => setAdding(false)}
+          onConnect={async ({ project, body }) => {
+            const c = await send((r) => r.createConnection(project, body));
+            if (c)
+              setRows((rs) =>
+                [...rs, { ...c, project }].sort(
+                  (a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name),
+                ),
+              );
+          }}
+        />
+      )}
       {loaded && managed.length === 0 && refused ? (
         // The API refused every project's connections: say so, never "none yet", which would read as a fact.
         <EmptyState kind="no-access" size="compact" title="Only a project's admins see its connections">

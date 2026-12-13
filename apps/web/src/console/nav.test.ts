@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { current, navModel, pageRedirect, scopeHref, settingsTab, type NavInput } from "./nav";
+import { current, navModel, pageRedirect, scopeHref, type NavInput } from "./nav";
 import { products, spaces } from "./data";
 
 const input = (over: Partial<NavInput> = {}): NavInput => ({
@@ -229,7 +229,6 @@ test("Administration > Settings: one tab each for General, Sign-in, Single sign-
   expect(where("settings/nope")).toEqual(["Administration", "Settings", "General"]);
   // A personal workspace has no holds of its own.
   expect(tabs("workspace", "Settings", { holds: false })).not.toContain("#/settings/holds");
-  expect(settingsTab(["settings", "scim"])).toBe("scim");
-  expect(settingsTab(["settings"])).toBe("general");
-  expect(settingsTab(["settings", "nope"])).toBe("general");
+  // Its Holds address then opens General, which the console draws.
+  expect(where("settings/holds", { holds: false })).toEqual(["Administration", "Settings", "General"]);
 });

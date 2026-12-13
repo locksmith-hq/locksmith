@@ -58,7 +58,7 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
-import { current, navModel, pageRedirect, scopeHref, settingsTab } from "./nav";
+import { current, navModel, pageRedirect, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
 import { Head, Icon, agentLogoOf, Logo, Switch, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
 import { Loader as KitLoader } from "@locksmith-hq/ui/loader";
@@ -1376,7 +1376,8 @@ export function Console() {
                   ) : page === "settings" ? (
                     <Settings
                       key={ws.name}
-                      tab={settingsTab(route)}
+                      // The tab the nav opened, so the content matches the highlighted tab (no Holds on a personal workspace).
+                      tab={here?.page.id === "settings" ? here.section.id : "general"}
                       ws={ws}
                       say={say}
                       canManage={isAdmin}

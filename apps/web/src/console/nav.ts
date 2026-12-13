@@ -61,8 +61,6 @@ const SETTINGS_TABS: [id: string, label: string][] = [
   ["audit", "Audit"],
   ["holds", "Holds"],
 ];
-/** The Settings tab a route opens (#/settings/<tab>), General when it names none or one that does not exist. */
-export const settingsTab = (route: string[]) => (SETTINGS_TABS.some(([id]) => id === route[1]) ? route[1]! : "general");
 
 /** How a product's sections group into pages: page id, label, and its section ids in tab order. */
 const groups: Record<string, [id: string, label: string, sections: string[]][]> = {

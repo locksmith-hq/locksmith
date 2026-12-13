@@ -239,7 +239,7 @@ export function setupOf(i: SetupInput): SetupStep[] {
   steps.push({
     id: "invite",
     title: "Invite a user",
-    text: "Bring in the people you work with.",
+    text: "Add the users you work with.",
     href: "#/members",
     action: "Invite",
     // The owner is the first member; an invite not yet accepted counts.

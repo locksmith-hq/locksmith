@@ -21,6 +21,7 @@ const EN = {
   pickDate: "Pick a date",
   pickRange: "Pick a range",
   filters: "Filters",
+  filter: "Filter",
   filterBy: (what: string) => `Filter by ${what}`,
   selectAllRows: "Select all rows",
   selectRow: (name: string) => `Select ${name}`,

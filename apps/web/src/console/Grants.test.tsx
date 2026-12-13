@@ -167,3 +167,41 @@ test("an agent a user connected takes keys only", async () => {
   expect(within(sheet).getByText(/keys only/)).toBeTruthy();
   expect((within(sheet).getByRole("button", { name: "Give access" }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+test("the filters sit behind one Filter button, and each pick shows as a chip that removes it", async () => {
+  location.hash = "#/access/grants";
+  render(<Page start={sample()} />);
+  const bar = screen.getByRole("group", { name: "Filters" });
+  // One button for every filter, not a button per filter.
+  expect(
+    within(bar)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Filter"]);
+  fireEvent.click(within(bar).getByRole("button", { name: "Filter" }));
+  const pop = await screen.findByRole("dialog", { name: "Filters" });
+  const agents = within(pop).getByRole("group", { name: "Agent" });
+  fireEvent.click(within(agents).getByRole("checkbox", { name: "ci-deploy" }));
+  expect(screen.getAllByRole("checkbox", { name: /^Select (?!all rows)/ })).toHaveLength(2);
+  expect(within(bar).getByText("Agent: ci-deploy")).toBeTruthy();
+  fireEvent.click(within(bar).getByRole("button", { name: "Remove Agent: ci-deploy" }));
+  expect(screen.getAllByRole("checkbox", { name: /^Select (?!all rows)/ })).toHaveLength(3);
+  expect(within(bar).queryByText("Agent: ci-deploy")).toBeNull();
+});
+
+test("the agent link from the agent panel shows its filter as a chip", () => {
+  location.hash = "#/access/grants/ci-deploy";
+  render(<Page start={sample()} />);
+  expect(screen.getByText("Agent: ci-deploy")).toBeTruthy();
+});
+
+test("the Given column is left out when no grant has a date", () => {
+  location.hash = "#/access/grants";
+  const { unmount } = render(<Page start={sample()} />);
+  expect(screen.getByRole("button", { name: "Given" })).toBeTruthy();
+  unmount();
+  const undated = sample().map((s) => ({ ...s, grants: s.grants.map(({ given: _, ...g }) => g) }));
+  render(<Page start={undated} />);
+  expect(screen.queryByRole("button", { name: "Given" })).toBeNull();
+  expect(screen.queryByText("Unknown")).toBeNull();
+});

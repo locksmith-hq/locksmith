@@ -14,10 +14,10 @@ import { paid } from "./paid";
 import { FEATURES, livePlan, salesLink, setLivePlan, workspaceCap, type PlanId } from "./plans";
 
 const PLANS: { id: PlanId; who: string }[] = [
-  { id: "Free", who: "One person or a small project, with everything needed to keep secrets from agents." },
+  { id: "Free", who: "One user or a small project, with everything needed to keep secrets from agents." },
   {
     id: "Team",
-    who: "Teams that share projects: groups, approvals from other people and notifications where you work.",
+    who: "Teams that share projects: groups, approvals from other users and notifications where you work.",
   },
   { id: "Enterprise", who: "Companies with an identity provider, audit pipelines and their own roles." },
 ];

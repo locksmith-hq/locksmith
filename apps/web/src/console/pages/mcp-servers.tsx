@@ -26,7 +26,7 @@ import {
 } from "@locksmith-hq/ui/sheet";
 import { AvatarUpload } from "@locksmith-hq/ui/avatar-upload";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
+import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import type {
   McpAccessCheck,
@@ -1067,7 +1067,7 @@ function RuleSheet({
               )}
               {f.subjectKind === "user" && (
                 <Dropdown
-                  aria-label="Person"
+                  aria-label="User"
                   value={f.subjectId || undefined}
                   onChange={(subjectId) => set({ subjectId })}
                 >
@@ -1702,21 +1702,24 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
       >
         {!server.enabled && <Pill>Off</Pill>}
       </Head>
-      <Tabs value={at} className="mb-5">
-        <TabsList variant="line" aria-label={server.display_name}>
-          {tabs.map(([k, label]) => (
-            <TabsTrigger key={k} value={k} asChild>
-              <a href={`${BASE}/${server.id}/${k}`}>
-                {label}
-                {k === "tools" && tools.some((t) => t.risk === "unreviewed") && (
-                  <span className="n">{tools.filter((t) => t.risk === "unreviewed").length}</span>
-                )}
-                {k === "rules" && <span className="n">{rules.length}</span>}
-              </a>
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      <PageTabs
+        label={server.display_name}
+        current={at}
+        className="mb-5"
+        items={tabs.map(([k, label]) => ({
+          id: k,
+          href: `${BASE}/${server.id}/${k}`,
+          label: (
+            <>
+              {label}
+              {k === "tools" && tools.some((t) => t.risk === "unreviewed") && (
+                <span className="n">{tools.filter((t) => t.risk === "unreviewed").length}</span>
+              )}
+              {k === "rules" && <span className="n">{rules.length}</span>}
+            </>
+          ),
+        }))}
+      />
       {server.auth === "secret_header" && !server.secret_id && (
         <Alert variant="destructive" className="mb-4">
           <AlertDescription>

@@ -18,3 +18,13 @@ test.each(Object.keys(DEMOS))("%s renders with no accessibility violations", asy
   const { violations } = await axe.run(container, { rules: RULES });
   expect(violations.map((v) => `${v.id}: ${v.help} (${v.nodes[0]?.html.slice(0, 120)})`)).toEqual([]);
 });
+
+// Page tabs are links, not Radix tabs: a named nav, no tab roles (no panel to point at), the open one is the page.
+test("page-tabs is a nav of links with the open one marked as the current page", () => {
+  const { getByRole, queryAllByRole } = render(DEMOS["page-tabs"][1]);
+  expect(getByRole("navigation", { name: "Access" })).toBeTruthy();
+  expect(queryAllByRole("tab")).toEqual([]);
+  const links = queryAllByRole("link");
+  expect(links.map((a) => a.getAttribute("aria-current"))).toEqual([null, "page", null]);
+  expect(links[1]?.getAttribute("data-state")).toBe("active");
+});

@@ -37,6 +37,9 @@ pub struct Newer {
 struct Seen {
     newer: Option<Newer>,
     checked_at: Option<OffsetDateTime>,
+    /// When the last read failed (no way out, an error from GitHub, a body that is not the list); `None` once a
+    /// read works again.
+    failed_at: Option<OffsetDateTime>,
 }
 
 /// What the check knows. Cheap to clone.
@@ -76,18 +79,41 @@ impl UpdateCheck {
         (s.newer.clone(), s.checked_at)
     }
 
+    /// When the last read of the list failed; `None` when it worked or before the first read.
+    pub fn failed_at(&self) -> Option<OffsetDateTime> {
+        self.seen
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .failed_at
+    }
+
+    /// Note that reading the list at `at` failed. What was known before is kept.
+    pub fn failed(&self, at: OffsetDateTime) {
+        self.seen
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .failed_at = Some(at);
+    }
+
     /// Take a release list (GitHub's JSON) read at `at`. Returns the newer release when it was not known before.
     pub fn record(
         &self,
         body: &[u8],
         at: OffsetDateTime,
     ) -> Result<Option<Newer>, serde_json::Error> {
-        let releases: Vec<Release> = serde_json::from_slice(body)?;
+        let releases: Vec<Release> = match serde_json::from_slice(body) {
+            Ok(r) => r,
+            Err(e) => {
+                self.failed(at);
+                return Err(e);
+            }
+        };
         let newer = newest(&self.current, &releases);
         let mut s = self.seen.write().unwrap_or_else(|p| p.into_inner());
         let fresh = newer.is_some() && s.newer != newer;
         s.newer = newer.clone();
         s.checked_at = Some(at);
+        s.failed_at = None;
         Ok(newer.filter(|_| fresh))
     }
 
@@ -132,6 +158,7 @@ impl UpdateCheck {
                         Err(_) => tracing::debug!("update check: the release list did not parse"),
                     },
                     Err(reason) => {
+                        self.failed(OffsetDateTime::now_utc());
                         tracing::debug!(reason, "update check: could not read the release list")
                     }
                 }
@@ -312,5 +339,19 @@ mod tests {
             .is_err()
         );
         assert_eq!(c.latest().0.map(|n| n.version).as_deref(), Some("0.2.0"));
+        assert_eq!(c.failed_at(), Some(OffsetDateTime::UNIX_EPOCH));
+    }
+
+    #[test]
+    fn a_failed_read_is_kept_until_a_read_works() {
+        let c = UpdateCheck::new("0.1.0").unwrap();
+        assert_eq!(c.failed_at(), None);
+        let later = OffsetDateTime::UNIX_EPOCH + time::Duration::days(1);
+        c.failed(OffsetDateTime::UNIX_EPOCH);
+        assert_eq!(c.failed_at(), Some(OffsetDateTime::UNIX_EPOCH));
+        assert_eq!(c.latest(), (None, None), "nothing was read yet");
+        c.record(&list(&[("v0.1.0", true)]), later).unwrap();
+        assert_eq!(c.failed_at(), None);
+        assert_eq!(c.latest().1, Some(later));
     }
 }

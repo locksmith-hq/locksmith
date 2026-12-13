@@ -115,7 +115,7 @@ const GROUPS: [string, string[]][] = [
       "tooltip",
     ],
   ],
-  ["Navigation", ["sidebar", "tabs", "breadcrumb", "pagination", "stepper", "step-list", "link"]],
+  ["Navigation", ["sidebar", "tabs", "page-tabs", "breadcrumb", "pagination", "stepper", "step-list", "link"]],
   ["Layout and surfaces", ["page-header", "card", "accordion", "collapsible", "separator", "setting-row"]],
   ["Plans", ["plan-badge", "upgrade-notice"]],
   ["Setup", ["labels"]],

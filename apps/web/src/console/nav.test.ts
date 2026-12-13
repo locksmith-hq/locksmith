@@ -25,7 +25,7 @@ test("Agent Gateway: Sessions holds Sessions and Activity, Agents holds Agent pl
   expect(tabs("access", "Sessions")).toEqual(["#/access/sessions", "#/access/activity"]);
   expect(tabs("access", "Agents")).toEqual(["#/access/agents", "#/access/platforms"]);
   expect(where("access/platforms")).toEqual(["Agent Gateway", "Agents", "Agent platforms"]);
-  for (const p of ["Grants", "Bindings", "Settings"]) expect(tabs("access", p)).toHaveLength(1);
+  for (const p of ["Grants", "Bindings", "Policies"]) expect(tabs("access", p)).toHaveLength(1);
   expect(where("access/mcp-servers/s1/rules")).toEqual(["Agent Gateway", "MCP servers", "MCP servers"]);
   expect(where("access/activity")).toEqual(["Agent Gateway", "Sessions", "Activity"]);
   expect(where("access")).toEqual(["Agent Gateway", "Sessions", "Sessions"]);
@@ -86,10 +86,10 @@ test("planned products: one page per section, under their own list", () => {
 
 test("Administration: admin pages only for admins", () => {
   const labels = (isAdmin: boolean) => navModel(input({ isAdmin })).workspace.pages.map((p) => p.label);
-  expect(labels(false)).toEqual(["Integrations", "MCP"]);
+  expect(labels(false)).toEqual(["Integrations", "Connect AI tools"]);
   expect(labels(true)).toEqual([
     "Integrations",
-    "MCP",
+    "Connect AI tools",
     "User Management",
     "Projects",
     "Environments",
@@ -97,6 +97,8 @@ test("Administration: admin pages only for admins", () => {
     "Activity",
     "Settings",
   ]);
+  // A self-hosted install's billing page is its licence (UX review M2).
+  expect(navModel(input({ isAdmin: true, selfHosted: true })).workspace.pages.map((p) => p.label)).toContain("Licence");
   expect(where("members/user/bob%40example.com")).toEqual(["Administration", "User Management", "User Management"]);
   expect(where("projects/new")).toEqual(["Administration", "Projects", "Projects"]);
 });

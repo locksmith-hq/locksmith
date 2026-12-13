@@ -6,6 +6,8 @@ import { Label } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Button } from "@locksmith-hq/ui/button";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
 import { Dropdown, Option } from "../../Dropdown";
@@ -896,10 +898,10 @@ function Resources({ say }: PageProps) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {shown.flatMap((r) => {
+              {shown.map((r) => {
                 const accts = w.accts.filter((a) => a.res === r.name).length;
                 const n = live(w).filter((s) => s.res === r.name).length;
-                return [
+                return (
                   <TableRow key={r.name}>
                     <TableCell className="strong">{r.name}</TableCell>
                     <TableCell>{r.kind}</TableCell>
@@ -924,51 +926,39 @@ function Resources({ say }: PageProps) {
                       )}
                     </TableCell>
                     <TableCell className="num">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-(--destructive-text)"
-                        type="button"
-                        aria-label={`Remove ${r.name}`}
-                        onClick={() => setRemoving(r.name)}
-                      >
-                        Remove
-                      </Button>
+                      <RowActions
+                        name={r.name}
+                        actions={[{ label: "Remove", run: () => setRemoving(r.name), danger: true }]}
+                      />
                     </TableCell>
-                  </TableRow>,
-                  removing === r.name && (
-                    <TableRow key={`${r.name}-x`} className="detail">
-                      <TableCell colSpan={7}>
-                        <Alert variant="destructive" style={{ margin: 0 }}>
-                          <AlertDescription>
-                            Removing {r.name} deletes {plural(accts, "account")} from the broker and ends{" "}
-                            {plural(n, "live session")} at once. Past recordings are kept.
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              type="button"
-                              onClick={() => {
-                                set((x) => removeRes(x, r.name));
-                                setRemoving(null);
-                                say(`Removed ${r.name}`);
-                              }}
-                            >
-                              Remove anyway
-                            </Button>
-                            <Button variant="ghost" size="sm" type="button" onClick={() => setRemoving(null)}>
-                              Keep
-                            </Button>
-                          </AlertDescription>
-                        </Alert>
-                      </TableCell>
-                    </TableRow>
-                  ),
-                ];
+                  </TableRow>
+                );
               })}
             </TableBody>
           </Table>
         </div>
       )}
+      <ConfirmDialog
+        danger
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        onConfirm={() => {
+          if (!removing) return;
+          set((x) => removeRes(x, removing));
+          say(`Removed ${removing}`);
+        }}
+        title={removing ? `Remove ${removing}?` : ""}
+        confirmLabel="Remove"
+      >
+        {removing &&
+          `Removing ${removing} deletes ${plural(
+            w.accts.filter((a) => a.res === removing).length,
+            "account",
+          )} from the broker and ends ${plural(
+            live(w).filter((s) => s.res === removing).length,
+            "live session",
+          )} at once. Past recordings are kept.`}
+      </ConfirmDialog>
     </section>
   );
 }

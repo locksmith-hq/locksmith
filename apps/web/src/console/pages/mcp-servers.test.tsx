@@ -181,7 +181,9 @@ test("a member sees each tool's risk but cannot change it, and has no Settings t
   render(<McpServers sub="s1/tools" say={vi.fn()} />);
   expect(await screen.findByText("merge_pull_request")).toBeTruthy();
   expect(screen.queryByRole("combobox", { name: /Risk of/ })).toBeNull();
-  expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull();
+  const tabs = screen.getByRole("navigation", { name: "GitHub" });
+  expect(within(tabs).getByRole("link", { name: /Tools/ }).getAttribute("aria-current")).toBe("page");
+  expect(within(tabs).queryByRole("link", { name: "Settings" })).toBeNull();
 });
 
 test("the rules tab groups rules by who they are for", async () => {

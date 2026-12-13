@@ -1,5 +1,5 @@
 // Notification center: inbox, channels and rules. Sample data; nothing is sent.
-import { Tabs as KitTabs, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
+import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { Card } from "@locksmith-hq/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
@@ -65,19 +65,22 @@ const dayOf = (at: number) => {
 export function Tabs({ at, unread }: { at: string; unread: number }) {
   return (
     <>
-      <KitTabs value={at || "index"} className="mb-5">
-        <TabsList variant="line" aria-label="Notification center">
-          {tabsFor().map(([k, label]) => (
-            <TabsTrigger key={k} value={k || "index"} asChild>
-              <a href={k ? `#/notifications/${k}` : "#/notifications"}>
-                {label}
-                {k === "" && unread > 0 && <span className="n">{unread} unread</span>}
-                {k === "channels" && <GateBadge feature="channels" />}
-              </a>
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </KitTabs>
+      <PageTabs
+        label="Notification center"
+        current={at || "index"}
+        className="mb-5"
+        items={tabsFor().map(([k, label]) => ({
+          id: k || "index",
+          href: k ? `#/notifications/${k}` : "#/notifications",
+          label: (
+            <>
+              {label}
+              {k === "" && unread > 0 && <span className="n">{unread} unread</span>}
+              {k === "channels" && <GateBadge feature="channels" />}
+            </>
+          ),
+        }))}
+      />
       <TabLoader />
     </>
   );
@@ -660,7 +663,7 @@ function LiveRules({ unread, say }: { unread: number; say: PageProps["say"] }) {
             </Table>
           </div>
           <p className="hint">
-            Everything here goes to the workspace owners. Email to other people, Slack and webhooks are under{" "}
+            Everything here goes to the workspace owners. Email to other users, Slack and webhooks are under{" "}
             <a href="#/notifications/channels">Channels</a>.
           </p>
         </>

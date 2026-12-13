@@ -54,6 +54,7 @@
   "meter": "the Meter component.",
   "number-field": "the NumberField component.",
   "page-header": "the PageHeader component.",
+  "page-tabs": "PageTabs, tabs that are links to pages: a nav of links that looks like the line Tabs, the open one marked aria-current=\"page\". For panels on one page, use Tabs.",
   "pagination": "Pagination, from shadcn/ui.",
   "password-field": "the PasswordField component.",
   "pill": "the Pill component.",

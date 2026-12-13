@@ -2571,6 +2571,14 @@
             "description": "The version this server runs.",
             "type": "string"
           },
+          "failed_at": {
+            "description": "When the last read of the release list failed (no way out to the internet, an error from GitHub); null when\nthe last read worked or none was tried yet. `latest` and `checked_at` still say what the last good read found.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "latest": {
             "description": "The newest release newer than `current`, without the leading `v`; null when there is none or nothing was\nread yet.",
             "type": [
@@ -2591,7 +2599,8 @@
           "checking",
           "latest",
           "url",
-          "checked_at"
+          "checked_at",
+          "failed_at"
         ],
         "type": "object"
       },

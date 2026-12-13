@@ -46,6 +46,8 @@ export interface NavInput {
   isAdmin: boolean;
   /** Whether Administration has a Plan and billing page (not on a self-hosted install, which has no bill). */
   billing?: boolean;
+  /** A self-hosted install: its billing page is the licence page, so it is called Licence. */
+  selfHosted?: boolean;
   /** Whether MCP servers has a Requests tab: only in a build that has the requests inbox (see paid.ts). */
   mcpRequests?: boolean;
   /** Whether Settings has a Holds tab (not on a personal workspace, which has no holds of its own). */
@@ -70,7 +72,7 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
     ["grants", "Grants", ["grants"]],
     ["bindings", "Bindings", ["bindings"]],
     ["mcp-servers", "MCP servers", ["mcp-servers", "mcp-access", "mcp-mine", "mcp-activity", "mcp-requests"]],
-    ["settings", "Settings", ["settings"]],
+    ["settings", "Policies", ["settings"]],
   ],
   secrets: [
     ["secrets", "Secrets", ["secrets", "history", "activity"]],
@@ -110,6 +112,7 @@ export function navModel({
   project,
   projectAdmin,
   isAdmin,
+  selfHosted = false,
   billing = true,
   mcpRequests = false,
   holds = true,
@@ -153,13 +156,13 @@ export function navModel({
   });
   const wsPages = [
     ws("integrations", "Integrations", "s_code"),
-    ws("mcp", "MCP", "s_terminal"),
+    ws("mcp", "Connect AI tools", "s_terminal"),
     ...(isAdmin
       ? [
           ws("members", "User Management", "sessions"),
           ws("projects", "Projects", "s_folder"),
           ws("environments", "Environments", "s_layers"),
-          ...(billing ? [ws("billing", "Plan and billing", "clock")] : []),
+          ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "clock")] : []),
           ws("activity", "Activity", "doc"),
           {
             id: "settings",

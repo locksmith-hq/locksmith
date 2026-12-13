@@ -97,3 +97,15 @@ it("hides project roles and groups when the plan or build has none, and stops pa
   expect(screen.getByText(/room for 1 more user/)).toBeTruthy();
   expect((screen.getByRole("button", { name: "Send 2 invites" }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+it("sends no project roles or groups for an Owner or Admin, which the dialog hid", async () => {
+  const { send } = open();
+  paste("boss@acme.test");
+  fireEvent.click(screen.getByRole("button", { name: "Add project" }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("radio", { name: "Per user" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Role for boss@acme.test" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Admin" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send invite" })));
+  await waitFor(() => expect(send).toHaveBeenCalledWith("boss@acme.test", { role: "Admin", projects: [], groups: [] }));
+});

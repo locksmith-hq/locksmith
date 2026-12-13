@@ -158,7 +158,9 @@ export function InviteUsers({
     const out: InviteResult[] = [];
     for (const [i, email] of emails.entries()) {
       setBusy(i + 1);
-      const access = accessOf(email);
+      // Owners and admins open every project: the hidden project roles and groups are not sent.
+      const chosen = accessOf(email);
+      const access = everywhereRole(chosen.role) ? { ...chosen, projects: [], groups: [] } : chosen;
       try {
         const r = await send(email, access);
         out.push({ email, ok: true, ...r });
@@ -328,7 +330,7 @@ export function InviteUsers({
                 {emails.map((email) => {
                   const a = accessOf(email);
                   const expanded = open === email;
-                  const everywhere = a.role === "Owner" || a.role === "Admin";
+                  const everywhere = everywhereRole(a.role);
                   return (
                     <li key={email} className="grid gap-3 px-3 py-2.5">
                       <div className="grid grid-cols-[minmax(0,1fr)_9rem] items-center gap-3 sm:grid-cols-[minmax(0,1fr)_9rem_12rem]">
@@ -411,6 +413,9 @@ export function InviteUsers({
   );
 }
 
+/** Owners and admins are admins of every project already: project roles and groups would change nothing for them. */
+const everywhereRole = (role: string) => role === "Owner" || role === "Admin";
+
 /** "2 projects, 1 group", or "No projects". */
 function summary(a: InviteAccess, groups: { id: string; name: string }[]) {
   const parts: string[] = [];
@@ -439,8 +444,7 @@ function AccessEditor({
   hideRole?: boolean;
 }) {
   const free = projects.filter((p) => !value.projects.some((x) => x.project === p));
-  // Owners and admins are admins of every project already: project roles would change nothing for them.
-  const everywhere = value.role === "Owner" || value.role === "Admin";
+  const everywhere = everywhereRole(value.role);
   return (
     <div className="grid gap-5">
       {!hideRole && (

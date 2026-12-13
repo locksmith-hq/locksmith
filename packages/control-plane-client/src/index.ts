@@ -64,12 +64,12 @@ export type OrgRole = OrgMembership["role"];
 /** One member of the bound org. */
 export type Member = Items<"/v1/orgs/current/members">;
 export type MemberDetail = components["schemas"]["MemberDetail"];
+/** What an invite gives besides its role: groups (public ids) and roles on single projects. */
+export type InviteAccess = Pick<components["schemas"]["NewInvite"], "groups" | "projects">;
 /** An invite as listed: never its token. */
 export type Invite = Items<"/v1/orgs/current/invites">;
 type Json<R> = R extends { content: { "application/json": infer T } } ? T : never;
 /** The create answer: the only time the invite token is returned. Never cache or store it. */
-/** What an invite gives besides its role: groups (public ids) and roles on single projects. */
-export type InviteAccess = Pick<components["schemas"]["NewInvite"], "groups" | "projects">;
 export type InviteCreated = Json<paths["/v1/orgs/current/invites"]["post"]["responses"][201]>;
 export type AcceptedInvite = Json<paths["/v1/invites/accept"]["post"]["responses"][200]>;
 export type Project = components["schemas"]["Project"];

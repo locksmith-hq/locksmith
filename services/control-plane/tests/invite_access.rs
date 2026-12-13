@@ -281,3 +281,108 @@ async fn an_invite_names_only_this_workspaces_groups_and_projects_each_project_o
         .expect(StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(s.w.count("invites", s.org, "true").await, 0);
 }
+
+/// A self-hosted install (one workspace) on Team with the paid-like source: ada owns it, with a group and a project.
+async fn install() -> (World, Uuid, (Uuid, String), (Uuid, String)) {
+    let single = Arc::new(ls_control_plane::install::SingleWorkspace::new(
+        "Acme vault".into(),
+    ));
+    let token = serde_json::to_value(single.open_setup().unwrap()).unwrap();
+    let w = World::start_with(move |s| {
+        s.with_single_workspace(single)
+            .with_project_access(Arc::new(JoiningAccess))
+    })
+    .await;
+    let done = w
+        .as_("ada")
+        .post("/v1/setup", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    let org = w.internal_id(done.body["org_id"].as_str().unwrap()).await;
+    w.exec(
+        "INSERT INTO org_plans (org_id, plan_id, seats, source) VALUES ($1, 'team', 10, 'assigned')",
+        &[org],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO groups (org_id, name) VALUES ($1, 'Platform')",
+        &[org],
+    )
+    .await;
+    let group: Uuid = w
+        .row("SELECT id FROM groups WHERE name = $1", "Platform")
+        .await
+        .try_get("id")
+        .unwrap();
+    let group = (group, w.public_id("groups", group).await);
+    let made = w
+        .as_("ada")
+        .org(org)
+        .post("/v1/projects", json!({ "name": "payments" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let public = made.body["id"].as_str().unwrap().to_owned();
+    let project = (w.internal_id(&public).await, public);
+    (w, org, group, project)
+}
+
+async fn user_id(w: &World, subject: &str) -> Uuid {
+    w.row("SELECT id FROM users WHERE subject = $1", subject)
+        .await
+        .try_get("id")
+        .unwrap()
+}
+
+/// Both self-hosted accept paths give the invite's groups and project roles: the first sign-in of an invited,
+/// verified address, and the link of an address the issuer did not verify (subjects starting with `x`).
+#[tokio::test]
+async fn a_self_hosted_first_sign_in_and_link_sign_up_give_the_invites_access() {
+    let (w, org, group, project) = install().await;
+    for (subject, email) in [("bob", "bob@acme.test"), ("xbob", "xbob@acme.test")] {
+        let made = w
+            .as_("ada")
+            .org(org)
+            .post(
+                INVITES,
+                json!({
+                    "email": email,
+                    "role": "member",
+                    "groups": [group.1],
+                    "projects": [{ "project_id": project.1, "role": "viewer" }],
+                }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+        if subject == "bob" {
+            // The first sign-in accepts the invite (`accept_install_invite`).
+            w.as_(subject).get("/v1/orgs").await.expect(StatusCode::OK);
+        } else {
+            // The link signs the unverified address up and accepts it (`accept_invite_link`).
+            w.as_(subject)
+                .post(ACCEPT, json!({ "token": made.body["token"] }))
+                .await
+                .expect(StatusCode::OK);
+        }
+        let me = format!("user_id = '{}'", user_id(&w, subject).await);
+        assert_eq!(
+            w.count(
+                "group_members",
+                org,
+                &format!("{me} AND group_id = '{}'", group.0)
+            )
+            .await,
+            1,
+            "{subject}"
+        );
+        assert_eq!(
+            w.count(
+                "project_members",
+                org,
+                &format!("{me} AND project_id = '{}' AND role = 'viewer'", project.0)
+            )
+            .await,
+            1,
+            "{subject}"
+        );
+    }
+}

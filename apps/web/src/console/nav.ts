@@ -50,7 +50,19 @@ export interface NavInput {
   selfHosted?: boolean;
   /** Whether MCP servers has a Requests tab: only in a build that has the requests inbox (see paid.ts). */
   mcpRequests?: boolean;
+  /** Whether Settings has a Holds tab (not on a personal workspace, which has no holds of its own). */
+  holds?: boolean;
 }
+
+/** Administration > Settings, one tab each, in order. General keeps the page's own address (#/settings). */
+const SETTINGS_TABS: [id: string, label: string][] = [
+  ["general", "General"],
+  ["sign-in", "Sign-in"],
+  ["sso", "Single sign-on"],
+  ["scim", "User provisioning"],
+  ["audit", "Audit"],
+  ["holds", "Holds"],
+];
 
 /** How a product's sections group into pages: page id, label, and its section ids in tab order. */
 const groups: Record<string, [id: string, label: string, sections: string[]][]> = {
@@ -103,6 +115,7 @@ export function navModel({
   selfHosted = false,
   billing = true,
   mcpRequests = false,
+  holds = true,
 }: NavInput): Nav {
   const product = (p: NavInput["products"][number]): NavProduct => {
     const pages =
@@ -151,7 +164,16 @@ export function navModel({
           ws("environments", "Environments", "s_layers"),
           ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "clock")] : []),
           ws("activity", "Activity", "doc"),
-          ws("settings", "Settings", "s_window"),
+          {
+            id: "settings",
+            label: "Settings",
+            icon: "s_window" as IconName,
+            sections: SETTINGS_TABS.filter(([id]) => holds || id !== "holds").map(([id, label]) => ({
+              id,
+              label,
+              href: id === "general" ? "#/settings" : `#/settings/${id}`,
+            })),
+          },
         ]
       : []),
   ];

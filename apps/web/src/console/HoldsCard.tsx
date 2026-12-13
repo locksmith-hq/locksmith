@@ -74,12 +74,7 @@ export function HoldsCard({
     );
 
   return (
-    <Card variant="panel" className="panel block" role="region" aria-labelledby="set-holds">
-      <h2 id="set-holds">Holds</h2>
-      <p className="mb-2 text-muted-foreground">
-        A hold stops changes, agents or relayed requests until it is lifted. Signing in, reading, export and unlock keep
-        working.
-      </p>
+    <Card variant="panel" className="panel block" role="region" aria-label="Holds">
       {holds.length === 0 ? (
         <SettingRow title="Nothing is held" about="Everything in this workspace is running." />
       ) : (

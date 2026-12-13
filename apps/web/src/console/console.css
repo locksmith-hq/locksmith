@@ -348,6 +348,10 @@ main select[aria-hidden="true"] { min-width: 0; }
 .nav [data-slot="sidebar-menu-flyout"] a { height: 30px; font-size: 13.5px; color: var(--popover-foreground); }
 .nav [data-slot="sidebar-menu-flyout"] a[aria-current="page"] { box-shadow: none; background: var(--accent); }
 
+/* The top bar's page search (⌘K): a field-like button with its shortcut; on a phone, an icon like its neighbours. */
+.top-tools .page-search { min-width: 200px; justify-content: flex-start; color: var(--muted-foreground); font-weight: 400; }
+.top-tools .page-search .page-search-key { margin-left: auto; }
+
 /* Phone top bar: one row of menu, project, and the megaphone, bell and workspace as icons. No breadcrumbs: the
    tab row and the page heading say where you are. */
 .menu-btn { display: none; }
@@ -359,6 +363,8 @@ main select[aria-hidden="true"] { min-width: 0; }
   .crumbbar .org > span:not(.av) { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
   .top-notes:empty { display: none; }
   .top-tools .ws .org > span:not(.av) { display: none; }
+  .top-tools .page-search { min-width: 0; padding: 0 8px; border-color: transparent; background: none; box-shadow: none; }
+  .top-tools .page-search :is(.page-search-label, .page-search-key) { display: none; }
   .top-tools .ws .org { width: auto; padding: 0 4px; border-color: transparent; background: none; box-shadow: none; }
 }
 

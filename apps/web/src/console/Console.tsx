@@ -83,6 +83,8 @@ import { ProjectEnvironments } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
 import { Settings } from "./Settings";
+import { PageSearch } from "./PageSearch";
+import { searchEntries } from "./page-search";
 import { Activity, ActivityLog, WorkspaceActivity } from "./Activity";
 import { Grants } from "./Grants";
 import { AgentPlatforms } from "./AgentPlatforms";
@@ -872,6 +874,8 @@ export function Console() {
     billing: !selfHosted() || !!paid.billing,
     selfHosted: selfHosted(),
     mcpRequests: "mcp/requests" in paid.pages,
+    // A personal workspace has no holds of its own.
+    holds: !(seed.live.on && seed.signInRules.personal),
   });
   const here = current(nav, route);
   // An Administration page other than a project's own settings: no project scopes it.
@@ -1269,6 +1273,7 @@ export function Console() {
                     Resume agents
                   </Button>
                 )}
+                <PageSearch entries={searchEntries(nav, { planned: !selfHosted() })} />
                 <AnnouncementMenu />
                 <NoticeMenu />
                 <Workspace at={at} limit={wsLimit} />
@@ -1391,6 +1396,8 @@ export function Console() {
                   ) : page === "settings" ? (
                     <Settings
                       key={ws.name}
+                      // The tab the nav opened, so the content matches the highlighted tab (no Holds on a personal workspace).
+                      tab={here?.page.id === "settings" ? here.section.id : "general"}
                       ws={ws}
                       say={say}
                       canManage={isAdmin}

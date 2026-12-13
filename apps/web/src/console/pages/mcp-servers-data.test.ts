@@ -85,7 +85,14 @@ test("the rule body names the subject by its API id and sends only the fields it
 });
 
 test("a catalog server sends its key and no URL; a custom one needs an https URL", () => {
-  const f = { ...formFromCatalog(SAMPLE_CATALOG[0]!, ["github"]), secretId: "sec1", secretVersion: 3 };
+  const f = {
+    ...formFromCatalog(
+      SAMPLE_CATALOG.find((e) => e.catalog_key === "github")!,
+      ["github"],
+    ),
+    secretId: "sec1",
+    secretVersion: 3,
+  };
   expect(f.slug).toBe("github-2");
   expect(formProblems(f)).toEqual({});
   expect(newServerBody(f)).toEqual({

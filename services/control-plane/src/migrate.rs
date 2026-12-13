@@ -427,6 +427,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "setup_progress",
         include_str!("../migrations/0085_setup_progress.sql"),
     ),
+    (
+        89,
+        "invite_access",
+        include_str!("../migrations/0089_invite_access.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

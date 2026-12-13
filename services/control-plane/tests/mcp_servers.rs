@@ -193,6 +193,38 @@ async fn connect_saves_a_server_only_after_the_gateway_listed_its_tools() {
             Some("upstream_unreachable".to_owned())
         ]
     );
+    // A new address is saved only after a check too: a failed one changes nothing.
+    let r = olga()
+        .patch(
+            &format!("{SERVERS}/{id}"),
+            json!({ "url": "https://elsewhere.example.com/mcp" }),
+        )
+        .await;
+    problem(&r, StatusCode::UNPROCESSABLE_ENTITY, "unprocessable");
+    let kept = olga()
+        .get(&format!("{SERVERS}/{id}"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(kept["url"], "https://mcp.example.com/linear");
+    let mut c = w.pg.admin().await;
+    let tried: String = sql::query_scalar(
+        "SELECT url FROM mcp_server_checks WHERE org_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(x.id)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(tried, "https://elsewhere.example.com/mcp");
+    // Each try is in the audit log, failed or not: the gateway sent the credential each time.
+    let checked: Vec<String> = w
+        .ledger(x.id)
+        .await
+        .into_iter()
+        .map(|e| e.0)
+        .filter(|k| k == "mcp.server_checked")
+        .collect();
+    assert_eq!(checked.len(), 3);
     // A taken slug is refused before the gateway is asked.
     let before = check.ran.lock().unwrap().len();
     let r = olga().post(SERVERS, custom("linear", s2)).await;
@@ -236,6 +268,15 @@ async fn the_gateway_reads_a_check_once_within_the_minute_and_never_the_secret()
     let done = insert(x.id, 0, Some("ok")).await;
     let uri = |id: Uuid| format!("/internal/v1/mcp-checks/{id}");
 
+    // Another org's gateway call, and anyone without the service token, get nothing (and use nothing up).
+    gateway(&w, other.id)
+        .get(&uri(fresh))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    as_in(&w, "olga", x.id)
+        .get(&uri(fresh))
+        .await
+        .expect(StatusCode::UNAUTHORIZED);
     let spec = gateway(&w, x.id)
         .get(&uri(fresh))
         .await
@@ -251,15 +292,11 @@ async fn the_gateway_reads_a_check_once_within_the_minute_and_never_the_secret()
             .await
             .expect(StatusCode::NOT_FOUND);
     }
-    // Another org's gateway call, and anyone without the service token, get nothing.
-    gateway(&w, other.id)
+    // Served once: a second read finds nothing.
+    gateway(&w, x.id)
         .get(&uri(fresh))
         .await
         .expect(StatusCode::NOT_FOUND);
-    as_in(&w, "olga", x.id)
-        .get(&uri(fresh))
-        .await
-        .expect(StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

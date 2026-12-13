@@ -163,7 +163,7 @@ pub struct McpServerList {
 }
 
 /// How the gateway signs in to a server.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServerCredential {
     pub auth: ServerAuth,
@@ -684,11 +684,25 @@ pub async fn create(
     let tools = match outcome {
         Ok(mcp_check::Outcome::Tools(tools)) => tools,
         Ok(mcp_check::Outcome::Failed(reason)) => {
-            note_check(&state, &org, check_id, &reason).await?;
+            note_check(
+                &state,
+                &org,
+                check_id,
+                cred.secret_id,
+                &outcome_slug(&reason),
+            )
+            .await?;
             return Err(ApiError::unprocessable(check_failed(&reason)));
         }
         Err(e) => {
-            note_check(&state, &org, check_id, "gateway_unavailable").await?;
+            note_check(
+                &state,
+                &org,
+                check_id,
+                cred.secret_id,
+                "gateway_unavailable",
+            )
+            .await?;
             return Err(e);
         }
     };
@@ -739,6 +753,14 @@ pub async fn create(
                 .ok_or_else(|| ApiError::conflict("an MCP server with that slug exists"))?;
                 let server = server_from_row(&row)?;
                 record_tools(c, org.org_id, server.id, seen).await?;
+                let event = audit::mcp_server_checked(
+                    org.actor(),
+                    org.org_id,
+                    server.secret_id,
+                    Some(server.id),
+                    None,
+                );
+                audit::append(c, org.org_id, &event).await?;
                 record_server(c, kind::MCP_SERVER_ADDED, &org, server.id).await?;
                 Ok(server)
             })
@@ -747,27 +769,47 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(server)).into_response())
 }
 
-/// Keeps why a check failed on its row.
+/// Keeps why a check failed on its row, and records the try in the audit log: the gateway may have sent the
+/// credential to the server.
 async fn note_check(
     state: &AppState,
     org: &OrgBinding,
     check_id: Uuid,
+    secret_id: Option<Uuid>,
     outcome: &str,
 ) -> Result<(), ApiError> {
     let outcome = outcome.to_owned();
+    let org = *org;
     state
         .db()
-        .with_org(*org, move |c| {
+        .with_org(org, move |c| {
             Box::pin(async move {
                 sql::query("UPDATE mcp_server_checks SET outcome = $2 WHERE id = $1")
                     .bind(check_id)
-                    .bind(outcome)
-                    .execute(c)
+                    .bind(&outcome)
+                    .execute(&mut *c)
                     .await?;
+                let reason = Text::parse(&outcome).map_err(|_| ApiError::bare(Kind::Internal))?;
+                let event = audit::mcp_server_checked(
+                    org.actor(),
+                    org.org_id,
+                    secret_id,
+                    None,
+                    Some(reason),
+                );
+                audit::append(c, org.org_id, &event).await?;
                 Ok::<_, ApiError>(())
             })
         })
         .await
+}
+
+/// A reason the store keeps: the gateway's fixed slugs, anything else as `internal`.
+fn outcome_slug(reason: &str) -> String {
+    let ok = !reason.is_empty()
+        && reason.len() <= 40
+        && reason.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    if ok { reason } else { "internal" }.to_owned()
 }
 
 /// What a failed check tells the person connecting, by the gateway's reason.
@@ -847,6 +889,21 @@ pub async fn update(
     if let Some(name) = &input.display_name {
         display_name(name)?;
     }
+    // A new address or credential is saved only after the gateway reached the server with it (CV-1), as on Connect.
+    let checked = if input.url.is_some() || input.credential.is_some() {
+        Some(
+            check_patch(
+                &state,
+                org,
+                server_id,
+                input.url.clone(),
+                input.credential.clone(),
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     let server = state
         .db()
         .with_org(org, move |c| {
@@ -911,12 +968,113 @@ pub async fn update(
                 .bind(cred.as_ref().and_then(|c| c.template.clone()))
                 .fetch_one(&mut *c)
                 .await?;
+                if let Some((check_id, secret_id, seen)) = checked {
+                    sql::query("UPDATE mcp_server_checks SET outcome = 'ok' WHERE id = $1")
+                        .bind(check_id)
+                        .execute(&mut *c)
+                        .await?;
+                    record_tools(c, org.org_id, server_id, seen).await?;
+                    let event = audit::mcp_server_checked(
+                        org.actor(),
+                        org.org_id,
+                        secret_id,
+                        Some(server_id),
+                        None,
+                    );
+                    audit::append(c, org.org_id, &event).await?;
+                }
                 record_server(c, kind::MCP_SERVER_CHANGED, &org, server_id).await?;
                 server_from_row(&row)
             })
         })
         .await?;
     Ok(Json(server))
+}
+
+/// Has the gateway try a saved server with a new address or credential before the change is saved. Only owners
+/// and admins change those. Returns the check, the credential's secret and the tools the server listed; a check
+/// that failed is a `422` and a gateway that did not answer a `503`, and nothing changes.
+async fn check_patch(
+    state: &AppState,
+    org: OrgBinding,
+    server_id: Uuid,
+    url: Option<String>,
+    credential_in: Option<ServerCredential>,
+) -> Result<(Uuid, Option<Uuid>, Vec<SeenTool>), ApiError> {
+    let checker = state.mcp_check().cloned().ok_or_else(|| {
+        ApiError::new(
+            Kind::Unavailable,
+            "changing an MCP server's address or credential needs the gateway, and none is set up \
+             (LOCKSMITH_GATEWAY_URL)",
+        )
+    })?;
+    let (check_id, secret_id) = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let current = load_server(c, server_id, false).await?;
+                if power(c, &org, current.steward_group_id).await? != Power::Admin {
+                    return Err(ApiError::forbidden());
+                }
+                if let Some(url) = &url {
+                    if current.catalog_key.is_some() {
+                        return Err(ApiError::validation(
+                            "a catalog server takes its URL from the catalog",
+                        ));
+                    }
+                    server_url(url)?;
+                }
+                let entry = current.catalog_key.as_deref().and_then(mcp_catalog::find);
+                let cred = match credential_in {
+                    Some(cr) => credential(cr, entry)?,
+                    None => Credential {
+                        auth: current.auth,
+                        secret_id: current.secret_id,
+                        secret_version: current.secret_version,
+                        header: current.header.clone(),
+                        template: current.template.clone(),
+                    },
+                };
+                if let Some(secret_id) = cred.secret_id {
+                    require_free_secret(c, secret_id, Some(server_id)).await?;
+                } else if cred.auth == ServerAuth::SecretHeader {
+                    return Err(ApiError::validation(
+                        "the server's secret was deleted: send a `credential` with another",
+                    ));
+                }
+                let id: Uuid = sql::query_scalar(
+                    "INSERT INTO mcp_server_checks (org_id, url, auth, secret_id, secret_version, header, \
+                     template, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+                )
+                .bind(org.org_id)
+                .bind(url.unwrap_or(current.url))
+                .bind(cred.auth.as_str())
+                .bind(cred.secret_id)
+                .bind(cred.secret_version)
+                .bind(cred.header)
+                .bind(cred.template)
+                .bind(org.user)
+                .fetch_one(&mut *c)
+                .await?;
+                Ok((id, cred.secret_id))
+            })
+        })
+        .await?;
+    match checker.run(org.org_id, check_id).await {
+        Ok(mcp_check::Outcome::Tools(tools)) => Ok((check_id, secret_id, seen_tools(tools))),
+        Ok(mcp_check::Outcome::Failed(reason)) => {
+            note_check(state, &org, check_id, secret_id, &outcome_slug(&reason)).await?;
+            Err(ApiError::unprocessable(check_failed(&reason)))
+        }
+        Err(e) => {
+            tracing::warn!(check.id = %check_id, reason = e.reason(), "mcp server check failed");
+            note_check(state, &org, check_id, secret_id, "gateway_unavailable").await?;
+            Err(ApiError::new(
+                Kind::Unavailable,
+                "the gateway did not answer, so the server could not be checked: try again",
+            ))
+        }
+    }
 }
 
 /// Owners and admins remove a server; its tools and rules go with it. The row is kept in `deleted_rows` until
@@ -2329,10 +2487,13 @@ pub async fn check_spec(
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
+                // Served once: the read marks the check running, so a second read (or a replay of the gateway's
+                // call) finds nothing.
                 let row = sql::query(
-                    "SELECT url, auth, secret_id, secret_version, header, template FROM mcp_server_checks \
+                    "UPDATE mcp_server_checks SET outcome = 'running' \
                      WHERE id = $1 AND org_id = $2 AND outcome IS NULL \
-                       AND created_at > now() - make_interval(secs => $3)",
+                       AND created_at > now() - make_interval(secs => $3) \
+                     RETURNING url, auth, secret_id, secret_version, header, template",
                 )
                 .bind(check_id)
                 .bind(org_id)

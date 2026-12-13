@@ -582,6 +582,9 @@ export const remote = {
   updateMcpServer(serverId: string, body: McpServerPatch) {
     return api!.updateMcpServer(serverId, body);
   },
+  checkMcpServerConnection(serverId: string) {
+    return api!.checkMcpServerConnection(serverId);
+  },
   setMcpServerIcon(serverId: string, icon: string | null) {
     return api!.setMcpServerIcon(serverId, icon);
   },

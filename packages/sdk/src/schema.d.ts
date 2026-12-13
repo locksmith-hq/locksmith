@@ -1548,6 +1548,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp-servers/{server_id}/connection-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check an MCP server's connection now */
+        post: operations["check_mcp_server_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-servers/{server_id}/icon": {
         parameters: {
             query?: never;
@@ -4549,6 +4566,13 @@ export interface components {
             auth: components["schemas"]["ServerAuth"];
             /** @description The catalog entry it came from; `null` for a custom server. */
             catalog_key: string | null;
+            /** @description What the last check found wrong, in words for the console; `null` when it worked or never ran. */
+            check_problem: string | null;
+            /**
+             * Format: date-time
+             * @description When the gateway last checked it (Connect, Check now, the daily re-check, or an agent listing its tools).
+             */
+            checked_at: string | null;
             /** Format: date-time */
             created_at: string;
             created_by: string | null;
@@ -4573,6 +4597,8 @@ export interface components {
             secret_version: number | null;
             /** @description Unique in the org; the gateway serves the server at `/mcp/upstream/{slug}`. */
             slug: string;
+            /** @description Whether the gateway can serve it now, from the last check and the server's settings. */
+            status: components["schemas"]["ServerStatus"];
             /** @description The group whose members run this server day to day (paid build). */
             steward_group_id: string | null;
             /** @description Holds `{secret}` once; never the secret. */
@@ -6412,6 +6438,11 @@ export interface components {
             /** @description Defaults to the catalog entry's, or `Bearer {secret}`. */
             template?: string | null;
         };
+        /**
+         * @description A server's status in Smith MCP.
+         * @enum {string}
+         */
+        ServerStatus: "active" | "paused" | "needs_sign_in" | "failing" | "not_checked";
         /**
          * @description Why a relayed Postgres session ended (`db.session.closed`).
          * @enum {string}
@@ -13685,6 +13716,92 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_mcp_server_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server with its new status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

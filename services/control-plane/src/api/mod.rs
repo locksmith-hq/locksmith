@@ -155,6 +155,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             mcp_servers::delete
         ))
         .routes(routes!(mcp_servers::set_icon))
+        .routes(routes!(mcp_servers::check_connection))
         .routes(routes!(mcp_servers::tools))
         .routes(routes!(mcp_servers::review))
         .routes(routes!(mcp_servers::rules, mcp_servers::create_rule))

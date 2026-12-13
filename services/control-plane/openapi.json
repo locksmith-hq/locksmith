@@ -3952,6 +3952,21 @@
               "null"
             ]
           },
+          "check_problem": {
+            "description": "What the last check found wrong, in words for the console; `null` when it worked or never ran.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checked_at": {
+            "description": "When the gateway last checked it (Connect, Check now, the daily re-check, or an agent listing its tools).",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -4009,6 +4024,10 @@
             "description": "Unique in the org; the gateway serves the server at `/mcp/upstream/{slug}`.",
             "type": "string"
           },
+          "status": {
+            "$ref": "#/components/schemas/ServerStatus",
+            "description": "Whether the gateway can serve it now, from the last check and the server's settings."
+          },
           "steward_group_id": {
             "description": "The group whose members run this server day to day (paid build).",
             "type": [
@@ -4047,6 +4066,9 @@
           "project_grant_max",
           "steward_group_id",
           "icon",
+          "status",
+          "checked_at",
+          "check_problem",
           "created_by",
           "created_at",
           "updated_at"
@@ -9220,6 +9242,17 @@
           "auth"
         ],
         "type": "object"
+      },
+      "ServerStatus": {
+        "description": "A server's status in Smith MCP.",
+        "enum": [
+          "active",
+          "paused",
+          "needs_sign_in",
+          "failing",
+          "not_checked"
+        ],
+        "type": "string"
       },
       "SessionCloseReason": {
         "description": "Why a relayed Postgres session ended (`db.session.closed`).",
@@ -19445,6 +19478,116 @@
           }
         ],
         "summary": "What an agent gets on a server's tools",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-servers/{server_id}/connection-check": {
+      "post": {
+        "operationId": "check_mcp_server_connection",
+        "parameters": [
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServer"
+                }
+              }
+            },
+            "description": "The server with its new status"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Check an MCP server's connection now",
         "tags": [
           "mcp"
         ]

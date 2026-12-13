@@ -553,6 +553,15 @@ where
             ready.is_migrated() && (!on_demand || used.used_within(db::ON_DEMAND_WINDOW))
         })
     });
+    // Smith MCP status: every server that is on is checked again once a day (only where a gateway is connected).
+    let mcp_rechecks = state.mcp_check().cloned().map(|checker| {
+        let ready = readiness.clone();
+        let db = database.for_background();
+        let used = db.clone();
+        crate::mcp_recheck::Recheck::new(db, checker).spawn(move || {
+            ready.is_migrated() && (!on_demand || used.used_within(db::ON_DEMAND_WINDOW))
+        })
+    });
     let router = build(state);
 
     let listener = match tokio::net::TcpListener::bind(config.bind).await {
@@ -621,6 +630,9 @@ where
     }
     if let Some(task) = registry_mirror {
         task.abort();
+    }
+    if let Some(job) = mcp_rechecks {
+        job.abort();
     }
     if let Some(job) = checkpoints {
         job.abort();

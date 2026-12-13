@@ -116,6 +116,26 @@ import { McpDirectory } from "./mcp-directory";
 const BASE = "#/access/mcp-servers";
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
+const STATUS: Record<McpServer["status"], [label: string, tone: "live" | "warning" | "danger" | undefined]> = {
+  active: ["Active", "live"],
+  needs_sign_in: ["Needs sign-in", "warning"],
+  failing: ["Failing", "danger"],
+  paused: ["Paused", undefined],
+  not_checked: ["Not checked", undefined],
+};
+
+/** The server's status, with when it was last checked and what went wrong on hover. */
+function StatusPill({ server }: { server: McpServer }) {
+  const [label, tone] = STATUS[server.status];
+  const when = server.checked_at ? `Checked ${ago(secs(server.checked_at))}` : "Never checked";
+  const title = server.check_problem ? `${when}: ${server.check_problem}` : when;
+  return (
+    <Pill tone={tone} title={title}>
+      {label}
+    </Pill>
+  );
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Calls: the control plane when the console has one, else the sample rows below, changed in place.
 
@@ -127,6 +147,7 @@ type Api = Pick<
   | "getMcpServer"
   | "createMcpServer"
   | "updateMcpServer"
+  | "checkMcpServerConnection"
   | "setMcpServerIcon"
   | "deleteMcpServer"
   | "listMcpServerTools"
@@ -168,6 +189,9 @@ const sampleApi: Api = {
       project_grant_max: body.project_grant_max ?? "read",
       steward_group_id: null,
       icon: body.icon ?? null,
+      status: "active",
+      checked_at: now(),
+      check_problem: null,
       created_by: members[0]?.email ?? null,
       created_at: now(),
       updated_at: now(),
@@ -186,7 +210,7 @@ const sampleApi: Api = {
     Object.assign(s, {
       ...(p.display_name != null ? { display_name: p.display_name } : {}),
       ...(p.url != null ? { url: p.url } : {}),
-      ...(p.enabled != null ? { enabled: p.enabled } : {}),
+      ...(p.enabled != null ? { enabled: p.enabled, status: p.enabled ? "active" : "paused" } : {}),
       ...(p.project_grant_max != null ? { project_grant_max: p.project_grant_max } : {}),
       ...(c
         ? {
@@ -199,6 +223,12 @@ const sampleApi: Api = {
         : {}),
       updated_at: now(),
     });
+    return { ...s };
+  },
+  checkMcpServerConnection: async (id) => {
+    const s = sampleRows().servers.find((x) => x.id === id);
+    if (!s) return notFound();
+    Object.assign(s, { status: s.enabled ? "active" : "paused", checked_at: now(), check_problem: null });
     return { ...s };
   },
   setMcpServerIcon: async (id, icon) => {
@@ -764,6 +794,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
             <TableHeader>
               <TableRow>
                 <TableHead>Server</TableHead>
+                <TableHead>Status</TableHead>
                 <TableHead>Sign-in</TableHead>
                 <TableHead className="num">Tools</TableHead>
                 <TableHead>On</TableHead>
@@ -785,6 +816,9 @@ function ServerList({ say }: { say: (note: string) => void }) {
                         /mcp/upstream/{s.slug} · {s.url}
                       </span>
                     </a>
+                  </TableCell>
+                  <TableCell>
+                    <StatusPill server={s} />
                   </TableCell>
                   <TableCell className="small text-muted-foreground">
                     {s.auth === "none" ? (
@@ -1707,6 +1741,21 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
   useEffect(load, [load]);
   const tabs = TABS.filter(([k]) => k !== "settings" || admin);
   const at: Tab = tabs.some(([k]) => k === tab) ? tab : "tools";
+  const [checking, setChecking] = useState(false);
+  const checkNow = () => {
+    if (!server) return;
+    setChecking(true);
+    call((r) => r.checkMcpServerConnection(server.id))
+      .then(
+        (s) => {
+          setServer(s);
+          say(s.status === "active" ? `${s.display_name} answered` : `${s.display_name}: ${STATUS[s.status][0]}`);
+          call((r) => r.listMcpServerTools(s.id)).then(setTools, () => undefined);
+        },
+        (e: Error) => say(e.message),
+      )
+      .finally(() => setChecking(false));
+  };
 
   if (failed)
     return (
@@ -1730,8 +1779,20 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
           </span>
         }
       >
-        {!server.enabled && <Pill>Off</Pill>}
+        <StatusPill server={server} />
+        {admin && (
+          <Button type="button" variant="outline" size="sm" disabled={checking} onClick={checkNow}>
+            {checking && <Spinner />}
+            {checking ? "Checking…" : "Check now"}
+          </Button>
+        )}
       </Head>
+      {server.check_problem && (server.status === "failing" || server.status === "needs_sign_in") && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertTitle>{STATUS[server.status][0]}</AlertTitle>
+          <AlertDescription>{sentence(server.check_problem)}</AlertDescription>
+        </Alert>
+      )}
       <PageTabs
         label={server.display_name}
         current={at}

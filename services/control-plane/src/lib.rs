@@ -25,6 +25,7 @@ pub mod mcp_access;
 pub mod mcp_catalog;
 pub mod mcp_check;
 pub mod mcp_endpoint;
+pub mod mcp_recheck;
 pub mod mcp_registry;
 pub mod mcp_store;
 pub mod mcp_tools;

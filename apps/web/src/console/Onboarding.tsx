@@ -97,7 +97,7 @@ const ACT = 'main [data-tour="actions"]';
 const at = (target: string, title: string, body: string): TourStep => ({ target, title, body });
 
 /** What each step's tour points at on its page, in a few words each. */
-export const TOURS: Record<string, TourStep[]> = {
+const TOURS: Record<string, TourStep[]> = {
   project: [
     at(HEAD, "Projects", "One project per app or service. Each keeps its secrets apart."),
     at(ACT, "New project", "Create one. It gets your default environments."),
@@ -141,7 +141,7 @@ export const TOURS: Record<string, TourStep[]> = {
 };
 
 /** The setup in short chapters, shown one at a time: a few steps each, so the list never gets long. */
-export const CHAPTERS: { name: string; steps: string[] }[] = [
+const CHAPTERS: { name: string; steps: string[] }[] = [
   { name: "Getting started", steps: ["project", "environments", "secret"] },
   { name: "Connect your agents", steps: ["connect", "access", "call"] },
   { name: "Run it as a team", steps: ["sync", "invite", "sign-in", "audit"] },
@@ -150,7 +150,7 @@ export const CHAPTERS: { name: string; steps: string[] }[] = [
 const CHAPTER = "locksmith.console.setup-chapter";
 
 /** The chapters of these steps, each with only the steps this workspace has. */
-export function chaptersOf(steps: SetupStep[]) {
+function chaptersOf(steps: SetupStep[]) {
   return CHAPTERS.map((c) => ({
     name: c.name,
     steps: c.steps.flatMap((id) => steps.filter((s) => s.id === id)),

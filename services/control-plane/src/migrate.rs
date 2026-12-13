@@ -422,6 +422,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_tool_previous_description",
         include_str!("../migrations/0084_mcp_tool_previous_description.sql"),
     ),
+    (
+        85,
+        "setup_progress",
+        include_str!("../migrations/0085_setup_progress.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

@@ -77,7 +77,7 @@ function CellBadge({ c }: { c: McpAccessMap["cells"][number] | undefined }) {
 function AccessGrid({ map, label }: { map: McpAccessMap; label: string }) {
   const cell = (agent: string, server: string) => map.cells.find((c) => c.agent_id === agent && c.server_id === server);
   if (map.servers.length === 0)
-    return <Empty icon="token">No MCP servers yet. Owners and admins connect them under MCP servers.</Empty>;
+    return <Empty icon="token">No MCP servers yet. Owners and admins connect them under Smith MCP.</Empty>;
   if (map.agents.length === 0) return <Empty icon="s_claude">No agents here yet.</Empty>;
   return (
     <div className="table-wrap">

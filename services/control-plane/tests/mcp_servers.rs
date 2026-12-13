@@ -189,6 +189,8 @@ async fn bad_servers_taken_slugs_and_used_secrets_are_refused_and_a_member_chang
             "url": "https://mcp.example.com/gh", "credential": { "auth": "none" },
         }),
         json!({ "slug": "nourl", "display_name": "x", "credential": { "auth": "none" } }),
+        // A directory entry that signs in only with OAuth is listed, not connectable yet.
+        json!({ "slug": "notion", "display_name": "Notion", "catalog_key": "notion", "credential": { "auth": "none" } }),
     ] {
         let r = olga().post(SERVERS, body.clone()).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}: {}", r.body);

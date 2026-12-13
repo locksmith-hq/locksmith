@@ -1,21 +1,27 @@
 ---
 description: Connect an MCP server to the gateway once for the workspace, and decide which agents may call which of its tools.
-nav: MCP servers
+nav: Smith MCP
 ---
 
-# MCP servers
+# Smith MCP
 
-The gateway can front the remote MCP servers your agents use. An owner or admin connects a server once for the
-workspace, from the catalog or by its address. Agents reach it at `<gateway>/mcp/upstream/<slug>` and see only the
-tools their access rules allow. In the console, open **Agent Gateway > MCP servers**.
+Smith MCP is where the gateway fronts the remote MCP servers your agents use. An owner or admin connects a server
+once for the workspace, from the Smith MCP directory or by its address. Agents reach it at
+`<gateway>/mcp/upstream/<slug>` and see only the tools their access rules allow. In the console, open
+**Agent Gateway > Smith MCP**.
 
 ## Connect a server
 
-- **From the catalog.** Pick a server; its address and how it signs in are filled in.
-- **Custom.** Give it a name, a slug (lowercase letters, digits and dashes, unique in the workspace) and its `https`
-  address.
+Choose **Add server**. The panel lists the directory by category (developer tools, data and analytics, payments,
+productivity, AI and automation), with a search box.
 
-Each server shows a logo beside its name. A catalog server shows its company's logo. For a custom server, an admin
+- **From the directory.** Pick a server to see what it does, who publishes it, how the gateway signs in to it and
+  its links, then choose **Connect**. Its address and sign-in are filled in; you pick the secret that holds its key.
+  A server marked **Soon** signs in only with OAuth, which the gateway does not do yet.
+- **Custom server.** Give it a name, a slug (lowercase letters, digits and dashes, unique in the workspace) and its
+  `https` address.
+
+Each server shows a logo beside its name. A directory server shows its company's logo. For a custom server, an admin
 can upload a PNG, JPEG or WebP image when connecting it or later on its Settings tab; without one, the console shows
 its initials.
 
@@ -88,11 +94,11 @@ same rules and the same evaluator the gateway uses:
 
 | Where | What it shows | Who sees it |
 |---|---|---|
-| **MCP servers > Access map** | Every agent against every server: how many tools it calls freely, how many need approval, or no access. Pick a project to see only its agents. | Owners and admins |
+| **Smith MCP > Access map** | Every agent against every server: how many tools it calls freely, how many need approval, or no access. Pick a project to see only its agents. | Owners and admins |
 | An agent's panel (**Agents**, then the agent) | Each server the agent reaches and the tools it may call there now. | Owners and admins, the agent's person, and members of its projects |
-| **MCP servers > My access** | Your agents against every server, and the rules that name you, a group you are in, or one of your agents. | Everyone, for their own |
+| **Smith MCP > My access** | Your agents against every server, and the rules that name you, a group you are in, or one of your agents. | Everyone, for their own |
 | A project's **MCP tools** tab | The rules that name the project, and the project's agents against every server. | Anyone with a role on the project |
-| **MCP servers > Tool calls** | Each tool call agents made: the agent, server and tool, whether it ran, was held for approval or was refused, and why. Filter by agent, server or result. | Owners and admins see every call; a member sees their own agents' and their projects' |
+| **Smith MCP > Tool calls** | Each tool call agents made: the agent, server and tool, whether it ran, was held for approval or was refused, and why. Filter by agent, server or result. | Owners and admins see every call; a member sees their own agents' and their projects' |
 
 The API behind them is `GET /v1/mcp-access/agents/{agent_id}`, `GET /v1/mcp-access/map` (with `project_id` or
 `mine=true`) and `GET /v1/mcp-rules` (with `project_id` or `mine=true`). Tool calls are the `mcp.upstream_call` and

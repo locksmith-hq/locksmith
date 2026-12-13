@@ -31,6 +31,7 @@ pub(crate) mod kms;
 mod mcp;
 pub mod mcp_servers;
 mod me;
+mod me_setup;
 mod members;
 mod notifications;
 mod oauth;
@@ -218,6 +219,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(session::sign_in))
         .routes(routes!(session::sign_out))
         .routes(routes!(me::get, me::patch))
+        .routes(routes!(me_setup::get, me_setup::patch))
         .routes(routes!(me::set_avatar, me::delete_avatar))
         .routes(routes!(sign_in_code::get, sign_in_code::send))
         .routes(routes!(sign_in_code::verify))

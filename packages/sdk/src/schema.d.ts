@@ -1710,6 +1710,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the caller's Locksmith Setup in this workspace */
+        get: operations["get_my_setup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change the caller's Locksmith Setup in this workspace */
+        patch: operations["patch_my_setup"];
+        trace?: never;
+    };
     "/v1/me/sign-in-code": {
         parameters: {
             query?: never;
@@ -3701,6 +3719,11 @@ export interface components {
          * @enum {string}
          */
         BlockDuration: "1h" | "24h" | "indefinite";
+        /**
+         * @description The directory's groups, in the order the console lists them.
+         * @enum {string}
+         */
+        Category: "developer_tools" | "data_and_analytics" | "payments" | "productivity" | "ai_and_automation";
         CertificateList: {
             items: components["schemas"]["IssuedCertificate"][];
         };
@@ -4367,12 +4390,18 @@ export interface components {
             auth: components["schemas"]["ServerAuth"];
             /** @description What `catalog_key` names when a server is connected from this entry. */
             catalog_key: string;
+            category: components["schemas"]["Category"];
             credential_hint: string;
             display_name: string;
             docs_url: string;
             header: string | null;
+            /** @description Listed but not connectable yet: the server signs in only with OAuth. */
+            oauth_only: boolean;
+            publisher: string;
+            summary: string;
             template: string | null;
             url: string;
+            website_url: string;
         };
         /** @description A client that signed in to an MCP server. Never carries a token. */
         McpClient: {
@@ -5719,6 +5748,21 @@ export interface components {
         PatchMember: {
             role: components["schemas"]["OrgRole"];
         };
+        /** @description What to change. Step and tour ids are added to what is kept, never removed, so two devices never undo each other. */
+        PatchSetup: {
+            /** @description `true` records the first time the caller opened the audit log; later calls keep that time. */
+            audit_opened?: boolean | null;
+            /** @description Step ids to add: lower-case letters, digits and `-`, up to 32 characters. */
+            celebrated?: string[] | null;
+            /**
+             * Format: int32
+             * @description 0 to 15.
+             */
+            chapter?: number | null;
+            panel?: components["schemas"]["SetupPanel"] | null;
+            /** @description Tour ids to add, spelled as step ids. */
+            tours?: string[] | null;
+        };
         /**
          * @description The allow-listed payload (N1 decision 6). Adding a field is a reviewed act: a stored payload
          *     with any other field is not shown.
@@ -6303,6 +6347,35 @@ export interface components {
             /** @description The workspace's public id: the caller owns it. */
             org_id: string;
         };
+        /**
+         * @description Whether the panel is open, folded into its pill, or turned off for this track.
+         * @enum {string}
+         */
+        SetupPanel: "open" | "folded" | "off";
+        /** @description The caller's Locksmith Setup in this workspace. A user who never changed it gets the defaults. */
+        SetupProgress: {
+            /**
+             * Format: date-time
+             * @description The first time the caller opened the audit log in this workspace.
+             */
+            audit_opened_at: string | null;
+            /** @description Step ids already shown done, so each tick animates once. */
+            celebrated: string[];
+            /**
+             * Format: int32
+             * @description The chapter the panel shows, counted from 0.
+             */
+            chapter: number;
+            panel: components["schemas"]["SetupPanel"];
+            /** @description Tour ids played to the end. */
+            tours: string[];
+            track: components["schemas"]["SetupTrack"];
+        };
+        /**
+         * @description Which walkthrough a user gets, from their role in the workspace.
+         * @enum {string}
+         */
+        SetupTrack: "workspace" | "member" | "viewer" | "personal";
         /** @description One share link, as its maker and the workspace's owners and admins see it. Never the link, its key or the value. */
         Share: {
             /** Format: date-time */
@@ -14432,6 +14505,149 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_my_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupProgress"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patch_my_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchSetup"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupProgress"];
                 };
             };
             /** @description Invalid request */

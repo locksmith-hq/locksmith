@@ -55,7 +55,7 @@ import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin"
 import { orgNoun, selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
-import { Onboarding, useOnboardingSteps, type OnboardingState } from "./Onboarding";
+import { Onboarding, useOnboardingSteps } from "./Onboarding";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
@@ -779,7 +779,7 @@ export function Console() {
   const [pm, setPm] = useState(seed.projectMembers);
   const viewer = seed.members[viewerAt]!;
   const isAdmin = viewer.role === "Owner" || viewer.role === "Admin";
-  const [onb, setOnb] = useState<OnboardingState>("open");
+  const [onbHeight, setOnbHeight] = useState(0);
   const acl: Acl = {
     viewer,
     isAdmin,
@@ -1510,8 +1510,14 @@ export function Console() {
           </SidebarProvider>
         </SheetContent>
       </Sheet>
-      {isAdmin && <OnboardingDock workspace={ws.name} org={ws.org} db={db} onState={setOnb} />}
-      <Toaster theme={appearance} position="bottom-right" offset={{ bottom: onb === "folded" ? 76 : 24 }} />
+      {isAdmin && <OnboardingDock workspace={ws.name} org={ws.org} db={db} onHeight={setOnbHeight} />}
+      <Toaster
+        theme={appearance}
+        position="bottom-right"
+        // Toasts rise above Locksmith Onboard (its panel or pill) in the same corner.
+        offset={{ bottom: onbHeight ? onbHeight + 32 : 24 }}
+        mobileOffset={{ bottom: onbHeight ? onbHeight + 24 : 16 }}
+      />
     </Shell>
   );
 }
@@ -1531,15 +1537,15 @@ function OnboardingDock({
   workspace,
   org,
   db,
-  onState,
+  onHeight,
 }: {
   workspace: string;
   org: boolean;
   db: Db;
-  onState: (s: OnboardingState) => void;
+  onHeight: (px: number) => void;
 }) {
   const steps = useOnboardingSteps({ secrets: db.secrets, agents: db.agents, members: seed.members, org });
-  return <Onboarding workspace={workspace} steps={steps} onState={onState} />;
+  return <Onboarding workspace={workspace} steps={steps} onHeight={onHeight} />;
 }
 
 function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {

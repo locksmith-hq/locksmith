@@ -420,7 +420,7 @@ main select[aria-hidden="true"] { min-width: 0; }
 .heat-axis span:not(.heat-day) { font-size: 11px; color: var(--muted-foreground); }
 
 /* Locksmith Onboard (Onboarding.tsx): a panel at the bottom right of every page that folds into a ring. */
-.onb, .onb-pill { position: fixed; right: 20px; bottom: 20px; z-index: 40; }
+.onb, .onb-pill { gap: 8px; border-radius: 999px; padding-inline: 10px 12px; box-shadow: var(--shadow-md); animation: onb-pill-in 260ms var(--ease-out, ease-out) both; }
 .onb {
   width: min(288px, calc(100vw - 32px)); overflow: hidden; padding: 12px 12px 10px; border: 1px solid var(--border);
   border-radius: 16px; background: color-mix(in oklab, var(--card) 92%, transparent); backdrop-filter: blur(10px);
@@ -478,8 +478,6 @@ main select[aria-hidden="true"] { min-width: 0; }
   font-size: var(--font-size-sm, 14px); cursor: pointer; animation: onb-pill-in 260ms var(--ease-out, ease-out) both;
   transition: border-color var(--duration-base, 150ms), translate var(--duration-base, 150ms);
 }
-.onb-pill:hover { border-color: color-mix(in oklab, var(--brand) 60%, var(--border)); translate: 0 -1px; }
-.onb-pill:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .onb-pill-name { font-weight: 500; }
 .onb-count { font: var(--font-size-xs, 12px) var(--font-mono); color: var(--muted-foreground); font-variant-ligatures: none; }
 @keyframes onb-in { from { opacity: 0; transform: translateY(14px) scale(0.96); } }

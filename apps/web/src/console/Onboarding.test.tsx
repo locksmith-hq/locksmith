@@ -13,11 +13,13 @@ const step = (id: string, done: boolean): SetupStep => ({
 });
 const steps = [step("a", true), step("b", false), step("c", false)];
 
-// jsdom plays no animations, so the panel is told the user asked for reduced motion and changes at once.
+let reduced = true;
+// jsdom plays no animations: with reduced motion the panel changes at once, without it a test ends the animation.
 beforeEach(() => {
   localStorage.clear();
+  reduced = true;
   window.matchMedia = ((q: string) => ({
-    matches: q.includes("reduce"),
+    matches: reduced && q.includes("reduce"),
     media: q,
   })) as unknown as typeof window.matchMedia;
 });
@@ -48,4 +50,24 @@ it("goes for good when closed with Don't show again ticked", () => {
   render(<Onboarding workspace="acme" steps={steps} />);
   expect(screen.queryByRole("heading", { name: "Locksmith Onboard" })).toBeNull();
   expect(onboardingState("other")).toBe("open");
+});
+
+it("closes into the ring once its animation ends", () => {
+  reduced = false;
+  render(<Onboarding workspace="acme" steps={steps} />);
+  fireEvent.click(screen.getByRole("button", { name: "Close Locksmith Onboard" }));
+  expect(screen.getByRole("heading", { name: "Locksmith Onboard" })).toBeTruthy();
+  // jsdom has no AnimationEvent, so React listens for the prefixed name there; send both.
+  const panel = document.querySelector(".onb")!;
+  fireEvent.animationEnd(panel);
+  fireEvent(panel, new Event("webkitAnimationEnd", { bubbles: true }));
+  expect(screen.getByRole("button", { name: /Open Locksmith Onboard/ })).toBeTruthy();
+});
+
+it("ticks a step done since the last visit, also in a workspace that started with none done", () => {
+  const none = steps.map((s) => ({ ...s, done: false }));
+  const { rerender } = render(<Onboarding workspace="fresh" steps={none} />);
+  expect(document.querySelector("[data-fresh]")).toBeNull();
+  rerender(<Onboarding workspace="fresh" steps={[{ ...none[0]!, done: true }, ...none.slice(1)]} />);
+  expect(document.querySelector("[data-fresh]")?.textContent).toContain("Step a");
 });

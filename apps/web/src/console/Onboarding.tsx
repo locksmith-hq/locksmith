@@ -77,12 +77,12 @@ const short = (s: SetupStep) => SHORT[s.id] ?? [s.title, s.action];
 export function Onboarding({
   workspace,
   steps,
-  onState,
+  onHeight,
 }: {
   workspace: string;
   steps: SetupStep[];
-  /** Tells the shell where the panel is, so toasts sit above it. */
-  onState?: (s: OnboardingState) => void;
+  /** Tells the shell how tall the panel or its pill is (0 when off), so toasts sit above it. */
+  onHeight?: (px: number) => void;
 }) {
   const [state, setState] = useState<OnboardingState>(() => onboardingState(workspace));
   // "leaving" plays the way out before the state changes: folding into the ring, or going for good.
@@ -99,16 +99,28 @@ export function Onboarding({
     setState(onboardingState(workspace));
     seen.current = new Set(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []);
   }, [workspace]);
-  useEffect(() => onState?.(state), [state, onState]);
+  const box = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || state === "off") {
+      onHeight?.(0);
+      return;
+    }
+    onHeight?.(el.offsetHeight);
+    if (typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(() => onHeight?.(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [state, onHeight]);
   // A step that got done since the panel last saw it: tick it with a flourish, once.
   const doneIds = steps.filter((s) => s.done).map((s) => s.id);
   const doneKey = doneIds.join(",");
   useEffect(() => {
     const now = doneKey ? doneKey.split(",") : [];
+    // The first visit records what was already done, without a show, even when that is nothing.
+    const first = read<Record<string, string[]>>(SEEN, {})[workspace] === undefined;
     const got = now.filter((id) => !seen.current.has(id));
-    if (got.length === 0) return;
-    // The first visit marks what was already done without a show.
-    const first = seen.current.size === 0 && read<Record<string, string[]>>(SEEN, {})[workspace] === undefined;
+    if (!first && got.length === 0) return;
     if (!first) setFresh(got);
     seen.current = new Set(now);
     keep(SEEN, { ...read<Record<string, string[]>>(SEEN, {}), [workspace]: now });
@@ -131,23 +143,27 @@ export function Onboarding({
 
   if (state === "folded")
     return (
-      <button
-        type="button"
+      <Button
+        ref={(el: HTMLButtonElement | null) => {
+          box.current = el;
+        }}
+        variant="outline"
         className="onb-pill"
         data-all={all || undefined}
         aria-label={`Open Locksmith Onboard, ${label}`}
         onClick={() => go("open")}
       >
-        <ProgressRing value={(done / steps.length) * 100} size={22} label={label} tone={all ? "live" : undefined} />
+        <ProgressRing value={(done / steps.length) * 100} size={18} label={label} tone={all ? "live" : undefined} />
         <span className="onb-pill-name">Onboard</span>
         <span className="onb-count">
           {done}/{steps.length}
         </span>
-      </button>
+      </Button>
     );
 
   return (
     <aside
+      ref={box}
       className="onb"
       aria-labelledby="onb-title"
       data-leaving={leaving ?? undefined}

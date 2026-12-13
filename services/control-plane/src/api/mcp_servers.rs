@@ -2492,6 +2492,15 @@ pub async fn check(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let server = load_server(c, server_id, false).await?;
+                // An agent that does not exist answers as one the caller may not see: a `404`, so the answer does
+                // not tell a member which agent ids exist. Managers get `caller_of`'s plain validation error.
+                if !crate::agent_rights::manages_workspace(&org)
+                    && crate::agent_rights::agent_people(c, q.agent_id)
+                        .await?
+                        .is_none()
+                {
+                    return Err(ApiError::not_found());
+                }
                 let caller = caller_of(c, q.agent_id).await?;
                 // The same rule as an agent's access page: managers, the agent's own people, or a member of one of
                 // its projects. Anyone else learns nothing about the agent.

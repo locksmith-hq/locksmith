@@ -1126,3 +1126,44 @@ async fn members_see_only_the_rules_that_cover_them_and_no_credential_settings()
         }
     }
 }
+
+/// Check access through a project: once dave's agent works in P (a scope grant), P's admin and developer may check
+/// it, Q's admin still may not; and an agent id that does not exist answers as a hidden agent, `404`, for anyone
+/// but a manager.
+#[tokio::test]
+async fn a_projects_people_check_its_agents_and_a_missing_agent_looks_hidden() {
+    let w = world().await;
+    let x = cast(&w, "check-project").await;
+    let server = server(&w, &x, "via-project").await;
+    w.exec(
+        "INSERT INTO agent_scope_grants (org_id, agent_id, project_id) \
+         SELECT org_id, $1, id FROM projects WHERE id = $2",
+        &[x.daves, x.p],
+    )
+    .await;
+    let path = format!("{SERVERS}/{server}/check?agent_id={}", x.daves);
+    for (actor, want) in [
+        (AdminOfP, Done),
+        (DeveloperOfP, Done),
+        (AdminOfQ, NotFound),
+        (Member, NotFound),
+    ] {
+        let r = call(&w, &x, actor).get(&path).await;
+        check(
+            &r,
+            want,
+            StatusCode::OK,
+            &format!("{actor:?} checks dave's agent in P"),
+        );
+    }
+    let missing = format!("{SERVERS}/{server}/check?agent_id={}", Uuid::now_v7());
+    for actor in [Member, Steward, AdminOfP] {
+        let r = call(&w, &x, actor).get(&missing).await;
+        check(
+            &r,
+            NotFound,
+            StatusCode::OK,
+            &format!("{actor:?} checks no agent"),
+        );
+    }
+}

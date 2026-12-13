@@ -1440,10 +1440,14 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
         setBusy(false);
         setResult(c);
       },
-      (e: Error) => {
+      (e: Error & { status?: number }) => {
         setBusy(false);
         setResult(null);
-        setFailed(e.message);
+        setFailed(
+          e.status === 404
+            ? "You can check your own agents and the agents of your projects. Ask an owner or admin to check this one."
+            : e.message,
+        );
       },
     );
   };
@@ -1456,7 +1460,7 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
     <>
       <Head
         title="Check access"
-        sub="Pick an agent to see what it gets on each tool now, and the rule that decided. Nothing is called."
+        sub="Pick an agent to see what it gets on each tool now, and the rule that decided. Nothing is called. Owners and admins check any agent; anyone else, their own agents and their projects' agents."
       />
       {agents.length === 0 ? (
         <Empty icon="s_claude">No agents yet. Connect one under Agents first.</Empty>

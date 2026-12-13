@@ -34,6 +34,10 @@ jobs:
         with:
           fetch-depth: 1
       - uses: anthropics/claude-code-action@v1
+        # With an API key on a credits-only account, the API refuses Claude Code's default billing entrypoint with
+        # "400 Credit balance is too low" while the SDK entrypoints are accepted (anthropics/claude-code#106458).
+        env:
+          CLAUDE_CODE_ENTRYPOINT: sdk-ts
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           track_progress: true

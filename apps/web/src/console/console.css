@@ -422,7 +422,7 @@ main select[aria-hidden="true"] { min-width: 0; }
 /* Onboarding to Locksmith (Onboarding.tsx): a panel at the bottom right of every page that folds into a ring. */
 .onb, .onb-pill { position: fixed; right: 20px; bottom: 20px; z-index: 40; }
 .onb {
-  width: min(340px, calc(100vw - 32px)); overflow: hidden; padding: 18px 16px 14px; border: 1px solid var(--border);
+  width: min(360px, calc(100vw - 32px)); overflow: hidden; padding: 18px 16px 14px; border: 1px solid var(--border);
   border-radius: 16px; background: color-mix(in oklab, var(--card) 92%, transparent); backdrop-filter: blur(10px);
   box-shadow: var(--shadow-lg, 0 18px 50px rgba(0, 0, 0, 0.35)), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   transform-origin: 100% 100%; animation: onb-in 320ms var(--ease-out, ease-out) both;
@@ -443,7 +443,7 @@ main select[aria-hidden="true"] { min-width: 0; }
 .onb-ring-n { position: absolute; font: 600 9px var(--font-mono); font-variant-ligatures: none; }
 .onb[data-all] .onb-ring { animation: onb-glow 1.6s ease-in-out 2; border-radius: 50%; }
 .onb-titles { display: grid; flex: 1; gap: 2px; min-width: 0; }
-.onb-titles h2 { margin: 0; font-size: var(--font-size-sm, 14px); font-weight: 600; letter-spacing: 0.01em; }
+.onb-titles h2 { margin: 0; white-space: nowrap; font-size: var(--font-size-sm, 14px); font-weight: 600; letter-spacing: 0.01em; }
 .onb-sub { font: var(--font-size-xs, 12px) var(--font-mono); color: var(--muted-foreground); font-variant-ligatures: none; }
 .onb-tools { display: flex; gap: 2px; align-self: flex-start; }
 .onb-steps { position: relative; display: grid; gap: 6px; margin: 14px 0 0; padding: 0; list-style: none; }

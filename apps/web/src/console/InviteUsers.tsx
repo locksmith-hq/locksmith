@@ -29,7 +29,7 @@ import type { ProjectRole } from "./data";
 import { GateBadge } from "./plans";
 
 /** The most addresses one send takes (IV-7). */
-export const MAX_INVITES = 50;
+const MAX_INVITES = 50;
 
 const PROJECT_ROLES: ProjectRole[] = ["Admin", "Developer", "Viewer"];
 

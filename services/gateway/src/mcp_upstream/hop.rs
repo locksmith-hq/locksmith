@@ -110,6 +110,11 @@ pub enum HopError {
     /// The upstream answered with an error, an unexpected status (a redirect included) or
     /// something that is not the expected MCP message.
     Upstream,
+    /// The upstream refused the credential, or wants one and none was sent (HTTP 401 or 403).
+    Unauthorized,
+    /// The upstream wants an OAuth sign-in: its 401 names protected-resource metadata (the MCP authorization spec,
+    /// RFC 9728), which the gateway does not drive.
+    OauthRequired,
     /// The upstream asked for something the gateway does not drive (`input_required`, a task).
     Unsupported,
     /// The exchange took longer than [`TIMEOUT`].
@@ -132,6 +137,8 @@ impl HopError {
             Self::SecretUnavailable => "secret_unavailable",
             Self::SecretUnusable => "secret_unusable",
             Self::Upstream => "upstream_error",
+            Self::Unauthorized => "upstream_unauthorized",
+            Self::OauthRequired => "upstream_oauth_required",
             Self::Unsupported => "upstream_unsupported",
             Self::Timeout => "upstream_timeout",
             Self::RedactionFailed => "redaction_failed",
@@ -254,9 +261,10 @@ async fn run(
         .reinit_on_expired_session(false);
     let transport = StreamableHttpClientTransport::with_client(client, config);
     let exchange = async move {
-        let mut service = HopClient.serve(transport).await.map_err(|_| {
-            tracing::warn!("upstream initialize failed");
-            HopError::Upstream
+        let mut service = HopClient.serve(transport).await.map_err(|e| {
+            let error = refused(&e);
+            tracing::warn!(error = error.slug(), "upstream initialize failed");
+            error
         })?;
         let answer = match request {
             Forward::Ping => service
@@ -317,6 +325,42 @@ fn redact(redactor: &Redactor, answer: Answer) -> Result<Answer, HopError> {
         Answer::Tools(t) => Answer::Tools(go(redactor, &t)?),
         Answer::Call(c) => Answer::Call(go(redactor, &c)?),
     })
+}
+
+/// Why `initialize` failed, as far as the gateway tells: an HTTP 401 or 403 is a credential problem, and a 401
+/// whose challenge names `resource_metadata` is a server that signs users in with OAuth. Anything else is
+/// [`HopError::Upstream`]. Only the status and the presence of that parameter are read, never the upstream's text.
+fn refused(e: &rmcp::service::ClientInitializeError) -> HopError {
+    use rmcp::service::ClientInitializeError;
+    use rmcp::transport::streamable_http_client::StreamableHttpError;
+    let ClientInitializeError::TransportError { error, .. } = e else {
+        return HopError::Upstream;
+    };
+    let Some(http) = error
+        .error
+        .downcast_ref::<StreamableHttpError<reqwest::Error>>()
+    else {
+        return HopError::Upstream;
+    };
+    match http {
+        StreamableHttpError::AuthRequired(a) => {
+            if a.www_authenticate_header
+                .to_ascii_lowercase()
+                .contains("resource_metadata")
+            {
+                HopError::OauthRequired
+            } else {
+                HopError::Unauthorized
+            }
+        }
+        StreamableHttpError::InsufficientScope(_) => HopError::Unauthorized,
+        StreamableHttpError::UnexpectedServerResponse(text)
+            if text.starts_with("HTTP 401") || text.starts_with("HTTP 403") =>
+        {
+            HopError::Unauthorized
+        }
+        _ => HopError::Upstream,
+    }
 }
 
 /// Wait for the session to close (`DELETE`) after the answer.

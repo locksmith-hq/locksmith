@@ -77,6 +77,23 @@ async fn a_server_shows_its_status_and_admins_check_it_now() {
         .expect(StatusCode::OK)
         .body;
     assert_eq!(r["status"], "needs_sign_in");
+    // The server refuses the key, or wants an OAuth sign-in: someone has to sign in, and the page says which.
+    for (reason, says) in [
+        ("upstream_unauthorized", "refused the credential"),
+        ("upstream_oauth_required", "OAuth"),
+    ] {
+        check.fails(reason);
+        let r = olga()
+            .post(&now, json!({}))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+        assert_eq!(r["status"], "needs_sign_in", "{reason}");
+        assert!(
+            r["check_problem"].as_str().unwrap().contains(says),
+            "{reason}: {r}"
+        );
+    }
     // It answers again: active.
     check.lists(&["get_issue", "create_issue"]);
     let back = olga()
@@ -122,8 +139,8 @@ async fn a_server_shows_its_status_and_admins_check_it_now() {
     assert_eq!(r["status"], "needs_sign_in");
     assert_eq!(check.ran.lock().unwrap().len(), ran);
 
-    // Connect and the three checks that reached the gateway are each in the audit log.
-    assert_eq!(checked_events(&w.ledger(x.id).await), 4);
+    // Connect and the five checks that reached the gateway are each in the audit log.
+    assert_eq!(checked_events(&w.ledger(x.id).await), 6);
 }
 
 #[tokio::test]

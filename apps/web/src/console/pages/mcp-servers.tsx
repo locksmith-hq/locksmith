@@ -33,6 +33,7 @@ import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import type {
   McpAccessCheck,
   McpCatalogEntry,
+  McpProbe,
   McpRegistryServer,
   McpRule,
   McpServer,
@@ -78,6 +79,7 @@ import {
   effectLabel,
   expired,
   formFromCatalog,
+  formFromProbe,
   formFromRegistry,
   formFromServer,
   formProblems,
@@ -148,6 +150,7 @@ type Api = Pick<
   | "createMcpServer"
   | "updateMcpServer"
   | "checkMcpServerConnection"
+  | "probeMcpServer"
   | "setMcpServerIcon"
   | "deleteMcpServer"
   | "listMcpServerTools"
@@ -231,6 +234,19 @@ const sampleApi: Api = {
     if (!s) return notFound();
     Object.assign(s, { status: s.enabled ? "active" : "paused", checked_at: now(), check_problem: null });
     return { ...s };
+  },
+  probeMcpServer: async (url) => {
+    const host = new URL(url).hostname.split(".").find((l) => !["mcp", "www", "api", "app"].includes(l)) ?? "server";
+    const name = host.charAt(0).toUpperCase() + host.slice(1);
+    return {
+      url,
+      sign_in: "key",
+      tools: [],
+      catalog_key: SAMPLE_CATALOG.find((e) => e.url.replace(/\/$/, "") === url.replace(/\/$/, ""))?.catalog_key ?? null,
+      registry: null,
+      display_name: name,
+      slug: host,
+    };
   },
   setMcpServerIcon: async (id, icon) => {
     const s = sampleRows().servers.find((x) => x.id === id);
@@ -513,9 +529,28 @@ function sentence(text: string): string {
 
 /** Connect a catalog server (`entry`) or a custom one (`entry` null). The API saves it only after the gateway
  * signed in and listed its tools. */
+/** What trying the address found, above the form it filled in. */
+function ProbeFound({ probe }: { probe: McpProbe }) {
+  const names = probe.tools.map((t) => t.title || t.name);
+  return (
+    <Alert>
+      <AlertDescription>
+        {probe.sign_in === "none"
+          ? `It answered with no sign-in and offers ${names.length} ${names.length === 1 ? "tool" : "tools"}${
+              names.length ? `: ${names.slice(0, 6).join(", ")}${names.length > 6 ? ", and more" : ""}` : ""
+            }.`
+          : `It asks for a key. Pick the secret that holds it${
+              probe.registry?.header_hint ? ` (the MCP Registry says: ${probe.registry.header_hint})` : ""
+            }.`}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 function ConnectSheet({
   entry,
   registry,
+  probed,
   servers,
   onDone,
   onClose,
@@ -523,20 +558,27 @@ function ConnectSheet({
   entry: McpCatalogEntry | null;
   /** A server from the MCP Registry: a custom server, filled in from it. */
   registry?: McpRegistryServer;
+  /** An address the gateway tried: a custom server, filled in with what it found. */
+  probed?: McpProbe;
   servers: readonly McpServer[];
   onDone: (s: McpServer) => void;
   onClose: () => void;
 }) {
   const [f, setF] = useState(() =>
-    registry
-      ? formFromRegistry(
-          registry,
+    probed
+      ? formFromProbe(
+          probed,
           servers.map((s) => s.slug),
         )
-      : formFromCatalog(
-          entry,
-          servers.map((s) => s.slug),
-        ),
+      : registry
+        ? formFromRegistry(
+            registry,
+            servers.map((s) => s.slug),
+          )
+        : formFromCatalog(
+            entry,
+            servers.map((s) => s.slug),
+          ),
   );
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -546,9 +588,11 @@ function ConnectSheet({
   const errs = tried ? formProblems(f) : {};
   const title = entry
     ? `Connect ${entry.display_name}`
-    : registry
-      ? `Connect ${registry.title}`
-      : "Add a custom server";
+    : probed
+      ? `Connect ${probed.display_name}`
+      : registry
+        ? `Connect ${registry.title}`
+        : "Add a custom server";
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
@@ -582,6 +626,7 @@ function ConnectSheet({
             <DocsLink topic="mcp" />
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+            {probed && <ProbeFound probe={probed} />}
             {!entry && (
               <Field>
                 <FieldLabel>Logo</FieldLabel>
@@ -691,7 +736,9 @@ function ServerList({ say }: { say: (note: string) => void }) {
   const [connecting, setConnecting] = useState<McpCatalogEntry | null | undefined>(undefined);
   const [browsing, setBrowsing] = useState(false);
   const [fromRegistry, setFromRegistry] = useState<McpRegistryServer | null>(null);
+  const [probed, setProbed] = useState<McpProbe | null>(null);
   const searchRegistry = useCallback((q: string) => call((r) => r.listMcpRegistry(q)), []);
+  const probe = useCallback((url: string) => call((r) => r.probeMcpServer(url)), []);
   const [secs] = useSecrets();
 
   useEffect(() => {
@@ -759,20 +806,29 @@ function ServerList({ say }: { say: (note: string) => void }) {
             setFromRegistry(e);
             setConnecting(null);
           }}
+          probe={probe}
+          onConnectProbed={(p) => {
+            setBrowsing(false);
+            setProbed(p);
+            setConnecting(null);
+          }}
         />
       )}
       {connecting !== undefined && (
         <ConnectSheet
           entry={connecting}
           registry={fromRegistry ?? undefined}
+          probed={probed ?? undefined}
           servers={servers}
           onClose={() => {
             setConnecting(undefined);
             setFromRegistry(null);
+            setProbed(null);
           }}
           onDone={(s) => {
             setConnecting(undefined);
             setFromRegistry(null);
+            setProbed(null);
             setServers((l) => [...l, s]);
             say(`Connected ${s.display_name}. Add a rule so agents can use it.`);
             location.hash = `${BASE}/${s.id}/rules`;

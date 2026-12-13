@@ -201,7 +201,12 @@ pub fn status_of(
     match outcome {
         None => ServerStatus::NotChecked,
         Some("ok") => ServerStatus::Active,
-        Some("secret_unavailable" | "secret_unusable") => ServerStatus::NeedsSignIn,
+        Some(
+            "secret_unavailable"
+            | "secret_unusable"
+            | "upstream_unauthorized"
+            | "upstream_oauth_required",
+        ) => ServerStatus::NeedsSignIn,
         Some(_) => ServerStatus::Failing,
     }
 }
@@ -333,7 +338,7 @@ fn display_name(s: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn server_url(s: &str) -> Result<(), ApiError> {
+pub(crate) fn server_url(s: &str) -> Result<(), ApiError> {
     if s.len() > 2048 || spec::https_url(s).is_none() {
         return Err(ApiError::validation(
             "`url` must be an https URL with no credentials, query or fragment",
@@ -877,7 +882,7 @@ pub async fn create(
 
 /// Keeps why a check failed on its row, and records the try in the audit log: the gateway may have sent the
 /// credential to the server.
-async fn note_check(
+pub(crate) async fn note_check(
     state: &AppState,
     org: &OrgBinding,
     check_id: Uuid,
@@ -911,16 +916,20 @@ async fn note_check(
 }
 
 /// What a failed check tells the person connecting, by the gateway's reason.
-fn check_failed(reason: &str) -> &'static str {
+pub(crate) fn check_failed(reason: &str) -> &'static str {
     match reason {
         "upstream_unreachable" => {
             "the gateway could not reach the server at that address: check the URL"
         }
         "upstream_timeout" => "the server took too long to answer: try again",
-        "upstream_error" => {
-            "the server refused the connection or answered with an error: check the credential"
-        }
+        "upstream_error" => "the server answered with an error: check the URL and try again",
         "upstream_unsupported" => "that address does not answer as an MCP server",
+        "upstream_unauthorized" => {
+            "the server refused the credential: check that the key is right and has not expired"
+        }
+        "upstream_oauth_required" => {
+            "the server signs users in with OAuth, which Locksmith does not support yet"
+        }
         "denied_address" => {
             "that address is private or internal, and this gateway may not reach it"
         }
@@ -934,7 +943,7 @@ fn check_failed(reason: &str) -> &'static str {
 
 /// The tools a check listed, as the gateway reports them when an agent lists them. A tool the store would refuse
 /// is left out (the gateway already checks them); at most [`MAX_TOOLS`].
-fn seen_tools(tools: Vec<mcp_check::CheckedTool>) -> Vec<SeenTool> {
+pub(crate) fn seen_tools(tools: Vec<mcp_check::CheckedTool>) -> Vec<SeenTool> {
     tools
         .into_iter()
         .map(|t| SeenTool {
@@ -965,7 +974,7 @@ fn seen_tool_ok(t: &SeenTool) -> bool {
 }
 
 /// A reason the store keeps: the gateway's fixed slugs, anything else as `internal`.
-fn outcome_slug(reason: &str) -> String {
+pub(crate) fn outcome_slug(reason: &str) -> String {
     let ok = !reason.is_empty()
         && reason.len() <= 40
         && reason.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');

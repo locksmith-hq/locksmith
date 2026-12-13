@@ -1,4 +1,4 @@
-import type { McpRule, McpServer, McpServerTool } from "@locksmith/control-plane-client";
+import type { McpProbe, McpRule, McpServer, McpServerTool } from "@locksmith/control-plane-client";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -101,6 +101,17 @@ const fake = {
     },
   ]),
   listMcpServers: vi.fn(async () => [server]),
+  probeMcpServer: vi.fn(async (url: string): Promise<McpProbe> => ({
+    url,
+    sign_in: "none",
+    tools: [
+      { name: "list_notes", title: "List notes", description: null, read_only_hint: true, destructive_hint: null },
+    ],
+    catalog_key: null,
+    registry: null,
+    display_name: "Notes",
+    slug: "notes",
+  })),
   listMcpRegistry: vi.fn(async (search?: string) =>
     [
       {
@@ -495,6 +506,42 @@ test("the directory lists MCP Registry servers, marked, and connects one as a fi
     "https://notes.example.com/mcp",
   );
   expect((within(form).getByLabelText("Address on the gateway") as HTMLInputElement).value).toBe("team-notes");
+});
+
+test("a pasted address is tried first, and opens a filled-in form with what the server offers", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), {
+    target: { value: "https://mcp.notes.example.com/mcp" },
+  });
+  fireEvent.click(within(panel).getByRole("button", { name: "Try this address" }));
+  await waitFor(() => expect(fake.probeMcpServer).toHaveBeenCalledWith("https://mcp.notes.example.com/mcp"));
+  const form = await screen.findByRole("form", { name: "Connect Notes" });
+  expect(within(form).getByText(/answered with no sign-in and offers 1 tool: List notes/)).toBeTruthy();
+  expect((within(form).getByLabelText("Address on the gateway") as HTMLInputElement).value).toBe("notes");
+});
+
+test("a pasted address that signs in with OAuth says so, and one that cannot be reached says why", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  const box = within(panel).getByRole("textbox", { name: "Search servers" });
+  fireEvent.change(box, { target: { value: "https://mcp.docs.example.com/mcp" } });
+  fake.probeMcpServer.mockResolvedValueOnce({
+    url: "https://mcp.docs.example.com/mcp",
+    sign_in: "oauth",
+    tools: [],
+    catalog_key: null,
+    registry: null,
+    display_name: "Docs",
+    slug: "docs",
+  });
+  fireEvent.click(within(panel).getByRole("button", { name: "Try this address" }));
+  expect(await within(panel).findByText(/Docs signs users in with OAuth/)).toBeTruthy();
+  fake.probeMcpServer.mockRejectedValueOnce(new Error("the gateway could not reach the server at that address"));
+  fireEvent.click(within(panel).getByRole("button", { name: "Try this address" }));
+  expect(await within(panel).findByText(/The gateway could not reach the server/)).toBeTruthy();
 });
 
 test("a search with no curated match still finds MCP Registry servers on the API", async () => {

@@ -23,13 +23,17 @@ productivity, AI and automation), with a search box.
   **From the MCP Registry**, with its publisher and a link to its source. Connect fills in a custom server with its
   address, header and logo. Set `LOCKSMITH_MCP_REGISTRY=0` to turn the mirror off; an install without internet shows
   the curated list only.
+- **Paste an address.** Paste a server's `https` address in the search box and choose **Try this address**. The
+  gateway connects with no credential and reports how the server signs in: no sign-in (with the tools it offers), a
+  key, or OAuth (not supported yet). A directory server opens its own page; anything else opens the form with its
+  name, slug, sign-in, and the header and logo the MCP Registry lists for that address. The try is in the audit log.
 - **Custom server.** Give it a name, a slug (lowercase letters, digits and dashes, unique in the workspace) and its
   `https` address.
 
 **Connect** tests the server before it is saved: the gateway signs in with the credential, runs MCP `initialize`
 and lists the server's tools. The server is saved only if that works, and its tools then wait on the Tools tab for
 review. If it fails, nothing is saved and the panel says why: the address can't be reached, the server refused the
-credential or answered with an error, the address does not answer as an MCP server, or the address is private and
+credential, wants an OAuth sign-in or answered with an error, the address does not answer as an MCP server, or the address is private and
 this gateway may not reach it. A new address or credential on a saved server is tested the same way before it is
 saved. Every test is in the audit log (`mcp.server_checked`), failed or not, since the gateway sent the credential.
 Connecting needs the gateway (`LOCKSMITH_GATEWAY_URL` on the API).
@@ -52,7 +56,7 @@ Each server shows a status in the list and on its page:
 | Status | Meaning |
 |---|---|
 | Active | The last check reached the server, signed in and listed its tools. |
-| Needs sign-in | The credential's secret was deleted or cannot be opened: set another on the Settings tab. |
+| Needs sign-in | The server refused the credential or wants an OAuth sign-in, or the credential's secret was deleted or cannot be opened: set another on the Settings tab. |
 | Failing | The last check could not reach the server, sign in or list its tools. Its page says why. |
 | Paused | The server is off, so agents get none of its tools. |
 | Not checked | Connected before checks were kept, and not checked since. |

@@ -2,6 +2,7 @@
 // their tools, and the rules that say which agents may call which tools. Pure helpers and the sample data the console
 // shows without a control plane, so the shapes are tested without a page.
 import type {
+  McpProbe,
   McpRegistryServer,
   McpAccessCheck,
   McpCatalogEntry,
@@ -271,6 +272,18 @@ export const formFromRegistry = (e: McpRegistryServer, taken: readonly string[] 
   template: !e.header || e.header.toLowerCase() === "authorization" ? "Bearer {secret}" : "{secret}",
   icon: e.icon,
 });
+
+/** The form for an address the gateway tried: a custom server with what the try and the MCP Registry found. */
+export const formFromProbe = (p: McpProbe, taken: readonly string[] = []): ServerForm => {
+  const base = p.registry ? formFromRegistry(p.registry, taken) : formFromCatalog(null, taken);
+  return {
+    ...base,
+    displayName: p.display_name,
+    slug: taken.includes(p.slug) ? slugify(p.display_name, taken) : p.slug,
+    url: p.url,
+    auth: p.sign_in === "none" ? "none" : "secret_header",
+  };
+};
 
 export const formFromServer = (s: McpServer): ServerForm => ({
   catalogKey: s.catalog_key,

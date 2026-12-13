@@ -187,11 +187,11 @@ async fn lists_the_tools_with_the_credential_in_its_header() {
     );
 }
 
-#[tokio::test]
-async fn a_server_that_refuses_the_credential_is_an_upstream_error() {
+/// What a refusing server answers, and the slug the check reports for it.
+async fn refused_with(answer: ResponseTemplate) -> Option<String> {
     let refusing = MockServer::start().await;
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(401))
+        .respond_with(answer)
         .mount(&refusing)
         .await;
     let cp = MockServer::start().await;
@@ -200,7 +200,45 @@ async fn a_server_that_refuses_the_credential_is_an_upstream_error() {
     assert_eq!(status, StatusCode::OK);
     let checked = checked.unwrap();
     assert_eq!(checked.tools, None);
-    assert_eq!(checked.error.as_deref(), Some("upstream_error"));
+    checked.error
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_the_credential_says_so() {
+    for answer in [
+        ResponseTemplate::new(401),
+        ResponseTemplate::new(403),
+        ResponseTemplate::new(401).insert_header("www-authenticate", "Bearer realm=\"api\""),
+        ResponseTemplate::new(403)
+            .insert_header("www-authenticate", "Bearer error=\"insufficient_scope\""),
+    ] {
+        assert_eq!(
+            refused_with(answer).await.as_deref(),
+            Some("upstream_unauthorized")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_signs_users_in_with_oauth_says_so() {
+    let answer = ResponseTemplate::new(401).insert_header(
+        "www-authenticate",
+        "Bearer resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource\"",
+    );
+    assert_eq!(
+        refused_with(answer).await.as_deref(),
+        Some("upstream_oauth_required")
+    );
+}
+
+#[tokio::test]
+async fn any_other_failure_is_an_upstream_error() {
+    for answer in [ResponseTemplate::new(500), ResponseTemplate::new(404)] {
+        assert!(matches!(
+            refused_with(answer).await.as_deref(),
+            Some("upstream_error" | "upstream_unsupported")
+        ));
+    }
 }
 
 #[tokio::test]

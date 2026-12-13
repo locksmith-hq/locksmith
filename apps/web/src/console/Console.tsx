@@ -3950,7 +3950,7 @@ const isUserAgent = (a: Agent) => a.profile?.type === "person" || (!a.profile &&
 const lineOf = (a: Agent) =>
   [a.machine, viaOf(a.name), a.profile ? null : a.description].filter(Boolean).join(" · ") || a.description;
 
-function Agents({ db }: { db: Db }) {
+export function Agents({ db }: { db: Db }) {
   // `#/access/agents/<name>` (from the Grants page) opens that agent's side panel.
   const [open, setOpen] = useState<string | null>(() => {
     try {
@@ -4043,10 +4043,13 @@ function Agents({ db }: { db: Db }) {
         title="Agents"
         sub="An agent is a user's coding tool connected from its MCP client, or a service you enroll. It uses secrets through the gateway and never receives a value."
       >
-        <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
-          <Icon name="plus" />
-          New agent
-        </Button>
+        {/* With no agent the empty state carries the one next step, and there is nothing to filter. */}
+        {db.agents.length ? (
+          <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
+            <Icon name="plus" />
+            New agent
+          </Button>
+        ) : null}
       </Head>
       {adding && (
         <Card variant="panel" className="panel form mb-4">
@@ -4122,29 +4125,46 @@ function Agents({ db }: { db: Db }) {
           </Button>
         </Card>
       )}
-      <FilterBar
-        className="mb-4"
-        onChange={setFilters}
-        filters={[
-          { key: "person", label: "User", options: options(personOf) },
-          { key: "type", label: "Agent", options: [AGENT_TYPE.person, "Service"] },
-          { key: "client", label: "Client", options: options((a) => a.profile?.product || "Unknown") },
-          { key: "status", label: "Status", options: ["Live", "Blocked", "Idle"] },
-        ]}
-      >
-        <InputGroup className="h-8 w-64">
-          <InputGroupAddon>
-            <Search />
-          </InputGroupAddon>
-          <InputGroupInput
-            aria-label="Search agents"
-            placeholder="Agent, user or client"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-        </InputGroup>
-      </FilterBar>
-      {shown.length === 0 && db.agents.length > 0 ? (
+      {db.agents.length === 0 ? null : (
+        <FilterBar
+          className="mb-4"
+          defaultValue={filters}
+          onChange={setFilters}
+          filters={[
+            { key: "person", label: "User", options: options(personOf) },
+            { key: "type", label: "Agent", options: [AGENT_TYPE.person, "Service"] },
+            { key: "client", label: "Client", options: options((a) => a.profile?.product || "Unknown") },
+            { key: "status", label: "Status", options: ["Live", "Blocked", "Idle"] },
+          ]}
+        >
+          <InputGroup className="h-8 w-64">
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+            <InputGroupInput
+              aria-label="Search agents"
+              placeholder="Agent, user or client"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </InputGroup>
+        </FilterBar>
+      )}
+      {db.agents.length === 0 ? (
+        adding || once ? null : (
+          <EmptyState
+            title="No agents yet"
+            action={
+              <Button type="button" onClick={() => setAdding(true)}>
+                <Icon name="plus" />
+                New agent
+              </Button>
+            }
+          >
+            A user's coding tool shows up here when it connects. For a service, create an agent and enroll it.
+          </EmptyState>
+        )
+      ) : shown.length === 0 ? (
         <EmptyState kind="no-results" size="compact" title="No agent matches">
           Clear the filters or the search to see every agent.
         </EmptyState>

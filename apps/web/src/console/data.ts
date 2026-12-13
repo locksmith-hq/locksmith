@@ -910,7 +910,15 @@ export interface Connection {
   uses: [product: string, what: string][];
   scope: string;
   problem?: string;
+  /**
+   * Whether it works, from its last check (design CV-2): active; needs a new sign-in (a revoked or expired token, an
+   * uninstalled app); failing for another reason (the reason is in `problem`); or paused by a user. Unset: not checked.
+   */
+  status?: ConnectionStatus;
+  /** When the status last changed, in seconds since the epoch. */
+  since?: number;
 }
+export type ConnectionStatus = "active" | "reconnect" | "failing" | "paused";
 export const providers: Record<Kind, string[]> = {
   Agents: ["Claude Code", "Cursor", "Codex", "Gemini CLI"],
   "Source and CI": ["GitHub", "GitLab", "CircleCI"],
@@ -922,6 +930,7 @@ export const providers: Record<Kind, string[]> = {
 export const connections: Connection[] = [
   {
     id: "c1",
+    status: "active",
     kind: "Agents",
     provider: "Claude Code",
     name: "Claude Code plugin",
@@ -931,6 +940,7 @@ export const connections: Connection[] = [
   },
   {
     id: "c2",
+    status: "active",
     kind: "Agents",
     provider: "Codex",
     name: "Codex plugin",
@@ -940,6 +950,7 @@ export const connections: Connection[] = [
   },
   {
     id: "c3",
+    status: "active",
     kind: "Source and CI",
     provider: "GitHub",
     name: "acme (GitHub organization)",
@@ -953,6 +964,7 @@ export const connections: Connection[] = [
   },
   {
     id: "c4",
+    status: "active",
     kind: "Cloud",
     provider: "AWS",
     name: "Production account",
@@ -972,9 +984,12 @@ export const connections: Connection[] = [
     icon: "http",
     uses: [["Secret Management", "2 syncs"]],
     scope: "acme-web",
+    status: "reconnect",
+    problem: "Vercel revoked the token. Its 2 syncs are paused until you sign in again.",
   },
   {
     id: "c6",
+    status: "active",
     kind: "Databases",
     provider: "Postgres",
     name: "billing-db",
@@ -987,6 +1002,7 @@ export const connections: Connection[] = [
   },
   {
     id: "c7",
+    status: "active",
     kind: "Identity",
     provider: "Okta",
     name: "Okta sign-in and provisioning",
@@ -997,6 +1013,8 @@ export const connections: Connection[] = [
   },
   {
     id: "c8",
+    status: "failing",
+    problem: "Slack answers channel_not_found: the channel was renamed or archived.",
     kind: "Notifications",
     provider: "Slack",
     name: "#security channel",

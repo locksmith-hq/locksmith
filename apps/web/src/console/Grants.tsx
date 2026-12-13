@@ -2,6 +2,7 @@
 // search, filters, a kebab per row and bulk changes for the rows ticked; reads and changes the console's one copy of
 // secrets (Console.tsx), so the agent panel and the Secrets pages agree at once. Users: keys and environments given
 // to a user (PK-1 to PK-7), which add to their project role and reach every agent they connected.
+import { DocsLink } from "./docs";
 import { part } from "./page-key";
 import { AGENT_TYPE } from "./agentName";
 import { useMemo, useState } from "react";
@@ -1359,6 +1360,7 @@ function GiveAccess({
               Pick users and agents, then the keys, environments or projects they get. Nobody is handed a value: users
               see the key, and agents use it through the gateway.
             </SheetDescription>
+            <DocsLink topic="grants" />
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6 pb-2">
             <Field>

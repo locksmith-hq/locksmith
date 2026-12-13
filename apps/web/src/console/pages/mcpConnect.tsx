@@ -1,6 +1,7 @@
 // Connect an AI tool: a gallery of every client in the integrations catalog (`@locksmith/integrations`), with its
 // real logo. Choosing one opens a side panel with numbered steps: the best way to add it first, then sign-in, then a
 // first thing to try. Adding a client to the catalog adds it here; nothing in this file names a client.
+import { DocsLink } from "../docs";
 import { ICONS, INTEGRATIONS, render, type Integration, type Rendered, type Server } from "@locksmith/integrations";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { Button } from "@locksmith-hq/ui/button";
@@ -211,6 +212,7 @@ export function Gallery({ where, url }: { where: Where; url: string }) {
                   <div className="min-w-0">
                     <SheetTitle>Connect {chosen.name}</SheetTitle>
                     <SheetDescription>Three steps. Your secrets never reach {chosen.name}.</SheetDescription>
+                    <DocsLink topic="connect" />
                   </div>
                 </div>
               </SheetHeader>

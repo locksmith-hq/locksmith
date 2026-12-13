@@ -1,6 +1,7 @@
 // The workspace's environments page: the default environments every new project starts with (a project copies the
 // list when it is made, and later changes leave existing projects alone). Each environment name has a page that shows
 // which projects have one by that name.
+import { DocsLink } from "./docs";
 import { part } from "./page-key";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -247,6 +248,7 @@ function AddEnvironment({
           <DialogHeader>
             <DialogTitle>Add an environment</DialogTitle>
             <DialogDescription>New projects will start with it. Existing projects do not change.</DialogDescription>
+            <DocsLink topic="environments" />
           </DialogHeader>
           <Field data-invalid={(tried && !!error) || undefined}>
             <FieldLabel htmlFor="env-name">Name</FieldLabel>

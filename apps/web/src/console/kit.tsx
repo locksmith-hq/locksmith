@@ -1,8 +1,6 @@
 // The console's page helpers. Its shared parts (page head, empty state, switch, breadcrumb, icons, marks) are
 // thin adapters over the design system, so the console's pages keep their own short call shapes while
 // everything on screen is a kit component. Sample data comes from ./data.
-import { DocsChip } from "@locksmith-hq/ui/docs-chip";
-import { useDocs } from "./docs";
 import { Children, Fragment, createContext, useContext, useSyncExternalStore } from "react";
 import { Loader } from "@locksmith-hq/ui/loader";
 import type { ComponentType, ReactNode } from "react";
@@ -147,13 +145,11 @@ export const UnderTabs = createContext<string[] | null>(null);
 export const Head = ({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) => {
   const tabs = useContext(UnderTabs);
   const repeats = tabs?.some((t) => t.toLowerCase() === title.toLowerCase());
-  const docs = useDocs();
   return (
     <PageHeader title={repeats ? undefined : title} level={tabs ? 2 : 1} lede={sub}>
-      {/* One box for the actions, so a setup tour can point at them. Pages worth reading up on get a Docs chip first. */}
-      {(children || docs) && (
+      {/* One box for the actions, so a setup tour can point at them. */}
+      {children && (
         <span data-tour="actions" className="inline-flex flex-wrap items-center gap-3">
-          {docs && <DocsChip href={docs} aria-label={`Docs: ${title}`} />}
           {children}
         </span>
       )}

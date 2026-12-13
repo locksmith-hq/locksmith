@@ -19,6 +19,7 @@ import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, 
 import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
 import { paid } from "./paid";
 import { HoldsCard } from "./HoldsCard";
+import { DocsLink } from "./docs";
 import type { WorkspaceHold } from "@locksmith/control-plane-client";
 import "./settings.css";
 
@@ -326,6 +327,7 @@ export function Settings({
             {offered("github") && <SettingRow title="GitHub">{toggle("github", "Allow GitHub sign-in")}</SettingRow>}
             <SettingRow
               title="Require a code by email"
+              badge={<DocsLink topic="sign-in" />}
               about={
                 r.canSend
                   ? "After signing in, everyone enters a 6-digit code we email them, whichever way they signed in."
@@ -350,7 +352,11 @@ export function Settings({
             <SettingRow
               title="Identity provider"
               about="OIDC or SAML, such as Okta, Microsoft Entra ID or Google Workspace."
-              badge={<GateBadge feature="sso" />}
+              badge={
+                <>
+                  <GateBadge feature="sso" /> <DocsLink topic="sso" />
+                </>
+              }
             >
               <Paid feature="sso" action="Set up" />
             </SettingRow>
@@ -365,7 +371,11 @@ export function Settings({
             <SettingRow
               title="SCIM"
               about="The SCIM 2.0 address and token your identity provider uses."
-              badge={<GateBadge feature="scim" />}
+              badge={
+                <>
+                  <GateBadge feature="scim" /> <DocsLink topic="scim" />
+                </>
+              }
             >
               <Paid feature="scim" action="Set up" />
             </SettingRow>
@@ -388,7 +398,11 @@ export function Settings({
             <SettingRow
               title="Audit streaming"
               about={FEATURES.streaming.about}
-              badge={<GateBadge feature="streaming" />}
+              badge={
+                <>
+                  <GateBadge feature="streaming" /> <DocsLink topic="audit" />
+                </>
+              }
             >
               <Paid feature="streaming" action="Set up" />
             </SettingRow>

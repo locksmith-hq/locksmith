@@ -1,6 +1,7 @@
 // Agent Gateway > Agents > Agent platforms: the platforms Locksmith trusts to sign Workload Authorization Grants.
 // A platform is not an agent. Each of its agents becomes an agent of its own the first time it signs in, and starts
 // with the access set here.
+import { DocsLink } from "./docs";
 import { useState } from "react";
 import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -280,6 +281,7 @@ function AddPlatform({
             <SheetDescription>
               Trust grants signed by an agent platform. Its agents sign in without an access key.
             </SheetDescription>
+            <DocsLink topic="connect" />
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
             <Field data-invalid={error?.field === "name" || undefined}>

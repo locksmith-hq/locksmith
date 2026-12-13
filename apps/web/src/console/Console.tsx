@@ -1,3 +1,4 @@
+import { DocsLink } from "./docs";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { ImportSecrets } from "./ImportSecrets";
 import {
@@ -65,6 +66,7 @@ import { ScopeContext, useScope, type Scope } from "./scope";
 import { Head, Icon, agentLogoOf, Logo, Switch, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
 import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
+import { Pill } from "@locksmith-hq/ui/pill";
 import * as seed from "./data";
 import { signOut } from "./auth";
 import {
@@ -1555,6 +1557,22 @@ function OnboardingDock({
   return <Onboarding workspace={workspace} steps={steps} onHeight={onHeight} />;
 }
 
+/** A connection's state from its last check, in the words of design CV-2. */
+const CONNECTION_STATUS: Record<
+  seed.ConnectionStatus,
+  [label: string, tone: "live" | "warning" | "danger" | undefined]
+> = {
+  active: ["Active", "live"],
+  reconnect: ["Needs reconnect", "warning"],
+  failing: ["Failing", "danger"],
+  paused: ["Paused", undefined],
+};
+function ConnectionPill({ status }: { status?: seed.ConnectionStatus }) {
+  if (!status) return <Pill title="Not checked yet">Not checked</Pill>;
+  const [label, tone] = CONNECTION_STATUS[status];
+  return <Pill tone={tone}>{label}</Pill>;
+}
+
 function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
   const { project } = useScope();
   const mine = <T extends { project: string }>(xs: T[]) => (project ? xs.filter((x) => x.project === project) : xs);
@@ -1750,6 +1768,12 @@ function Integrations({ say }: { say: (note: string) => void }) {
               </div>
               <span className="meta">
                 <span title="Which projects may pick this connection">{c.scope}</span>
+                <ConnectionPill status={c.status} />
+                {c.status === "reconnect" && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => setAdding(true)}>
+                    Reconnect
+                  </Button>
+                )}
                 <RowActions name={c.name} actions={[{ label: "Remove", run: () => setRemoving(c.id), danger: true }]} />
               </span>
             </li>
@@ -2844,6 +2868,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             <DialogDescription>
               A project holds the secrets of one codebase. It starts with the workspace's default environments.
             </DialogDescription>
+            <DocsLink topic="projects" />
           </DialogHeader>
           <div className="flex flex-col gap-4 py-2">
             <AvatarUpload

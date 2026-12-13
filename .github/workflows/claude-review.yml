@@ -1,7 +1,10 @@
 # Automatic Claude review of every pull request: once when it opens (or is reopened or marked ready), with inline
 # comments on real problems and one summary comment. It comments only: contents: read, so it can never push, approve or
 # merge. Ask for another pass after new commits with an `@claude review` comment (claude-mention.yml).
-# Needs CLAUDE_CODE_OAUTH_TOKEN. Pull requests from forks get no secrets, so they are skipped.
+# Authenticates with the ANTHROPIC_API_KEY repository secret (Anthropic API key, not an OAuth token).
+# Owner only for now (owner, 2026-12-13): it runs only on pull requests that tomer555 opened from a branch of this
+# repository. A pull request from anyone else, or from a fork, never starts the job, so it never reaches the key.
+# Keep the trigger `pull_request`, never `pull_request_target`: that would hand the key to code from a fork.
 name: claude-review
 
 on:
@@ -16,6 +19,7 @@ jobs:
   review:
     if: >-
       !github.event.pull_request.draft &&
+      github.event.pull_request.user.login == 'tomer555' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -31,7 +35,7 @@ jobs:
           fetch-depth: 1
       - uses: anthropics/claude-code-action@v1
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           track_progress: true
           prompt: |
             REPO: ${{ github.repository }}

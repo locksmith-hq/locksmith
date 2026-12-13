@@ -1,5 +1,7 @@
-# On-demand Claude help: the owner, org members and collaborators can ask @claude something in a PR or issue
-# comment. contents: read, so an answer can comment but never push. Needs CLAUDE_CODE_OAUTH_TOKEN.
+# On-demand Claude help (and `@claude review` after new commits): ask @claude something in a PR or issue comment.
+# contents: read, so an answer can comment but never push. Authenticates with the ANTHROPIC_API_KEY repository secret.
+# Owner only for now (owner, 2026-12-13): only a comment by tomer555 starts it, so nobody else can spend the key or
+# point Claude at a pull request's code.
 name: claude-mention
 
 on:
@@ -10,8 +12,7 @@ jobs:
   mention:
     if: >-
       github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') &&
-      github.event.comment.user.type != 'Bot' &&
-      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+      github.event.comment.user.login == 'tomer555'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -26,5 +27,5 @@ jobs:
           fetch-depth: 1
       - uses: anthropics/claude-code-action@v1
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_args: "--model claude-opus-5-5 --max-turns 30"

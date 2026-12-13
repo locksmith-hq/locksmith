@@ -53,6 +53,28 @@ test-rust-affected base="origin/main" part="all" *args:
         if [ -n "$libs" ]; then cargo test $libs --doc; fi
     fi
 
+# Build the Rust test binaries once into a nextest archive (CI rust-build; rust-test shards run it). With `base`, only
+# the crates test-rust-affected would test; writes no archive when no workspace crate changed.
+test-rust-archive file base="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    file=$1; base=${2:-}
+    pkgs="--workspace --exclude ls-e2e"
+    if [ -n "$base" ]; then
+        pkgs=$(python3 -I scripts/affected-crates.py "$base")
+        echo "test-rust-archive: $pkgs"
+        [ "$pkgs" != --workspace ] || pkgs="--workspace --exclude ls-e2e"
+        [ -n "$pkgs" ] || { echo "test-rust-archive: no workspace crate changed"; exit 0; }
+    fi
+    cargo nextest archive $pkgs --archive-file "$file"
+
+# Run the tests in a test-rust-archive archive against this checkout. Extra arguments go to nextest (CI: a partition).
+test-rust-from-archive file *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    file=$1; shift
+    cargo nextest run --archive-file "$file" --workspace-remap . -E 'not (package(a0-spikes) & binary(rls))' "$@"
+
 # Rust tests without Docker or the `just up` stack (macOS ci-platforms); filter in .config/nextest.toml.
 test-rust-portable:
     cargo nextest run --workspace --profile portable

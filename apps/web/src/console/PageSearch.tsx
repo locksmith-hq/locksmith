@@ -16,7 +16,7 @@ import { useEffect, useState } from "react";
 import { matchScore, valueOf, type Entry } from "./page-search";
 
 /** The shortcut as this device writes it. */
-export const searchShortcut = () =>
+const searchShortcut = () =>
   typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
 
 export function PageSearch({ entries }: { entries: Entry[] }) {

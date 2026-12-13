@@ -78,7 +78,7 @@ export function Settings({
   holds = [],
   setHolds = () => {},
 }: {
-  /** The open tab (nav.ts SETTINGS_TABS): each shows only its own settings. */
+  /** The open tab (SETTINGS_TABS in nav.ts): each shows only its own settings. */
   tab?: string;
   ws: seed.Workspace;
   say: (note: string) => void;

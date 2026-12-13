@@ -53,7 +53,7 @@ export interface NavInput {
 }
 
 /** Administration > Settings, one tab each, in order. General keeps the page's own address (#/settings). */
-export const SETTINGS_TABS: [id: string, label: string][] = [
+const SETTINGS_TABS: [id: string, label: string][] = [
   ["general", "General"],
   ["sign-in", "Sign-in"],
   ["sso", "Single sign-on"],

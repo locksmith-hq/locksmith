@@ -508,7 +508,7 @@ export const products: Product[] = [
   {
     id: "scan",
     name: "Security",
-    icon: "search",
+    icon: "shield",
     tint: "d",
     group: "Products",
     blurb: "Scan repositories, builds and agent transcripts for exposed secrets, and trace each finding to its source.",

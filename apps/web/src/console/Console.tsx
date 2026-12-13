@@ -1514,7 +1514,7 @@ export function Console() {
       <Toaster
         theme={appearance}
         position="bottom-right"
-        // Toasts rise above Locksmith Onboard (its panel or pill) in the same corner.
+        // Toasts rise above Locksmith Setup (its panel or pill) in the same corner.
         offset={{ bottom: onbHeight ? onbHeight + 32 : 24 }}
         mobileOffset={{ bottom: onbHeight ? onbHeight + 24 : 16 }}
       />

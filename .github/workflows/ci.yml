@@ -57,10 +57,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just
-      - name: tree-check, diagram-check, docs-check, task guard, public-check
+      - name: tree-check, diagram-check, docs-check, task guard, public-check, dev-stack-check
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
-        run: just tree-check diagram-check docs-check public-check migration-guard
+        run: just tree-check diagram-check docs-check public-check migration-guard dev-stack-check
       - name: release scripts (manifest, formula, verify-release)
         run: sudo apt-get update -q && sudo apt-get install -y -q minisign && just release-verify
       - name: gitleaks

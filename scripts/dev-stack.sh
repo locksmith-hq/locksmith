@@ -60,7 +60,8 @@ COMPOSE_FILES="" ENV_FILES="" REQUIRE_ENV="" CHECK_URLS=""
 . "$preset_file"
 case "$INFRA" in none | lite | auth) ;; *) fail "preset '$preset': INFRA must be none, lite or auth (got '$INFRA')" ;; esac
 
-logs="$root/target/dev-stack"
+# Logs and the pid file; tests point it elsewhere so a running stack does not affect them.
+logs="${LOCKSMITH_DEV_STACK_STATE:-$root/target/dev-stack}"
 mkdir -p "$logs"
 
 # --- Environment: dev defaults, then the preset's env files, then your own overrides ----------------------------
@@ -102,15 +103,20 @@ fi
 if [ "$RUST" = 1 ]; then command -v cargo >/dev/null || fail "cargo is required for the '$preset' preset"; fi
 if [ "$WEB$SITE" != 00 ]; then command -v npx >/dev/null || fail "npm/npx is required for the '$preset' preset"; fi
 
-# Who holds a TCP port: "docker:<project>/<container>" or "<command> (pid N)"; empty when free.
+# Who holds a TCP port: "docker:<project>/<container>" or "<command> (pid N)"; empty when free. Docker is asked first:
+# on Linux a published port belongs to root's docker-proxy (or to no process at all), which a non-root lsof cannot see.
+# `ss` is the last resort, for a root listener that lsof cannot name.
 port_owner() { # port
   local port="$1" pid c
-  pid="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -n1 || true)"
-  [ -z "$pid" ] && return 0
   if command -v docker >/dev/null && c="$(docker ps --filter "publish=$port" --format '{{.Label "com.docker.compose.project"}}/{{.Names}}' 2>/dev/null | head -n1)" && [ -n "$c" ]; then
     echo "docker:$c"
-  else
+    return 0
+  fi
+  pid="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -n1 || true)"
+  if [ -n "$pid" ]; then
     echo "$(ps -p "$pid" -o comm= 2>/dev/null | sed 's|.*/||') (pid $pid)"
+  elif command -v ss >/dev/null && [ -n "$(ss -ltnH "sport = :$port" 2>/dev/null)" ]; then
+    echo "a process this user cannot see (ss shows a listener)"
   fi
 }
 
@@ -249,6 +255,9 @@ if [ "$RUST" = 1 ]; then
   # The core makes environment seal keys; its address comes from .env.example (as in `just api`).
   export LOCKSMITH_CORE_URL="http://127.0.0.1:${LOCKSMITH_CORE_PORT}"
   if [ "$AUTH" = 0 ]; then export LOCKSMITH_DEV_AUTH=1 LOCKSMITH_ALLOW_DEV_AUTH=1; fi
+  # Build in the foreground first: a cold build can take longer than the readiness wait, and its progress shows here.
+  echo "dev-stack: building the control plane"
+  cargo build -q -p ls-control-plane --bin locksmith-api || fail "the control plane did not build"
   watch_rust "$logs/control-plane.log"
   wait_for http://127.0.0.1:8080/readyz "the control plane" "$logs/control-plane.log"
 fi

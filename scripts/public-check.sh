@@ -125,10 +125,9 @@ case "$mode" in
   links) check_links ;;
   denylist) check_denylist ;;
   accounts) check_accounts ;;
-  push) check_denylist; check_accounts ;;
   canary) check_canary ;;
   all) check_licenses; check_docs; check_links; check_denylist; check_accounts; check_canary ;;
-  *) echo "usage: $0 [all|licenses|docs|links|denylist|accounts|push|canary]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|licenses|docs|links|denylist|accounts|canary]" >&2; exit 2 ;;
 esac
 [ "$fail" = 0 ] && echo "public-check: OK"
 exit "$fail"

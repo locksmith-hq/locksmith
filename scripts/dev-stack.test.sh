@@ -7,6 +7,7 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"; [ -n "${listener:-}" ] && kill "$listener
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
+export LOCKSMITH_DEV_STACK_STATE="$tmp/state"
 run() { LOCKSMITH_DEV_PRESETS_DIR="$tmp/extra" bash "$here/dev-stack.sh" "$@" 2>&1; }
 
 mkdir -p "$tmp/extra"
@@ -36,9 +37,8 @@ listener=$!; sleep 1
 out=$(run clash --plan); [ $? -ne 0 ] && echo "$out" | grep -q "port 5174 is in use" && ok "port clash refused with the owner named" || bad "port clash: $out"
 kill $listener; wait $listener 2>/dev/null; listener=""
 
-mkdir -p "$here/../target/dev-stack"
-pf="$here/../target/dev-stack/dev-stack.pid"
-[ -f "$pf" ] && { echo "skip: a real stack is running, not testing the already-running refusal"; exit $fail; }
+mkdir -p "$tmp/state"
+pf="$tmp/state/dev-stack.pid"
 bash -c 'exec -a dev-stack-sleeper sleep 20' & sleeper=$!
 echo "$sleeper test" >"$pf"
 out=$(run site --plan); rc=$?

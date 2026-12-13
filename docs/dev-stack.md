@@ -45,4 +45,4 @@ The open repository holds no remote addresses or credentials, and none belong he
 
 The private `locksmith-cloud` repository ships its presets (for example one with `RUST=0`, `API_PROXY` and `KEYCLOAK_PROXY` set in an env file, and `REQUIRE_ENV` naming the token it needs) and installs them with one recipe that symlinks them into `scripts/dev-presets.d/` of a checkout. After that `just dev-stack <name>` works the same as for a built-in preset, with the same port and single-stack checks. Nothing in this repository imports from the private one; it only finds files in a directory.
 
-Tests: `scripts/dev-stack.test.sh` (part of `just lint`) covers discovery, the override seam, required variables, port clashes and the single-stack refusal without Docker.
+Tests: `scripts/dev-stack.test.sh` (`just dev-stack-check`, run by CI hygiene) covers discovery, the override seam, required variables, port clashes and the single-stack refusal without Docker.

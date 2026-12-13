@@ -85,6 +85,13 @@ export const settings = [
       "Internal services agents may use through the gateway, separated by commas: host names (`git.corp.example`, or `*.corp.example` for every name under it), addresses (`10.0.4.12`) or private networks (`10.20.0.0/16`). Becomes the gateway's `LOCKSMITH_GATEWAY_INTERNAL_HOSTS`. See [Internal services](internal-services.md).",
   },
   {
+    name: "LOCKSMITH_MCP_ALLOWED_HOSTS",
+    group: "compose",
+    default: "empty: only the host of `LOCKSMITH_GATEWAY_URL`",
+    meaning:
+      "Other host names agents reach the gateway's MCP endpoint by (`host` or `host:port`, comma-separated). Becomes the gateway's `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS`.",
+  },
+  {
     name: "LOCKSMITH_WORKSPACE_NAME",
     group: "compose",
     default: "`Locksmith`",
@@ -462,7 +469,7 @@ export const settings = [
     group: "gateway",
     default: "unset",
     meaning:
-      "The gateway's public `https` URL. Set, MCP clients that call the gateway's `/mcp` are told where to sign in.",
+      "The gateway's public `https` URL. Set, MCP clients that call the gateway's `/mcp` are told where to sign in, and `/mcp` accepts its host in the `Host` header.",
   },
   {
     name: "LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER",
@@ -474,9 +481,9 @@ export const settings = [
   {
     name: "LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS",
     group: "gateway",
-    default: "loopback only",
+    default: "loopback and the host of `LOCKSMITH_GATEWAY_PUBLIC_URL`",
     meaning:
-      "Public host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header. Add the gateway's public host name when agents use its MCP endpoint.",
+      "More host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header, besides loopback and the public URL's host.",
   },
 ];
 

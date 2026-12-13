@@ -732,7 +732,7 @@ pub async fn invite(
                     return Err(ApiError::conflict(why));
                 }
                 // An expired invite no longer holds the address: it is revoked, so the new one may take its
-                // place (the database keeps one open invite per address, migration 0090).
+                // place (the database keeps one open invite per address, migration 0091).
                 sql::query(
                     "UPDATE invites SET revoked_at = now() WHERE org_id = $1 AND email = $2 \
                      AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at <= now()",

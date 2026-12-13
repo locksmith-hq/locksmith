@@ -111,10 +111,6 @@ pub fn manages_production(caller: &Caller, scope: &ProjectScope, project_id: Uui
     }
 }
 
-/// The refusal for one who does not manage the project ([`manages_production`]), naming the role
-/// that does. Where the caller's project role comes from the whole workspace (the open build, where
-/// every member is an admin of every project by default), a project admin role of their own would
-/// not help, so it names only the workspace's owners and admins.
 /// `404` unless the caller may open the project; `refuse(scope)` unless they manage it
 /// ([`manages_production`]: workspace owners and admins, the project's admins). Returns their reach.
 pub async fn require_project_manager(
@@ -130,6 +126,10 @@ pub async fn require_project_manager(
     Ok(reach)
 }
 
+/// The refusal for one who does not manage the project ([`manages_production`]), naming the role
+/// that does. Where the caller's project role comes from the whole workspace (the open build, where
+/// every member is an admin of every project by default), a project admin role of their own would
+/// not help, so it names only the workspace's owners and admins.
 pub fn not_a_project_manager(scope: &ProjectScope, project_id: Uuid, what: &str) -> ApiError {
     let detail = if scope.projects.contains_key(&project_id) {
         format!("Only workspace owners and admins, or this project's admins, {what}.")

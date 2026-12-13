@@ -283,7 +283,6 @@ async fn reaches(
         .is_ok_and(|d| d.reachable)
 }
 
-/// The one error for a name outside the catalogue and for a `hide` tool.
 /// A `hold` (`approve`) call: a final deny. The code stays `approval_required`; `data` says the
 /// call was refused, not queued, because no approver is available to this gateway.
 fn approval_unavailable() -> McpError {
@@ -297,6 +296,7 @@ fn approval_unavailable() -> McpError {
     )
 }
 
+/// The one error for a name outside the catalogue and for a `hide` tool.
 fn unknown_tool() -> McpError {
     McpError::invalid_params("unknown_tool", None)
 }

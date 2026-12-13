@@ -178,16 +178,12 @@ impl TokenBackend for InMemoryTokens {
     }
 }
 
-/// Whether this gateway runs as several instances that do not share memory: a stateless `/mcp`,
-/// request-driven upkeep, or an AWS Lambda runtime (`AWS_LAMBDA_FUNCTION_NAME` is set).
-pub fn multi_instance(
-    mcp_stateless: bool,
-    request_upkeep: bool,
-    env: impl Fn(&str) -> Option<String>,
-) -> bool {
-    mcp_stateless
-        || request_upkeep
-        || env("AWS_LAMBDA_FUNCTION_NAME").is_some_and(|v| !v.trim().is_empty())
+/// Whether this gateway surely runs as several instances that do not share memory: an AWS Lambda
+/// runtime (`AWS_LAMBDA_FUNCTION_NAME` is set). A stateless `/mcp` or request-driven upkeep alone
+/// does not count, since a self-hosted gateway may use either as one process, where this
+/// process's memory serves every call.
+pub fn multi_instance(env: impl Fn(&str) -> Option<String>) -> bool {
+    env("AWS_LAMBDA_FUNCTION_NAME").is_some_and(|v| !v.trim().is_empty())
 }
 
 /// The live credentials, keyed by the SHA-256 of the token.
@@ -442,13 +438,11 @@ mod tests {
     #[test]
     fn multi_instance_is_detected_from_the_deployment() {
         let none = |_: &str| None;
-        assert!(!multi_instance(false, false, none));
-        assert!(multi_instance(true, false, none));
-        assert!(multi_instance(false, true, none));
+        assert!(!multi_instance(none));
         let lambda = |k: &str| (k == "AWS_LAMBDA_FUNCTION_NAME").then(|| "gw".to_owned());
-        assert!(multi_instance(false, false, lambda));
+        assert!(multi_instance(lambda));
         let blank = |_: &str| Some(" ".to_owned());
-        assert!(!multi_instance(false, false, blank));
+        assert!(!multi_instance(blank));
     }
 
     #[test]

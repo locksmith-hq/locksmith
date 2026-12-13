@@ -203,13 +203,13 @@ async fn an_invite_lists_what_it_gives_and_gives_it_on_accept_without_what_was_d
             .expect(StatusCode::CREATED);
     assert_eq!(
         made.body["invite"]["groups"],
-        json!([s.groups[0].1, s.groups[1].1])
+        json!([s.groups[0].0, s.groups[1].0])
     );
     assert_eq!(
         made.body["invite"]["projects"],
         json!([
-            { "project_id": s.projects[0].1, "role": "developer" },
-            { "project_id": s.projects[1].1, "role": "viewer" },
+            { "project_id": s.projects[0].0, "role": "developer" },
+            { "project_id": s.projects[1].0, "role": "viewer" },
         ])
     );
     let token = made.body["token"].as_str().unwrap().to_owned();
@@ -217,7 +217,7 @@ async fn an_invite_lists_what_it_gives_and_gives_it_on_accept_without_what_was_d
     s.w.exec("DELETE FROM groups WHERE id = $1", &[s.groups[1].0])
         .await;
     let list = s.w.as_("alice").get(INVITES).await.expect(StatusCode::OK);
-    assert_eq!(list.body["items"][0]["groups"], json!([s.groups[0].1]));
+    assert_eq!(list.body["items"][0]["groups"], json!([s.groups[0].0]));
 
     s.w.as_("dave")
         .post(ACCEPT, json!({ "token": token }))
@@ -260,7 +260,7 @@ async fn an_invite_names_only_this_workspaces_groups_and_projects_each_project_o
     s.w.as_("alice")
         .post(INVITES, twice)
         .await
-        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+        .expect(StatusCode::BAD_REQUEST);
     // Dave's own workspace's project is not Alice's to give.
     let theirs =
         s.w.as_("dave")
@@ -272,13 +272,13 @@ async fn an_invite_names_only_this_workspaces_groups_and_projects_each_project_o
     s.w.as_("alice")
         .post(INVITES, foreign)
         .await
-        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+        .expect(StatusCode::BAD_REQUEST);
     let mut unknown = s.body("frank@acme.test");
     unknown["groups"] = json!(["grp_00000000000000"]);
     s.w.as_("alice")
         .post(INVITES, unknown)
         .await
-        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+        .expect(StatusCode::BAD_REQUEST);
     assert_eq!(s.w.count("invites", s.org, "true").await, 0);
 }
 

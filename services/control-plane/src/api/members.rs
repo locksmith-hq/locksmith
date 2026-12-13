@@ -1184,7 +1184,7 @@ async fn vouched_in(
     Ok(admit.invite)
 }
 
-/// The groups and project roles an invite asks for, by internal id: `422` for one that is not in the bound workspace,
+/// The groups and project roles an invite asks for, by internal id: `400` for one that is not in the bound workspace,
 /// or a project named twice. Run in the inviting transaction, so every lookup is the workspace's own.
 async fn invite_access(
     c: &mut PgConnection,

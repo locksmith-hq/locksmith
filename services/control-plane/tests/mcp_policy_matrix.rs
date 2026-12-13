@@ -282,7 +282,6 @@ async fn who_may_change_a_server_and_review_its_tools() {
             path.clone(),
             format!("{path}/tools"),
             format!("{path}/rules"),
-            format!("{path}/check?agent_id={}", x.daves),
         ] {
             let r = call(&w, &x, actor).get(&read_path).await;
             check(
@@ -292,6 +291,18 @@ async fn who_may_change_a_server_and_review_its_tools() {
                 &format!("{who} reads {read_path}"),
             );
         }
+        // Checking one agent's access is for the workspace's managers and the agent's own people (dave): anyone
+        // else learns nothing about the agent, as on its access page.
+        let sees_daves = matches!(actor, Owner | Admin | Dev | Connector);
+        let r = call(&w, &x, actor)
+            .get(&format!("{path}/check?agent_id={}", x.daves))
+            .await;
+        check(
+            &r,
+            if sees_daves { read } else { NotFound },
+            StatusCode::OK,
+            &format!("{who} checks dave's agent"),
+        );
     }
     // A server that does not exist is not found, for every actor.
     let missing = format!("{SERVERS}/{}", Uuid::now_v7());

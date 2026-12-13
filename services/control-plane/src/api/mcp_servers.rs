@@ -2422,12 +2422,16 @@ pub async fn check(
     ApiPath(server_id): ApiPath<Uuid>,
     ApiQuery(q): ApiQuery<CheckQuery>,
 ) -> Result<Json<AccessCheck>, ApiError> {
+    let access = state.access(org);
     let out = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 let server = load_server(c, server_id, false).await?;
                 let caller = caller_of(c, q.agent_id).await?;
+                // The same rule as an agent's access page: managers, the agent's own people, or a member of one of
+                // its projects. Anyone else learns nothing about the agent.
+                may_see_agent(c, &org, &access, q.agent_id, &caller).await?;
                 let rules = eval_rules(c, &server).await?;
                 let tools = sql::query(concat!(
                     "SELECT name, risk, ",

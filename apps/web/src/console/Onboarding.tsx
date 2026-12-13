@@ -1,8 +1,9 @@
-// "Onboarding to Locksmith": the first steps of a workspace, in a small panel at the bottom right of every page for its
+// "Locksmith Onboard": the first steps of a workspace, in a small panel at the bottom right of every page for its
 // owners and admins. It folds into a ring that shows how far they got, and it can be turned off for good. Each step
 // ticks itself from what the workspace already holds (setupOf in Dashboard.tsx), so there is nothing to mark by hand.
-import { Check, ChevronDown, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
+import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { ProgressRing } from "@locksmith-hq/ui/progress";
 import { useEffect, useRef, useState, type AnimationEvent } from "react";
 import { setupOf, type SetupStep } from "./Dashboard";
@@ -86,7 +87,8 @@ export function Onboarding({
   const [state, setState] = useState<OnboardingState>(() => onboardingState(workspace));
   // "leaving" plays the way out before the state changes: folding into the ring, or going for good.
   const [leaving, setLeaving] = useState<OnboardingState | null>(null);
-  const [asking, setAsking] = useState(false);
+  // With "Do not show again" ticked, closing turns it off for good instead of folding it into the ring.
+  const [never, setNever] = useState(false);
   const seen = useRef(new Set(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []));
   const [fresh, setFresh] = useState<string[]>([]);
   const done = steps.filter((s) => s.done).length;
@@ -116,7 +118,6 @@ export function Onboarding({
     setOnboardingState(workspace, to);
     setState(to);
     setLeaving(null);
-    setAsking(false);
   };
   // Under reduced motion no animation runs, so the change happens at once.
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -134,11 +135,11 @@ export function Onboarding({
         type="button"
         className="onb-pill"
         data-all={all || undefined}
-        aria-label={`Open onboarding to Locksmith, ${label}`}
+        aria-label={`Open Locksmith Onboard, ${label}`}
         onClick={() => go("open")}
       >
         <ProgressRing value={(done / steps.length) * 100} size={22} label={label} tone={all ? "live" : undefined} />
-        <span className="onb-pill-name">Onboarding</span>
+        <span className="onb-pill-name">Onboard</span>
         <span className="onb-count">
           {done}/{steps.length}
         </span>
@@ -162,81 +163,59 @@ export function Onboarding({
           </span>
         </span>
         <span className="onb-titles">
-          <h2 id="onb-title">Onboarding to Locksmith</h2>
+          <h2 id="onb-title">Locksmith Onboard</h2>
           <span className="onb-sub">{all ? "All set" : `${done} of ${steps.length} done`}</span>
         </span>
-        <span className="onb-tools">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Fold onboarding"
-            title="Fold"
-            onClick={() => leave("folded")}
-          >
-            <ChevronDown />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Turn off onboarding"
-            title="Turn off"
-            onClick={() => setAsking(true)}
-          >
-            <X />
-          </Button>
-        </span>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="onb-close"
+          aria-label={never ? "Close Locksmith Onboard for good" : "Close Locksmith Onboard"}
+          title={never ? "Close for good" : "Close"}
+          onClick={() => leave(never ? "off" : "folded")}
+        >
+          <X />
+        </Button>
       </header>
-      {asking ? (
-        <div className="onb-ask" role="alertdialog" aria-labelledby="onb-ask-title">
-          <p id="onb-ask-title">
-            <b>Turn off onboarding?</b> It won't come back.
-          </p>
-          <div className="onb-ask-actions">
-            <Button variant="outline" size="sm" onClick={() => setAsking(false)}>
-              Keep it
-            </Button>
-            <Button size="sm" onClick={() => leave("off")}>
-              Turn off
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <ol className="onb-steps">
-          {steps.map((s, i) => (
-            <li
-              key={s.id}
-              className="onb-step"
-              data-done={s.done || undefined}
-              data-next={s === next || undefined}
-              data-fresh={fresh.includes(s.id) || undefined}
-            >
-              <span className="onb-mark" aria-hidden="true">
-                {s.done ? <Check /> : two(i + 1)}
+      <ol className="onb-steps">
+        {steps.map((s, i) => (
+          <li
+            key={s.id}
+            className="onb-step"
+            data-done={s.done || undefined}
+            data-next={s === next || undefined}
+            data-fresh={fresh.includes(s.id) || undefined}
+          >
+            <span className="onb-mark" aria-hidden="true">
+              {s.done ? <Check /> : two(i + 1)}
+            </span>
+            <span className="onb-step-body">
+              <span className="onb-step-title" title={s.title}>
+                {short(s)[0]}
+                {s.done && <span className="sr-only"> (done)</span>}
               </span>
-              <span className="onb-step-body">
-                <span className="onb-step-title" title={s.title}>
-                  {short(s)[0]}
-                  {s.done && <span className="sr-only"> (done)</span>}
-                </span>
-              </span>
-              {!s.done && (
-                <Button asChild variant={s === next ? "default" : "ghost"} size="sm" className="onb-go">
-                  <a href={s.href} aria-label={s.action}>
-                    {short(s)[1]}
-                  </a>
-                </Button>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-      {all && !asking && (
-        <footer className="onb-foot">
+            </span>
+            {!s.done && (
+              <Button asChild variant={s === next ? "default" : "ghost"} size="sm" className="onb-go">
+                <a href={s.href} aria-label={s.action}>
+                  {short(s)[1]}
+                </a>
+              </Button>
+            )}
+          </li>
+        ))}
+      </ol>
+      <footer className="onb-foot">
+        <label className="onb-never">
+          <Checkbox checked={never} onCheckedChange={(c) => setNever(c === true)} />
+          Don't show again
+        </label>
+        {all && (
           <Button size="sm" onClick={() => leave("off")}>
             Finish
           </Button>
-        </footer>
-      )}
+        )}
+      </footer>
     </aside>
   );
 }

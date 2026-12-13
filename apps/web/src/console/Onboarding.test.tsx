@@ -24,28 +24,28 @@ beforeEach(() => {
 
 it("shows each step in a few words with its action", () => {
   render(<Onboarding workspace="acme" steps={steps} />);
-  expect(screen.getByRole("heading", { name: "Onboarding to Locksmith" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Locksmith Onboard" })).toBeTruthy();
   expect(screen.getByRole("progressbar", { name: "1 of 3 onboarding steps done" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Do b" }).getAttribute("href")).toBe("#/b");
   expect(screen.queryByText("About b")).toBeNull();
 });
 
-it("folds into the ring and opens again", () => {
+it("closes into the ring and opens again", () => {
   render(<Onboarding workspace="acme" steps={steps} />);
-  fireEvent.click(screen.getByRole("button", { name: "Fold onboarding" }));
-  const pill = screen.getByRole("button", { name: /Open onboarding to Locksmith/ });
+  fireEvent.click(screen.getByRole("button", { name: "Close Locksmith Onboard" }));
+  const pill = screen.getByRole("button", { name: /Open Locksmith Onboard/ });
   expect(onboardingState("acme")).toBe("folded");
   fireEvent.click(pill);
-  expect(screen.getByRole("heading", { name: "Onboarding to Locksmith" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Locksmith Onboard" })).toBeTruthy();
 });
 
-it("turns off for good after a confirm", () => {
+it("goes for good when closed with Don't show again ticked", () => {
   const { unmount } = render(<Onboarding workspace="acme" steps={steps} />);
-  fireEvent.click(screen.getByRole("button", { name: "Turn off onboarding" }));
-  fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
-  expect(screen.queryByRole("heading", { name: "Onboarding to Locksmith" })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Don't show again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close Locksmith Onboard for good" }));
+  expect(screen.queryByRole("heading", { name: "Locksmith Onboard" })).toBeNull();
   unmount();
   render(<Onboarding workspace="acme" steps={steps} />);
-  expect(screen.queryByRole("heading", { name: "Onboarding to Locksmith" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Locksmith Onboard" })).toBeNull();
   expect(onboardingState("other")).toBe("open");
 });

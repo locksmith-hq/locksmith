@@ -419,7 +419,7 @@ main select[aria-hidden="true"] { min-width: 0; }
 .heat-cell:hover { outline: 2px solid var(--foreground); outline-offset: 1px; }
 .heat-axis span:not(.heat-day) { font-size: 11px; color: var(--muted-foreground); }
 
-/* Onboarding to Locksmith (Onboarding.tsx): a panel at the bottom right of every page that folds into a ring. */
+/* Locksmith Onboard (Onboarding.tsx): a panel at the bottom right of every page that folds into a ring. */
 .onb, .onb-pill { position: fixed; right: 20px; bottom: 20px; z-index: 40; }
 .onb {
   width: min(360px, calc(100vw - 32px)); overflow: hidden; padding: 18px 16px 14px; border: 1px solid var(--border);
@@ -445,7 +445,7 @@ main select[aria-hidden="true"] { min-width: 0; }
 .onb-titles { display: grid; flex: 1; gap: 2px; min-width: 0; }
 .onb-titles h2 { margin: 0; white-space: nowrap; font-size: var(--font-size-sm, 14px); font-weight: 600; letter-spacing: 0.01em; }
 .onb-sub { font: var(--font-size-xs, 12px) var(--font-mono); color: var(--muted-foreground); font-variant-ligatures: none; }
-.onb-tools { display: flex; gap: 2px; align-self: flex-start; }
+.onb-close { align-self: flex-start; margin: -4px -6px 0 0; }
 .onb-steps { position: relative; display: grid; gap: 6px; margin: 14px 0 0; padding: 0; list-style: none; }
 .onb-step {
   position: relative; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 8px 6px 10px; border-radius: 10px;
@@ -471,10 +471,8 @@ main select[aria-hidden="true"] { min-width: 0; }
 .onb-step-body { display: grid; flex: 1; min-width: 0; gap: 2px; }
 .onb-step-title { overflow: hidden; font-size: var(--font-size-sm, 14px); text-overflow: ellipsis; white-space: nowrap; }
 .onb-go { flex: none; }
-.onb-ask { display: grid; gap: 10px; padding: 12px 4px 6px; font-size: var(--font-size-sm, 14px); animation: onb-step-in 200ms var(--ease-out, ease-out) both; }
-.onb-ask p { margin: 0; color: var(--muted-foreground); } .onb-ask b { color: var(--foreground); font-weight: 600; }
-.onb-ask-actions, .onb-foot { display: flex; justify-content: flex-end; gap: 8px; }
-.onb-foot { padding-top: 8px; }
+.onb-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; margin-top: 12px; padding: 12px 4px 0; border-top: 1px dashed var(--border); }
+.onb-never { display: inline-flex; align-items: center; gap: 8px; font-size: var(--font-size-xs, 12px); color: var(--muted-foreground); cursor: pointer; user-select: none; }
 .onb-pill {
   display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px 0 10px; border: 1px solid var(--border);
   border-radius: 999px; background: var(--card); color: var(--foreground); box-shadow: var(--shadow-md);

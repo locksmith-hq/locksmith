@@ -3,7 +3,7 @@
 Locksmith is an open-source secrets platform and credential gateway for AI coding agents. Agents perform authenticated operations without ever holding the credential.
 
 ## Build and test
-- `just ci` runs fmt, lint, test-rust, test-web, tree-check, diagram-check, docs-check, public-check, migration-guard and dev-stack-check. Never run it locally: the PR's required checks run it.
+- `just ci` runs fmt, lint, test-rust, test-web, tree-check, diagram-check, docs-check, public-check, migration-guard, dev-stack-check and workflow-lint. Never run it locally: the PR's required checks run it.
 - Before every push run `just quick` (fmt and lint of your branch's committed changes) plus the tests you touched (`cargo test -p <crate>`).
 - Local checks catch errors before CI. `npm install` turns on the git hooks (`.githooks`; or `just hooks`): pre-commit checks the staged files (rustfmt, oxfmt, oxlint, typecheck of the owning npm workspaces and their dependents, file names that differ only in case); pre-push runs `just quick`, tree-check and the migration guard. Claude Code also formats and lints each file it edits and typechecks or `cargo check`s uncommitted changes before ending a turn (`.claude/settings.json`, `scripts/hooks/`). Never skip them with `--no-verify`: fix what they report.
 - Other recipes: `just up` / `just down` (local stack), `just dev <app>`, and `cargo test -p <crate>` for a single crate.
@@ -32,9 +32,11 @@ Services, the core and the API are written in Rust (owner decision AR-7, 2026-12
 
 ## CI policy (GitHub Actions)
 The repo is public, so Actions minutes are free. A PR runs only the jobs its files can affect (`.github/affected.yml`: a web-only change skips the Rust jobs, a docs-only change skips nearly all), the Rust tests of only the crates it changes and their dependents (`scripts/affected-crates.py`), and the slow macOS and image jobs only when it touches platform code or the image. Main and the nightly run (01:30 UTC) run everything:
-- `ci`: hygiene (tree-check, diagram-check, docs-check, task guard, public-check, gitleaks), Rust (fmt, clippy, cargo-deny, tests), web (lint, build, tests) and desktop (fmt, clippy, tests, api-types);
+- `ci`: hygiene (tree-check, diagram-check, docs-check, task guard, public-check, workflow-lint: actionlint + zizmor, gitleaks), Rust (fmt, clippy, cargo-deny, tests), web (lint, build, tests) and desktop (fmt, clippy, tests, api-types);
 - `ci-platforms`: macOS tests and a Windows check;
 - `adversarial`: the scripted adversarial cases (live cases run nightly and on main).
+
+Every `uses:` names a full commit SHA with its tag in a comment (`actions/checkout@<40-hex sha> # v4.4.0`); Renovate (`helpers:pinGitHubActionDigests`) updates them, and `just workflow-lint` (actionlint, zizmor) fails on an unpinned action. A zizmor finding you accept goes in `.github/zizmor.yml` with its reason.
 
 CI jobs call the same `just` recipes as `just ci`, so run `just quick` locally and let CI run the full suite.
 

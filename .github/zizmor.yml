@@ -1,0 +1,28 @@
+# Accepted zizmor findings (scripts/workflow-lint.sh, `just workflow-lint`). Each entry says why it is safe here;
+# anything else zizmor reports fails CI.
+rules:
+  dangerous-triggers:
+    ignore:
+      # issue_comment: the job runs only for a comment by the owner (tomer555), with a read-only contents token.
+      - claude-mention.yml
+      # workflow_run: these run only after a `ci` or Release run of a push to main (or a tag), never for a pull
+      # request's code, and check out that commit, not a branch a contributor controls.
+      - docs-deploy.yml
+      - site-deploy.yml
+      - release-retry.yml
+  artipacked:
+    ignore:
+      # These push with the checkout's credentials: the release commit and tag, the design system's version PR, and
+      # the Claude review and mention actions, which comment with them. No job here uploads the workspace.
+      - cut-release.yml
+      - design-system-release.yml
+      - claude-mention.yml
+      - claude-review.yml
+  cache-poisoning:
+    ignore:
+      # image.yml publishes nothing (release.yml does, with no build cache); its npm cache only speeds the smoke test.
+      - image.yml
+  unpinned-uses:
+    ignore:
+      # Owner-reviewed (CODEOWNERS): pinned in the owner's CODEOWNERS follow-up, not in an auto-merged PR.
+      - design-system-release.yml

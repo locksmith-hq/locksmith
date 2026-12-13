@@ -664,6 +664,7 @@ export function sampleState(secretId: string | null = null): SampleState {
     status: "active",
     checked_at: T0,
     check_problem: null,
+    credential_hidden: false,
     created_by: "tomer@acme.example",
     created_at: T0,
     updated_at: T0,

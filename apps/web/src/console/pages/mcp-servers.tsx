@@ -192,6 +192,7 @@ const sampleApi: Api = {
       status: "active",
       checked_at: now(),
       check_problem: null,
+      credential_hidden: false,
       created_by: members[0]?.email ?? null,
       created_at: now(),
       updated_at: now(),
@@ -823,6 +824,8 @@ function ServerList({ say }: { say: (note: string) => void }) {
                   <TableCell className="small text-muted-foreground">
                     {s.auth === "none" ? (
                       "None"
+                    ) : s.credential_hidden ? (
+                      "Set by an admin"
                     ) : s.secret_id ? (
                       <span className="mono">{secretName(s.secret_id)}</span>
                     ) : (
@@ -1437,10 +1440,14 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
         setBusy(false);
         setResult(c);
       },
-      (e: Error) => {
+      (e: Error & { status?: number }) => {
         setBusy(false);
         setResult(null);
-        setFailed(e.message);
+        setFailed(
+          e.status === 404
+            ? "You can check your own agents and the agents of your projects. Ask an owner or admin to check this one."
+            : e.message,
+        );
       },
     );
   };
@@ -1453,7 +1460,7 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
     <>
       <Head
         title="Check access"
-        sub="Pick an agent to see what it gets on each tool now, and the rule that decided. Nothing is called."
+        sub="Pick an agent to see what it gets on each tool now, and the rule that decided. Nothing is called. Owners and admins check any agent; anyone else, their own agents and their projects' agents."
       />
       {agents.length === 0 ? (
         <Empty icon="s_claude">No agents yet. Connect one under Agents first.</Empty>
@@ -1811,7 +1818,7 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
           ),
         }))}
       />
-      {server.auth === "secret_header" && !server.secret_id && (
+      {server.auth === "secret_header" && !server.credential_hidden && !server.secret_id && (
         <Alert variant="destructive" className="mb-4">
           <AlertDescription>
             Its secret was deleted, so the gateway serves nothing. {admin ? "Pick another in Settings." : ""}

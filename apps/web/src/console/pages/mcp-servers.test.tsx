@@ -23,6 +23,7 @@ const server: McpServer = {
   status: "active",
   checked_at: "2026-12-01T00:00:00Z",
   check_problem: null,
+  credential_hidden: false,
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
@@ -190,6 +191,22 @@ test("a member sees the servers but no way to connect or switch them", async () 
   expect(screen.getByRole("switch", { name: "GitHub on" })).toBeDisabled();
 });
 
+test("a member sees that an admin set the credential, not which secret it is or that it is missing", async () => {
+  members[0]!.role = "Member";
+  const hidden = {
+    ...server,
+    secret_id: null,
+    secret_version: null,
+    header: null,
+    template: null,
+    credential_hidden: true,
+  };
+  fake.listMcpServers.mockResolvedValueOnce([hidden]);
+  render(<McpServers say={vi.fn()} />);
+  expect(await screen.findByText("Set by an admin")).toBeTruthy();
+  expect(screen.queryByText("Secret deleted")).toBeNull();
+});
+
 test("the tools tab puts changed tools first, shows the old text next to the new and hints as hints", async () => {
   render(<McpServers sub="s1/tools" say={vi.fn()} />);
   const table = await screen.findByRole("table");
@@ -270,6 +287,13 @@ test("check access shows each tool's decision and the rule that decided", async 
   expect(within(rows[0]!).getByText(/Allow: reviewed tools up to read, for every agent/)).toBeTruthy();
   expect(within(rows[1]!).getByText("Hidden")).toBeTruthy();
   expect(within(rows[1]!).getByText("No rule covers it.")).toBeTruthy();
+});
+
+test("checking an agent the caller may not see says who can check it", async () => {
+  fake.checkMcpAccess.mockRejectedValueOnce(Object.assign(new Error("Not found."), { status: 404 }));
+  render(<McpServers sub="s1/check" say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+  expect(await screen.findByText(/You can check your own agents and the agents of your projects/)).toBeTruthy();
 });
 
 test("a refused read shows the API's message", async () => {

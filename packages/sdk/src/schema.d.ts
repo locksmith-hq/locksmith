@@ -4576,6 +4576,11 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string | null;
+            /**
+             * @description The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is
+             *     neither an owner, an admin nor one of the server's stewards, so they only see what the server offers.
+             */
+            credential_hidden: boolean;
             display_name: string;
             enabled: boolean;
             header: string | null;

@@ -56,7 +56,7 @@ import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin"
 import { orgNoun, selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
-import { Onboarding, useMemberSteps, useOnboardingSteps } from "./Onboarding";
+import { memberTrackOf, Onboarding, ownWork, useMemberSteps, useOnboardingSteps } from "./Onboarding";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
@@ -73,6 +73,7 @@ import {
   isLive,
   pollingAllowed,
   projectNameOf,
+  refName,
   send,
   signInCodes,
   startWorkspace,
@@ -1520,7 +1521,8 @@ export function Console() {
       ) : (
         <MemberOnboarding
           workspace={ws.name}
-          write={seed.projects.some((p) => ["Admin", "Developer"].includes(acl.roleIn(p.id) ?? ""))}
+          email={viewer.email}
+          track={memberTrackOf(seed.projects.map((p) => acl.roleIn(p.id)))}
           db={db}
           onHeight={setOnbHeight}
         />
@@ -1549,23 +1551,23 @@ function Shell({ plan, scope, children }: { plan: PlanId; scope: Scope; children
 /** A member's own first steps, on every page: a member who can only view gets the short track. */
 function MemberOnboarding({
   workspace,
-  write,
+  email,
+  track,
   db,
   onHeight,
 }: {
   workspace: string;
-  write: boolean;
+  email: string;
+  track: "member" | "viewer";
   db: Db;
   onHeight: (px: number) => void;
 }) {
-  const track = write ? "member" : "viewer";
   const sso = seed.account.login.kind === "sso";
+  const own = ownWork({ email, agents: db.agents, sessions: db.sessions, events: seed.events, nameOf: refName });
   const steps = useMemberSteps({
     workspace: `${workspace}:${track}`,
-    write,
-    secrets: db.secrets.filter((s) => !s.decoy).length,
-    agents: db.agents.length,
-    sessions: db.sessions.length,
+    write: track === "member",
+    ...own,
     twoFactor: Boolean(seed.account.askEverySignIn) || sso,
     canTwoFactor: seed.signInRules.canSend || sso,
   });

@@ -12,8 +12,8 @@ import { setupOf, type SetupStep } from "./Dashboard";
 import { useClients } from "./pages/platform-store";
 import { useLocked } from "./plans";
 import * as seed from "./data";
-import type { Agent, Member, Secret } from "./data";
-import { blankSetup, saveSetup, serverSetup } from "./setup-sync";
+import type { Agent, Event, Member, Secret, Session } from "./data";
+import { blankSetup, saveSetup, serverSetup, showingTrack } from "./setup-sync";
 
 /** How the panel is left in a workspace, in this browser: open, folded into the ring, or off for good. */
 export type OnboardingState = "open" | "folded" | "off";
@@ -47,7 +47,8 @@ const hydrated = new Set<string>();
  * Brings this browser's copy in line with the server's, once per workspace and page load. The server wins; when it
  * has nothing yet, what this browser already has is sent up, so progress made before the server kept it is not lost.
  */
-function hydrate(workspace: string) {
+function hydrate(workspace: string, track: SetupTrack) {
+  showingTrack(track);
   if (hydrated.has(workspace)) return;
   hydrated.add(workspace);
   const s = serverSetup();
@@ -103,7 +104,7 @@ export function useOnboardingSteps(i: {
   const [clients] = useClients();
   const noSso = useLocked("sso");
   const [auditSeen, setAuditSeen] = useState(() => {
-    hydrate(i.workspace);
+    hydrate(i.workspace, "workspace");
     return read<string[]>(AUDIT, []).includes(i.workspace);
   });
   useEffect(() => {
@@ -150,14 +151,14 @@ const VISITS: [prefix: string, id: string][] = [
 ];
 
 /** The member steps this user has opened, in this workspace; a step the server already celebrated counts too. */
-function useVisits(workspace: string) {
+function useVisits(workspace: string, track: SetupTrack) {
   const mine = () =>
     new Set([
       ...(read<Record<string, string[]>>(VISITED, {})[workspace] ?? []),
       ...(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []),
     ]);
   const [visits, setVisits] = useState(() => {
-    hydrate(workspace);
+    hydrate(workspace, track);
     return mine();
   });
   useEffect(() => {
@@ -178,7 +179,8 @@ function useVisits(workspace: string) {
 /** What a member's steps are made of. `write`: they can add secrets to at least one project. */
 export interface MemberSetupInput {
   write: boolean;
-  secrets: number;
+  /** They saved a version of a secret (the audit log names them). */
+  wroteSecret: boolean;
   agents: number;
   sessions: number;
   /** They are asked for a code at every sign-in, or sign in with single sign-on. */
@@ -198,7 +200,7 @@ export function memberSetupOf(i: MemberSetupInput): SetupStep[] {
     done,
   });
   const steps = [step("projects", "Open your projects", "#/projects", "Open", i.visited("projects"))];
-  if (i.write) steps.push(step("secret", "Add a secret", "#/secrets", "Add", i.secrets > 0));
+  if (i.write) steps.push(step("secret", "Add a secret", "#/secrets", "Add", i.wroteSecret));
   else steps.push(step("secrets-seen", "See the secrets you can use", "#/secrets", "Open", i.visited("secrets-seen")));
   if (i.write)
     steps.push(
@@ -211,9 +213,38 @@ export function memberSetupOf(i: MemberSetupInput): SetupStep[] {
   return steps;
 }
 
-/** A member's steps, from what they can see and the pages they opened. */
+/**
+ * The member track for anyone who can write in a project, or who has no project yet (their first role is still to
+ * come); the short viewer track only for someone who can only view.
+ */
+export function memberTrackOf(roles: (string | null | undefined)[]): "member" | "viewer" {
+  const held = roles.filter(Boolean);
+  return held.length === 0 || held.some((r) => r === "Admin" || r === "Developer") ? "member" : "viewer";
+}
+
+/**
+ * What this member did themselves, so a step is never ticked by someone else's work: their own agents (a sample row
+ * without a profile counts), those agents' sessions, and a secret version the audit log says they saved.
+ */
+export function ownWork(i: {
+  email: string;
+  agents: Agent[];
+  sessions: Session[];
+  events: Event[];
+  nameOf: (ref: string) => string;
+}) {
+  const mine = i.agents.filter((a) => !a.profile || a.profile.person?.email === i.email);
+  const names = new Set(mine.map((a) => a.name));
+  return {
+    agents: mine.length,
+    sessions: i.sessions.filter((s) => names.has(s.agent)).length,
+    wroteSecret: i.events.some((e) => e.label === "secret.version_created" && i.nameOf(e.actor) === i.email),
+  };
+}
+
+/** A member's steps, from what they did and the pages they opened. */
 export function useMemberSteps(i: Omit<MemberSetupInput, "visited"> & { workspace: string }) {
-  const visits = useVisits(i.workspace);
+  const visits = useVisits(i.workspace, i.write ? "member" : "viewer");
   return memberSetupOf({ ...i, visited: (id) => visits.has(id) });
 }
 
@@ -309,7 +340,7 @@ export function Onboarding({
   onHeight?: (px: number) => void;
 }) {
   const [state, setState] = useState<OnboardingState>(() => {
-    hydrate(workspace);
+    hydrate(workspace, track);
     return onboardingState(workspace);
   });
   // "leaving" plays the way out before the state changes: folding into the ring, or going for good.
@@ -349,7 +380,7 @@ export function Onboarding({
   const next = chapter.steps.find((s) => !s.done);
 
   useEffect(() => {
-    hydrate(workspace);
+    hydrate(workspace, track);
     setState(onboardingState(workspace));
     setPicked(read<Record<string, number>>(CHAPTER, {})[workspace]);
     seen.current = new Set(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []);

@@ -91,7 +91,7 @@ export const FEATURES = {
   scim: {
     plan: "Enterprise",
     key: "scim",
-    title: "User provisioning",
+    title: "SCIM provisioning",
     about: "Your identity provider adds and removes users through SCIM.",
   },
   customRoles: {

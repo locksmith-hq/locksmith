@@ -140,8 +140,8 @@ test("setup: a new workspace has five steps to do, each with its page", () => {
     ["invite", false, "#/members"],
     ["sign-in", false, "#/settings"],
   ]);
-  expect(steps[4]?.title).toBe("Require a sign-in code");
-  expect(setupOf({ ...fresh, sso: true })[4]?.title).toBe("Require a sign-in code or set up single sign-on");
+  expect(steps[4]?.title).toBe("Require 2FA");
+  expect(setupOf({ ...fresh, sso: true })[4]?.title).toBe("Require 2FA or set up single sign-on");
 });
 
 test("setup: each step ticks itself from what the workspace holds", () => {

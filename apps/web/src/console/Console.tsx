@@ -390,7 +390,7 @@ function Account({
         setSavingCode(false);
         setAskCode(on);
         seed.account.askEverySignIn = on;
-        say(on ? "You'll get a code by email at each sign-in" : "Sign-in code turned off");
+        say(on ? "2FA is on: you'll get a code by email at each sign-in" : "2FA is off");
       },
       (e: unknown) => {
         setSavingCode(false);
@@ -503,13 +503,13 @@ function Account({
         </form>
       </Card>
       <Card variant="panel" className="panel form mb-4" role="region" aria-labelledby="account-security">
-        <h2 id="account-security">Sign-in code</h2>
+        <h2 id="account-security">Two-factor authentication (2FA)</h2>
         <SettingRow
-          title="Ask for a code by email when I sign in"
-          about="After signing in, enter a 6-digit code we email you, in every workspace. Workspaces can also require it."
+          title="Email verification code"
+          about="After you sign in, enter a 6-digit code sent to your email, in every workspace. A workspace can also require 2FA for everyone."
         >
           <Switch
-            label="Ask for a code by email when I sign in"
+            label="Use 2FA with an email code"
             checked={askCode}
             disabled={savingCode}
             onChange={(on) => setAskEverySignIn(on)}

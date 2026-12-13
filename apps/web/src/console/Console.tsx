@@ -503,18 +503,21 @@ function Account({
         </form>
       </Card>
       <Card variant="panel" className="panel form mb-4" role="region" aria-labelledby="account-security">
-        <h2 id="account-security">Two-factor authentication (2FA)</h2>
-        <SettingRow
-          title="Email verification code"
-          about="After you sign in, enter a 6-digit code sent to your email, in every workspace. A workspace can also require 2FA for everyone."
-        >
-          <Switch
-            label="Use 2FA with an email code"
-            checked={askCode}
-            disabled={savingCode}
-            onChange={(on) => setAskEverySignIn(on)}
-          />
-        </SettingRow>
+        <h2 id="account-security">Authentication</h2>
+        <p className="text-muted-foreground">How you prove it's you when you sign in, in every workspace.</p>
+        <div style={{ marginTop: 16 }}>
+          <SettingRow
+            title="Two-factor authentication"
+            about="After you sign in, enter a 6-digit code sent to your email. A workspace can also require it for everyone."
+          >
+            <Switch
+              label="Use two-factor authentication"
+              checked={askCode}
+              disabled={savingCode}
+              onChange={(on) => setAskEverySignIn(on)}
+            />
+          </SettingRow>
+        </div>
       </Card>
       <EmailCodeDialog
         api={signInCodes()}

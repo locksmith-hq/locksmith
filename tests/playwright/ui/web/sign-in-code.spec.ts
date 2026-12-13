@@ -17,7 +17,7 @@ import { mailedCode } from "../../fixtures/mail";
 // it is entered. Each test signs in as a user of its own: it changes how that user signs in, and codes are limited per
 // user (5 an hour), so a run never meets another run's codes or settings.
 
-const ownSwitch = "Use 2FA with an email code";
+const ownSwitch = "Use two-factor authentication";
 
 test("a user's own sign-in code: turn it on, sign in with the emailed code, turn it off", async ({ page, context }) => {
   const user = await freshUser("code");

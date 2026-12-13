@@ -111,7 +111,7 @@ export const FEATURES = {
     key: "security_watch",
     title: "Security watch",
     about:
-      "Decoy secrets that raise an alert the moment anything touches them, an alert when someone guesses a user's sign-in codes, and the security page.",
+      "Decoy secrets that raise an alert the moment anything touches them, an alert when someone guesses a user's 2FA codes, and the security page.",
   },
   securityResponse: {
     plan: "Enterprise",

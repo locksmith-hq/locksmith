@@ -110,7 +110,7 @@ impl Kind {
             Kind::PlanLimit => "Plan limit reached",
             Kind::PolicyDenied => "Refused by a workspace policy",
             Kind::WorkspaceHeld => "Workspace on hold",
-            Kind::SecondStepRequired => "Sign-in code required",
+            Kind::SecondStepRequired => "Two-factor authentication required",
             Kind::SignInMethodNotAllowed => "Sign-in method not allowed",
             Kind::NotFound => "Resource not found",
             Kind::Conflict => "Conflict",

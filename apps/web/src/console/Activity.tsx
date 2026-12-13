@@ -63,7 +63,7 @@ const KIND_LABEL: Record<string, string> = {
   "auth.verify_failed": "Sign-in refused",
   "auth.email_code.sent": "2FA code sent",
   "auth.email_code.passed": "2FA code entered",
-  "auth.email_code.failed": "2FA code locked after too many wrong tries",
+  "auth.email_code.failed": "2FA code used up by wrong tries",
   "auth.email_code.switched": "2FA setting changed",
   "auth.sign_in_pass.given": "Sign-in pass given",
   "auth.password_reset.link_made": "Password reset link made",

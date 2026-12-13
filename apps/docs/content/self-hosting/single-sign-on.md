@@ -95,9 +95,9 @@ Sign in through your provider yourself before you change any rule. Then, under *
 single sign-on** so that your domain's users must use it. Owners can still sign in with a password and a code by email,
 so a broken provider never locks the install out.
 
-## User provisioning
+## SCIM provisioning
 
-With **User provisioning** (SCIM), under **Administration > Settings > User provisioning**, your directory creates and removes
+With **SCIM provisioning**, under **Administration > Settings > SCIM provisioning**, your directory creates and removes
 users and groups. Give your directory the full SCIM address, which starts with your `LOCKSMITH_URL` (for example
 `https://locksmith.example.com/scim/v2`), and the token the console shows once.
 

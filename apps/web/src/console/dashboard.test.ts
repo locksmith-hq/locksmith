@@ -151,7 +151,7 @@ test("setup: a new workspace has ten steps to do, each with its page", () => {
     ["audit", false, "#/activity"],
   ]);
   expect(steps.find((s) => s.id === "sign-in")?.title).toBe("Require 2FA");
-  expect(setupOf({ ...fresh, sso: true }).find((s) => s.id === "sign-in")?.title).toBe("Turn on 2FA or SSO");
+  expect(setupOf({ ...fresh, sso: true }).find((s) => s.id === "sign-in")?.title).toBe("Require 2FA or set up SSO");
 });
 
 test("setup: each step ticks itself from what the workspace holds", () => {

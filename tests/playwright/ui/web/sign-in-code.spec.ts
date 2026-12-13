@@ -17,7 +17,7 @@ import { mailedCode } from "../../fixtures/mail";
 // it is entered. Each test signs in as a user of its own: it changes how that user signs in, and codes are limited per
 // user (5 an hour), so a run never meets another run's codes or settings.
 
-const ownSwitch = "Ask for a code by email when I sign in";
+const ownSwitch = "Use two-factor authentication";
 
 test("a user's own sign-in code: turn it on, sign in with the emailed code, turn it off", async ({ page, context }) => {
   const user = await freshUser("code");
@@ -33,7 +33,7 @@ test("a user's own sign-in code: turn it on, sign in with the emailed code, turn
   const dialog = page.getByRole("dialog", { name: "Check your email" });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Code").fill(await mailedCode(me, after));
-  await expect(page.getByText("You'll get a code by email at each sign-in")).toBeVisible();
+  await expect(page.getByText("2FA is on: you'll get a code by email at each sign-in")).toBeVisible();
   await expect(own).toBeChecked();
 
   // The next sign-in stops at the code page: no console until the code is in.
@@ -60,7 +60,7 @@ test("a user's own sign-in code: turn it on, sign in with the emailed code, turn
   await open(page, "#/account");
   await expect(own).toBeChecked();
   await own.click();
-  await expect(page.getByText("Sign-in code turned off")).toBeVisible();
+  await expect(page.getByText("2FA is off")).toBeVisible();
   await expect(dialog).toHaveCount(0);
 });
 
@@ -79,7 +79,7 @@ test("a workspace that requires a code refuses its console until the code is ent
 
   // Requiring the code asks the owner for one first, so they cannot shut themselves out.
   await open(page, "#/settings/sign-in");
-  await page.getByRole("switch", { name: "Require a code by email" }).click();
+  await page.getByRole("switch", { name: "Require 2FA" }).click();
   let after = Date.now() - 1000;
   await page.getByRole("button", { name: "Save" }).click();
   const dialog = page.getByRole("dialog", { name: "Check your email" });

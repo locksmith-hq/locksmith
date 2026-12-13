@@ -24,7 +24,7 @@ invite. A [Helm chart](kubernetes.md), published with each release, runs the sam
 
 - Docker with the Compose plugin, and about 2 GB of free memory.
 - For anything but `localhost`: a domain and a reverse proxy that serves https.
-- Optional: an SMTP server, for invites and sign-in codes by email.
+- Optional: an SMTP server, for invites and two-factor authentication (2FA) codes by email.
 
 ## What you look after
 

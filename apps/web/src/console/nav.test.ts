@@ -216,7 +216,7 @@ test("Certificates and Administration have icons of their own", () => {
   expect(new Set([...icons, n.workspace.icon]).size).toBe(icons.length + 1);
 });
 
-test("Administration > Settings: one tab each for General, Sign-in, Single sign-on, User provisioning, Audit and Holds", () => {
+test("Administration > Settings: one tab each for General, Authentication, Single sign-on, SCIM provisioning, Audit and Holds", () => {
   expect(tabs("workspace", "Settings")).toEqual([
     "#/settings",
     "#/settings/sign-in",

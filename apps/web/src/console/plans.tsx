@@ -91,7 +91,7 @@ export const FEATURES = {
   scim: {
     plan: "Enterprise",
     key: "scim",
-    title: "User provisioning",
+    title: "SCIM provisioning",
     about: "Your identity provider adds and removes users through SCIM.",
   },
   customRoles: {
@@ -111,7 +111,7 @@ export const FEATURES = {
     key: "security_watch",
     title: "Security watch",
     about:
-      "Decoy secrets that raise an alert the moment anything touches them, an alert when someone guesses a user's sign-in codes, and the security page.",
+      "Decoy secrets that raise an alert the moment anything touches them, an alert when someone guesses a user's 2FA codes, and the security page.",
   },
   securityResponse: {
     plan: "Enterprise",

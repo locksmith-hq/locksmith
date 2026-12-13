@@ -241,7 +241,7 @@ export function setupOf(i: SetupInput): SetupStep[] {
       steps.push(
         step(
           "sign-in",
-          i.canSend && i.sso ? "Turn on 2FA or SSO" : i.canSend ? "Require 2FA" : "Set up SSO",
+          i.canSend && i.sso ? "Require 2FA or set up SSO" : i.canSend ? "Require 2FA" : "Set up SSO",
           i.canSend ? "#/settings/sign-in" : "#/settings/sso",
           "Set up",
           i.requireCode || i.ssoLogin,

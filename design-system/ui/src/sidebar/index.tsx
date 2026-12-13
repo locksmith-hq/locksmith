@@ -3,15 +3,17 @@
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
-import { Slot } from "radix-ui";
+import { Popover as PopoverPrimitive, Slot } from "radix-ui";
 
 import { useIsMobile } from "./use-mobile.js";
 import { Button } from "../button";
 import { Input } from "../input";
 import { Separator } from "../separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../sheet";
+import { Kbd } from "../kbd";
+import { useLabels } from "../labels";
 import { Skeleton } from "../skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../tooltip";
 import { PanelLeftIcon } from "lucide-react";
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
@@ -114,20 +116,22 @@ function SidebarProvider({
 
   return (
     <SidebarContext.Provider value={contextValue}>
-      <div
-        data-slot="sidebar-wrapper"
-        style={
-          {
-            "--sidebar-width": SIDEBAR_WIDTH,
-            "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
-            ...style,
-          } as React.CSSProperties
-        }
-        className={cn("group/sidebar-wrapper flex min-h-svh w-full has-data-[variant=inset]:bg-sidebar", className)}
-        {...props}
-      >
-        {children}
-      </div>
+      <TooltipProvider delayDuration={0}>
+        <div
+          data-slot="sidebar-wrapper"
+          style={
+            {
+              "--sidebar-width": SIDEBAR_WIDTH,
+              "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
+              ...style,
+            } as React.CSSProperties
+          }
+          className={cn("group/sidebar-wrapper flex min-h-svh w-full has-data-[variant=inset]:bg-sidebar", className)}
+          {...props}
+        >
+          {children}
+        </div>
+      </TooltipProvider>
     </SidebarContext.Provider>
   );
 }
@@ -231,25 +235,44 @@ function Sidebar({
   );
 }
 
-function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar();
+/** The shortcut that folds and unfolds the sidebar, as this device writes it: ⌘B on a Mac, Ctrl+B elsewhere. */
+function shortcutLabel() {
+  const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+  return `${mac ? "⌘" : "Ctrl+"}${SIDEBAR_KEYBOARD_SHORTCUT.toUpperCase()}`;
+}
+
+// Folds and unfolds the sidebar. Its name says what a press does ("Hide sidebar"), and its tooltip adds the shortcut.
+function SidebarTrigger({ className, onClick, children, ...props }: React.ComponentProps<typeof Button>) {
+  const { toggleSidebar, state, isMobile, openMobile } = useSidebar();
+  const labels = useLabels();
+  const open = isMobile ? openMobile : state === "expanded";
+  const label = open ? labels.hideSidebar : labels.showSidebar;
 
   return (
-    <Button
-      data-sidebar="trigger"
-      data-slot="sidebar-trigger"
-      variant="ghost"
-      size="icon-sm"
-      className={cn(className)}
-      onClick={(event) => {
-        onClick?.(event);
-        toggleSidebar();
-      }}
-      {...props}
-    >
-      <PanelLeftIcon />
-      <span className="sr-only">Toggle Sidebar</span>
-    </Button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          data-sidebar="trigger"
+          data-slot="sidebar-trigger"
+          variant="ghost"
+          size="icon-sm"
+          className={cn(className)}
+          aria-label={label}
+          aria-expanded={open}
+          onClick={(event) => {
+            onClick?.(event);
+            toggleSidebar();
+          }}
+          {...props}
+        >
+          {children ?? <PanelLeftIcon />}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {label}
+        <Kbd>{shortcutLabel()}</Kbd>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -626,6 +649,204 @@ function SidebarMenuSubButton({
   );
 }
 
+type SidebarMenuFlyoutContextProps = {
+  /** Whether the flyout can show: only on a folded sidebar, never on a phone, where the sidebar is a sheet. */
+  enabled: boolean;
+  /** The panel's id, so the button can step into it. */
+  id: string;
+  anchor: React.RefObject<HTMLElement | null>;
+  show: () => void;
+  hide: () => void;
+  keep: () => void;
+};
+
+const SidebarMenuFlyoutContext = React.createContext<SidebarMenuFlyoutContextProps | null>(null);
+
+function useSidebarMenuFlyout() {
+  const context = React.useContext(SidebarMenuFlyoutContext);
+  if (!context) {
+    throw new Error("SidebarMenuFlyoutTrigger and SidebarMenuFlyoutContent must be used within a SidebarMenuFlyout.");
+  }
+  return context;
+}
+
+/**
+ * A menu item's pages beside a folded sidebar. On hover or keyboard focus of the item's button, a panel opens to its
+ * right with the item's name and its pages, so every page stays one step away when the sidebar is only icons. The
+ * panel sits right after the button in the page (not in a portal), so Tab moves from the button into its links.
+ * On an unfolded sidebar and on a phone it renders nothing of its own.
+ */
+function SidebarMenuFlyout({ children }: { children?: React.ReactNode }) {
+  const { state, isMobile } = useSidebar();
+  const enabled = state === "collapsed" && !isMobile;
+  const [open, setOpen] = React.useState(false);
+  const anchor = React.useRef<HTMLElement | null>(null);
+  const id = React.useId();
+  const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const keep = React.useCallback(() => clearTimeout(timer.current), []);
+  const show = React.useCallback(() => {
+    clearTimeout(timer.current);
+    setOpen(true);
+  }, []);
+  // A short wait, so the pointer can cross the gap between the button and the panel.
+  const hide = React.useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setOpen(false), 150);
+  }, []);
+  React.useEffect(() => () => clearTimeout(timer.current), []);
+  React.useEffect(() => {
+    if (!enabled) setOpen(false);
+  }, [enabled]);
+  const value = React.useMemo(() => ({ enabled, id, anchor, show, hide, keep }), [enabled, id, show, hide, keep]);
+
+  return (
+    <SidebarMenuFlyoutContext.Provider value={value}>
+      <PopoverPrimitive.Root open={enabled && open} onOpenChange={setOpen}>
+        {children}
+      </PopoverPrimitive.Root>
+    </SidebarMenuFlyoutContext.Provider>
+  );
+}
+
+/**
+ * The item's own button (usually a `SidebarMenuButton`): it keeps its click, its look and its `data-slot`, and its
+ * hover or focus opens the flyout.
+ */
+function SidebarMenuFlyoutTrigger({
+  onPointerEnter,
+  onPointerLeave,
+  onFocus,
+  onKeyDown,
+  ...props
+}: React.ComponentProps<typeof PopoverPrimitive.Anchor>) {
+  const { enabled, id, anchor, show, hide } = useSidebarMenuFlyout();
+
+  return (
+    <PopoverPrimitive.Anchor
+      asChild
+      ref={anchor as React.Ref<HTMLDivElement>}
+      onPointerEnter={(event) => {
+        onPointerEnter?.(event);
+        if (enabled && event.pointerType !== "touch") show();
+      }}
+      onPointerLeave={(event) => {
+        onPointerLeave?.(event);
+        if (enabled) hide();
+      }}
+      onFocus={(event) => {
+        onFocus?.(event);
+        if (enabled) show();
+      }}
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        if (!enabled) return;
+        // Right arrow steps into the panel's first link; Escape is handled by the panel itself.
+        if (event.key === "ArrowRight") {
+          const first = document.getElementById(id)?.querySelector<HTMLElement>("a, button");
+          if (first) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+      }}
+      {...props}
+    />
+  );
+}
+
+/** The panel: the item's name, then its pages as `SidebarMenuFlyoutItem`s. */
+function SidebarMenuFlyoutContent({
+  className,
+  title,
+  children,
+  onPointerEnter,
+  onPointerLeave,
+  onFocusOutside,
+  ...props
+}: Omit<React.ComponentProps<typeof PopoverPrimitive.Content>, "title"> & {
+  /** The item's name, shown at the top of the panel and given to it as its accessible name. */
+  title: string;
+}) {
+  const { enabled, id, anchor, keep, hide } = useSidebarMenuFlyout();
+  if (!enabled) return null;
+
+  return (
+    <PopoverPrimitive.Content
+      id={id}
+      data-slot="sidebar-menu-flyout"
+      data-sidebar="menu-flyout"
+      role="group"
+      aria-label={title}
+      side="right"
+      align="start"
+      sideOffset={10}
+      collisionPadding={8}
+      onOpenAutoFocus={(event) => event.preventDefault()}
+      onCloseAutoFocus={(event) => event.preventDefault()}
+      onFocusOutside={(event) => {
+        onFocusOutside?.(event);
+        // Focus coming back to the item's own button keeps the panel open.
+        if (anchor.current?.contains(event.target as Node)) event.preventDefault();
+      }}
+      onPointerEnter={(event) => {
+        onPointerEnter?.(event);
+        keep();
+      }}
+      onPointerLeave={(event) => {
+        onPointerLeave?.(event);
+        hide();
+      }}
+      className={cn(
+        "z-50 flex min-w-48 max-w-64 flex-col gap-0.5 p-1.5 text-sm outline-hidden duration-100 data-[side=right]:slide-in-from-left-2 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        className,
+      )}
+      {...props}
+    >
+      <div data-slot="sidebar-menu-flyout-title" className="px-2 pt-1 pb-1.5">
+        {title}
+      </div>
+      <ul className="flex flex-col gap-0.5">{children}</ul>
+    </PopoverPrimitive.Content>
+  );
+}
+
+function SidebarMenuFlyoutItem({ className, ...props }: React.ComponentProps<"li">) {
+  return (
+    <li
+      data-slot="sidebar-menu-flyout-item"
+      data-sidebar="menu-flyout-item"
+      className={cn("relative", className)}
+      {...props}
+    />
+  );
+}
+
+/** A page link in the flyout. Mark the open page with `isActive` or `aria-current="page"`. */
+function SidebarMenuFlyoutButton({
+  asChild = false,
+  isActive = false,
+  className,
+  ...props
+}: React.ComponentProps<"a"> & {
+  asChild?: boolean;
+  isActive?: boolean;
+}) {
+  const Comp = asChild ? Slot.Root : "a";
+
+  return (
+    <Comp
+      data-slot="sidebar-menu-flyout-button"
+      data-sidebar="menu-flyout-button"
+      data-active={isActive}
+      className={cn(
+        "flex h-8 min-w-0 items-center gap-2 overflow-hidden rounded-md px-2 whitespace-nowrap ring-sidebar-ring outline-hidden focus-visible:ring-2 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
 export {
   Sidebar,
   SidebarContent,
@@ -641,6 +862,11 @@ export {
   SidebarMenuAction,
   SidebarMenuBadge,
   SidebarMenuButton,
+  SidebarMenuFlyout,
+  SidebarMenuFlyoutButton,
+  SidebarMenuFlyoutContent,
+  SidebarMenuFlyoutItem,
+  SidebarMenuFlyoutTrigger,
   SidebarMenuItem,
   SidebarMenuSkeleton,
   SidebarMenuSub,

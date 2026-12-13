@@ -16,6 +16,7 @@ import {
   TriangleAlert,
   Trash2,
   Users,
+  LayoutGrid,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@locksmith-hq/ui/accordion";
@@ -178,8 +179,14 @@ import {
   SidebarMenu,
   SidebarMenuBadge,
   SidebarMenuButton,
+  SidebarMenuFlyout,
+  SidebarMenuFlyoutButton,
+  SidebarMenuFlyoutContent,
+  SidebarMenuFlyoutItem,
+  SidebarMenuFlyoutTrigger,
   SidebarMenuItem,
   SidebarProvider,
+  SidebarTrigger,
 } from "@locksmith-hq/ui/sidebar";
 import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { Spinner } from "@locksmith-hq/ui/spinner";
@@ -1689,35 +1696,81 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     </Tooltip>,
   ],
   sidebar: [
-    "The pages of the console. The current page is a raised plate.",
-    <div className="h-64 w-60 overflow-hidden rounded-lg border">
-      <SidebarProvider className="min-h-0 h-full">
-        <Sidebar collapsible="none" className="w-full">
-          <SidebarContent>
-            <SidebarGroup>
-              <SidebarGroupLabel>payments</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  {(
-                    [
-                      ["Secrets", Lock, 8],
-                      ["Agents", Bot, 3],
-                      ["Grants", KeyRound, 15],
-                    ] as const
-                  ).map(([name, Icon, n], i) => (
-                    <SidebarMenuItem key={name}>
-                      <SidebarMenuButton isActive={i === 0}>
-                        <Icon /> {name}
-                      </SidebarMenuButton>
-                      <SidebarMenuBadge>{n}</SidebarMenuBadge>
-                    </SidebarMenuItem>
-                  ))}
+    "The pages of the console. The current page is a raised plate. Folded, the sidebar is a rail of icons: each one names itself in a tooltip, and a product lists its pages in a flyout beside the rail, on hover or keyboard focus. ⌘B (Ctrl+B) folds and unfolds it.",
+    <div className="flex gap-4">
+      <div className="h-64 w-60 overflow-hidden rounded-lg border">
+        <SidebarProvider className="min-h-0 h-full">
+          <Sidebar collapsible="none" className="w-full">
+            <SidebarContent>
+              <SidebarGroup>
+                <SidebarGroupLabel>payments</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {(
+                      [
+                        ["Secrets", Lock, 8],
+                        ["Agents", Bot, 3],
+                        ["Grants", KeyRound, 15],
+                      ] as const
+                    ).map(([name, Icon, n], i) => (
+                      <SidebarMenuItem key={name}>
+                        <SidebarMenuButton isActive={i === 0}>
+                          <Icon /> {name}
+                        </SidebarMenuButton>
+                        <SidebarMenuBadge>{n}</SidebarMenuBadge>
+                      </SidebarMenuItem>
+                    ))}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            </SidebarContent>
+          </Sidebar>
+        </SidebarProvider>
+      </div>
+      <div className="h-64 overflow-hidden rounded-lg border">
+        <SidebarProvider className="min-h-0 h-full" defaultOpen={false}>
+          <Sidebar collapsible="none" className="w-12">
+            <SidebarContent>
+              <SidebarGroup className="items-center">
+                <SidebarMenu className="items-center gap-1">
+                  <SidebarMenuItem>
+                    <SidebarTrigger />
+                  </SidebarMenuItem>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton asChild tooltip="Home" className="size-8 justify-center">
+                      <a href="#sidebar">
+                        <LayoutGrid />
+                        <span className="sr-only">Home</span>
+                      </a>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                  <SidebarMenuItem>
+                    <SidebarMenuFlyout>
+                      <SidebarMenuFlyoutTrigger>
+                        <SidebarMenuButton asChild className="size-8 justify-center">
+                          <a href="#sidebar">
+                            <KeyRound />
+                            <span className="sr-only">Secret Management</span>
+                          </a>
+                        </SidebarMenuButton>
+                      </SidebarMenuFlyoutTrigger>
+                      <SidebarMenuFlyoutContent title="Secret Management">
+                        {["Secrets", "Lifecycle", "Secret sharing"].map((page, i) => (
+                          <SidebarMenuFlyoutItem key={page}>
+                            <SidebarMenuFlyoutButton href="#sidebar" isActive={i === 0}>
+                              <span>{page}</span>
+                            </SidebarMenuFlyoutButton>
+                          </SidebarMenuFlyoutItem>
+                        ))}
+                      </SidebarMenuFlyoutContent>
+                    </SidebarMenuFlyout>
+                  </SidebarMenuItem>
                 </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          </SidebarContent>
-        </Sidebar>
-      </SidebarProvider>
+              </SidebarGroup>
+            </SidebarContent>
+          </Sidebar>
+        </SidebarProvider>
+      </div>
     </div>,
   ],
   tabs: [

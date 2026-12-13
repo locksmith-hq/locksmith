@@ -27,6 +27,8 @@ const EN = {
   nothingToShow: "Nothing to show.",
   actionsFor: (noun: string) => `Actions for selected ${noun}`,
   holdToConfirm: "Press and hold to confirm.",
+  hideSidebar: "Hide sidebar",
+  showSidebar: "Show sidebar",
 };
 
 export type Labels = typeof EN;

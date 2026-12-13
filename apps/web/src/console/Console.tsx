@@ -1086,8 +1086,9 @@ export function Console() {
       holdsReadAt.current = Date.now();
       write(
         (r) => r.holds(),
+        // Only an answer from the API replaces the holds: without one, a paused workspace stays shown as paused.
         (now) => now && changeHolds(now),
-        () => {}, // a missed read keeps what is shown; the next page or focus tries again
+        () => {}, // a failed read keeps what is shown; the next page or focus tries again
       );
     };
     reread();

@@ -1207,13 +1207,15 @@ export const remote = {
   },
   /**
    * The workspace's live holds, read again. A hold placed or lifted while the page is open (by billing, a quarantine,
-   * another admin) shows up without a reload. An API older than workspace holds answers none: keep what the console had.
+   * another admin) shows up without a reload. Undefined when the API did not answer (an API older than workspace
+   * holds, or a failed read): the console then keeps what it shows, the agents pause included.
    */
-  async holds(): Promise<WorkspaceHold[]> {
-    seed.holds.items = await Promise.resolve()
+  async holds(): Promise<WorkspaceHold[] | undefined> {
+    const now = await Promise.resolve()
       .then(() => api!.listHolds())
-      .catch(() => seed.holds.items);
-    return seed.holds.items;
+      .catch(() => undefined);
+    if (now) seed.holds.items = now;
+    return now;
   },
   /** Lifts an admin hold; answers the workspace's live holds. */
   async liftHold(key: string): Promise<WorkspaceHold[]> {

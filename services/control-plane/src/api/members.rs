@@ -1193,21 +1193,25 @@ async fn invite_access(
 ) -> Result<InviteAccess, ApiError> {
     let mut access = InviteAccess::default();
     for g in groups {
-        let id = PublicKind::Group
-            .resolve_input(c, g, "`groups` names a group that is not in this workspace")
-            .await?;
+        let id = body_id(
+            c,
+            PublicKind::Group,
+            g,
+            "`groups` names a group that is not in this workspace",
+        )
+        .await?;
         if !access.groups.contains(&id) {
             access.groups.push(id);
         }
     }
     for p in projects {
-        let id = PublicKind::Project
-            .resolve_input(
-                c,
-                &p.project_id,
-                "`projects` names a project that is not in this workspace",
-            )
-            .await?;
+        let id = body_id(
+            c,
+            PublicKind::Project,
+            &p.project_id,
+            "`projects` names a project that is not in this workspace",
+        )
+        .await?;
         if access.projects.iter().any(|x| x.project == id) {
             return Err(ApiError::validation("`projects` names a project twice"));
         }
@@ -1232,6 +1236,20 @@ async fn invite_access(
         ));
     }
     Ok(access)
+}
+
+/// An id in a request body: the edge layer has already turned a public id into its uuid ([`crate::public_id_layer`]);
+/// a caller that reaches the handler without it names the row by public id.
+async fn body_id(
+    c: &mut PgConnection,
+    kind: PublicKind,
+    s: &str,
+    message: &str,
+) -> Result<Uuid, ApiError> {
+    match Uuid::parse_str(s) {
+        Ok(id) => Ok(id),
+        Err(_) => kind.resolve_input(c, s, message).await,
+    }
 }
 
 const INVITE_FOOTER: &str = "Locksmith sent this because an owner or admin of a Locksmith workspace invited this \

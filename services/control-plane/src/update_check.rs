@@ -200,8 +200,8 @@ async fn fetch(client: &reqwest::Client) -> Result<Vec<u8>, &'static str> {
 }
 
 /// The newest release in `releases` that is newer than `current`. A pre-release counts only while the running
-/// server is itself a pre-release or below 1.0 (every 0.x release is a pre-release on GitHub). A version with a
-/// pre-release suffix (`0.2.0-rc.1`, a release candidate) is offered only to a server that runs one itself.
+/// server is itself a pre-release or below 1.0 (every 0.x release is a pre-release on GitHub). A release candidate
+/// (`0.2.0-rc.1`, for a staging soak) is offered only to a server that runs a pre-release itself.
 fn newest(current: &semver::Version, releases: &[Release]) -> Option<Newer> {
     let betas = !current.pre.is_empty() || current.major == 0;
     releases
@@ -211,7 +211,7 @@ fn newest(current: &semver::Version, releases: &[Release]) -> Option<Newer> {
             let v = semver::Version::parse(r.tag_name.strip_prefix('v')?).ok()?;
             Some((v, r))
         })
-        .filter(|(v, _)| v.pre.is_empty() || !current.pre.is_empty())
+        .filter(|(v, _)| !v.pre.as_str().starts_with("rc") || !current.pre.is_empty())
         .filter(|(v, _)| v > current)
         .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|(v, r)| Newer {

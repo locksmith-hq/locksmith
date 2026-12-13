@@ -162,6 +162,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_servers::access_map))
         .routes(routes!(mcp_servers::rules_across))
         .routes(routes!(mcp_servers::decisions))
+        .routes(routes!(mcp_servers::check_spec))
         .routes(routes!(projects::roles))
         .routes(routes!(projects::create, projects::list))
         .routes(routes!(

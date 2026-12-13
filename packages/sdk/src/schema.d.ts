@@ -346,6 +346,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/mcp-checks/{check_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An MCP server about to be connected, for the gateway to try first (gateway only) */
+        get: operations["get_mcp_server_check"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/mcp/agent-calls": {
         parameters: {
             query?: never;
@@ -4519,6 +4536,22 @@ export interface components {
             server: components["schemas"]["McpServerRef"];
             tools: components["schemas"]["ToolAnswer"][];
         };
+        /**
+         * @description The MCP server an owner or admin is connecting, for the gateway to try before it is saved. Ids, the address and
+         *     the header shape only: never the secret.
+         */
+        McpServerCheck: {
+            /** Format: uuid */
+            check_id: string;
+            header: string | null;
+            /** Format: uuid */
+            secret_id: string | null;
+            /** @description Holds `{secret}` once; never the secret. */
+            template: string | null;
+            url: string;
+            /** Format: int32 */
+            version: number | null;
+        };
         /** @description Set or remove a custom server's logo. */
         McpServerIcon: {
             /** @description A base64 PNG, JPEG or WebP data URL of at most 64 KB; `null` removes it. */
@@ -7928,6 +7961,39 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    get_mcp_server_check: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Check id */
+                check_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address and credential shape to try */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerCheck"];
+                };
+            };
+            /** @description No such check waiting in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

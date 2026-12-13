@@ -18,7 +18,11 @@ const PIN: &str = "/internal/v1/gateway/org-bindings/pin";
 const MISSING: &str = "00000000-0000-4000-8000-000000000000";
 
 async fn world() -> World {
-    World::start_with(|s| s.with_service_token(ServiceToken::new(SecretString::from(TOKEN)))).await
+    World::start_with(|s| {
+        s.with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
+            .with_mcp_check(std::sync::Arc::new(common::mcp::FakeCheck::default()))
+    })
+    .await
 }
 
 struct Org {

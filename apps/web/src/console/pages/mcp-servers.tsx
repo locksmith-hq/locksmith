@@ -3,7 +3,7 @@
 // which tools: allow, allow after a person approves the call, or deny. No rule means no access.
 // Addresses: #/access/mcp-servers, and #/access/mcp-servers/<id>/<tab> for one server.
 import { DocsLink } from "../docs";
-import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
@@ -15,6 +15,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@l
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@locksmith-hq/ui/item";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
+import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import {
   Sheet,
@@ -467,7 +468,16 @@ function GrantMaxField({
 // ---------------------------------------------------------------------------------------------------------------
 // Connect
 
-/** Connect a catalog server (`entry`) or a custom one (`entry` null). */
+/** An API detail as a sentence: capital first letter, full stop. */
+function sentence(text: string): string {
+  const t = text.trim();
+  if (!t) return t;
+  const s = t.charAt(0).toUpperCase() + t.slice(1);
+  return /[.!?]$/.test(s) ? s : `${s}.`;
+}
+
+/** Connect a catalog server (`entry`) or a custom one (`entry` null). The API saves it only after the gateway
+ * signed in and listed its tools. */
 function ConnectSheet({
   entry,
   servers,
@@ -519,8 +529,10 @@ function ConnectSheet({
               {title}
             </SheetTitle>
             <SheetDescription>
-              Agents reach it through the gateway, which signs in for them. Nobody can use it until you add a rule.
+              The gateway signs in and lists the server's tools first; it is saved only if that works. Agents reach it
+              through the gateway, and nobody can use it until you add a rule.
             </SheetDescription>
+            <DocsLink topic="mcp" />
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
             {!entry && (
@@ -599,13 +611,15 @@ function ConnectSheet({
             <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
             {failed && (
               <Alert variant="destructive">
-                <AlertDescription>{failed}</AlertDescription>
+                <AlertTitle>Couldn't connect</AlertTitle>
+                <AlertDescription>{sentence(failed)}</AlertDescription>
               </Alert>
             )}
           </SheetBody>
           <SheetFooter className="flex-row border-t">
             <Button type="submit" disabled={busy}>
-              {entry ? "Connect" : "Add server"}
+              {busy ? <Spinner /> : null}
+              {busy ? "Checking…" : entry ? "Connect" : "Add server"}
             </Button>
             <Button variant="outline" type="button" onClick={onClose}>
               Cancel

@@ -27,6 +27,7 @@ use crate::auth::{OrgBinding, ServiceToken};
 use crate::db::Database;
 use crate::issuer_admin::IssuerAdmin;
 use crate::kms::DekWrapper;
+use crate::mcp_check::McpCheck;
 use crate::mcp_endpoint::{self, McpEndpoint};
 use crate::notify::mailer::Mailer;
 use crate::problem::ApiError;
@@ -157,6 +158,7 @@ pub struct AppState {
     sign_in_policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
+    mcp_check: Option<Arc<dyn McpCheck>>,
     ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
     ca_signer: Option<Arc<dyn crate::pki::CaSigner>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
@@ -190,6 +192,7 @@ impl AppState {
             sign_in_policy: Arc::new(crate::sign_in_policy::OpenSignIn),
             seal_keys: None,
             share_rewrap: None,
+            mcp_check: None,
             ca_keys: None,
             ca_signer: None,
             sync_runner: None,
@@ -390,6 +393,16 @@ impl AppState {
 
     pub fn share_rewrap(&self) -> Option<&Arc<dyn ShareRewrap>> {
         self.share_rewrap.as_ref()
+    }
+
+    /// The gateway that tries an MCP server before it is saved (CV-1). Without one, no server can be connected.
+    pub fn with_mcp_check(mut self, check: Arc<dyn McpCheck>) -> Self {
+        self.mcp_check = Some(check);
+        self
+    }
+
+    pub fn mcp_check(&self) -> Option<&Arc<dyn McpCheck>> {
+        self.mcp_check.as_ref()
     }
 
     /// Where certificate authority keys are made (the core). Without one, making an authority answers `503`.

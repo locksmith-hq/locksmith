@@ -324,6 +324,10 @@ pub mod kind {
     pub const MCP_SERVER_ADDED: Code = Code::new("mcp.server_added");
     pub const MCP_SERVER_CHANGED: Code = Code::new("mcp.server_changed");
     pub const MCP_SERVER_REMOVED: Code = Code::new("mcp.server_removed");
+    /// The gateway tried an MCP server with its credential before it was saved (Connect) or to check it: outcome
+    /// `ok` or `error`, `secret_id` when the credential has one, `server_id` once saved, and `reason` (the gateway's
+    /// fixed slug) when it failed. Never the URL, header or template.
+    pub const MCP_SERVER_CHECKED: Code = Code::new("mcp.server_checked");
     /// An admin or steward set a tool's risk: `server_id`, `tool` and `risk`.
     pub const MCP_TOOL_REVIEWED: Code = Code::new("mcp.tool_reviewed");
     /// An access rule was added or removed: `server_id`, `rule_id`, `subject` (its kind), the subject's id
@@ -488,6 +492,7 @@ pub mod kind {
         MCP_SERVER_ADDED,
         MCP_SERVER_CHANGED,
         MCP_SERVER_REMOVED,
+        MCP_SERVER_CHECKED,
         MCP_TOOL_REVIEWED,
         MCP_RULE_ADDED,
         MCP_RULE_REMOVED,

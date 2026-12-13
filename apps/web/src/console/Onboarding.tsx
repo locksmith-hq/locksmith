@@ -131,8 +131,8 @@ const TOURS: Record<string, TourStep[]> = {
     at(ACT, "Invite", "Send an invite link with a role."),
   ],
   "sign-in": [
-    at(HEAD, "Sign-in", "Rules for everyone who signs in to this workspace."),
-    at('main [role="switch"]', "Turn it on", "Require it here."),
+    at(HEAD, "Authentication", "Sign-in methods and 2FA for everyone in this workspace."),
+    at('main [role="switch"][aria-label="Require 2FA"]', "Require 2FA", "Turn it on here."),
   ],
   audit: [
     at(HEAD, "Audit log", "Every change and every agent call. Any edit to the log shows."),

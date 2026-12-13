@@ -59,7 +59,8 @@ Each server shows a status in the list and on its page:
 
 The gateway checks every server that is on once a day. An agent listing a server's tools through the gateway also
 counts as a check that worked. Owners, admins and the server's stewards can choose **Check now** on its page. Each
-check is in the audit log.
+check is in the audit log. While the workspace is on hold (agents paused, for example), the daily check waits and
+sends no credential.
 
 ## Review each tool's risk
 

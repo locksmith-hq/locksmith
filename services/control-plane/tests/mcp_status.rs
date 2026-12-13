@@ -194,3 +194,66 @@ async fn the_daily_job_checks_each_server_that_is_on_and_waits_a_day() {
         .unwrap();
     assert!(last.1.contains("control_plane"), "{last:?}");
 }
+
+/// Two edges of the daily job: an org whose only server was off leaves the queue, and turning the server back on
+/// puts it back; and while a hold stops agents, the job sends no credential and tries the org again later.
+#[tokio::test]
+async fn the_daily_job_comes_back_for_a_server_turned_on_and_waits_out_a_hold() {
+    let check = Arc::new(FakeCheck::default());
+    let w = world_checked(check.clone()).await;
+    let x = workspace(&w, "daily-edges").await;
+    let [s1, _, _] = x.secrets;
+    let server = connect(&w, x.id, custom("linear", s1)).await;
+    let olga = || as_in(&w, "olga", x.id);
+    let job = Recheck::new(
+        w.pg.app_db(PoolSettings::default()),
+        check.clone() as Arc<dyn ls_control_plane::mcp_check::McpCheck>,
+    );
+    let due = || async {
+        let mut c = w.pg.admin().await;
+        sql::query_scalar::<_, Option<f64>>(
+            "SELECT (extract(epoch FROM due_at - now()) / 3600)::float8 FROM mcp_server_check_jobs WHERE org_id = $1",
+        )
+        .bind(x.id)
+        .fetch_one(&mut c)
+        .await
+        .unwrap()
+    };
+    let make_due = || async {
+        let mut c = w.pg.admin().await;
+        sql::query("UPDATE mcp_server_check_jobs SET due_at = now() WHERE org_id = $1")
+            .bind(x.id)
+            .execute(&mut c)
+            .await
+            .unwrap();
+    };
+
+    // Off, a pass finds nothing on and takes the org off the queue.
+    olga()
+        .patch(&format!("{SERVERS}/{server}"), json!({ "enabled": false }))
+        .await
+        .expect(StatusCode::OK);
+    make_due().await;
+    assert_eq!(job.run_pass().await.checked, 0);
+    assert_eq!(due().await, None);
+    // On again: queued a day out.
+    olga()
+        .patch(&format!("{SERVERS}/{server}"), json!({ "enabled": true }))
+        .await
+        .expect(StatusCode::OK);
+    let hours = due().await.expect("queued again");
+    assert!((23.0..=24.1).contains(&hours), "{hours}");
+
+    // Agents paused: the pass checks nothing and comes back in about an hour.
+    olga()
+        .put("/v1/orgs/current/agent-pause", json!({ "paused": true }))
+        .await
+        .expect(StatusCode::OK);
+    make_due().await;
+    let before = check.ran.lock().unwrap().len();
+    let pass = job.run_pass().await;
+    assert_eq!((pass.orgs, pass.checked), (1, 0));
+    assert_eq!(check.ran.lock().unwrap().len(), before);
+    let hours = due().await.expect("tried again later");
+    assert!((0.9..=1.1).contains(&hours), "{hours}");
+}

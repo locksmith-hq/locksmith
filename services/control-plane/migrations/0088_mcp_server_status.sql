@@ -52,8 +52,9 @@ BEGIN
     RETURN NULL;
 END
 $$;
-CREATE TRIGGER mcp_server_check_enqueue AFTER INSERT ON mcp_servers
-    FOR EACH ROW EXECUTE FUNCTION mcp_server_check_enqueue();
+-- A server turned back on queues its org again too: a pass over an org with no server on leaves it unqueued.
+CREATE TRIGGER mcp_server_check_enqueue AFTER INSERT OR UPDATE OF enabled ON mcp_servers
+    FOR EACH ROW WHEN (NEW.enabled) EXECUTE FUNCTION mcp_server_check_enqueue();
 
 -- Servers connected before this migration were never checked: their orgs are due at once. As the bootstrap login
 -- this sees every row; a later run as locksmith_owner sees none under FORCE RLS and changes nothing.

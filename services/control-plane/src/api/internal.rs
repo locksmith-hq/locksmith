@@ -188,6 +188,9 @@ pub struct ActiveGrant {
     /// The secret's public id (`sec_...`): what an agent and its user see and type.
     pub secret_public_id: String,
     pub secret_name: String,
+    /// The secret's project and environment, by name, so two keys with one name can be told apart.
+    pub project_name: String,
+    pub environment_name: String,
     pub mode: GrantMode,
     /// The allow-list of a `delegate` grant; `null` for `relay`.
     pub scope: Option<GrantScope>,
@@ -267,7 +270,10 @@ pub async fn agent_grants(
                      ORDER BY s.id, g.expires_at DESC NULLS FIRST)) x \
                      CROSS JOIN LATERAL (SELECT max(v.version) AS current_version FROM secret_versions v \
                        WHERE v.secret_id = x.secret_id) cv \
-                     CROSS JOIN LATERAL (SELECT p.public_id AS secret_public_id FROM secrets p \
+                     CROSS JOIN LATERAL (SELECT p.public_id AS secret_public_id, pr.name AS project_name, \
+                       en.name AS environment_name FROM secrets p \
+                       JOIN projects pr ON pr.org_id = p.org_id AND pr.id = p.project_id \
+                       JOIN environments en ON en.org_id = p.org_id AND en.id = p.environment_id \
                        WHERE p.id = x.secret_id) sp \
                      ORDER BY x.id, x.secret_id"
                 ))
@@ -280,6 +286,8 @@ pub async fn agent_grants(
                         secret_id: r.try_get("secret_id")?,
                         secret_public_id: r.try_get("secret_public_id")?,
                         secret_name: r.try_get("secret_name")?,
+                        project_name: r.try_get("project_name")?,
+                        environment_name: r.try_get("environment_name")?,
                         mode: GrantMode::parse(r.try_get::<&str, _>("mode")?)?,
                         scope: scope_from_row(r)?,
                         expires_at: optional_utc(r, "expires_at")?,

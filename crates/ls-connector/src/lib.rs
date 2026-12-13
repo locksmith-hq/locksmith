@@ -309,17 +309,26 @@ const PROBLEM_URN: &str = "urn:locksmith:problem:";
 /// The gateway's answer while an admin has paused every agent of the org (T8).
 pub const AGENTS_PAUSED: &str = "agents_paused";
 
-/// Why every call fails while a workspace hold stops agents: the same words for sign-in and for
-/// every gateway call.
-const WORKSPACE_HELD_HINT: &str = " (this workspace is on hold: an admin or a plan limit has \
-     stopped agents for now; an admin can see why and lift it in the console)";
+/// What a hold reads as: the hold first, then the code, so `smith relay` says the workspace is on hold instead of
+/// leading with an HTTP status (self-host trial 8).
+const WORKSPACE_HELD: &str = "this workspace is on hold: an admin or a plan limit has stopped agents for \
+     now; an admin can see why and lift it in the console";
 
 fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
+    let held =
+        status.as_u16() == 423 || (status.as_u16() == 403 && error_slug(body) == "workspace_held");
+    if held {
+        return Error {
+            kind: ErrorKind::Failure,
+            message: format!(
+                "{what} refused: {WORKSPACE_HELD} ({} {})",
+                status.as_u16(),
+                error_slug(body)
+            ),
+        };
+    }
     let hint = match status.as_u16() {
         401 => " (token or enrollment secret not accepted)",
-        // Sign-in answers a hold `423`; the gateway answers the agent's calls `403 workspace_held`.
-        423 => WORKSPACE_HELD_HINT,
-        403 if error_slug(body) == "workspace_held" => WORKSPACE_HELD_HINT,
         403 if error_slug(body) == "agent_blocked" => {
             " (an admin blocked this agent; an admin can unblock it on the Agents page)"
         }
@@ -801,8 +810,8 @@ mod tests {
         assert_eq!(
             relay_held.message,
             format!(
-                "grants failed: 403 workspace_held{}",
-                super::WORKSPACE_HELD_HINT
+                "grants refused: {} (403 workspace_held)",
+                super::WORKSPACE_HELD
             )
         );
         let held = super::http_fail(
@@ -812,7 +821,7 @@ mod tests {
         );
         assert!(
             held.message
-                .starts_with("login failed: 423 workspace-held (this workspace is on hold"),
+                .starts_with("login refused: this workspace is on hold"),
             "{}",
             held.message
         );

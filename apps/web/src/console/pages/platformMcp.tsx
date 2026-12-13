@@ -1,4 +1,5 @@
-// MCP: how AI tools connect to Locksmith, in three layers with very different risk. Sample data; nothing is served.
+// MCP: how AI tools connect to Locksmith, in three layers with very different risk. The addresses are this install's
+// own (from /config.json); one it has not set up is said so, never shown as a sample (self-host trial High 1).
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Card } from "@locksmith-hq/ui/card";
@@ -7,6 +8,7 @@ import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Fragment, useState } from "react";
 import { agents } from "../data";
+import { mcpAddresses } from "../agentLogin";
 import { Empty, Head, Icon, Switch, ago, plural, type PageProps, TabLoader, warn } from "../kit";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Gallery, Logo, integrationFor } from "./mcpConnect";
@@ -24,11 +26,28 @@ import { write } from "../live";
 import "../settings.css";
 import "./platform.css";
 
-const HUB_URL = "https://mcp.locksmith.example/hub";
-const AGENT_URL = "https://mcp.locksmith.example/agent";
 const LAYERS: Layer[] = ["hub", "agent", "local"];
 const NAME: Record<Layer, string> = { hub: "Hub MCP", agent: "Agent MCP", local: "Local MCP" };
-const ADDRESS: Record<Layer, string> = { hub: HUB_URL, agent: AGENT_URL, local: "smith mcp" };
+/** Where a client connects to each layer on this install; `undefined` when the install has not set it up. */
+const address = (layer: Layer): string | undefined => (layer === "local" ? "smith mcp" : mcpAddresses()[layer]);
+/** What an admin sets so a layer gets an address. */
+const NOT_SET: Record<"hub" | "agent", string> = {
+  hub: "The Hub MCP is not set up on this install yet. An admin turns it on by setting LOCKSMITH_MCP_RESOURCE_URL to the public address of the server's /mcp, with sign-in set up.",
+  agent:
+    "The console does not know this install's gateway address yet. An admin sets LOCKSMITH_GATEWAY_URL to the address agents reach the gateway at; tools then connect to its /mcp.",
+};
+
+/** The gallery of tools for a layer, or a note on what to set when the install has no address for it yet. */
+function ConnectGallery({ layer }: { layer: Layer }) {
+  const url = address(layer);
+  if (url === undefined && layer !== "local")
+    return (
+      <Alert>
+        <AlertDescription>{NOT_SET[layer]}</AlertDescription>
+      </Alert>
+    );
+  return <Gallery where={layer === "agent" ? "cloud" : layer} url={url ?? "smith mcp"} />;
+}
 const LEDE: Record<Layer, string> = {
   hub: "Lets a user's AI assistant read and manage Locksmith with that user's own permissions. It never returns a secret value.",
   agent:
@@ -119,7 +138,7 @@ function Overview() {
       <p className="pf-lead">
         Pick your tool. Coding tools and chat apps sign in as you and can use only the secrets you can.
       </p>
-      <Gallery where="cloud" url={AGENT_URL} />
+      <ConnectGallery layer="agent" />
 
       <h2 className="pf-h">
         Connected now <span className="n">{clients.length}</span>
@@ -225,10 +244,17 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
           title={layer === "local" ? "Command" : "Address"}
           about={
             <span className="pf-wrap">
-              <code>{ADDRESS[layer]}</code>
-              {layer === "local"
-                ? " starts on the developer's machine and talks to the desktop app."
-                : " Clients connect here over HTTPS."}
+              {layer === "local" ? (
+                <>
+                  <code>smith mcp</code> starts on the developer's machine and talks to the desktop app.
+                </>
+              ) : address(layer) === undefined ? (
+                "Not set up on this install yet. See below."
+              ) : (
+                <>
+                  <code>{address(layer)}</code> Clients connect here over HTTPS.
+                </>
+              )}
             </span>
           }
         />
@@ -263,7 +289,7 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
       </Card>
 
       <h2 className="pf-h">Connect a tool</h2>
-      <Gallery where={layer === "agent" ? "cloud" : layer} url={ADDRESS[layer]} />
+      <ConnectGallery layer={layer} />
 
       <h2 className="pf-h">
         Tools{" "}

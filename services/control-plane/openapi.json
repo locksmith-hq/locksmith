@@ -208,6 +208,9 @@
               "null"
             ]
           },
+          "environment_name": {
+            "type": "string"
+          },
           "expires_at": {
             "description": "`null` when the grant does not expire. The gateway must still refuse it at or after this\ntime, even while cached.",
             "format": "date-time",
@@ -222,6 +225,10 @@
           },
           "mode": {
             "$ref": "#/components/schemas/GrantMode"
+          },
+          "project_name": {
+            "description": "The secret's project and environment, by name, so two keys with one name can be told apart.",
+            "type": "string"
           },
           "scope": {
             "oneOf": [
@@ -251,6 +258,8 @@
           "secret_id",
           "secret_public_id",
           "secret_name",
+          "project_name",
+          "environment_name",
           "mode"
         ],
         "type": "object"
@@ -2746,6 +2755,17 @@
             "$ref": "#/components/schemas/OrgRole",
             "description": "The role the invite gives."
           },
+          "sign_in": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InviteSignIn",
+                "description": "`single_sign_on` when the workspace lets this person in only through its single sign-on, so the page offers\nno other way to make an account. Absent otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "workspace": {
             "description": "The name of the workspace the invite is to, as the invite email names it.",
             "type": "string"
@@ -2775,6 +2795,13 @@
           "role"
         ],
         "type": "object"
+      },
+      "InviteSignIn": {
+        "description": "The only way an invited person may sign in, when the workspace allows just one.",
+        "enum": [
+          "single_sign_on"
+        ],
+        "type": "string"
       },
       "IssuedCertificate": {
         "description": "A certificate an authority issued.",
@@ -2943,6 +2970,8 @@
           "workspace.held",
           "workspace.released",
           "audit_stream.failing",
+          "agent.quarantined",
+          "certificate.expiring",
           "notification.test"
         ],
         "type": "string"

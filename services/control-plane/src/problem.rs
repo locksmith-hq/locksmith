@@ -192,6 +192,16 @@ impl ApiError {
         )
     }
 
+    /// `403`, the same type as [`Self::not_invited`]: someone with an account on a self-hosted install who is not a
+    /// member of its workspace now, such as a user an admin or the company's directory removed. Not told they were
+    /// never invited (self-host trial 16).
+    pub fn not_a_member_now() -> Self {
+        Self::new(
+            Kind::NotInvited,
+            "You are not a member of this workspace now. If you should have access, ask an admin to add you back or to send you a new invite.",
+        )
+    }
+
     /// `403`: the person is in the org, but their role does not allow this.
     /// `403`: enter the code sent by email first (`POST /v1/me/sign-in-code`).
     pub fn second_step_required() -> Self {
@@ -226,6 +236,15 @@ impl ApiError {
 
     pub fn forbidden() -> Self {
         Self::bare(Kind::Forbidden)
+    }
+
+    /// `403` for a change only a workspace owner or admin may make, saying so (self-host trial 8: a member who filled
+    /// a whole form got a bare "Forbidden").
+    pub fn owner_or_admin_only() -> Self {
+        Self::new(
+            Kind::Forbidden,
+            "Only an owner or admin of this workspace can do this.",
+        )
     }
 
     /// `409` with a fixed reason.

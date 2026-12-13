@@ -351,7 +351,7 @@ export function Settings({
           <Card variant="panel" className="panel block" role="region" aria-label="Single sign-on">
             <SettingRow
               title="Identity provider"
-              about="OIDC or SAML, such as Okta, Microsoft Entra ID or Google Workspace."
+              about="An OpenID Connect (OIDC) provider, such as Okta, Microsoft Entra ID or Google Workspace."
               badge={
                 <>
                   <GateBadge feature="sso" /> <DocsLink topic="sso" />

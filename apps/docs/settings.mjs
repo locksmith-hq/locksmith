@@ -304,7 +304,7 @@ export const settings = [
     group: "server",
     default: "unset: `/mcp` answers 401",
     meaning:
-      "The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. Needs the `LOCKSMITH_OIDC_*` settings.",
+      "The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. The console shows it as the Hub MCP's address. Needs the `LOCKSMITH_OIDC_*` settings.",
   },
   {
     name: "LOCKSMITH_WEB_ORIGINS",

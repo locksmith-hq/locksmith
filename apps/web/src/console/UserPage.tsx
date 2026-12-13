@@ -27,7 +27,7 @@ import type { Agent, Member, ProjectRole, Session, UserProject } from "./data";
 import * as seed from "./data";
 import { Crumbs, Head, ago } from "./kit";
 import { emailOfUser, isLive, remote, userIdOf } from "./live";
-import { offersUpgrade, useLocked } from "./plans";
+import { offersUpgrade, planFor, useLocked } from "./plans";
 import { selfHosted } from "./runtimeSettings";
 import { personOf } from "./Sessions";
 
@@ -317,7 +317,10 @@ function Groups({ groups }: { groups: string[] }) {
       {groups.length === 0 ? (
         <EmptyState kind="first-use" size="compact" title="This user is in no group">
           {locked ? (
-            <>Groups are part of the Team plan. {offersUpgrade() && <a href="#/upgrade">See the plans</a>}</>
+            <>
+              Groups are part of the {planFor("groups")} plan.{" "}
+              {offersUpgrade() && <a href="#/upgrade">See the plans</a>}
+            </>
           ) : (
             <>
               Add them to a group on the <a href="#/members/groups">Groups</a> tab.

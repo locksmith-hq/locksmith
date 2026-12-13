@@ -3198,6 +3198,7 @@ export interface components {
              *     secret has no version yet.
              */
             current_version?: number | null;
+            environment_name: string;
             /**
              * Format: date-time
              * @description `null` when the grant does not expire. The gateway must still refuse it at or after this
@@ -3207,6 +3208,8 @@ export interface components {
             /** Format: uuid */
             grant_id: string;
             mode: components["schemas"]["GrantMode"];
+            /** @description The secret's project and environment, by name, so two keys with one name can be told apart. */
+            project_name: string;
             scope?: components["schemas"]["GrantScope"] | null;
             /** Format: uuid */
             secret_id: string;
@@ -4142,6 +4145,7 @@ export interface components {
             email: string;
             /** @description The role the invite gives. */
             role: components["schemas"]["OrgRole"];
+            sign_in?: components["schemas"]["InviteSignIn"] | null;
             /** @description The name of the workspace the invite is to, as the invite email names it. */
             workspace: string;
         };
@@ -4151,6 +4155,11 @@ export interface components {
             project_id: string;
             role: components["schemas"]["ProjectRole"];
         };
+        /**
+         * @description The only way an invited person may sign in, when the workspace allows just one.
+         * @enum {string}
+         */
+        InviteSignIn: "single_sign_on";
         /** @description A certificate an authority issued. */
         IssuedCertificate: {
             ca_id: string;
@@ -4219,7 +4228,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "notification.test";
         /** @description An agent's right to use a key. */
         KmsGrant: {
             agent_id: string;

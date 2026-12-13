@@ -173,10 +173,22 @@ first_sign_in_complete() {
   kcadm get "authentication/flows/$FIRST_SIGN_IN/executions" -r locksmith --fields providerId,requirement --format csv \
     --noquotes 2>/dev/null | grep -qx 'idp-username-password-form,REQUIRED'
 }
+# The first field of the first CSV line on stdin whose second or third field is `$1`. Plain bash: the Keycloak
+# image has no awk (self-host trial 8).
+first_id_named() {
+  local id second third
+  while IFS=, read -r id second third _; do
+    if [ "$second" = "$1" ] || [ "$third" = "$1" ]; then
+      printf '%s\n' "$id"
+      return 0
+    fi
+  done
+  return 0
+}
 # The id of the execution of `$2` in flow `$1`, or of its sub-flow named `$2`.
 execution_id() {
   kcadm get "authentication/flows/$1/executions" -r locksmith --fields id,providerId,displayName --format csv \
-    --noquotes 2>/dev/null | awk -F, -v want="$2" '$2 == want || $3 == want { print $1; exit }'
+    --noquotes 2>/dev/null | first_id_named "$2"
 }
 requirement() {
   local id
@@ -207,12 +219,17 @@ keep_first_sign_in_flow() {
   if ! first_sign_in_complete; then
     local id
     id=$(kcadm get authentication/flows -r locksmith --fields id,alias --format csv --noquotes 2>/dev/null |
-      awk -F, -v want="$FIRST_SIGN_IN" '$2 == want { print $1; exit }')
+      first_id_named "$FIRST_SIGN_IN")
     if [ -n "$id" ]; then
       kcadm update realms/locksmith -s 'firstBrokerLoginFlow=first broker login' >/dev/null
       kcadm delete "authentication/flows/$id" -r locksmith >/dev/null
     fi
-    make_first_sign_in || { log "could not make the first single sign-on flow"; return 0; }
+    make_first_sign_in || { log "WARNING: could not make the first single sign-on flow"; return 0; }
+    # Checked again, so a flow that was only half made is never put in use and is reported.
+    if ! first_sign_in_complete; then
+      log "WARNING: the first single sign-on flow is incomplete, so Keycloak's own first sign-in page is used"
+      return 0
+    fi
     log "first single sign-on flow made"
   fi
   kcadm update realms/locksmith -s "firstBrokerLoginFlow=$FIRST_SIGN_IN" >/dev/null ||

@@ -1356,9 +1356,12 @@ export function LiveSettings(_: PageProps) {
           <div className="grid gap-4 sm:grid-cols-2">
             <PlanLine label="Keys" used={usage.keys} limit={usage.keysLimit} />
             <PlanLine label="Operations this month" used={usage.operations} limit={usage.operationsLimit} />
-            <p className="text-muted-foreground sm:col-span-2">
-              The operations count resets on {localDateTime(monthlyReset(NOW), { zone: true })}.
-            </p>
+            {/* No monthly cap (a self-hosted install): nothing resets, so no date is shown (self-host trial 8). */}
+            {usage.operationsLimit !== null && (
+              <p className="text-muted-foreground sm:col-span-2">
+                The operations count resets on {localDateTime(monthlyReset(NOW), { zone: true })}.
+              </p>
+            )}
           </div>
         ) : (
           <p className="text-muted-foreground">

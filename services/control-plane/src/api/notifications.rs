@@ -480,7 +480,7 @@ pub async fn channels(
 }
 
 /// Email alerts on or off for the whole org. Off switches every email rule off; on switches the
-/// default security kinds back on (pause, revoke, honey token).
+/// default security kinds back on (pause, revoke, decoy).
 #[utoipa::path(
     put,
     path = "/v1/notification-channels",

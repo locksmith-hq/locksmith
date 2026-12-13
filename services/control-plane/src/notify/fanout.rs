@@ -322,6 +322,31 @@ async fn payload(
             Some((k, id)) => object_name(&mut *c, org_id, &k, &id).await?,
             None => None,
         }
+    } else if kind == Kind::CertificateExpiring {
+        // The certificate by its common name (else its subject), or the authority by name.
+        let attrs: &str = ev.try_get("attrs")?;
+        match (id_attr(attrs, "certificate_id"), id_attr(attrs, "ca_id")) {
+            (Some(cert), _) => {
+                sql::query_scalar(
+                    "SELECT coalesce(nullif(common_name, ''), subject) FROM certificates \
+                     WHERE org_id = $1 AND id = $2",
+                )
+                .bind(org_id)
+                .bind(cert)
+                .fetch_optional(&mut *c)
+                .await?
+            }
+            (None, Some(ca)) => {
+                sql::query_scalar(
+                    "SELECT name FROM certificate_authorities WHERE org_id = $1 AND id = $2",
+                )
+                .bind(org_id)
+                .bind(ca)
+                .fetch_optional(&mut *c)
+                .await?
+            }
+            (None, None) => None,
+        }
     } else if kind == Kind::HoneyTriggered {
         // The decoy, by name.
         match &target {
@@ -340,6 +365,11 @@ async fn payload(
     let count = match kind {
         Kind::SessionRevoked => int_attr(ev.try_get("attrs")?, "sessions_revoked"),
         Kind::SecurityAlert => int_attr(ev.try_get("attrs")?, "count"),
+        Kind::AgentQuarantined => int_attr(ev.try_get("attrs")?, "sessions_revoked"),
+        Kind::CertificateExpiring => {
+            let attrs: &str = ev.try_get("attrs")?;
+            int_attr(attrs, "days_left").or_else(|| int_attr(attrs, "days_before"))
+        }
         _ => None,
     };
     // Gateway events: which secret (by name), the host the gateway recorded, and why it refused.
@@ -361,10 +391,20 @@ async fn payload(
             .then(|| ev.try_get::<String, _>("outcome").ok())
             .flatten();
         (secret, host_attr(attrs, "host"), reason)
+    } else if kind == Kind::CertificateExpiring {
+        // Which it is, as a code the words switch on: an authority when only `ca_id` is named.
+        let attrs: &str = ev.try_get("attrs")?;
+        let which =
+            if id_attr(attrs, "certificate_id").is_none() && id_attr(attrs, "ca_id").is_some() {
+                "authority"
+            } else {
+                "certificate"
+            };
+        (None, None, Some(which.to_owned()))
     } else if kind == Kind::AuditStreamFailing {
         // The destination, by host only.
         (None, host_attr(ev.try_get("attrs")?, "host"), None)
-    } else if kind == Kind::SecurityAlert {
+    } else if matches!(kind, Kind::SecurityAlert | Kind::AgentQuarantined) {
         // The rule, as a code the words switch on.
         let rule =
             code_attr(ev.try_get("attrs")?, "rule").filter(|r| ALERT_RULES.contains(&r.as_str()));

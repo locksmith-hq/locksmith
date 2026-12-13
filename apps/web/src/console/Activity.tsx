@@ -475,11 +475,14 @@ export function ActivityLog({
   scope,
   session,
   start,
+  startEmpty,
 }: {
   area?: AuditCategory;
   scope?: string[];
   session?: string;
   start?: FilterValue;
+  /** What the page says when nothing matches the filters it opened with (`start`), untouched. */
+  startEmpty?: [string, string];
 }) {
   const [f, setF] = useState<FilterValue>(start ?? {});
   const [text, setText] = useState("");
@@ -578,6 +581,10 @@ export function ActivityLog({
   const filtered = Object.keys(f).length > 0 || text.trim() !== "" || q.trim() !== "";
   // Nothing recorded at all: filters would have nothing to narrow, so the page says what will show up instead.
   const bare = !loading && events.length === 0 && !filtered;
+  // A view that opens with its own filters (Blocked) and finds nothing has nothing to clear: say what would show here.
+  const untouched =
+    start !== undefined && JSON.stringify(f) === JSON.stringify(start) && text.trim() === "" && q.trim() === "";
+  const quiet = !loading && events.length === 0 && untouched && startEmpty !== undefined;
   const [emptyTitle, emptyBody] = session
     ? ["No actions in this session", "What the agent does through the gateway in this session shows here."]
     : EMPTY[area ?? "all"];
@@ -617,6 +624,10 @@ export function ActivityLog({
         <p className="m-0 border-t border-border px-2.5 py-3 text-muted-foreground" role="status">
           Loading activity…
         </p>
+      ) : quiet ? (
+        <EmptyState size="compact" icon={<History />} title={startEmpty[0]}>
+          {startEmpty[1]}
+        </EmptyState>
       ) : events.length === 0 && filtered ? (
         <EmptyState kind="no-results" size="compact" title="No activity matches">
           Clear the filters or the search to see everything.
@@ -639,6 +650,10 @@ export function ActivityLog({
 
 /** The picks behind `#/access/activity/blocked`: every secret use the gateway refused (it was Allowed hosts' list). */
 const BLOCKED: FilterValue = { event: ["Secret use (gateway)"], outcome: ["Refused or failed"] };
+const BLOCKED_EMPTY: [string, string] = [
+  "Nothing was refused",
+  "When the gateway refuses an agent's use of a secret, it shows here.",
+];
 
 /**
  * The Agent Gateway's Activity page: what agents did through the gateway and the changes to agents, sessions, grants
@@ -658,7 +673,7 @@ export function Activity({ session, blocked }: { session?: string; blocked?: boo
         area="gateway"
         {...(project ? { scope: [project] } : {})}
         {...(session ? { session } : {})}
-        {...(blocked ? { start: BLOCKED } : {})}
+        {...(blocked ? { start: BLOCKED, startEmpty: BLOCKED_EMPTY } : {})}
       />
     </section>
   );

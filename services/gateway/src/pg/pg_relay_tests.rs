@@ -182,6 +182,8 @@ impl Harness {
                 secret_id: APP,
                 secret_public_id: None,
                 secret_name: "DB".to_owned(),
+                project_name: None,
+                environment_name: None,
                 mode: "relay".to_owned(),
                 expires_at: None,
                 current_version: None,

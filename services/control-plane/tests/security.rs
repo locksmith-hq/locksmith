@@ -403,7 +403,7 @@ async fn a_failing_audit_stream_reaches_the_owner_with_its_host() {
         "Audit streaming to siem.example.com is failing"
     );
     assert_eq!(items[0]["payload"]["host"], "siem.example.com");
-    assert_eq!(items[0]["payload"]["link"], "/settings");
+    assert_eq!(items[0]["payload"]["link"], "/settings/audit");
     assert_eq!(items[0]["level"], "action");
 }
 
@@ -521,4 +521,93 @@ async fn a_decoy_is_never_pinned_on_first_use_and_the_try_trips_it() {
     let trips: Vec<_> = l.iter().filter(|e| e.0 == "honey.triggered").collect();
     assert_eq!(trips.len(), 1);
     assert_eq!(trips[0].1, format!("agent:{}", s.agent));
+}
+
+#[tokio::test]
+async fn an_expiring_certificate_reaches_the_owner_with_its_days_left() {
+    let s = setup().await;
+    let expiring = |attrs: Attrs| Event {
+        kind: kind::CERTIFICATE_EXPIRING,
+        actor: Actor::Service(ls_audit::service::CONTROL_PLANE),
+        target: Some(Target::Org(s.bob.org)),
+        outcome: outcome::OK,
+        attrs,
+    };
+    ledger(
+        &s.w,
+        s.bob.org,
+        expiring(
+            Attrs::new()
+                .id(attr::CERTIFICATE_ID, Uuid::new_v4())
+                .int(attr::DAYS_LEFT, 14),
+        ),
+    )
+    .await;
+    ledger(
+        &s.w,
+        s.bob.org,
+        expiring(
+            Attrs::new()
+                .id(attr::CA_ID, Uuid::new_v4())
+                .int(attr::DAYS_LEFT, 3),
+        ),
+    )
+    .await;
+
+    let page = inbox(&s.w).await;
+    let items = of_kind(&page, "certificate.expiring");
+    assert_eq!(items.len(), 2, "{page}");
+    let titles: Vec<&str> = items.iter().filter_map(|i| i["title"].as_str()).collect();
+    assert!(
+        titles.contains(&"A certificate expires in 14 days"),
+        "{titles:?}"
+    );
+    assert!(
+        titles.contains(&"A certificate authority expires in 3 days"),
+        "{titles:?}"
+    );
+    for i in &items {
+        assert_eq!(i["payload"]["link"], "/app/certs/certificates");
+    }
+    let ca = items
+        .iter()
+        .find(|i| i["payload"]["reason"] == "authority")
+        .unwrap();
+    assert_eq!(ca["payload"]["count"], 3);
+    assert_eq!(ca["level"], "urgent");
+    let cert = items
+        .iter()
+        .find(|i| i["payload"]["reason"] == "certificate")
+        .unwrap();
+    assert_eq!(cert["level"], "action");
+}
+
+#[tokio::test]
+async fn a_quarantined_agent_reaches_the_owner() {
+    let s = setup().await;
+    let quarantined = Event {
+        kind: kind::AGENT_QUARANTINED,
+        actor: Actor::Service(ls_audit::service::SECURITY),
+        target: Some(Target::Org(s.bob.org)),
+        outcome: outcome::OK,
+        attrs: Attrs::new()
+            .code(attr::RULE, Code::new("denied_burst"))
+            .int(attr::SESSIONS_REVOKED, 2),
+    };
+    ledger(&s.w, s.bob.org, quarantined).await;
+
+    let page = inbox(&s.w).await;
+    let items = of_kind(&page, "agent.quarantined");
+    assert_eq!(items.len(), 1, "{page}");
+    assert_eq!(items[0]["title"], "An agent was quarantined");
+    assert!(
+        items[0]["body"]
+            .as_str()
+            .unwrap()
+            .starts_with("An automatic security response blocked it after a burst of refused requests and ended 2 of its sessions"),
+        "{}",
+        items[0]
+    );
+    assert_eq!(items[0]["payload"]["link"], "/access/agents");
+    assert_eq!(items[0]["level"], "urgent");
 }

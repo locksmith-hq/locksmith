@@ -38,6 +38,11 @@ pub struct Grant {
     #[serde(default)]
     pub secret_public_id: Option<String>,
     pub secret_name: String,
+    /// The secret's project and environment, by name; `None` from a control plane that does not report them.
+    #[serde(default)]
+    pub project_name: Option<String>,
+    #[serde(default)]
+    pub environment_name: Option<String>,
     pub mode: String,
     /// The allow-list of a `delegate` grant (D2); `None` for `relay`.
     #[serde(default)]
@@ -291,6 +296,11 @@ pub struct GrantView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_id: Option<String>,
     pub secret_name: String,
+    /// The secret's project and environment, so two keys with one name can be told apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
     pub mode: String,
     #[serde(with = "time::serde::rfc3339::option")]
     pub expires_at: Option<OffsetDateTime>,
@@ -317,6 +327,8 @@ pub(crate) fn grant_views(relay: &Relay, grants: Vec<Grant>) -> Vec<GrantView> {
             secret_id: g.secret_id,
             public_id: g.secret_public_id,
             secret_name: g.secret_name,
+            project: g.project_name,
+            environment: g.environment_name,
             mode: g.mode,
             expires_at: g.expires_at,
             current_version: g.current_version,
@@ -481,6 +493,8 @@ mod tests {
             secret_id,
             secret_public_id: None,
             secret_name: "S".to_owned(),
+            project_name: None,
+            environment_name: None,
             mode: mode.to_owned(),
             scope: None,
             expires_at,

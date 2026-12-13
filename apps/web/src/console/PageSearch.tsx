@@ -54,7 +54,7 @@ export function PageSearch({ entries }: { entries: Entry[] }) {
         open={open}
         onOpenChange={setOpen}
         title="Search pages and settings"
-        description="Type a page or a setting, such as SSO or licence."
+        description="Type a page or a setting, such as SSO or audit log."
       >
         <Command filter={matchScore}>
           <CommandInput placeholder="Search pages and settings" />

@@ -98,6 +98,7 @@ import {
   sampleCheck,
   sampleState,
   serverPatch,
+  slugify,
   subjectInText,
   subjectLabel,
   toolNotices,
@@ -582,6 +583,7 @@ function ConnectSheet({
           ),
   );
   const [tried, setTried] = useState(false);
+  const [slugEdited, setSlugEdited] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   const { all, offered } = useCredentialSecrets(servers);
@@ -647,7 +649,21 @@ function ConnectSheet({
               mono={false}
               value={f.displayName}
               error={errs.displayName}
-              onChange={(displayName) => set({ displayName })}
+              onChange={(displayName) =>
+                // A custom server's gateway address follows its name until someone edits the address itself
+                // (self-host trial 8). A catalog server's address comes from the catalog.
+                set(
+                  entry || slugEdited
+                    ? { displayName }
+                    : {
+                        displayName,
+                        slug: slugify(
+                          displayName,
+                          servers.map((x) => x.slug),
+                        ),
+                      },
+                )
+              }
             />
             {entry ? (
               <Field>
@@ -683,7 +699,10 @@ function ConnectSheet({
                   spellCheck={false}
                   autoComplete="off"
                   aria-invalid={!!errs.slug || undefined}
-                  onChange={(e) => set({ slug: e.target.value })}
+                  onChange={(e) => {
+                    setSlugEdited(true);
+                    set({ slug: e.target.value });
+                  }}
                 />
               </InputGroup>
               {errs.slug ? (

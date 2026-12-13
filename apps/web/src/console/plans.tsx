@@ -80,7 +80,7 @@ export const FEATURES = {
     plan: "Team",
     key: "saml_sso",
     title: "Single sign-on",
-    about: "Users sign in through your identity provider, with OIDC or SAML.",
+    about: "Users sign in through your identity provider, with OpenID Connect (OIDC).",
   },
   dynamic: {
     plan: "Enterprise",
@@ -200,7 +200,7 @@ export function useLocked(feature: Feature) {
 }
 
 /** The plan that brings a feature: on a self-hosted install every paid feature comes with an Enterprise licence. */
-const planFor = (feature: Feature): PlanId => (selfHosted() ? "Enterprise" : FEATURES[feature].plan);
+export const planFor = (feature: Feature): PlanId => (selfHosted() ? "Enterprise" : FEATURES[feature].plan);
 
 /** On a self-hosted build with a licence page, the link to it: where a licence that unlocks the feature is added. */
 export function LicenceLink({ variant = "outline" }: { variant?: "outline" | "default" }) {

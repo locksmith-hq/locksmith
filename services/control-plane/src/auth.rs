@@ -142,7 +142,7 @@ impl OrgBinding {
         if self.is_owner_or_admin() {
             Ok(())
         } else {
-            Err(ApiError::forbidden())
+            Err(ApiError::owner_or_admin_only())
         }
     }
 }
@@ -246,7 +246,7 @@ impl OrgBinding {
             let role = role.as_deref().and_then(OrgRole::parse);
             if role.is_none() && install.is_some() {
                 // Signed up once but not (or no longer) a member of the install's workspace.
-                return Err(ApiError::not_invited());
+                return Err(ApiError::not_a_member_now());
             }
             if role.is_none() && org_id != user.org_id {
                 return Err(ApiError::not_found());

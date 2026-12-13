@@ -1,6 +1,6 @@
 set positional-arguments
 
-ci: fmt lint test-rust test-web tree-check diagram-check docs-check public-check migration-guard
+ci: fmt lint test-rust test-web tree-check diagram-check docs-check public-check migration-guard dev-stack-check
 
 # Fast local check: fmt + lint only for files committed on this branch since `base`.
 # The full `just ci` runs in GitHub Actions on every PR.
@@ -82,6 +82,10 @@ public-check:
     scripts/public-check.test.sh
     scripts/public-check.sh
 
+# The dev-stack engine without Docker: preset discovery, the private-preset seam, port and single-stack refusals.
+dev-stack-check:
+    bash scripts/dev-stack.test.sh
+
 # Shipped database migrations must not change (add a new one). Compares against origin/main.
 migration-guard:
     scripts/check-migrations.test.sh
@@ -104,6 +108,10 @@ install-hooks:
 
 dev app:
     npm run build -w apps/{{app}}
+
+# Live-reload dev loop with presets; default `web`, `just dev-stack list` lists them, `--plan` only checks. See docs/dev-stack.md.
+dev-stack *args:
+    bash scripts/dev-stack.sh {{args}}
 
 # Build and install Locksmith.app (smith, locksmithd, locksmith-mcp, desktop) locally on macOS.
 desktop-install:

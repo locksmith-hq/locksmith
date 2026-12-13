@@ -31,6 +31,7 @@ Examples in code and docs use AWS's documented fake IDs (`123456789012`, `111122
 | Check | Where | Catches |
 |---|---|---|
 | `scripts/public-check.sh denylist` | `just public-check`, CI | Regexes in `scripts/public-denylist.txt`: SSO portal URLs, ECR and RDS endpoints, Cognito pool IDs, state bucket names, personal email |
+| `scripts/public-check.sh accounts` | `just public-check`, CI, `.githooks/pre-push` | Any 12-digit AWS account ID (in an ARN, ECR host, `account_id`, `<id>:role/`) that is not a documented fake in `scripts/public-aws-fake-ids.txt`; it needs no list of your real IDs |
 | `scripts/public-denylist.local` | your machine only (git-ignored) | Your real literal values, one per line: account IDs, directory IDs, hostnames |
 | gitleaks | CI, `just public-check` | Secret-shaped strings in files and history |
 | `.gitignore` | git | `*.tfstate`, `*.tfvars`, `*.tfplan`, `backend_override.tf`, `.env` |

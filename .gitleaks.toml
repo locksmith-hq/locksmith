@@ -1,0 +1,16 @@
+# Extends gitleaks' default rules. Each entry names one false positive and why it is safe; keep them narrow.
+title = "locksmith"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Dev-only values of the local stack; they protect nothing and the file says so."
+targetRules = ["generic-api-key"]
+paths = ['''infra/compose/\.env\.example$''']
+
+[[allowlists]]
+description = "A git push transcript in the site's mock terminal (a commit range, not a key)."
+targetRules = ["generic-api-key"]
+paths = ['''apps/site/src/content\.ts$''']
+regexes = ['''[0-9a-f]{7}\.\.[0-9a-f]{7}''']

@@ -489,7 +489,7 @@ pub async fn list_events(
             Box::pin(async move {
                 // Owners and admins read every event. A member reads the events of the projects
                 // they may open, the events about themselves and those about their own agents.
-                let restricted = !agent_rights::manages_workspace(&org);
+                let restricted = !org.manages_workspace();
                 let (visible, own_agents) = match org.user.filter(|_| restricted) {
                     Some(me) => (
                         agent_rights::visible_projects(c, &org, &access).await?,
@@ -754,7 +754,7 @@ pub async fn ledger(
     org: OrgBinding,
     params: Result<ApiQuery<AuditLedgerParams>, ApiError>,
 ) -> Result<Json<AuditLedgerPage>, ApiError> {
-    agent_rights::require_manager(&org)?;
+    org.require_manager()?;
     let ApiQuery(params) = params?;
     let limit = params.limit.unwrap_or(MAX_LEDGER_PAGE);
     if limit == 0 || limit > MAX_LEDGER_PAGE {

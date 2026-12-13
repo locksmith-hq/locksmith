@@ -221,7 +221,7 @@ pub async fn update_tool(
     ApiJson(input): ApiJson<McpToolSettingUpdate>,
 ) -> Result<Json<McpToolSetting>, ApiError> {
     // A switch applies to everyone in the workspace: owners and admins only.
-    agent_rights::require_manager(&org)?;
+    org.require_manager()?;
     let def = layer
         .tools()
         .into_iter()
@@ -323,7 +323,7 @@ pub async fn revoke_client(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                if !agent_rights::manages_workspace(&org) {
+                if !org.manages_workspace() {
                     require_own_client(c, &org, row_id).await?;
                 }
                 let row = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(

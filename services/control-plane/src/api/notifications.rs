@@ -19,7 +19,7 @@ use super::responses::{ReadErrors, WriteErrors};
 use super::{exists_or_404, utc};
 use crate::app::AppState;
 use crate::audit;
-use crate::auth::{OrgBinding, OrgRole};
+use crate::auth::OrgBinding;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::notify::{self, Channel, Kind, Level, Payload, describe, iso_millis};
 use crate::problem::{ApiError, Kind as Problem};
@@ -137,10 +137,7 @@ fn person(org: &OrgBinding) -> Result<Uuid, ApiError> {
 /// Rules and channels belong to owners and admins. The dev org header (no person) may read and
 /// change them, as it may everything else in a dev stack.
 fn owner_only(org: &OrgBinding) -> Result<(), ApiError> {
-    match (org.user, org.role) {
-        (None, _) | (Some(_), Some(OrgRole::Owner | OrgRole::Admin)) => Ok(()),
-        _ => Err(ApiError::forbidden()),
-    }
+    org.require_owner_or_admin()
 }
 
 /// The caller's newest notifications.

@@ -16,8 +16,6 @@ use crate::audit_api;
 use crate::auth::{self, ServiceToken};
 use crate::ca_key_api;
 use crate::checkpoint_api::{self, CheckpointSigner};
-use crate::enrollment_api;
-use crate::invite_api;
 use crate::kms::DekKeyWrapper;
 use crate::seal_key_api;
 use crate::workload_api;
@@ -154,16 +152,6 @@ pub fn router(state: AppState) -> Router {
             get(seal_key_api::verifying_key),
         )
         .route("/v1/pki/ca-keys/provision", post(ca_key_api::provision))
-        .route(
-            "/v1/enrollment-secrets/generate",
-            post(enrollment_api::generate),
-        )
-        .route(
-            "/v1/enrollment-secrets/verify",
-            post(enrollment_api::verify),
-        )
-        .route("/v1/invite-tokens/mint", post(invite_api::mint))
-        .route("/v1/invite-tokens/hash", post(invite_api::hash_token))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_service_token,

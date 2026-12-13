@@ -14,7 +14,7 @@ import * as seed from "./data";
 import { Head, warn } from "./kit";
 import { auditIds, isLive, refName, remote, targetName } from "./live";
 import { personOf } from "./Sessions";
-import { NOW } from "./time";
+import { NOW, isoUtc, shortWhen } from "./time";
 import { useScope } from "./scope";
 
 /** What a ledger code means, in words. A code missing here is shown as it is. */
@@ -388,15 +388,8 @@ const LOG_KIND = {
   },
 } as const;
 
-const pad = (n: number) => String(n).padStart(2, "0");
-/** The time of an event: the clock today, with the date before that. */
-function when(ts: number) {
-  const d = new Date(ts * 1000);
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return d.toDateString() === new Date().toDateString()
-    ? time
-    : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`;
-}
+/** The time of an event: the clock today, with the date before that, in the zone the viewer chose. */
+const when = (ts: number) => shortWhen(ts);
 
 /** The ledger rows, newest first, with the names the console knows in place of ids. */
 const Log = ({ events }: { events: Event[] }) => (
@@ -419,7 +412,7 @@ const Log = ({ events }: { events: Event[] }) => (
           data-kind={kind}
           className="grid min-h-[34px] grid-cols-[92px_8px_190px_minmax(0,1fr)_minmax(0,190px)] items-center gap-x-3 border-t border-border px-2.5 text-[13px] last:border-b hover:bg-accent max-[1100px]:grid-cols-[92px_8px_170px_minmax(0,1fr)_minmax(0,150px)] max-[860px]:grid-cols-[92px_8px_minmax(0,1fr)] max-[860px]:py-1.5"
         >
-          <time className="mono text-muted-foreground" dateTime={new Date(e.at * 1000).toISOString()}>
+          <time className="mono text-muted-foreground" dateTime={isoUtc(e.at)} title={isoUtc(e.at)}>
             {when(e.at)}
           </time>
           <span className={k.mk} aria-hidden="true" />

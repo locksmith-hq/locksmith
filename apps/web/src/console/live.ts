@@ -51,10 +51,33 @@ import { toAction } from "./session-actions";
 import { live } from "./paid";
 import { PLAN_LIMIT, setLivePlan } from "./plans";
 import { setLiveFlags } from "./flags";
-import { NOW } from "./time";
+import { localZone } from "./time";
 import { connectSetup, type SetupProgress } from "./setup-sync";
 
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+/** How many reads the first load runs at once when it fans out per project, environment or agent. */
+const FAN_OUT = 6;
+/** `items.map(fn)` with at most `limit` calls running at once; results keep the items' order. The first failure
+ * rejects the whole, as `Promise.all` does, and no new call starts after it. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, i: number) => Promise<R>) {
+  const out = Array.from<R>({ length: items.length });
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        out[i] = await fn(items[i]!, i);
+      } catch (e) {
+        failed = true;
+        throw e;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
+  return out;
+}
 const put = <T>(into: T[], rows: T[]) => void into.splice(0, into.length, ...rows);
 
 /** One of the signed-in person's organizations, as `GET /v1/orgs` lists them. */
@@ -73,17 +96,18 @@ let currentOrg = "";
 /** The current org's `seal_ref`, what a pasted share value is bound to. */
 let currentOrgRef = "";
 
-/** Remembers, in this browser only, which organization to open next time. An id is not a secret. */
-/** The browser's IANA time zone (`Asia/Jerusalem`), or undefined when it gives none. */
+/** The browser's IANA time zone (`Asia/Jerusalem`), or undefined when it gives none. Always the browser's, whatever
+ * zone the viewer chose to see the console in: emails go to the person, not to this page. */
 function browserTimeZone(): string | undefined {
   try {
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const zone = localZone();
     return zone && zone.length <= 64 ? zone : undefined;
   } catch {
     return undefined;
   }
 }
 
+/** Remembers, in this browser only, which organization to open next time. An id is not a secret. */
 export function rememberOrg(orgId: string) {
   try {
     localStorage.setItem(ORG_KEY, orgId);
@@ -788,7 +812,16 @@ export const remote = {
     try {
       await writeSealed(pid, eid, s.id, s.seal_ref, 1, value);
     } catch (e) {
-      await api!.deleteSecret(pid, eid, s.id).catch(() => undefined);
+      // Remove the empty secret again. If that fails too, say so: the person must delete it before trying the name again.
+      const left = await api!.deleteSecret(pid, eid, s.id).then(
+        () => false,
+        () => true,
+      );
+      if (left)
+        throw new Error(
+          `${e instanceof Error ? e.message : "Saving the value failed."} The empty secret ${name} could not be removed: delete it, then add it again.`,
+          { cause: e },
+        );
       throw e;
     }
     return s.id;
@@ -805,10 +838,6 @@ export const remote = {
     const list = await api!.listSecretVersions(id("project", project), id("env", `${project}/${env}`), secretId);
     return list.map((v) => ({ version: v.version, at: secs(v.created_at) })).reverse();
   },
-  /**
-   * Share links: every one for owners and admins, a project's for its admins, the viewer's own for anyone else; with
-   * `project`, only that project's. Never a link or a value.
-   */
   /** The systems Locksmith can sync to. */
   listIntegrationProviders(): Promise<IntegrationProvider[]> {
     return api!.listIntegrationProviders();
@@ -928,6 +957,10 @@ export const remote = {
       operationsLimit: e.limits.kms_operations_per_month,
     };
   },
+  /**
+   * Share links: every one for owners and admins, a project's for its admins, the viewer's own for anyone else; with
+   * `project`, only that project's. Never a link or a value.
+   */
   async listShares(project?: string): Promise<seed.Share[]> {
     return (await api!.listShares(project ? id("project", project) : undefined)).map(toShare);
   },
@@ -1493,34 +1526,40 @@ export async function load(
   const announcements = await Promise.resolve()
     .then(() => api.listAnnouncements())
     .catch(() => null);
-  const envs = await Promise.all(projects.map((p) => api.listEnvironments(p.id)));
-  const grants = (await Promise.all(agents.map((a) => api.listGrants(a.id)))).flat();
+  // One read per project, agent and environment: a few at a time, so a large workspace does not open hundreds of
+  // requests at once.
+  const envs = await mapLimit(projects, FAN_OUT, (p) => api.listEnvironments(p.id));
+  const grants = (await mapLimit(agents, FAN_OUT, (a) => api.listGrants(a.id))).flat();
   const agentName = new Map(agents.map((a) => [a.id, a.name]));
-  const secrets = await Promise.all(
-    projects.flatMap((p, i) =>
-      envs[i]!.map(async (e) =>
-        (await api.listSecrets(p.id, e.id)).map((s): seed.Secret => ({
-          id: s.id,
-          project: p.name,
-          env: e.name,
-          name: s.name,
-          version: s.version_count,
-          updated: secs(s.updated_at),
-          lastUsed: s.last_used_at ? secs(s.last_used_at) : null,
-          restricted: s.restricted || e.restricted,
-          // Only owners and admins are told a secret is a decoy; to everyone else it reads like any other.
-          decoy: s.decoy === true || undefined,
-          grants: grants
-            .filter((g) => g.secret_id === s.id)
-            .map((g) => ({
-              agent: agentName.get(g.agent_id) ?? g.agent_id,
-              expires: g.expires_at ? secs(g.expires_at) : null,
-              mode: g.mode,
-              given: secs(g.created_at),
-            })),
+  // Each secret's grants, found by its id instead of scanning every grant for every secret.
+  const grantsBySecret = new Map<string, typeof grants>();
+  for (const g of grants) {
+    const list = grantsBySecret.get(g.secret_id);
+    if (list) list.push(g);
+    else grantsBySecret.set(g.secret_id, [g]);
+  }
+  const secretLists = await mapLimit(
+    projects.flatMap((p, i) => envs[i]!.map((e) => ({ p, e }))),
+    FAN_OUT,
+    async ({ p, e }) =>
+      (await api.listSecrets(p.id, e.id)).map((s): seed.Secret => ({
+        id: s.id,
+        project: p.name,
+        env: e.name,
+        name: s.name,
+        version: s.version_count,
+        updated: secs(s.updated_at),
+        lastUsed: s.last_used_at ? secs(s.last_used_at) : null,
+        restricted: s.restricted || e.restricted,
+        // Only owners and admins are told a secret is a decoy; to everyone else it reads like any other.
+        decoy: s.decoy === true || undefined,
+        grants: (grantsBySecret.get(s.id) ?? []).map((g) => ({
+          agent: agentName.get(g.agent_id) ?? g.agent_id,
+          expires: g.expires_at ? secs(g.expires_at) : null,
+          mode: g.mode,
+          given: secs(g.created_at),
         })),
-      ),
-    ),
+      })),
   );
 
   seed.live.on = true;
@@ -1550,7 +1589,7 @@ export async function load(
       ),
     ),
   );
-  put(seed.secrets, secrets.flat());
+  put(seed.secrets, secretLists.flat());
   put(
     seed.agents,
     agents.map((a) => {
@@ -1617,7 +1656,6 @@ export async function load(
     email: i.email,
     role: cap(i.role),
     team: "",
-    seen: NOW,
     invited: true,
   }));
   // The viewer's own profile: how they signed in, and the name and picture they chose. An API without it shows the
@@ -1645,6 +1683,9 @@ export async function load(
       .then(() => api.setTimeZone(zone))
       .catch(() => undefined);
   seed.account.askEverySignIn = me?.ask_every_sign_in ?? false;
+  // Who the viewer is, for every page that asks "is this me?" (see `viewer` in ./data.ts).
+  seed.account.userId = me?.user_id ?? undefined;
+  seed.account.email = me?.email ?? viewer?.email ?? undefined;
   const rules = await Promise.resolve()
     .then(() => api.send<SignInRulesView>("GET", "/v1/orgs/current/sign-in-rules"))
     .catch(() => null);
@@ -1667,7 +1708,7 @@ export async function load(
       role: cap(m.role),
       team: (m.groups ?? []).map((g) => g.name).join(", "),
       groups: (m.groups ?? []).map((g) => g.name),
-      seen: NOW,
+      // The API reports when a member joined, not when they were last active: leave it unset rather than invent one.
       joined: secs(m.created_at),
       agentsBlock: m.agents_blocked ? { until: m.agents_blocked_until ?? null } : null,
     }));
@@ -1682,7 +1723,6 @@ export async function load(
             email: viewer?.email ?? "",
             role: "Owner",
             team: "",
-            seen: NOW,
             avatar: me?.avatar ?? undefined,
           },
           ...pending,

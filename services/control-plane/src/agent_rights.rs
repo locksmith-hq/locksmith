@@ -18,31 +18,11 @@ use sqlx_postgres::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::auth::{OrgBinding, OrgRole};
+use crate::auth::OrgBinding;
 use crate::db::sql;
 use crate::policy::{self, PolicyKey};
 use crate::problem::ApiError;
 use crate::project_access::{Access, ProjectRole};
-
-/// Whether the caller manages the whole workspace: an owner or admin, the owner of a personal
-/// workspace (a signed-in person with no membership row, which the binding allows only there),
-/// or the dev org header.
-pub fn manages_workspace(org: &OrgBinding) -> bool {
-    match (org.user, org.role) {
-        (None, _) => true,
-        (Some(_), None | Some(OrgRole::Owner | OrgRole::Admin)) => true,
-        (Some(_), Some(OrgRole::Member)) => false,
-    }
-}
-
-/// `403` unless the caller manages the workspace.
-pub fn require_manager(org: &OrgBinding) -> Result<(), ApiError> {
-    if manages_workspace(org) {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden())
-    }
-}
 
 /// The people an agent belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +132,7 @@ pub async fn require_own_agent(
     let people = agent_people(c, agent_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    if manages_workspace(org) || owns(org, &people) {
+    if org.manages_workspace() || owns(org, &people) {
         Ok(people)
     } else {
         Err(ApiError::forbidden())
@@ -162,7 +142,7 @@ pub async fn require_own_agent(
 /// `403` unless the caller manages the workspace: only owners and admins enroll a service agent
 /// (the Roles page: "Enroll and remove agents", members no).
 pub fn require_enroller(org: &OrgBinding) -> Result<(), ApiError> {
-    if manages_workspace(org) {
+    if org.manages_workspace() {
         Ok(())
     } else {
         Err(not_an_enroller())
@@ -189,7 +169,7 @@ pub async fn require_agent_remover(
         .await?
         .ok_or_else(ApiError::not_found)?;
     let own_client = people.person.is_some() && people.person == org.user;
-    if manages_workspace(org) || own_client {
+    if org.manages_workspace() || own_client {
         Ok(people)
     } else {
         Err(not_an_enroller())
@@ -200,7 +180,7 @@ pub async fn require_agent_remover(
 /// own agent or to a service agent (one no person connected). A person's agent never gets
 /// another person's access.
 pub fn may_grant_to(org: &OrgBinding, people: &AgentPeople) -> Result<(), ApiError> {
-    if manages_workspace(org) || owns(org, people) || people.person.is_none() {
+    if org.manages_workspace() || owns(org, people) || people.person.is_none() {
         Ok(())
     } else {
         Err(ApiError::forbidden())
@@ -249,7 +229,7 @@ pub async fn visible_projects(
     org: &OrgBinding,
     access: &Access,
 ) -> Result<Option<Vec<Uuid>>, ApiError> {
-    if manages_workspace(org) {
+    if org.manages_workspace() {
         return Ok(None);
     }
     Ok(access.scope(c).await?.visible())
@@ -275,6 +255,7 @@ pub async fn own_agent_refs(c: &mut PgConnection, user: Uuid) -> Result<Vec<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::OrgRole;
 
     fn org(user: bool, role: Option<OrgRole>) -> OrgBinding {
         OrgBinding {
@@ -287,12 +268,19 @@ mod tests {
 
     #[test]
     fn owners_admins_personal_owners_and_the_dev_header_manage_the_workspace() {
-        assert!(manages_workspace(&org(false, None)));
-        assert!(manages_workspace(&org(true, None)));
-        assert!(manages_workspace(&org(true, Some(OrgRole::Owner))));
-        assert!(manages_workspace(&org(true, Some(OrgRole::Admin))));
-        assert!(!manages_workspace(&org(true, Some(OrgRole::Member))));
-        assert!(require_manager(&org(true, Some(OrgRole::Member))).is_err());
+        assert!(org(false, None).manages_workspace());
+        assert!(org(true, None).manages_workspace());
+        assert!(org(true, Some(OrgRole::Owner)).manages_workspace());
+        assert!(org(true, Some(OrgRole::Admin)).manages_workspace());
+        assert!(!org(true, Some(OrgRole::Member)).manages_workspace());
+        assert!(org(true, Some(OrgRole::Member)).require_manager().is_err());
+        assert!(org(true, None).require_manager().is_ok());
+        // Owner-or-admin is narrower: a personal workspace's person is not one.
+        assert!(org(false, None).is_owner_or_admin());
+        assert!(org(true, Some(OrgRole::Admin)).is_owner_or_admin());
+        assert!(!org(true, None).is_owner_or_admin());
+        assert!(!org(true, Some(OrgRole::Member)).is_owner_or_admin());
+        assert!(org(true, None).require_owner_or_admin().is_err());
     }
 
     #[test]

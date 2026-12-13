@@ -310,3 +310,31 @@ fn names_round_trip() {
     }
     assert_eq!(Effect::parse("hold"), None);
 }
+
+#[test]
+fn without_approvals_a_waiting_tool_is_hidden() {
+    let c = user_agent();
+    let mut changed = tool("send", Risk::Write);
+    changed.changed = true;
+    let allow = [rule(1, Subject::Everyone, Tools::All, Effect::Allow)];
+    let approve = [rule(2, Subject::Everyone, Tools::All, Effect::Approve)];
+    let hidden = |rule: u128| Decision::Hide {
+        reason: HideReason::Denied,
+        rule: Some(id(100 + rule)),
+    };
+    // An allow on a changed tool waits for a person; without approvals it is hidden.
+    assert_eq!(d(&c, &allow, &changed), Decision::Approve { rule: id(101) });
+    assert_eq!(without_approvals(d(&c, &allow, &changed), false), hidden(1));
+    assert_eq!(
+        without_approvals(d(&c, &allow, &changed), true),
+        Decision::Approve { rule: id(101) }
+    );
+    // An approve rule likewise.
+    let plain = tool("read", Risk::Read);
+    assert_eq!(without_approvals(d(&c, &approve, &plain), false), hidden(2));
+    // Allow and hide are untouched.
+    assert_eq!(
+        without_approvals(d(&c, &allow, &plain), false),
+        Decision::Allow { rule: id(101) }
+    );
+}

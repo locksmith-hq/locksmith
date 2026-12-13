@@ -24,7 +24,8 @@
 //! per-upstream [`catalogue::Catalogue`] cached in a `TtlCell` (at most `MAX_CACHE_TTL`).
 //! `tools/list` shows the catalogue minus `hide`; `tools/call` for a name outside the catalogue
 //! or decided `hide` is one `unknown_tool` error, `deny` is `tool_denied`, `hold` is
-//! `approval_required` (no approver until M3) and only `allow` reaches the upstream. A failed
+//! `approval_required` (a final deny: this gateway has no approver, so a held call is refused at
+//! once, never left waiting) and only `allow` reaches the upstream. A failed
 //! catalogue fetch is a fixed hop error, never a stale list.
 
 //! Group 4 (design decision 8): every `tools/call` is audited ([`audit`]): `mcp.upstream_call`
@@ -282,6 +283,19 @@ async fn reaches(
         .is_ok_and(|d| d.reachable)
 }
 
+/// A `hold` (`approve`) call: a final deny. The code stays `approval_required`; `data` says the
+/// call was refused, not queued, because no approver is available to this gateway.
+fn approval_unavailable() -> McpError {
+    McpError::invalid_request(
+        "approval_required",
+        Some(serde_json::json!({
+            "denied": true,
+            "reason": "approval_unavailable",
+            "detail": "This tool call needs an approval and no approver is available, so it was denied.",
+        })),
+    )
+}
+
 /// The one error for a name outside the catalogue and for a `hide` tool.
 fn unknown_tool() -> McpError {
     McpError::invalid_params("unknown_tool", None)
@@ -475,8 +489,9 @@ impl ServerHandler for UpstreamMcp {
                 audit
                     .refused(&tool, ToolDecision::Hold, McpUpstreamReason::Hold)
                     .await;
-                // No approver until M3: fail closed.
-                return Err(McpError::invalid_request("approval_required", None));
+                // This gateway has no approver: the call is denied now (fail closed), never
+                // parked waiting for an approval nothing here can give.
+                return Err(approval_unavailable());
             }
             Some(ToolDecision::Hide) | None => {
                 audit

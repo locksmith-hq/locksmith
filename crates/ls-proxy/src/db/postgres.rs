@@ -244,18 +244,14 @@ pub fn md5_password(pw: &[u8], user: &str, salt: &[u8]) -> Zeroizing<Vec<u8>> {
     let mut h = Md5::new();
     h.update(pw);
     h.update(user.as_bytes());
-    let inner = Zeroizing::new(hex(&h.finalize()));
+    let inner = Zeroizing::new(crate::aws::sigv4::hex(&h.finalize()));
     let mut h = Md5::new();
     h.update(inner.as_bytes());
     h.update(salt);
     let mut out = Zeroizing::new(b"md5".to_vec());
-    out.extend_from_slice(hex(&h.finalize()).as_bytes());
+    out.extend_from_slice(crate::aws::sigv4::hex(&h.finalize()).as_bytes());
     out.push(0);
     out
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// One accepted client connection.

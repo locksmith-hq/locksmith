@@ -285,15 +285,13 @@ pub async fn give(
                     .await?;
                 let reach = access.reach(c).await?;
                 let caller = access.caller();
-                // Every target must exist and be in a project the caller opens.
-                let mut opened = BTreeSet::new();
-                for t in &targets {
-                    if opened.insert(t.project_id) {
-                        access.require_open(c, t.project_id).await?;
-                    }
-                    if !access_grants::target_exists(c, t).await? {
-                        return Err(ApiError::not_found());
-                    }
+                // Every target must exist and be in a project the caller opens (the reach read above).
+                let opened: BTreeSet<Uuid> = targets.iter().map(|t| t.project_id).collect();
+                for p in &opened {
+                    reach.require_open(*p)?;
+                }
+                if !access_grants::targets_exist(c, &targets).await? {
+                    return Err(ApiError::not_found());
                 }
                 let mut out = GivenGrants {
                     access_grants: Vec::new(),
@@ -596,7 +594,7 @@ pub async fn revoke_scope(
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
-                if !agent_rights::manages_workspace(&org) {
+                if !org.manages_workspace() {
                     let reach = access.require_open(c, project_id).await?;
                     let manages =
                         policy::manages_production(&access.caller(), &reach.scope, project_id);

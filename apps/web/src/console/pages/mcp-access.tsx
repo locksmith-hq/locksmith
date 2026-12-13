@@ -3,6 +3,7 @@
 // a project's servers and rules (the project's MCP tab), what the viewer has (My access), and what agents called
 // and what became of each call (tool-call activity, from the audit ledger).
 // Addresses: #/access/mcp-access, #/access/mcp-mine, #/access/mcp-activity[/<agent>], #/secrets/<project>/mcp.
+import { pickedDate, timeTitle } from "../time";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -161,7 +162,7 @@ function RuleList({ rules, servers, label }: { rules: McpRule[]; servers: McpAcc
               <TableCell>{ruleLabel(r)}</TableCell>
               <TableCell>{subjectInText(r, subjectName)}</TableCell>
               <TableCell className="small text-muted-foreground">
-                {r.expires_at ? (expired(r) ? "Expired" : new Date(r.expires_at).toLocaleDateString()) : "No end"}
+                {r.expires_at ? (expired(r) ? "Expired" : pickedDate(r.expires_at)) : "No end"}
               </TableCell>
             </TableRow>
           ))}
@@ -445,7 +446,7 @@ export function McpActivity({ sub }: PageProps) {
                 const id = serverId(c.server);
                 return (
                   <TableRow key={c.id}>
-                    <TableCell className="small text-muted-foreground" title={new Date(c.at).toLocaleString()}>
+                    <TableCell className="small text-muted-foreground" title={timeTitle(c.at)}>
                       {ago(secs(c.at))}
                     </TableCell>
                     <TableCell>

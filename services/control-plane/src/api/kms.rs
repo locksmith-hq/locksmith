@@ -96,6 +96,8 @@ pub struct KmsKey {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct KmsKeyList {
     pub items: Vec<KmsKey>,
+    /// More exist than one answer lists (at most 1000).
+    pub truncated: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -333,14 +335,10 @@ async fn require_manager(
     access: &Access,
     project_id: Uuid,
 ) -> Result<(), ApiError> {
-    let reach = access.require_open(c, project_id).await?;
-    if !policy::manages_production(&access.caller(), &reach.scope, project_id) {
-        return Err(policy::not_a_project_manager(
-            &reach.scope,
-            project_id,
-            "manage this project's keys",
-        ));
-    }
+    policy::require_project_manager(c, access, project_id, |scope| {
+        policy::not_a_project_manager(scope, project_id, "manage this project's keys")
+    })
+    .await?;
     Ok(())
 }
 
@@ -664,26 +662,26 @@ pub async fn list_keys(
     ApiPath(project_id): ApiPath<Uuid>,
 ) -> Result<Json<KmsKeyList>, ApiError> {
     let access = state.access(org);
-    let items = state
+    let (items, truncated) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 require_viewer(c, &access, project_id).await?;
-                let rows = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
+                let mut rows = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
                     "SELECT {KEY_COLS} FROM kms_keys WHERE project_id = $1 \
-                     ORDER BY lower(name), id LIMIT {MAX_LIST}"
+                     ORDER BY lower(name), id LIMIT {}",
+                    MAX_LIST + 1
                 )))
                 .bind(project_id)
                 .fetch_all(&mut *c)
                 .await?;
-                rows.iter()
-                    .map(key_row)
-                    .collect::<sql::Result<Vec<_>>>()
-                    .map_err(ApiError::from)
+                let truncated = super::cap(&mut rows, MAX_LIST);
+                let items = rows.iter().map(key_row).collect::<sql::Result<Vec<_>>>()?;
+                Ok::<_, ApiError>((items, truncated))
             })
         })
         .await?;
-    Ok(Json(KmsKeyList { items }))
+    Ok(Json(KmsKeyList { items, truncated }))
 }
 
 #[utoipa::path(
@@ -1548,33 +1546,36 @@ pub const OPS_STOP: &str = "kms_ops";
 const OPS_HOLD_REASON: &str = "This workspace used every key operation its plan allows this month. \
      Agents' key operations start again when the monthly count resets, or on a plan with a higher limit.";
 
-/// Whether the bound workspace has used its plan's KMS operations this month.
-async fn ops_limit_reached(c: &mut PgConnection, org_id: Uuid) -> Result<bool, ApiError> {
-    Ok(
-        match crate::plans::read(c, org_id)
-            .await?
-            .limits
-            .get(ls_entitlements::Limit::KmsOperationsPerMonth)
-        {
-            Some(max) => crate::plans::kms_operations_this_month(c).await? >= max,
-            None => false,
-        },
-    )
+/// The plan's monthly KMS operations limit, `None` when it has none.
+async fn ops_limit(c: &mut PgConnection, org_id: Uuid) -> Result<Option<i64>, ApiError> {
+    Ok(crate::plans::read(c, org_id)
+        .await?
+        .limits
+        .get(ls_entitlements::Limit::KmsOperationsPerMonth))
 }
 
-/// Bring the [`OPS_HOLD`] hold in line with the month's count: placed while the limit is reached,
-/// lifted once it is not. Returns whether it changed, so the caller clears the holds cache after
-/// its transaction commits.
-pub async fn sync_ops_hold(c: &mut PgConnection, org_id: Uuid) -> Result<bool, ApiError> {
-    let reached = ops_limit_reached(c, org_id).await?;
-    let held = crate::holds::active(c, org_id)
-        .await?
+/// Bring the [`OPS_HOLD`] hold in line with the month's count: placed while the limit is reached, lifted once it is
+/// not. Answers whether it changed (so the caller clears the holds cache after its transaction commits) and whether
+/// any live hold stops key operations ([`OPS_STOP`]) once it ran, from one read of the holds. With no limit on the
+/// plan the month's count is not read.
+async fn ops_hold(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    limit: Option<i64>,
+) -> Result<(bool, bool), ApiError> {
+    let reached = match limit {
+        Some(max) => crate::plans::kms_operations_this_month(c).await? >= max,
+        None => false,
+    };
+    let holds = crate::holds::active(c, org_id).await?;
+    let held = holds.0.iter().any(|h| h.key == OPS_HOLD);
+    let others_stop = holds
         .0
         .iter()
-        .any(|h| h.key == OPS_HOLD);
+        .any(|h| h.key != OPS_HOLD && h.stops.iter().any(|s| s == OPS_STOP));
     match (reached, held) {
         (true, false) => {
-            crate::holds::place(
+            let changed = crate::holds::place(
                 c,
                 org_id,
                 OPS_HOLD,
@@ -1582,12 +1583,15 @@ pub async fn sync_ops_hold(c: &mut PgConnection, org_id: Uuid) -> Result<bool, A
                 OPS_HOLD_REASON,
                 crate::audit::KMS_LIMIT_ACTOR,
             )
-            .await
+            .await?;
+            Ok((changed, true))
         }
         (false, true) => {
-            crate::holds::lift(c, org_id, OPS_HOLD, crate::audit::KMS_LIMIT_ACTOR).await
+            let changed =
+                crate::holds::lift(c, org_id, OPS_HOLD, crate::audit::KMS_LIMIT_ACTOR).await?;
+            Ok((changed, others_stop))
         }
-        _ => Ok(false),
+        _ => Ok((false, held || others_stop)),
     }
 }
 
@@ -1642,13 +1646,9 @@ pub async fn material_for(
     let operations = ops.unwrap_or_default();
     // The limit is a workspace hold: bring it in line with the count (a new month lifts it), then
     // refuse while any live hold stops key operations.
-    let hold_changed = sync_ops_hold(c, org_id).await?;
-    let operations_limit_reached = usable(&key)
-        && !operations.is_empty()
-        && crate::holds::active(c, org_id)
-            .await?
-            .stopping(OPS_STOP)
-            .is_some();
+    let limit = ops_limit(c, org_id).await?;
+    let (hold_changed, stopped) = ops_hold(c, org_id, limit).await?;
+    let operations_limit_reached = usable(&key) && !operations.is_empty() && stopped;
     let versions = if usable(&key) && !operations.is_empty() && !operations_limit_reached {
         let rows = sql::query(
             "SELECT version, wrap_key_id, wrapped_key FROM kms_key_versions \
@@ -1829,7 +1829,11 @@ pub async fn internal_use(
                 let mut hold_changed = false;
                 if counts {
                     crate::plans::count_kms_operation(c, org_id).await?;
-                    hold_changed = sync_ops_hold(c, org_id).await?;
+                    // With no limit there is nothing to place; a hold left from a lower plan is lifted by the
+                    // next operation's own check ([`material_for`]).
+                    if let Some(limit) = ops_limit(c, org_id).await? {
+                        hold_changed = ops_hold(c, org_id, Some(limit)).await?.0;
+                    }
                 }
                 Ok::<_, ApiError>((a, hold_changed))
             })

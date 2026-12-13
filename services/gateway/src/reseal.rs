@@ -37,6 +37,10 @@ use crate::decrypt::{BoxFuture, ControlPlane, Internal, MaterialSource, Unwrappe
 const MAX_RESPONSE: usize = 64 * 1024;
 /// At most this many rounds per sweep (100 versions each).
 const MAX_ROUNDS: usize = 20;
+/// Longest one control-plane read of the pending list, or one version's re-seal, may take. A step
+/// that runs over is given up (that version counts as failed and is tried again next run), so a
+/// stalled control plane or KMS never holds the sweep, and the task it runs in, forever.
+const STEP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The environment's X-Wing seal key, private half still KMS-wrapped.
 pub struct Target {
@@ -180,6 +184,8 @@ pub enum ResealError {
     Target,
     /// The control plane did not store the new blob.
     Store,
+    /// The re-seal took longer than its time limit and was given up.
+    Timeout,
 }
 
 /// Re-seal one version of `org` (see the module docs).
@@ -268,12 +274,26 @@ pub async fn sweep(
     store: Arc<dyn ResealStore>,
     unwrapper: Arc<dyn Unwrapper>,
 ) -> Counts {
+    sweep_with_timeout(org, store, unwrapper, STEP_TIMEOUT).await
+}
+
+/// [`sweep`], each step (the pending list, one version) bounded by `step`.
+async fn sweep_with_timeout(
+    org: Uuid,
+    store: Arc<dyn ResealStore>,
+    unwrapper: Arc<dyn Unwrapper>,
+    step: std::time::Duration,
+) -> Counts {
     let mut counts = Counts::default();
     for _ in 0..MAX_ROUNDS {
-        let pending = match store.pending().await {
-            Ok(p) => p,
-            Err(e) => {
+        let pending = match tokio::time::timeout(step, store.pending()).await {
+            Ok(Ok(p)) => p,
+            Ok(Err(e)) => {
                 tracing::warn!(org.id = %org, reason = ?e, "re-seal: pending versions unavailable");
+                break;
+            }
+            Err(_) => {
+                tracing::warn!(org.id = %org, "re-seal: pending versions timed out");
                 break;
             }
         };
@@ -282,7 +302,10 @@ pub async fn sweep(
         }
         let before = counts.resealed;
         for (secret_id, version) in pending {
-            match reseal_version(org, store.as_ref(), unwrapper.as_ref(), secret_id, version).await
+            let one = reseal_version(org, store.as_ref(), unwrapper.as_ref(), secret_id, version);
+            match tokio::time::timeout(step, one)
+                .await
+                .unwrap_or(Err(ResealError::Timeout))
             {
                 Ok(Outcome::Resealed) => counts.resealed += 1,
                 Ok(Outcome::Skipped) => counts.skipped += 1,
@@ -393,6 +416,8 @@ mod tests {
         target: Mutex<Vec<u8>>,
         conflict: AtomicBool,
         stores: AtomicUsize,
+        /// Material fetches never answer (a stalled control plane).
+        stall: AtomicBool,
     }
 
     impl Store {
@@ -426,6 +451,7 @@ mod tests {
                 target: Mutex::new(wrapped_new()),
                 conflict: AtomicBool::new(false),
                 stores: AtomicUsize::new(0),
+                stall: AtomicBool::new(false),
             }
         }
 
@@ -437,7 +463,11 @@ mod tests {
     impl MaterialSource for Store {
         fn fetch(&self, s: Uuid, v: u32) -> BoxFuture<'_, Result<Material, MaterialError>> {
             let row = self.rows.lock().unwrap().get(&(s, v)).cloned();
+            let stall = self.stall.load(Ordering::SeqCst);
             Box::pin(async move {
+                if stall {
+                    std::future::pending::<()>().await;
+                }
                 let (ciphertext, blob) = row.ok_or(MaterialError::NotFound)?;
                 let private = if blob[3] == 3 {
                     wrapped_old()
@@ -543,6 +573,31 @@ mod tests {
         // Nothing left: a second run stores nothing.
         assert_eq!(sweep(ORG, store.clone(), kms).await, Counts::default());
         assert_eq!(store.stores.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_stalled_version_times_out_as_failed_and_the_sweep_ends() {
+        let store = Arc::new(Store::new(2));
+        store.stall.store(true, Ordering::SeqCst);
+        let kms = Arc::new(Kms {
+            calls: AtomicUsize::new(0),
+        });
+        let counts = sweep_with_timeout(
+            ORG,
+            store.clone(),
+            kms,
+            std::time::Duration::from_millis(20),
+        )
+        .await;
+        assert_eq!(
+            counts,
+            Counts {
+                resealed: 0,
+                skipped: 0,
+                failed: 2
+            }
+        );
+        assert_eq!(store.alg(1), 3, "left as it was, tried again next run");
     }
 
     /// A key the KMS did not wrap for this environment (one a control plane made up) does not

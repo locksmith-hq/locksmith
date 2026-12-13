@@ -25,8 +25,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::decrypt::{
-    ControlPlane, DecryptError, Internal, MaterialError, MaterialSource, ORG_HEADER, Unwrapper,
-    open_data_key,
+    ControlPlane, DecryptError, Internal, MaterialError, MaterialSource, Unwrapper, open_data_key,
 };
 
 /// The route, relative to the gateway's root.
@@ -62,33 +61,18 @@ pub fn router(state: RewrapState) -> Router {
     Router::new().route(PATH, post(rewrap)).with_state(state)
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-}
-
 async fn rewrap(
     State(state): State<RewrapState>,
     Path(share_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Response {
-    match bearer(&headers) {
-        Some(t) if state.control_plane.is_service_token(t) => {}
-        _ => return StatusCode::UNAUTHORIZED.into_response(),
-    }
-    let Some(org) = headers
-        .get(ORG_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| Uuid::try_parse(v).ok())
-    else {
-        return StatusCode::BAD_REQUEST.into_response();
+    let org = match state
+        .control_plane
+        .admit_internal(state.fixed_org, &headers)
+    {
+        Ok(org) => org,
+        Err(status) => return status.into_response(),
     };
-    if state.fixed_org.is_some_and(|fixed| fixed != org) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     match seal_for_link(&state, org, share_id).await {
         Ok(wrapped) => {
             tracing::info!(org.id = %org, share.id = %share_id, "share data key sealed to its link");

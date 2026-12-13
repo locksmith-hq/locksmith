@@ -66,7 +66,7 @@ impl SealSigner {
         let key = SealKeySigner::from_seed(SecretKey32::from_bytes(*seed));
         let vk = key.verifying_key();
         // A short public id, so a rotated key is told apart: `v2` (hybrid) and the first 8 bytes of the Ed25519 half.
-        let id = format!("seal-sign:v2:{}", hex(&vk[..8]));
+        let id = format!("seal-sign:v2:{}", crate::audit_api::hex(&vk[..8]));
         Ok(Self { key, id })
     }
 
@@ -82,10 +82,6 @@ impl SealSigner {
     fn sign(&self, msg: &[u8]) -> Vec<u8> {
         self.key.sign(msg)
     }
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 #[derive(Deserialize)]

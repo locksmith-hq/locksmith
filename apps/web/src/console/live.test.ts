@@ -884,6 +884,7 @@ test("a member opens the projects their project roles give them, with that role"
 });
 
 test("adding a secret seals the value in the browser; a failed seal leaves no empty secret", async () => {
+  let failDelete = false;
   const calls: unknown[][] = [];
   const key = {
     key_ref: "k1",
@@ -923,7 +924,10 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
       calls.push(["createSealedVersion", ...a]),
       { version: (a[3] as { version: number }).version }
     ),
-    deleteSecret: async (...a: unknown[]) => void calls.push(["deleteSecret", ...a]),
+    deleteSecret: async (...a: unknown[]) => {
+      calls.push(["deleteSecret", ...a]);
+      if (failDelete) throw new Error("refused");
+    },
     getSecret: async (...a: unknown[]) => (calls.push(["getSecret", ...a]), { id: a[2], seal_ref: `ref-${a[2]}` }),
   } as unknown as Client;
   await load(api, "o1");
@@ -976,6 +980,17 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
   await settle();
   expect(calls.map((c) => c[0])).toEqual(["createSecret", "deleteSecret"]);
   expect(said.at(-1)).toMatch(/not signed/);
+
+  // When the empty secret cannot be removed either, the page says so instead of leaving it unmentioned.
+  failDelete = true;
+  write(
+    (r) => r.addSecret("shop", "prod", "OTHER", "refuse"),
+    (x) => got.push(x),
+    (m) => said.push(m),
+  );
+  await settle();
+  failDelete = false;
+  expect(said.at(-1)).toMatch(/not signed.*The empty secret OTHER could not be removed/);
 
   // A failed write drops the kept key, so the next one fetches it again. A new version is the next number, sealed for it.
   calls.length = 0;
@@ -1090,4 +1105,29 @@ test("workspace events name the environment, project or user they are about, not
   expect(aboutOf({ target: "secret:s1", attrs: { project_id: { id: "p91" } } })).toBeUndefined();
   expect(refName("project:prj_gone")).toBe("A removed project");
   expect(refName("environment:unknown/unknown")).toBe("A removed environment");
+});
+
+test("the first load's fan-out runs a few reads at a time and keeps their order", async () => {
+  const { mapLimit } = await import("./live");
+  let running = 0;
+  let most = 0;
+  const out = await mapLimit([5, 1, 4, 2, 3, 0, 6, 7], 3, async (n, i) => {
+    running++;
+    most = Math.max(most, running);
+    await new Promise((r) => setTimeout(r, n));
+    running--;
+    return `${i}:${n}`;
+  });
+  expect(most).toBe(3);
+  expect(out).toEqual(["0:5", "1:1", "2:4", "3:2", "4:3", "5:0", "6:6", "7:7"]);
+  expect(await mapLimit([], 6, async () => 1)).toEqual([]);
+  let started = 0;
+  await expect(
+    mapLimit([1, 2, 3, 4], 1, async (n) => {
+      started++;
+      if (n === 2) throw new Error("refused");
+      return n;
+    }),
+  ).rejects.toThrow("refused");
+  expect(started).toBe(2);
 });

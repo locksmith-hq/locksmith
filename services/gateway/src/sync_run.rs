@@ -25,7 +25,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use ls_providers::manifest::{Granularity, Manifest};
@@ -35,9 +35,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::decrypt::{
-    CacheSettings, ControlPlane, Decryptor, DekCache, Internal, ORG_HEADER, Unwrapper,
-};
+use crate::decrypt::{CacheSettings, ControlPlane, Decryptor, DekCache, Internal, Unwrapper};
 use crate::egress::address_allowed;
 use crate::internal_hosts::InternalHosts;
 
@@ -195,33 +193,18 @@ pub fn router(state: SyncState) -> Router {
     Router::new().route(PATH, post(run)).with_state(state)
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-}
-
 async fn run(
     State(state): State<SyncState>,
     Path(sync_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Response {
-    match bearer(&headers) {
-        Some(t) if state.control_plane.is_service_token(t) => {}
-        _ => return StatusCode::UNAUTHORIZED.into_response(),
-    }
-    let Some(org) = headers
-        .get(ORG_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| Uuid::try_parse(v).ok())
-    else {
-        return StatusCode::BAD_REQUEST.into_response();
+    let org = match state
+        .control_plane
+        .admit_internal(state.fixed_org, &headers)
+    {
+        Ok(org) => org,
+        Err(status) => return status.into_response(),
     };
-    if state.fixed_org.is_some_and(|fixed| fixed != org) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     // The control plane waits `RUN_LIMIT` plus a margin. Writes stop at `WRITE_DEADLINE` and report the keys left, so a
     // run nearly always answers with what it wrote; the outer limit only catches a listing that hangs.
     // The log names the sync and workspace by public id once the spec is read; never by uuid.
@@ -297,17 +280,16 @@ pub(crate) fn client(
     internal: Arc<InternalHosts>,
     refused: Arc<AtomicBool>,
 ) -> Result<reqwest::Client, &'static str> {
-    ls_http::builder()
-        .map_err(|_| "setup")?
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(CALL_LIMIT)
-        .dns_resolver(PublicOnly {
+    crate::http_client::build_with_resolver(
+        Duration::from_secs(5),
+        CALL_LIMIT,
+        PublicOnly {
             allow_private,
             internal,
             refused,
-        })
-        .build()
-        .map_err(|_| "setup")
+        },
+    )
+    .map_err(|_| "setup")
 }
 
 /// A settings URL whose host is an IP address must be a public one or an internal host (a name is checked when it
@@ -516,6 +498,7 @@ mod tests {
     use crate::decrypt::testkit;
     use axum::body::Body;
     use axum::http::Request;
+    use axum::http::StatusCode;
     use secrecy::SecretString;
     use std::collections::BTreeMap;
     use std::sync::Mutex;

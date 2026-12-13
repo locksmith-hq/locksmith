@@ -217,15 +217,9 @@ impl IssuerRegistry {
     }
 }
 
-/// Whether the control plane may connect to `ip` for issuer keys. The gateway's egress rule.
-pub fn address_allowed(ip: IpAddr, allow_private: bool) -> bool {
-    use ls_proxy::forward::{is_metadata, is_private};
-    let ip = ip.to_canonical();
-    if is_metadata(ip) || ip.is_multicast() || ip.is_unspecified() {
-        return false;
-    }
-    allow_private || !is_private(ip)
-}
+/// Whether the control plane may connect to `ip` for issuer keys: the gateway's egress rule,
+/// [`ls_proxy::forward::address_allowed`].
+pub use ls_proxy::forward::address_allowed;
 
 enum Host {
     Ip,

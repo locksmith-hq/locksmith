@@ -566,8 +566,8 @@ export interface Member {
   groups?: string[];
   /** The user id from the control plane; unset on sample rows and pending invites. */
   id?: string;
-  /** When the person was last active. */
-  seen: number;
+  /** When the person was last active; unset when nothing reports it (the control plane does not, nor does an invite). */
+  seen?: number;
   /** When the person joined; set for members read from the control plane, which reports no last-active time. */
   joined?: number;
   /** An invite that has not been accepted yet. */
@@ -589,6 +589,9 @@ export const account: {
   displayName?: string;
   /** The user asks for a code by email at every sign-in. */
   askEverySignIn?: boolean;
+  /** Who is signed in, as the control plane names them (`GET /v1/me`); unset on sample data. */
+  userId?: string;
+  email?: string;
 } = { login: { kind: "google", name: "Google" } };
 
 /**
@@ -649,6 +652,19 @@ export const inviteCandidates: { name: string | null; email: string }[] = [
   { name: "Jonas Berg", email: "jonas@northwind.example" },
   { name: null, email: "priya@northwind.example" },
 ];
+
+/**
+ * The signed-in person's row of `members`. Connected, it is found by the control plane's user id, then by email, and
+ * is unset when neither matches (never someone else's row). Sample data, and an API that names no one (the dev org
+ * header), have the viewer first.
+ */
+export function viewer(): Member | undefined {
+  if (!account.userId && !account.email) return members[0];
+  return (
+    (account.userId ? members.find((m) => m.id === account.userId) : undefined) ??
+    (account.email ? members.find((m) => m.email === account.email) : undefined)
+  );
+}
 
 const keyOf = (project: string, env: string, name: string) =>
   secrets.find((x) => x.project === project && x.env === env && x.name === name)?.id ?? null;

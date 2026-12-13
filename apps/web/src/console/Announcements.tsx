@@ -1,4 +1,5 @@
 import { Badge } from "@locksmith-hq/ui/badge";
+import { isoUtc, timeTitle } from "./time";
 import { Button } from "@locksmith-hq/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@locksmith-hq/ui/popover";
 import { ArrowUpRight, Megaphone } from "lucide-react";
@@ -69,7 +70,9 @@ export function AnnouncementMenu() {
               <li key={a.id} className="grid gap-1.5 border-b px-4 py-3 last:border-b-0">
                 <div className="flex items-center gap-2 text-(length:--font-size-xs) text-muted-foreground">
                   {fresh.has(a.id) && <Badge variant="secondary">New</Badge>}
-                  <time dateTime={new Date(a.at * 1000).toISOString()}>{ago(a.at)}</time>
+                  <time dateTime={isoUtc(a.at)} title={timeTitle(a.at)}>
+                    {ago(a.at)}
+                  </time>
                 </div>
                 <b className="font-semibold">{a.title}</b>
                 {a.body && <p className="m-0 whitespace-pre-line text-muted-foreground">{a.body}</p>}

@@ -21,16 +21,14 @@ use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::decrypt::{
-    CacheSettings, ControlPlane, Decryptor, DekCache, Internal, ORG_HEADER, Unwrapper,
-};
+use crate::decrypt::{CacheSettings, ControlPlane, Decryptor, DekCache, Internal, Unwrapper};
 use crate::internal_hosts::InternalHosts;
 use crate::sync_run::{client, config_hosts_allowed};
 
@@ -102,14 +100,6 @@ pub fn router(state: DeliveryState) -> Router {
         .with_state(state)
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-}
-
 /// A header name a destination's credential may use: a token of at most 64 characters that is not one HTTP or this
 /// route sets itself.
 fn credential_header(name: &str) -> Option<HeaderName> {
@@ -161,20 +151,13 @@ async fn send(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    match bearer(&headers) {
-        Some(t) if state.control_plane.is_service_token(t) => {}
-        _ => return StatusCode::UNAUTHORIZED.into_response(),
-    }
-    let Some(org) = headers
-        .get(ORG_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| Uuid::try_parse(v).ok())
-    else {
-        return StatusCode::BAD_REQUEST.into_response();
+    let org = match state
+        .control_plane
+        .admit_internal(state.fixed_org, &headers)
+    {
+        Ok(org) => org,
+        Err(status) => return status.into_response(),
     };
-    if state.fixed_org.is_some_and(|fixed| fixed != org) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     // The log names the workspace and the destination by public id once the spec is read; never by uuid.
     let ids = std::sync::Mutex::new((String::from("-"), String::from("-")));
     let outcome = tokio::time::timeout(
@@ -304,6 +287,7 @@ mod tests {
     use crate::decrypt::testkit;
     use axum::body::Body;
     use axum::http::Request;
+    use axum::http::StatusCode;
     use secrecy::SecretString;
     use tower::ServiceExt;
     use url::Url;

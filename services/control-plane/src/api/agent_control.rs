@@ -170,7 +170,7 @@ async fn read_sessions(
                     }
                     _ => None,
                 };
-                let rows = sql::query(
+                let rows = sql::query(concat!(
                     // A slug that is a secret's uuid is shown as its public id, or `unknown` once it names no row.
                     "SELECT s.public_id, s.agent_id, a.name AS agent_name, s.kind, \
                      CASE WHEN s.slug ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
@@ -183,8 +183,12 @@ async fn read_sessions(
                      WHERE ($5::text IS NULL AND s.last_seen_at > now() - make_interval(secs => $2) \
                             OR s.public_id = $5) \
                        AND ($4::text[] IS NULL OR 'agent:' || s.agent_id = ANY($4)) \
-                     ORDER BY s.last_seen_at DESC, s.id LIMIT $3",
-                )
+                       AND ($5::text IS NOT NULL OR NOT ",
+                    // The list leaves out a removed member's agents (the gateway refuses them), so
+                    // their sessions leave the live counts; the session page still opens by id.
+                    agent_rights::agent_person_left!(),
+                    ") ORDER BY s.last_seen_at DESC, s.id LIMIT $3",
+                ))
                 .bind(TOKEN_SECONDS as f64)
                 .bind(RECENT_SECONDS as f64)
                 .bind(MAX_LISTED)

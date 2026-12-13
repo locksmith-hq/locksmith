@@ -110,6 +110,10 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         {
             continue;
         }
+        // Every touch of a decoy is a trip, but a run of them is told once (the alerting trip).
+        if kind == Kind::HoneyTriggered && crate::security::decoy::is_repeat(ev.try_get("attrs")?) {
+            continue;
+        }
         let mut recipients: BTreeMap<Uuid, Vec<Channel>> = BTreeMap::new();
         for rule in rules.iter().filter(|r| r.kind == kind.as_str()) {
             // Slack waits for a sealed webhook (N1 group 7).

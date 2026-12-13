@@ -76,7 +76,7 @@ A ciphertext, signature or MAC names the key version that made it, so a key rota
 
 > [!SELF-HOSTED]
 > Up to 0.1.0-beta.7, the gateway takes only the key's internal id, which the console doesn't show, and smith has no
-> `kms` command. Both work from the release after 0.1.0-beta.7.
+> `kms` command. Both work from 0.1.0.
 
 ## Rotate, retire and delete
 

@@ -179,7 +179,7 @@ const clause = (sentence: string) => sentence.charAt(0).toLowerCase() + sentence
 export function resultOf(a: Action): string {
   // An MCP upstream refusal or failure: the rules' decision is in the reason, said once in words.
   if (a.kind === "mcp.upstream_call" && a.outcome === "denied") {
-    if (a.decision === "hold") return "Held for approval";
+    if (a.decision === "hold") return "Held, not run: the tool changed since its review, or a rule asks for approval";
     return a.reason ? `Refused: ${clause(callReason(a.reason))}` : "Refused";
   }
   if (a.kind === "mcp.upstream_outcome" && a.outcome === "error")

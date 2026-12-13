@@ -3151,6 +3151,12 @@ export interface components {
              *     stops `relay`, and names the hold's reason when it refuses.
              */
             holds: components["schemas"]["AccessHold"][];
+            /**
+             * @description The blocked agents whose person is no longer a member of the workspace (a subset of
+             *     `blocked_agents`), so the gateway's refusal says they left rather than that an admin
+             *     blocked them.
+             */
+            removed_agents: string[];
             /** @description Token ids whose sessions were revoked within the last hour; the gateway refuses them. */
             revoked_jtis: string[];
         };
@@ -4524,6 +4530,13 @@ export interface components {
             /** Format: date-time */
             last_seen: string;
             name: string;
+            /**
+             * @description What the description said before the server changed it (see `changed_at`), so a review can show the old text
+             *     next to the new. Further changes before anyone reviews it keep this text, so it stays the last text a review
+             *     saw (or the first the gateway saw). The server's own words: untrusted, shown as plain text. `null` when it
+             *     never changed, or when the gateway had not sent the text before the change.
+             */
+            previous_description: string | null;
             /** @description What the server says about the tool; a hint, not a review. */
             read_only_hint: boolean | null;
             /** Format: date-time */

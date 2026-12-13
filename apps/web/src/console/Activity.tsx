@@ -3,7 +3,7 @@
 // picks filter the sample events in the browser.
 import { AGENT_TYPE } from "./agentName";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Search } from "lucide-react";
+import { History, Search } from "lucide-react";
 import type { AuditCategory, AuditFilter } from "@locksmith/control-plane-client";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
@@ -12,7 +12,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import type { Agent, Event, Member, Secret } from "./data";
 import * as seed from "./data";
 import { Head, warn } from "./kit";
-import { auditIds, isLive, refName, remote } from "./live";
+import { auditIds, isLive, refName, remote, targetName } from "./live";
 import { personOf } from "./Sessions";
 import { NOW } from "./time";
 import { useScope } from "./scope";
@@ -398,52 +398,67 @@ function when(ts: number) {
 }
 
 /** The ledger rows, newest first, with the names the console knows in place of ids. */
-const Log = ({ events, empty = "Nothing in the ledger yet." }: { events: Event[]; empty?: string }) =>
-  events.length === 0 ? (
-    <p className="m-0 border-t border-border px-2.5 py-3 text-muted-foreground">{empty}</p>
-  ) : (
-    <ol className="m-0 list-none p-0" aria-label="Activity">
-      {events.map((e) => {
-        const label = eventLabel(e.label, e.outcome);
-        const kind =
-          e.outcome === "pending"
-            ? "pending"
-            : e.outcome === "ok"
-              ? /revoked|removed|deleted|blocked/i.test(label)
-                ? "revoked"
-                : "allowed"
-              : "blocked";
-        const k = LOG_KIND[kind];
-        const target = [e.target && refName(e.target), e.host].filter(Boolean).join(" → ");
-        return (
-          <li
-            key={e.seq}
-            data-kind={kind}
-            className="grid min-h-[34px] grid-cols-[92px_8px_190px_minmax(0,1fr)_minmax(0,190px)] items-center gap-x-3 border-t border-border px-2.5 text-[13px] last:border-b hover:bg-accent max-[1100px]:grid-cols-[92px_8px_170px_minmax(0,1fr)_minmax(0,150px)] max-[860px]:grid-cols-[92px_8px_minmax(0,1fr)]"
+const Log = ({ events }: { events: Event[] }) => (
+  <ol className="m-0 list-none p-0" aria-label="Activity">
+    {events.map((e) => {
+      const label = eventLabel(e.label, e.outcome);
+      const kind =
+        e.outcome === "pending"
+          ? "pending"
+          : e.outcome === "ok"
+            ? /revoked|removed|deleted|blocked/i.test(label)
+              ? "revoked"
+              : "allowed"
+            : "blocked";
+      const k = LOG_KIND[kind];
+      const target = [e.target && targetName(e.target), e.host].filter(Boolean).join(" → ");
+      return (
+        <li
+          key={e.seq}
+          data-kind={kind}
+          className="grid min-h-[34px] grid-cols-[92px_8px_190px_minmax(0,1fr)_minmax(0,190px)] items-center gap-x-3 border-t border-border px-2.5 text-[13px] last:border-b hover:bg-accent max-[1100px]:grid-cols-[92px_8px_170px_minmax(0,1fr)_minmax(0,150px)] max-[860px]:grid-cols-[92px_8px_minmax(0,1fr)] max-[860px]:py-1.5"
+        >
+          <time className="mono text-muted-foreground" dateTime={new Date(e.at * 1000).toISOString()}>
+            {when(e.at)}
+          </time>
+          <span className={k.mk} aria-hidden="true" />
+          <span className={`truncate ${k.what}`} title={e.label}>
+            {label}
+          </span>
+          {/* On a phone the row has room only for the time and the label: what it is about goes on a line under them. */}
+          <span
+            className={`mono min-w-0 truncate max-[860px]:col-start-3 max-[860px]:text-xs ${target ? "" : "max-[860px]:hidden"} ${k.tgt}`}
+            title={target}
           >
-            <time className="mono text-muted-foreground" dateTime={new Date(e.at * 1000).toISOString()}>
-              {when(e.at)}
-            </time>
-            <span className={k.mk} aria-hidden="true" />
-            <span className={`truncate ${k.what}`} title={e.label}>
-              {label}
-            </span>
-            <span className={`mono min-w-0 truncate max-[860px]:hidden ${k.tgt}`} title={e.target}>
-              {target}
-            </span>
-            <span
-              className="min-w-0 truncate text-right text-[12.5px] text-muted-foreground max-[860px]:hidden"
-              title={e.actor}
-            >
-              {refName(e.actor)}
-            </span>
-          </li>
-        );
-      })}
-    </ol>
-  );
+            {target}
+          </span>
+          <span
+            className="min-w-0 truncate text-right text-[12.5px] text-muted-foreground max-[860px]:hidden"
+            title={e.actor}
+          >
+            {refName(e.actor)}
+          </span>
+        </li>
+      );
+    })}
+  </ol>
+);
 
 const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+
+/** What an empty ledger says, by the part of the console it is in. */
+const EMPTY: Record<AuditCategory | "all", [title: string, body: string]> = {
+  secrets: ["No secret activity yet", "Changes to secrets, and who can use them, show here as they happen."],
+  gateway: [
+    "No gateway activity yet",
+    "What agents do through the gateway, and changes to agents, grants and bindings, show here as they happen.",
+  ],
+  workspace: [
+    "No workspace activity yet",
+    "Sign-ins, users and invites, groups and roles, and workspace settings show here as they happen.",
+  ],
+  all: ["No activity yet", "Everything that happens in this workspace shows here as it happens."],
+};
 
 /** The live lookup: the names on screen and the ids the control plane gave them. */
 const lookup = (): Lookup => ({
@@ -566,7 +581,12 @@ export function ActivityLog({
       ? []
       : seed.events.filter((e) => matchesSample(e, picks, l));
   const loading = live && (rows?.key !== key || (busy && !rows?.events.length));
-  const filtered = Object.keys(f).length > 0 || q.trim() !== "";
+  const filtered = Object.keys(f).length > 0 || text.trim() !== "" || q.trim() !== "";
+  // Nothing recorded at all: filters would have nothing to narrow, so the page says what will show up instead.
+  const bare = !loading && events.length === 0 && !filtered;
+  const [emptyTitle, emptyBody] = session
+    ? ["No actions in this session", "What the agent does through the gateway in this session shows here."]
+    : EMPTY[area ?? "all"];
 
   return (
     <>
@@ -577,26 +597,28 @@ export function ActivityLog({
           <a href="#/access/activity">Show all activity</a>
         </p>
       )}
-      <FilterBar className="mb-4" filters={filters} defaultValue={f} onChange={setF}>
-        <InputGroup className="h-8 w-64">
-          <InputGroupAddon>
-            <Search />
-          </InputGroupAddon>
-          <InputGroupInput
-            type="search"
-            aria-label="Search activity"
-            placeholder={
-              area === "secrets"
-                ? "Secret or user"
-                : area === "workspace"
-                  ? "User or group"
-                  : "Agent, secret, user or host"
-            }
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-        </InputGroup>
-      </FilterBar>
+      {!bare && (
+        <FilterBar className="mb-4" filters={filters} defaultValue={f} onChange={setF}>
+          <InputGroup className="h-8 w-64">
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              aria-label="Search activity"
+              placeholder={
+                area === "secrets"
+                  ? "Secret or user"
+                  : area === "workspace"
+                    ? "User or group"
+                    : "Agent, secret, user or host"
+              }
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+          </InputGroup>
+        </FilterBar>
+      )}
       {loading ? (
         <p className="m-0 border-t border-border px-2.5 py-3 text-muted-foreground" role="status">
           Loading activity…
@@ -604,6 +626,10 @@ export function ActivityLog({
       ) : events.length === 0 && filtered ? (
         <EmptyState kind="no-results" size="compact" title="No activity matches">
           Clear the filters or the search to see everything.
+        </EmptyState>
+      ) : bare ? (
+        <EmptyState size="compact" icon={<History />} title={emptyTitle}>
+          {emptyBody}
         </EmptyState>
       ) : (
         <Log events={events} />

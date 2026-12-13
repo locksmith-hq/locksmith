@@ -74,6 +74,8 @@ pub enum AuthError {
     Revoked,
     /// The agent is blocked from the console for now.
     Blocked,
+    /// The person who connected the agent is no longer a member of the workspace.
+    Removed,
     /// A workspace hold stops agents or the relay (quota, billing, quarantine).
     Held,
     /// The pause and revoke state could not be read: refused (fail closed, T8).
@@ -93,10 +95,20 @@ impl AuthError {
             Self::Paused => "agents_paused",
             Self::Revoked => "session_revoked",
             Self::Blocked => "agent_blocked",
+            Self::Removed => "member_removed",
             Self::Held => "workspace_held",
             Self::AccessUnavailable => "access_unavailable",
         }
     }
+}
+
+/// Why an agent the MCP endpoint keeps connected is blocked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Block {
+    /// A workspace admin blocked the agent, or its person's agents, for now.
+    Admin,
+    /// The person who connected the agent is no longer a member of the workspace.
+    Removed,
 }
 
 fn refused(r: Refusal) -> AuthError {
@@ -104,6 +116,7 @@ fn refused(r: Refusal) -> AuthError {
         Refusal::Paused => AuthError::Paused,
         Refusal::Revoked => AuthError::Revoked,
         Refusal::Blocked => AuthError::Blocked,
+        Refusal::Removed => AuthError::Removed,
         Refusal::Held => AuthError::Held,
         Refusal::Unavailable => AuthError::AccessUnavailable,
     }
@@ -403,12 +416,12 @@ impl AgentAuth {
     }
 
     /// [`Self::authenticate`] for the agent MCP endpoint: a blocked agent is not refused here but
-    /// answered `true`, so the endpoint keeps its connection and sign-in and refuses each tool call
+    /// answered with why it is blocked ([`Block`]), so the endpoint keeps its connection and sign-in and refuses each tool call
     /// instead. A `401` there would send the client back to sign in; a `403` reads as a broken server.
     pub async fn authenticate_mcp(
         &self,
         headers: &HeaderMap,
-    ) -> Result<(AgentIdentity, bool), AuthError> {
+    ) -> Result<(AgentIdentity, Option<Block>), AuthError> {
         let token = headers
             .get(header::AUTHORIZATION)
             .and_then(|v| ls_service::auth::bearer(v.as_bytes()))
@@ -423,7 +436,7 @@ impl AgentAuth {
         &self,
         token: &str,
         allow_blocked: bool,
-    ) -> Result<(AgentIdentity, i64, bool), AuthError> {
+    ) -> Result<(AgentIdentity, i64, Option<Block>), AuthError> {
         if token.len() > MAX_TOKEN_BYTES {
             return Err(AuthError::Malformed);
         }
@@ -447,10 +460,11 @@ impl AgentAuth {
         // Paused and revoked are checked before anything else is done for the agent. A block is
         // checked last, so `Blocked` means every other check passed.
         let blocked = match self.check_request(claims.sub, claims.jti).await {
-            Err(AuthError::Blocked) if allow_blocked => true,
+            Err(AuthError::Blocked) if allow_blocked => Some(Block::Admin),
+            Err(AuthError::Removed) if allow_blocked => Some(Block::Removed),
             other => {
                 other?;
-                false
+                None
             }
         };
         Ok((
@@ -881,6 +895,7 @@ mod tests {
             paused: false,
             revoked: [jti].into(),
             blocked: Default::default(),
+            removed: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -894,6 +909,7 @@ mod tests {
             paused: true,
             revoked: Default::default(),
             blocked: Default::default(),
+            removed: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -960,18 +976,20 @@ mod tests {
             paused: false,
             revoked: Default::default(),
             blocked: [agent].into(),
+            removed: Default::default(),
             agents_held: false,
             relay_held: false,
         });
         assert_eq!(a.verify(&t).await, Err(AuthError::Blocked));
         let (id, blocked) = a.authenticate_mcp(&headers).await.unwrap();
-        assert_eq!((id.agent_id, blocked), (agent, true));
+        assert_eq!((id.agent_id, blocked), (agent, Some(Block::Admin)));
 
         // Paused still wins over blocked: the MCP check refuses it.
         src.set(AccessState {
             paused: true,
             revoked: Default::default(),
             blocked: [agent].into(),
+            removed: Default::default(),
             agents_held: false,
             relay_held: false,
         });
@@ -980,11 +998,20 @@ mod tests {
             Err(AuthError::Paused)
         );
 
-        src.set(AccessState::default());
+        // An agent whose person left the workspace is told so, on the relay and over MCP.
+        src.set(AccessState {
+            blocked: [agent].into(),
+            removed: [agent].into(),
+            ..AccessState::default()
+        });
+        assert_eq!(a.verify(&t).await, Err(AuthError::Removed));
         assert_eq!(
             a.authenticate_mcp(&headers).await.map(|(_, b)| b),
-            Ok(false)
+            Ok(Some(Block::Removed))
         );
+
+        src.set(AccessState::default());
+        assert_eq!(a.authenticate_mcp(&headers).await.map(|(_, b)| b), Ok(None));
     }
 
     /// T8: a token refused because the org is paused is recorded under the token's agent.
@@ -1006,6 +1033,7 @@ mod tests {
             paused: true,
             revoked: Default::default(),
             blocked: Default::default(),
+            removed: Default::default(),
             agents_held: false,
             relay_held: false,
         });

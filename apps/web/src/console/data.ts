@@ -865,6 +865,19 @@ export const permissions: [area: string, key: string, label: string][] = [
   ["Agent Gateway", "gw.pause", "Pause all agents"],
   ["Approvals", "ap.approve", "Approve access requests"],
 ];
+/**
+ * A self-hosted install has no bill and calls its one shared workspace a workspace: the Roles table drops billing and
+ * says "Workspace". Called once its settings are read, before any page shows the table.
+ */
+export function selfHostedPermissions() {
+  const billing = permissions.findIndex(([, key]) => key === "org.billing");
+  if (billing >= 0) permissions.splice(billing, 1);
+  for (const p of permissions) {
+    if (p[0] !== "Organization") continue;
+    p[0] = "Workspace";
+    p[2] = p[2].replace("organization", "workspace");
+  }
+}
 export interface Role {
   name: string;
   builtIn: boolean;

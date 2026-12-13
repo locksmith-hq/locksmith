@@ -116,7 +116,7 @@ pub async fn material(
                     ls_audit::Actor::Service(ls_audit::service::GATEWAY),
                     secret_id,
                     ls_audit::Code::new("material"),
-                    false,
+                    crate::security::decoy::Touch::FollowUp { same_actor: false },
                 )
                 .await?;
                 Ok(true)
@@ -835,8 +835,15 @@ pub async fn append_event(
                 if let Some(secret) = used_secret
                     && crate::security::decoy::is_decoy(c, secret).await?
                 {
-                    crate::security::decoy::trip(c, org_id, event.actor, secret, event.kind, true)
-                        .await?;
+                    crate::security::decoy::trip(
+                        c,
+                        org_id,
+                        event.actor,
+                        secret,
+                        event.kind,
+                        crate::security::decoy::Touch::Direct,
+                    )
+                    .await?;
                 }
                 Ok::<_, sql::Error>(appended)
             })

@@ -19,10 +19,17 @@ const PLAIN: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/any of (the )?last (\d+) passwords/i, () => "Choose a password you haven't used recently."],
 ];
 
-/** `text` in plain words when it is one of Keycloak's password refusals; otherwise `text` as it is. */
+// The first single sign-on of someone who already has a password account: Keycloak asks for that password once
+// (infra/docker/keycloak-start.sh, keep_first_sign_in_flow) and words it as "Authenticate to link your account with
+// <provider>".
+const LINK =
+  "You already have a Locksmith account with this email. Enter its password once to use single sign-on from now on.";
+
+/** `text` in plain words when it is one of Keycloak's password refusals or its link prompt; otherwise `text` as it is. */
 export function plainMessage(text: string): string;
 export function plainMessage(text: string | undefined): string | undefined;
 export function plainMessage(text: string | undefined): string | undefined {
+  if (text && /^\s*authenticate to link your account/i.test(text)) return LINK;
   if (!text || !/^\s*invalid password/i.test(text)) return text;
   for (const [pattern, say] of PLAIN) {
     const m = text.match(pattern);

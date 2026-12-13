@@ -168,7 +168,7 @@ test("typed ledger attributes read as text and an allowed call takes its outcome
 test("calls filter by agent, server and what became of them", () => {
   const calls = toCalls(sampleCallEvents(NOW));
   expect(calls).toHaveLength(6);
-  expect(callResult(calls.find((c) => c.tool === "merge_pull_request")!).label).toBe("Held for approval");
+  expect(callResult(calls.find((c) => c.tool === "merge_pull_request")!).label).toBe("Held");
   expect(filterCalls(calls, { result: "held" }).map((c) => c.tool)).toEqual(["merge_pull_request"]);
   expect(filterCalls(calls, { result: "refused" }).map((c) => c.tool)).toEqual(["delete_repository", "create_issue"]);
   expect(filterCalls(calls, { result: "done" })).toHaveLength(3);

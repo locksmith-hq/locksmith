@@ -8,6 +8,7 @@ nav: Releases
 Releases are published on [GitHub](https://github.com/locksmith-hq/locksmith/releases). Each one has:
 
 - the `smith` binaries for macOS (Apple silicon and Intel) and Linux (x86-64 and Arm);
+- from 0.1.1, the `locksmith-audit` binaries for the same platforms, to [check a copy of the audit log](../agent-gateway/audit-log.md#check-the-servers-copy);
 - the server images, `ghcr.io/locksmith-hq/locksmith` and `ghcr.io/locksmith-hq/locksmith-keycloak`;
 - a `compose.yaml` pinned to those images, and an `env.example`;
 - `manifest.json` with the SHA-256 of every file, signed with minisign and cosign, an SBOM and build provenance.

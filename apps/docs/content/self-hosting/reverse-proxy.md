@@ -46,7 +46,9 @@ Then run `docker compose up -d`.
   (`LOCKSMITH_GATEWAY_INTERNAL_URL`, already set to `http://gateway:8081`), so the public address need not be
   reachable from the `locksmith` container.
 - Agents that use the gateway's MCP endpoint need its host name allowed: add
-  `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS: gateway.example.com` to the `gateway` service in `compose.override.yaml`.
+  `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS: gateway.example.com` to the `gateway` service in `compose.override.yaml`, or
+  `/mcp` answers "Host header is not allowed". From 0.1.1 the gateway accepts the host of `LOCKSMITH_GATEWAY_URL` by
+  itself, and the setting is needed only for other names.
 
 The proxy must pass the original host and send `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`: the
 sign-in service builds its links from them.

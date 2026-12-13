@@ -93,7 +93,9 @@ import {
   serverPatch,
   subjectInText,
   subjectLabel,
+  toolNotices,
   toolsInReviewOrder,
+  changedSinceReview,
   toolsLabel,
   type Effect,
   type RuleForm,
@@ -819,7 +821,7 @@ function ToolsTab({
   say: (note: string) => void;
 }) {
   const admin = viewerIsAdmin();
-  const open = tools.filter((t) => t.risk === "unreviewed").length;
+  const notices = toolNotices(tools, admin);
   const review = (t: McpServerTool, risk: McpToolRisk) =>
     call((r) => r.reviewMcpTool(server.id, t.name, risk)).then(
       (next) => {
@@ -834,14 +836,11 @@ function ToolsTab({
         title="Tools"
         sub="The tools the gateway saw when an agent listed them. Give each one a risk: a rule that goes by risk covers only reviewed tools. What the server says about a tool is a hint, not a review."
       />
-      {open > 0 && (
-        <Alert className="mb-4">
-          <AlertDescription>
-            {plural(open, "tool")} not reviewed yet. Only a rule that names a tool, or covers all tools, reaches it
-            until then.
-          </AlertDescription>
+      {notices.map((n) => (
+        <Alert key={n} className="mb-4">
+          <AlertDescription>{n}</AlertDescription>
         </Alert>
-      )}
+      ))}
       {tools.length === 0 ? (
         <Empty icon="s_terminal">
           No tools seen yet. They appear the first time an agent lists this server's tools through the gateway.
@@ -869,15 +868,21 @@ function ToolsTab({
                       <span className="mono strong">{t.name}</span>
                       {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
                       {/* The server's own words about the tool: shown as plain text, never as markup. */}
-                      {t.description && (
-                        <span className="max-w-prose text-xs text-muted-foreground wrap-anywhere">{t.description}</span>
-                      )}
-                      {t.changed_at && (
-                        <span>
-                          <Pill tone="warning" title={`Changed ${ago(secs(t.changed_at))}`}>
-                            Description changed
-                          </Pill>
-                        </span>
+                      {changedSinceReview(t) ? (
+                        <>
+                          <span>
+                            <Pill tone="warning" title={`Changed ${ago(secs(t.changed_at!))}`}>
+                              Changed, calls held
+                            </Pill>
+                          </span>
+                          <DescriptionChange before={t.previous_description} now={t.description} />
+                        </>
+                      ) : (
+                        t.description && (
+                          <span className="max-w-prose text-xs text-muted-foreground wrap-anywhere">
+                            {t.description}
+                          </span>
+                        )
                       )}
                     </span>
                   </TableCell>
@@ -918,6 +923,28 @@ function ToolsTab({
         </div>
       )}
     </>
+  );
+}
+
+/** A changed tool's old description next to its new one, so a review sees what changed. Plain text only. */
+function DescriptionChange({ before, now }: { before: string | null; now: string | null }) {
+  // An unknown old text (recorded before the console kept it) is not an empty one.
+  const line = (label: string, text: string | null, none: string) => (
+    <span className="grid gap-0.5">
+      <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</span>
+      <span className="max-w-prose text-xs wrap-anywhere">
+        {text ?? <span className="text-muted-foreground">{none}</span>}
+      </span>
+    </span>
+  );
+  return (
+    <span
+      className="mt-1 grid max-w-prose gap-2 rounded-md border border-border bg-background p-2"
+      data-slot="description-change"
+    >
+      {line("Before", before, "Not recorded")}
+      {line("Now", now, "No description")}
+    </span>
   );
 }
 

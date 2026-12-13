@@ -185,7 +185,7 @@ const toEvent = (e: AuditEvent): seed.Event => ({
   seq: e.seq,
   at: secs(e.at),
   label: labelOf(e),
-  target: e.target ?? "",
+  target: aboutOf(e) ?? e.target ?? "",
   actor: e.actor,
   // Anything that is not a plain success, or a call still under way, reads as a denial, never as a success.
   outcome: e.outcome === "ok" || e.outcome === "pending" || e.outcome === "redaction_failed" ? e.outcome : "denied",
@@ -197,6 +197,27 @@ function labelOf(e: AuditEvent): string {
   if (e.kind !== "environment.changed") return e.kind;
   const tag = (e.attrs as { production?: { code?: unknown } } | null)?.production?.code;
   return tag === "on" ? "environment.tagged_production" : tag === "off" ? "environment.untagged_production" : e.kind;
+}
+/**
+ * What a workspace event is about, when its attributes name it. Such events target the workspace itself
+ * (`org:<id>`), which says nothing on a row: an environment, a project or a member says what changed. The refs are
+ * joined with a space, the member first (`user:<id> environment:<project id>/<id>`); `targetName` reads them.
+ */
+export function aboutOf(e: { target?: string | null; attrs?: unknown }): string | undefined {
+  if (!e.target?.startsWith("org:")) return undefined;
+  const attrs = e.attrs as Record<string, { id?: unknown } | undefined> | null;
+  const idOf = (k: string) => {
+    const v = attrs?.[k]?.id;
+    return typeof v === "string" && v ? v : undefined;
+  };
+  const member = idOf("member_id");
+  const project = idOf("project_id");
+  const env = idOf("environment_id");
+  const refs = [
+    member && `user:${member}`,
+    env ? `environment:${project ?? "unknown"}/${env}` : project && `project:${project}`,
+  ].filter((r): r is string => !!r);
+  return refs.length ? refs.join(" ") : undefined;
 }
 /** The `host` attribute of a gateway event: `{"host": {"host": "api.example.com"}}` or a plain string. */
 function hostOf(attrs: unknown): { host?: string } {
@@ -245,9 +266,19 @@ export function refName(ref: string): string {
   const [type, id] = ref.split(":") as [string, string | undefined];
   if (!id) return ref;
   // The API names a row that is gone (a user who left the workspace) `unknown`.
-  if (id === "unknown") return type === "user" ? "Former user" : `Removed ${type}`;
+  if (id === "unknown")
+    return type === "user" ? "Former user" : type === "project" ? "A removed project" : `Removed ${type}`;
   if (type === "agent") return agentNameOf(id);
-  if (type === "user") return [...ids.member].find(([, v]) => v === id)?.[0] ?? ref;
+  // A user who is no longer a member is not in the member list, so their address is not known here.
+  if (type === "user") return [...ids.member].find(([, v]) => v === id)?.[0] ?? "Former user";
+  if (type === "project") return apiNameOf("project", id) ?? "A removed project";
+  if (type === "environment") {
+    const [projectId, envId] = id.split("/") as [string, string | undefined];
+    const key = [...ids.env].find(([, v]) => v === envId)?.[0];
+    if (key) return key;
+    const project = apiNameOf("project", projectId);
+    return project ? `${project}/a removed environment` : "A removed environment";
+  }
   if (type === "secret") {
     const s = seed.secrets.find((x) => x.id === id);
     // A decoy is kept out of the secret lists, and a deleted secret is gone from them.
@@ -267,6 +298,9 @@ export function refName(ref: string): string {
   if (type === "org") return id === currentOrg ? "This workspace" : "Another workspace";
   return ref;
 }
+
+/** An event's target, or the refs `aboutOf` put there, by the names the console shows ("dana@acme.example on pay"). */
+export const targetName = (target: string): string => target.split(" ").filter(Boolean).map(refName).join(" on ");
 
 const iso = (ts: number | null) => (ts === null ? null : new Date(ts * 1000).toISOString());
 

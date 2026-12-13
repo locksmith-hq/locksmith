@@ -259,7 +259,8 @@ export function Onboarding({
   const show = (s: SetupStep) => {
     if (location.hash !== s.href) location.hash = s.href;
     // Start once the page has loaded and its first spotlit part is on screen, so the tour never points at a skeleton.
-    // A part the page does not show (an empty list, a plan without the feature) is left out of the tour.
+    // It waits for every spotlit part; one the page still does not show after 5 seconds (an empty list, a plan
+    // without the feature) is left out of the tour.
     const all = TOURS[s.id] ?? [];
     const until = Date.now() + 5000;
     const shown = (t: TourStep) => {
@@ -268,7 +269,7 @@ export function Onboarding({
     };
     const ready = () => {
       const loading = document.querySelector('main[aria-busy="true"], main [data-slot="skeleton"]');
-      if ((all[0] && shown(all[0]) && !loading) || Date.now() > until) {
+      if ((all.length > 0 && all.every(shown) && !loading) || Date.now() > until) {
         const steps = all.filter(shown);
         if (steps.length) setTouring({ id: s.id, steps });
       } else requestAnimationFrame(ready);

@@ -98,7 +98,9 @@ jobs:
           # filter DOCS_SITE_URL out of the task's environment).
           npx turbo run build --filter='@locksmith/docs^...'
           DOCS_BASE=/ npm run build -w @locksmith/docs
-          [ -f apps/docs/dist/index.html ] && [ -f apps/docs/dist/404.html ] || { echo "::error::the build left no index.html or 404.html"; exit 1; }
+          if [ ! -f apps/docs/dist/index.html ] || [ ! -f apps/docs/dist/404.html ]; then
+            echo "::error::the build left no index.html or 404.html"; exit 1
+          fi
       - name: Publish
         if: steps.ready.outputs.ready == 'true' && steps.target.outputs.deploy == 'true'
         env:

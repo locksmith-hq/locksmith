@@ -879,7 +879,8 @@ export function Console() {
   });
   const here = current(nav, route);
   // An Administration page other than a project's own settings: no project scopes it.
-  const workspaceWide = here?.product?.id === "workspace" && here.page !== nav.projectSettings;
+  const workspaceWide =
+    (here?.product?.id === "workspace" && here.page !== nav.projectSettings) || here?.section.id === "integrations";
   // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
   const toTab = pageRedirect(nav, route);
   useEffect(() => {

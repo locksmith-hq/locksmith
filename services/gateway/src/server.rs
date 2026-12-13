@@ -249,6 +249,15 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
         internal_hosts: shared.internal_hosts.clone(),
         local_test_destination: false,
     });
+    // Connect means verified: the control plane asks this gateway to reach an MCP server before it saves it.
+    let mcp_checks = crate::mcp_check::router(crate::mcp_check::CheckState {
+        control_plane: control_plane.clone(),
+        unwrapper: shared.unwrapper.clone(),
+        resolver: Arc::new(crate::egress::SystemResolver),
+        internal_hosts: shared.internal_hosts.clone(),
+        fixed_org: config.bindings.as_ref().map(|b| b.org_id),
+        local_test_upstream: false,
+    });
     let mut pg_task = None;
     let mut _fixed_app = None;
     let (router, binding_count) = match config.bindings {
@@ -293,7 +302,8 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
             .merge(rewrap)
             .merge(pki)
             .merge(syncs)
-            .merge(deliveries),
+            .merge(deliveries)
+            .merge(mcp_checks),
         pg_task,
         _fixed_app,
     })

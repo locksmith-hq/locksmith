@@ -170,6 +170,7 @@ export type McpToolSetting = components["schemas"]["McpToolSetting"];
 export type McpClient = components["schemas"]["McpClient"];
 /** A server the org can connect from the catalog: its URL and credential shape. */
 export type McpCatalogEntry = components["schemas"]["McpCatalogEntry"];
+export type McpRegistryServer = components["schemas"]["McpRegistryServer"];
 /** An upstream MCP server the org connected. Its credential names a secret, never a value. */
 export type McpServer = components["schemas"]["McpServer"];
 export type NewMcpServer = components["schemas"]["NewMcpServer"];
@@ -507,12 +508,16 @@ export interface Client {
   listMcpClients(): Promise<McpClient[]>;
   /** The servers the org can connect in a few clicks. */
   listMcpCatalog(): Promise<McpCatalogEntry[]>;
+  /** Remote servers from the MCP Registry the API mirrors, matching `search`. */
+  listMcpRegistry(search?: string): Promise<McpRegistryServer[]>;
   /** The org's MCP servers. */
   listMcpServers(): Promise<McpServer[]>;
   getMcpServer(serverId: string): Promise<McpServer>;
   /** Owners and admins. */
   createMcpServer(body: NewMcpServer): Promise<McpServer>;
   updateMcpServer(serverId: string, body: McpServerPatch): Promise<McpServer>;
+  /** Owners, admins and the server's stewards: the gateway checks the server now; returns it with its new status. */
+  checkMcpServerConnection(serverId: string): Promise<McpServer>;
   /** A custom server's logo: a PNG, JPEG or WebP data URL, or `null` to remove it. Owners and admins only. */
   setMcpServerIcon(serverId: string, icon: string | null): Promise<McpServer>;
   deleteMcpServer(serverId: string): Promise<void>;
@@ -891,11 +896,15 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     },
     listMcpClients: () => all((cursor) => run(c.GET("/v1/mcp/clients", { params: { query: q(cursor) } }))),
     listMcpCatalog: async () => (await run(c.GET("/v1/mcp-catalog"))).items,
+    listMcpRegistry: async (search) =>
+      (await run(c.GET("/v1/mcp-registry", { params: { query: search ? { search } : {} } }))).items,
     listMcpServers: async () => (await run(c.GET("/v1/mcp-servers"))).items,
     getMcpServer: (server_id) => run(c.GET("/v1/mcp-servers/{server_id}", { params: { path: { server_id } } })),
     createMcpServer: (body) => run(c.POST("/v1/mcp-servers", { body })),
     updateMcpServer: (server_id, body) =>
       run(c.PATCH("/v1/mcp-servers/{server_id}", { params: { path: { server_id } }, body })),
+    checkMcpServerConnection: (server_id) =>
+      run(c.POST("/v1/mcp-servers/{server_id}/connection-check", { params: { path: { server_id } } })),
     setMcpServerIcon: (server_id, icon) =>
       run(c.PUT("/v1/mcp-servers/{server_id}/icon", { params: { path: { server_id } }, body: { icon } })),
     deleteMcpServer: async (server_id) => {

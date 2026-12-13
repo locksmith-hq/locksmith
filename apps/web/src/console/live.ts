@@ -573,6 +573,9 @@ export const remote = {
   listMcpCatalog() {
     return api!.listMcpCatalog();
   },
+  listMcpRegistry(search?: string) {
+    return api!.listMcpRegistry(search);
+  },
   listMcpServers() {
     return api!.listMcpServers();
   },
@@ -584,6 +587,9 @@ export const remote = {
   },
   updateMcpServer(serverId: string, body: McpServerPatch) {
     return api!.updateMcpServer(serverId, body);
+  },
+  checkMcpServerConnection(serverId: string) {
+    return api!.checkMcpServerConnection(serverId);
   },
   setMcpServerIcon(serverId: string, icon: string | null) {
     return api!.setMcpServerIcon(serverId, icon);

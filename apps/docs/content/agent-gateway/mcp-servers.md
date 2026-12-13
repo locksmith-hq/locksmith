@@ -18,8 +18,21 @@ productivity, AI and automation), with a search box.
 - **From the directory.** Pick a server to see what it does, who publishes it, how the gateway signs in to it and
   its links, then choose **Connect**. Its address and sign-in are filled in; you pick the secret that holds its key.
   A server marked **Soon** signs in only with OAuth, which the gateway does not do yet.
+- **From the MCP Registry.** After the curated list come the remote servers of the official MCP Registry, which the
+  API mirrors once a day (searching looks through all of them). Locksmith has not reviewed these: each is marked
+  **From the MCP Registry**, with its publisher and a link to its source. Connect fills in a custom server with its
+  address, header and logo. Set `LOCKSMITH_MCP_REGISTRY=0` to turn the mirror off; an install without internet shows
+  the curated list only.
 - **Custom server.** Give it a name, a slug (lowercase letters, digits and dashes, unique in the workspace) and its
   `https` address.
+
+**Connect** tests the server before it is saved: the gateway signs in with the credential, runs MCP `initialize`
+and lists the server's tools. The server is saved only if that works, and its tools then wait on the Tools tab for
+review. If it fails, nothing is saved and the panel says why: the address can't be reached, the server refused the
+credential or answered with an error, the address does not answer as an MCP server, or the address is private and
+this gateway may not reach it. A new address or credential on a saved server is tested the same way before it is
+saved. Every test is in the audit log (`mcp.server_checked`), failed or not, since the gateway sent the credential.
+Connecting needs the gateway (`LOCKSMITH_GATEWAY_URL` on the API).
 
 Each server shows a logo beside its name. A directory server shows its company's logo. For a custom server, an admin
 can upload a PNG, JPEG or WebP image when connecting it or later on its Settings tab; without one, the console shows
@@ -31,6 +44,23 @@ the agent never receives the value, and nothing in the agent's MCP file holds it
 most one server. If the secret is deleted, the server serves nothing until you pick another.
 
 Turning a server off hides all its tools from every agent at once, whatever the rules say. The rules stay.
+
+## Status
+
+Each server shows a status in the list and on its page:
+
+| Status | Meaning |
+|---|---|
+| Active | The last check reached the server, signed in and listed its tools. |
+| Needs sign-in | The credential's secret was deleted or cannot be opened: set another on the Settings tab. |
+| Failing | The last check could not reach the server, sign in or list its tools. Its page says why. |
+| Paused | The server is off, so agents get none of its tools. |
+| Not checked | Connected before checks were kept, and not checked since. |
+
+The gateway checks every server that is on once a day. An agent listing a server's tools through the gateway also
+counts as a check that worked. Owners, admins and the server's stewards can choose **Check now** on its page. Each
+check is in the audit log. While the workspace is on hold (agents paused, for example), the daily check waits and
+sends no credential.
 
 ## Review each tool's risk
 
@@ -82,10 +112,18 @@ connected, a rule on the agent itself can only narrow what its person gets, neve
 | A project's admins | Rules for their own project, up to the most the server lets a project have (set in its **Settings**: none, or reviewed tools up to read, write or destructive). A deny is always allowed. |
 | A member | Needs approval or deny rules on an agent they connected, and removing such a rule they added. |
 
+## Who sees what
+
+Owners, admins and a server's stewards see all of its rules and how its credential is set up. Everyone else sees the
+servers, their status and their tools, but only the rules that cover them: rules for everyone, for every user's
+agents, for them, their groups, their projects and the agents they connected. They don't see which secret a server
+uses or its header.
+
 ## Check access
 
 The **Check access** tab shows, for one agent, what it gets on each known tool and which rule decided it, or that no
-rule covers the tool. Use it after you change a rule.
+rule covers the tool. Use it after you change a rule. Owners and admins can check any agent; anyone else can check
+their own agents and the agents of their projects.
 
 ## See access across servers
 

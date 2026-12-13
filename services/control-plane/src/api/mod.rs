@@ -29,6 +29,7 @@ pub(crate) mod integrations;
 mod internal;
 pub(crate) mod kms;
 mod mcp;
+pub mod mcp_registry;
 pub mod mcp_servers;
 mod me;
 mod me_setup;
@@ -146,6 +147,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(gateway_bindings::document))
         .routes(routes!(gateway_bindings::pin))
         .routes(routes!(mcp_servers::catalog))
+        .routes(routes!(mcp_registry::list))
         .routes(routes!(mcp_servers::list, mcp_servers::create))
         .routes(routes!(
             mcp_servers::get_one,
@@ -153,6 +155,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             mcp_servers::delete
         ))
         .routes(routes!(mcp_servers::set_icon))
+        .routes(routes!(mcp_servers::check_connection))
         .routes(routes!(mcp_servers::tools))
         .routes(routes!(mcp_servers::review))
         .routes(routes!(mcp_servers::rules, mcp_servers::create_rule))
@@ -162,6 +165,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_servers::access_map))
         .routes(routes!(mcp_servers::rules_across))
         .routes(routes!(mcp_servers::decisions))
+        .routes(routes!(mcp_servers::check_spec))
         .routes(routes!(projects::roles))
         .routes(routes!(projects::create, projects::list))
         .routes(routes!(

@@ -1,5 +1,5 @@
 import type { McpRule, McpServer, McpServerTool } from "@locksmith/control-plane-client";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { members } from "../kit";
@@ -20,6 +20,10 @@ const server: McpServer = {
   project_grant_max: "read",
   steward_group_id: null,
   icon: null,
+  status: "active",
+  checked_at: "2026-12-01T00:00:00Z",
+  check_problem: null,
+  credential_hidden: false,
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
@@ -97,8 +101,34 @@ const fake = {
     },
   ]),
   listMcpServers: vi.fn(async () => [server]),
+  listMcpRegistry: vi.fn(async (search?: string) =>
+    [
+      {
+        listing_id: "a1b2c3d4e5f6a1b2c3d4e5f6",
+        name: "com.example/notes",
+        title: "Team Notes",
+        publisher: "example.com",
+        description: "Notes for teams.",
+        version: "1.2.0",
+        url: "https://notes.example.com/mcp",
+        website_url: "https://example.com",
+        repository_url: null,
+        header: "X-Api-Key",
+        header_is_credential: true,
+        header_hint: "Your notes key",
+        icon: null,
+      },
+    ].filter((e) => !search || e.title.toLowerCase().includes(search.toLowerCase())),
+  ),
+  createMcpServer: vi.fn(async (): Promise<McpServer> => server),
   getMcpServer: vi.fn(async () => server),
   updateMcpServer: vi.fn(async (_id: string, p: { enabled?: boolean | null }) => ({ ...server, ...p })),
+  checkMcpServerConnection: vi.fn(async (): Promise<McpServer> => ({
+    ...server,
+    status: "failing",
+    checked_at: new Date().toISOString(),
+    check_problem: "the gateway could not reach the server at that address: check the URL",
+  })),
   setMcpServerIcon: vi.fn(async (_id: string, icon: string | null) => ({ ...custom, icon })),
   listMcpServerTools: vi.fn(async () => [
     tool("get_issue", "read", { read_only_hint: true }),
@@ -159,6 +189,22 @@ test("a member sees the servers but no way to connect or switch them", async () 
   expect(await screen.findByText("GitHub")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Add server/ })).toBeNull();
   expect(screen.getByRole("switch", { name: "GitHub on" })).toBeDisabled();
+});
+
+test("a member sees that an admin set the credential, not which secret it is or that it is missing", async () => {
+  members[0]!.role = "Member";
+  const hidden = {
+    ...server,
+    secret_id: null,
+    secret_version: null,
+    header: null,
+    template: null,
+    credential_hidden: true,
+  };
+  fake.listMcpServers.mockResolvedValueOnce([hidden]);
+  render(<McpServers say={vi.fn()} />);
+  expect(await screen.findByText("Set by an admin")).toBeTruthy();
+  expect(screen.queryByText("Secret deleted")).toBeNull();
 });
 
 test("the tools tab puts changed tools first, shows the old text next to the new and hints as hints", async () => {
@@ -241,6 +287,13 @@ test("check access shows each tool's decision and the rule that decided", async 
   expect(within(rows[0]!).getByText(/Allow: reviewed tools up to read, for every agent/)).toBeTruthy();
   expect(within(rows[1]!).getByText("Hidden")).toBeTruthy();
   expect(within(rows[1]!).getByText("No rule covers it.")).toBeTruthy();
+});
+
+test("checking an agent the caller may not see says who can check it", async () => {
+  fake.checkMcpAccess.mockRejectedValueOnce(Object.assign(new Error("Not found."), { status: 404 }));
+  render(<McpServers sub="s1/check" say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+  expect(await screen.findByText(/You can check your own agents and the agents of your projects/)).toBeTruthy();
 });
 
 test("a refused read shows the API's message", async () => {
@@ -393,4 +446,76 @@ test("Custom server opens the form with a logo upload", async () => {
     }),
   );
   expect(await screen.findByRole("form", { name: "Add a custom server" })).toBeTruthy();
+});
+
+test("Connect waits for the gateway's check and says why it failed", async () => {
+  let refuse: (e: Error) => void = () => undefined;
+  fake.createMcpServer.mockImplementationOnce(
+    () =>
+      new Promise<McpServer>((_, reject) => {
+        refuse = reject;
+      }),
+  );
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Add an MCP server" })).getByRole("button", {
+      name: /Custom server/,
+    }),
+  );
+  const form = await screen.findByRole("form", { name: "Add a custom server" });
+  fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Notes" } });
+  fireEvent.change(within(form).getByLabelText("Address", { exact: true }), {
+    target: { value: "https://mcp.example.com/mcp" },
+  });
+  fireEvent.change(within(form).getByLabelText("Address on the gateway"), { target: { value: "notes" } });
+  fireEvent.click(within(form).getByRole("radio", { name: "No sign-in" }));
+  fireEvent.click(within(form).getByRole("button", { name: "Add server" }));
+  const checking = await within(form).findByRole("button", { name: /Checking/ });
+  expect(checking).toBeDisabled();
+  refuse(new Error("the gateway could not reach the server at that address: check the URL"));
+  expect(await within(form).findByText("Couldn't connect")).toBeTruthy();
+  expect(within(form).getByText("The gateway could not reach the server at that address: check the URL.")).toBeTruthy();
+  expect(within(form).getByRole("button", { name: "Add server" })).not.toBeDisabled();
+});
+
+test("the directory lists MCP Registry servers, marked, and connects one as a filled-in custom server", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  const section = await within(panel).findByRole("region", { name: "From the MCP Registry" });
+  fireEvent.click(within(section).getByRole("button", { name: /Team Notes/ }));
+  const detail = await screen.findByRole("dialog", { name: "Team Notes" });
+  expect(within(detail).getByText("From the MCP Registry")).toBeTruthy();
+  expect(within(detail).getByText(/Locksmith has not reviewed this server/)).toBeTruthy();
+  expect(within(detail).getByText(/The registry says: Your notes key/)).toBeTruthy();
+  fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
+  const form = await screen.findByRole("form", { name: "Connect Team Notes" });
+  expect((within(form).getByLabelText("Address", { exact: true }) as HTMLInputElement).value).toBe(
+    "https://notes.example.com/mcp",
+  );
+  expect((within(form).getByLabelText("Address on the gateway") as HTMLInputElement).value).toBe("team-notes");
+});
+
+test("a search with no curated match still finds MCP Registry servers on the API", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), { target: { value: "team notes" } });
+  await waitFor(() => expect(fake.listMcpRegistry).toHaveBeenLastCalledWith("team notes"));
+  expect(await within(panel).findByRole("button", { name: /Team Notes/ })).toBeTruthy();
+  expect(within(panel).queryByText("No server matches")).toBeNull();
+});
+
+test("each server shows its status; an admin checks it now and reads what failed", async () => {
+  const say = vi.fn();
+  render(<McpServers say={say} />);
+  expect(await screen.findByText("Active")).toBeTruthy();
+  cleanup();
+  render(<McpServers sub="s1/tools" say={say} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+  await waitFor(() => expect(fake.checkMcpServerConnection).toHaveBeenCalledWith("s1"));
+  expect(await screen.findByText("Failing", { selector: "[data-slot='alert-title']" })).toBeTruthy();
+  expect(screen.getByText(/could not reach the server at that address/)).toBeTruthy();
+  expect(say).toHaveBeenCalledWith("GitHub: Failing");
 });

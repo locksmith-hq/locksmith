@@ -428,6 +428,21 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0085_setup_progress.sql"),
     ),
     (
+        86,
+        "mcp_server_checks",
+        include_str!("../migrations/0086_mcp_server_checks.sql"),
+    ),
+    (
+        87,
+        "mcp_registry",
+        include_str!("../migrations/0087_mcp_registry.sql"),
+    ),
+    (
+        88,
+        "mcp_server_status",
+        include_str!("../migrations/0088_mcp_server_status.sql"),
+    ),
+    (
         89,
         "invite_access",
         include_str!("../migrations/0089_invite_access.sql"),

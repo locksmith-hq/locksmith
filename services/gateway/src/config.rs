@@ -509,7 +509,7 @@ fn valid_mcp_name(name: &str) -> bool {
 }
 
 impl McpUpstream {
-    fn validate(&self) -> Result<(), &'static str> {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if !valid_mcp_name(&self.name) {
             return Err("name");
         }

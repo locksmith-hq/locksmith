@@ -3774,6 +3774,112 @@
         ],
         "type": "object"
       },
+      "McpRegistryList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/McpRegistryServer"
+            },
+            "type": "array"
+          },
+          "mirrored_at": {
+            "description": "When the mirror last read the registry; `null` before its first run or when it is off.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "mirrored_at"
+        ],
+        "type": "object"
+      },
+      "McpRegistryServer": {
+        "description": "One server from the MCP Registry. Its text is the registry's, shown as text.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "header": {
+            "description": "The header it asks for, when it asks for one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "header_hint": {
+            "description": "What the registry says to put in the header.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "header_is_credential": {
+            "description": "Whether that header holds a credential, such as an API key.",
+            "type": "boolean"
+          },
+          "icon": {
+            "description": "Its logo as a data URL (PNG, JPEG or WebP, checked by the API), or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "listing_id": {
+            "description": "The directory's id for it.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The registry name, such as `com.example/notes`.",
+            "type": "string"
+          },
+          "publisher": {
+            "description": "Who published it: the GitHub account of an `io.github.*` name, else its domain.",
+            "type": "string"
+          },
+          "repository_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "description": "Its streamable HTTP endpoint.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "website_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "listing_id",
+          "name",
+          "title",
+          "publisher",
+          "description",
+          "version",
+          "url",
+          "website_url",
+          "repository_url",
+          "header",
+          "header_is_credential",
+          "header_hint",
+          "icon"
+        ],
+        "type": "object"
+      },
       "McpRule": {
         "properties": {
           "created_at": {
@@ -3880,6 +3986,21 @@
               "null"
             ]
           },
+          "check_problem": {
+            "description": "What the last check found wrong, in words for the console; `null` when it worked or never ran.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checked_at": {
+            "description": "When the gateway last checked it (Connect, Check now, the daily re-check, or an agent listing its tools).",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -3889,6 +4010,10 @@
               "string",
               "null"
             ]
+          },
+          "credential_hidden": {
+            "description": "The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is\nneither an owner, an admin nor one of the server's stewards, so they only see what the server offers.",
+            "type": "boolean"
           },
           "display_name": {
             "type": "string"
@@ -3937,6 +4062,10 @@
             "description": "Unique in the org; the gateway serves the server at `/mcp/upstream/{slug}`.",
             "type": "string"
           },
+          "status": {
+            "$ref": "#/components/schemas/ServerStatus",
+            "description": "Whether the gateway can serve it now, from the last check and the server's settings."
+          },
           "steward_group_id": {
             "description": "The group whose members run this server day to day (paid build).",
             "type": [
@@ -3975,6 +4104,10 @@
           "project_grant_max",
           "steward_group_id",
           "icon",
+          "status",
+          "checked_at",
+          "check_problem",
+          "credential_hidden",
           "created_by",
           "created_at",
           "updated_at"
@@ -4002,6 +4135,55 @@
           "server",
           "reachable",
           "tools"
+        ],
+        "type": "object"
+      },
+      "McpServerCheck": {
+        "description": "The MCP server an owner or admin is connecting, for the gateway to try before it is saved. Ids, the address and\nthe header shape only: never the secret.",
+        "properties": {
+          "check_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "template": {
+            "description": "Holds `{secret}` once; never the secret.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "check_id",
+          "url",
+          "secret_id",
+          "version",
+          "header",
+          "template"
         ],
         "type": "object"
       },
@@ -9130,6 +9312,17 @@
         ],
         "type": "object"
       },
+      "ServerStatus": {
+        "description": "A server's status in Smith MCP.",
+        "enum": [
+          "active",
+          "paused",
+          "needs_sign_in",
+          "failing",
+          "not_checked"
+        ],
+        "type": "string"
+      },
       "SessionCloseReason": {
         "description": "Why a relayed Postgres session ended (`db.session.closed`).",
         "enum": [
@@ -11820,6 +12013,57 @@
           }
         ],
         "summary": "A key's wrapped versions and an agent's grant on it (gateway only; never a key)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/mcp-checks/{check_id}": {
+      "get": {
+        "operationId": "get_mcp_server_check",
+        "parameters": [
+          {
+            "description": "Check id",
+            "in": "path",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerCheck"
+                }
+              }
+            },
+            "description": "The address and credential shape to try"
+          },
+          "404": {
+            "description": "No such check waiting in this org"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "An MCP server about to be connected, for the gateway to try first (gateway only)",
         "tags": [
           "internal"
         ]
@@ -18554,6 +18798,107 @@
         ]
       }
     },
+    "/v1/mcp-registry": {
+      "get": {
+        "description": "The MCP Registry's remote servers the API mirrors once a day, by title. Empty when the mirror is off or has not run.",
+        "operationId": "list_mcp_registry",
+        "parameters": [
+          {
+            "description": "Words to look for in the server's title, name or description.",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "At most 100; default 30.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpRegistryList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Remote servers from the MCP Registry",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/v1/mcp-rules": {
       "get": {
         "operationId": "list_mcp_rules_across_servers",
@@ -19202,6 +19547,116 @@
           }
         ],
         "summary": "What an agent gets on a server's tools",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-servers/{server_id}/connection-check": {
+      "post": {
+        "operationId": "check_mcp_server_connection",
+        "parameters": [
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServer"
+                }
+              }
+            },
+            "description": "The server with its new status"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Check an MCP server's connection now",
         "tags": [
           "mcp"
         ]

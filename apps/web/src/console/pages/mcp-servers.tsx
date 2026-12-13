@@ -3,7 +3,7 @@
 // which tools: allow, allow after a person approves the call, or deny. No rule means no access.
 // Addresses: #/access/mcp-servers, and #/access/mcp-servers/<id>/<tab> for one server.
 import { DocsLink } from "../docs";
-import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
@@ -15,6 +15,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@l
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@locksmith-hq/ui/item";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
+import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import {
   Sheet,
@@ -32,6 +33,7 @@ import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import type {
   McpAccessCheck,
   McpCatalogEntry,
+  McpRegistryServer,
   McpRule,
   McpServer,
   McpServerTool,
@@ -76,6 +78,7 @@ import {
   effectLabel,
   expired,
   formFromCatalog,
+  formFromRegistry,
   formFromServer,
   formProblems,
   grantMaxLabel,
@@ -113,16 +116,38 @@ import { McpDirectory } from "./mcp-directory";
 const BASE = "#/access/mcp-servers";
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
+const STATUS: Record<McpServer["status"], [label: string, tone: "live" | "warning" | "danger" | undefined]> = {
+  active: ["Active", "live"],
+  needs_sign_in: ["Needs sign-in", "warning"],
+  failing: ["Failing", "danger"],
+  paused: ["Paused", undefined],
+  not_checked: ["Not checked", undefined],
+};
+
+/** The server's status, with when it was last checked and what went wrong on hover. */
+function StatusPill({ server }: { server: McpServer }) {
+  const [label, tone] = STATUS[server.status];
+  const when = server.checked_at ? `Checked ${ago(secs(server.checked_at))}` : "Never checked";
+  const title = server.check_problem ? `${when}: ${server.check_problem}` : when;
+  return (
+    <Pill tone={tone} title={title}>
+      {label}
+    </Pill>
+  );
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Calls: the control plane when the console has one, else the sample rows below, changed in place.
 
 type Api = Pick<
   typeof remote,
   | "listMcpCatalog"
+  | "listMcpRegistry"
   | "listMcpServers"
   | "getMcpServer"
   | "createMcpServer"
   | "updateMcpServer"
+  | "checkMcpServerConnection"
   | "setMcpServerIcon"
   | "deleteMcpServer"
   | "listMcpServerTools"
@@ -144,6 +169,7 @@ const now = () => new Date().toISOString();
 
 const sampleApi: Api = {
   listMcpCatalog: async () => SAMPLE_CATALOG,
+  listMcpRegistry: async () => [],
   listMcpServers: async () => [...sampleRows().servers],
   getMcpServer: async (id) => sampleRows().servers.find((s) => s.id === id) ?? notFound(),
   createMcpServer: async (body) => {
@@ -163,6 +189,10 @@ const sampleApi: Api = {
       project_grant_max: body.project_grant_max ?? "read",
       steward_group_id: null,
       icon: body.icon ?? null,
+      status: "active",
+      checked_at: now(),
+      check_problem: null,
+      credential_hidden: false,
       created_by: members[0]?.email ?? null,
       created_at: now(),
       updated_at: now(),
@@ -181,7 +211,7 @@ const sampleApi: Api = {
     Object.assign(s, {
       ...(p.display_name != null ? { display_name: p.display_name } : {}),
       ...(p.url != null ? { url: p.url } : {}),
-      ...(p.enabled != null ? { enabled: p.enabled } : {}),
+      ...(p.enabled != null ? { enabled: p.enabled, status: p.enabled ? "active" : "paused" } : {}),
       ...(p.project_grant_max != null ? { project_grant_max: p.project_grant_max } : {}),
       ...(c
         ? {
@@ -194,6 +224,12 @@ const sampleApi: Api = {
         : {}),
       updated_at: now(),
     });
+    return { ...s };
+  },
+  checkMcpServerConnection: async (id) => {
+    const s = sampleRows().servers.find((x) => x.id === id);
+    if (!s) return notFound();
+    Object.assign(s, { status: s.enabled ? "active" : "paused", checked_at: now(), check_problem: null });
     return { ...s };
   },
   setMcpServerIcon: async (id, icon) => {
@@ -467,23 +503,40 @@ function GrantMaxField({
 // ---------------------------------------------------------------------------------------------------------------
 // Connect
 
-/** Connect a catalog server (`entry`) or a custom one (`entry` null). */
+/** An API detail as a sentence: capital first letter, full stop. */
+function sentence(text: string): string {
+  const t = text.trim();
+  if (!t) return t;
+  const s = t.charAt(0).toUpperCase() + t.slice(1);
+  return /[.!?]$/.test(s) ? s : `${s}.`;
+}
+
+/** Connect a catalog server (`entry`) or a custom one (`entry` null). The API saves it only after the gateway
+ * signed in and listed its tools. */
 function ConnectSheet({
   entry,
+  registry,
   servers,
   onDone,
   onClose,
 }: {
   entry: McpCatalogEntry | null;
+  /** A server from the MCP Registry: a custom server, filled in from it. */
+  registry?: McpRegistryServer;
   servers: readonly McpServer[];
   onDone: (s: McpServer) => void;
   onClose: () => void;
 }) {
   const [f, setF] = useState(() =>
-    formFromCatalog(
-      entry,
-      servers.map((s) => s.slug),
-    ),
+    registry
+      ? formFromRegistry(
+          registry,
+          servers.map((s) => s.slug),
+        )
+      : formFromCatalog(
+          entry,
+          servers.map((s) => s.slug),
+        ),
   );
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -491,7 +544,11 @@ function ConnectSheet({
   const { all, offered } = useCredentialSecrets(servers);
   const set = (p: Partial<ServerForm>) => setF((x) => ({ ...x, ...p }));
   const errs = tried ? formProblems(f) : {};
-  const title = entry ? `Connect ${entry.display_name}` : "Add a custom server";
+  const title = entry
+    ? `Connect ${entry.display_name}`
+    : registry
+      ? `Connect ${registry.title}`
+      : "Add a custom server";
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
@@ -519,8 +576,10 @@ function ConnectSheet({
               {title}
             </SheetTitle>
             <SheetDescription>
-              Agents reach it through the gateway, which signs in for them. Nobody can use it until you add a rule.
+              The gateway signs in and lists the server's tools first; it is saved only if that works. Agents reach it
+              through the gateway, and nobody can use it until you add a rule.
             </SheetDescription>
+            <DocsLink topic="mcp" />
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
             {!entry && (
@@ -599,13 +658,15 @@ function ConnectSheet({
             <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
             {failed && (
               <Alert variant="destructive">
-                <AlertDescription>{failed}</AlertDescription>
+                <AlertTitle>Couldn't connect</AlertTitle>
+                <AlertDescription>{sentence(failed)}</AlertDescription>
               </Alert>
             )}
           </SheetBody>
           <SheetFooter className="flex-row border-t">
             <Button type="submit" disabled={busy}>
-              {entry ? "Connect" : "Add server"}
+              {busy ? <Spinner /> : null}
+              {busy ? "Checking…" : entry ? "Connect" : "Add server"}
             </Button>
             <Button variant="outline" type="button" onClick={onClose}>
               Cancel
@@ -629,6 +690,8 @@ function ServerList({ say }: { say: (note: string) => void }) {
   const [failed, setFailed] = useState("");
   const [connecting, setConnecting] = useState<McpCatalogEntry | null | undefined>(undefined);
   const [browsing, setBrowsing] = useState(false);
+  const [fromRegistry, setFromRegistry] = useState<McpRegistryServer | null>(null);
+  const searchRegistry = useCallback((q: string) => call((r) => r.listMcpRegistry(q)), []);
   const [secs] = useSecrets();
 
   useEffect(() => {
@@ -690,15 +753,26 @@ function ServerList({ say }: { say: (note: string) => void }) {
             setBrowsing(false);
             setConnecting(e);
           }}
+          searchRegistry={searchRegistry}
+          onConnectRegistry={(e) => {
+            setBrowsing(false);
+            setFromRegistry(e);
+            setConnecting(null);
+          }}
         />
       )}
       {connecting !== undefined && (
         <ConnectSheet
           entry={connecting}
+          registry={fromRegistry ?? undefined}
           servers={servers}
-          onClose={() => setConnecting(undefined)}
+          onClose={() => {
+            setConnecting(undefined);
+            setFromRegistry(null);
+          }}
           onDone={(s) => {
             setConnecting(undefined);
+            setFromRegistry(null);
             setServers((l) => [...l, s]);
             say(`Connected ${s.display_name}. Add a rule so agents can use it.`);
             location.hash = `${BASE}/${s.id}/rules`;
@@ -721,6 +795,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
             <TableHeader>
               <TableRow>
                 <TableHead>Server</TableHead>
+                <TableHead>Status</TableHead>
                 <TableHead>Sign-in</TableHead>
                 <TableHead className="num">Tools</TableHead>
                 <TableHead>On</TableHead>
@@ -743,9 +818,14 @@ function ServerList({ say }: { say: (note: string) => void }) {
                       </span>
                     </a>
                   </TableCell>
+                  <TableCell>
+                    <StatusPill server={s} />
+                  </TableCell>
                   <TableCell className="small text-muted-foreground">
                     {s.auth === "none" ? (
                       "None"
+                    ) : s.credential_hidden ? (
+                      "Set by an admin"
                     ) : s.secret_id ? (
                       <span className="mono">{secretName(s.secret_id)}</span>
                     ) : (
@@ -1360,10 +1440,14 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
         setBusy(false);
         setResult(c);
       },
-      (e: Error) => {
+      (e: Error & { status?: number }) => {
         setBusy(false);
         setResult(null);
-        setFailed(e.message);
+        setFailed(
+          e.status === 404
+            ? "You can check your own agents and the agents of your projects. Ask an owner or admin to check this one."
+            : e.message,
+        );
       },
     );
   };
@@ -1376,7 +1460,7 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
     <>
       <Head
         title="Check access"
-        sub="Pick an agent to see what it gets on each tool now, and the rule that decided. Nothing is called."
+        sub="Pick an agent to see what it gets on each tool now, and the rule that decided. Nothing is called. Owners and admins check any agent; anyone else, their own agents and their projects' agents."
       />
       {agents.length === 0 ? (
         <Empty icon="s_claude">No agents yet. Connect one under Agents first.</Empty>
@@ -1664,6 +1748,21 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
   useEffect(load, [load]);
   const tabs = TABS.filter(([k]) => k !== "settings" || admin);
   const at: Tab = tabs.some(([k]) => k === tab) ? tab : "tools";
+  const [checking, setChecking] = useState(false);
+  const checkNow = () => {
+    if (!server) return;
+    setChecking(true);
+    call((r) => r.checkMcpServerConnection(server.id))
+      .then(
+        (s) => {
+          setServer(s);
+          say(s.status === "active" ? `${s.display_name} answered` : `${s.display_name}: ${STATUS[s.status][0]}`);
+          call((r) => r.listMcpServerTools(s.id)).then(setTools, () => undefined);
+        },
+        (e: Error) => say(e.message),
+      )
+      .finally(() => setChecking(false));
+  };
 
   if (failed)
     return (
@@ -1687,8 +1786,20 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
           </span>
         }
       >
-        {!server.enabled && <Pill>Off</Pill>}
+        <StatusPill server={server} />
+        {admin && (
+          <Button type="button" variant="outline" size="sm" disabled={checking} onClick={checkNow}>
+            {checking && <Spinner />}
+            {checking ? "Checking…" : "Check now"}
+          </Button>
+        )}
       </Head>
+      {server.check_problem && (server.status === "failing" || server.status === "needs_sign_in") && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertTitle>{STATUS[server.status][0]}</AlertTitle>
+          <AlertDescription>{sentence(server.check_problem)}</AlertDescription>
+        </Alert>
+      )}
       <PageTabs
         label={server.display_name}
         current={at}
@@ -1707,7 +1818,7 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
           ),
         }))}
       />
-      {server.auth === "secret_header" && !server.secret_id && (
+      {server.auth === "secret_header" && !server.credential_hidden && !server.secret_id && (
         <Alert variant="destructive" className="mb-4">
           <AlertDescription>
             Its secret was deleted, so the gateway serves nothing. {admin ? "Pick another in Settings." : ""}

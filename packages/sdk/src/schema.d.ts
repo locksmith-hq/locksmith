@@ -346,6 +346,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/mcp-checks/{check_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An MCP server about to be connected, for the gateway to try first (gateway only) */
+        get: operations["get_mcp_server_check"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/mcp/agent-calls": {
         parameters: {
             query?: never;
@@ -1440,6 +1457,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp-registry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Remote servers from the MCP Registry
+         * @description The MCP Registry's remote servers the API mirrors once a day, by title. Empty when the mirror is off or has not run.
+         */
+        get: operations["list_mcp_registry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-rules": {
         parameters: {
             query?: never;
@@ -1505,6 +1542,23 @@ export interface paths {
         get: operations["check_mcp_access"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/connection-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check an MCP server's connection now */
+        post: operations["check_mcp_server_connection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4466,6 +4520,38 @@ export interface components {
             reachable: boolean;
             server_id: string;
         };
+        McpRegistryList: {
+            items: components["schemas"]["McpRegistryServer"][];
+            /**
+             * Format: date-time
+             * @description When the mirror last read the registry; `null` before its first run or when it is off.
+             */
+            mirrored_at: string | null;
+        };
+        /** @description One server from the MCP Registry. Its text is the registry's, shown as text. */
+        McpRegistryServer: {
+            description: string;
+            /** @description The header it asks for, when it asks for one. */
+            header: string | null;
+            /** @description What the registry says to put in the header. */
+            header_hint: string | null;
+            /** @description Whether that header holds a credential, such as an API key. */
+            header_is_credential: boolean;
+            /** @description Its logo as a data URL (PNG, JPEG or WebP, checked by the API), or `null`. */
+            icon: string | null;
+            /** @description The directory's id for it. */
+            listing_id: string;
+            /** @description The registry name, such as `com.example/notes`. */
+            name: string;
+            /** @description Who published it: the GitHub account of an `io.github.*` name, else its domain. */
+            publisher: string;
+            repository_url: string | null;
+            title: string;
+            /** @description Its streamable HTTP endpoint. */
+            url: string;
+            version: string;
+            website_url: string | null;
+        };
         McpRule: {
             /** Format: date-time */
             created_at: string;
@@ -4490,9 +4576,21 @@ export interface components {
             auth: components["schemas"]["ServerAuth"];
             /** @description The catalog entry it came from; `null` for a custom server. */
             catalog_key: string | null;
+            /** @description What the last check found wrong, in words for the console; `null` when it worked or never ran. */
+            check_problem: string | null;
+            /**
+             * Format: date-time
+             * @description When the gateway last checked it (Connect, Check now, the daily re-check, or an agent listing its tools).
+             */
+            checked_at: string | null;
             /** Format: date-time */
             created_at: string;
             created_by: string | null;
+            /**
+             * @description The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is
+             *     neither an owner, an admin nor one of the server's stewards, so they only see what the server offers.
+             */
+            credential_hidden: boolean;
             display_name: string;
             enabled: boolean;
             header: string | null;
@@ -4514,6 +4612,8 @@ export interface components {
             secret_version: number | null;
             /** @description Unique in the org; the gateway serves the server at `/mcp/upstream/{slug}`. */
             slug: string;
+            /** @description Whether the gateway can serve it now, from the last check and the server's settings. */
+            status: components["schemas"]["ServerStatus"];
             /** @description The group whose members run this server day to day (paid build). */
             steward_group_id: string | null;
             /** @description Holds `{secret}` once; never the secret. */
@@ -4528,6 +4628,22 @@ export interface components {
             reachable: boolean;
             server: components["schemas"]["McpServerRef"];
             tools: components["schemas"]["ToolAnswer"][];
+        };
+        /**
+         * @description The MCP server an owner or admin is connecting, for the gateway to try before it is saved. Ids, the address and
+         *     the header shape only: never the secret.
+         */
+        McpServerCheck: {
+            /** Format: uuid */
+            check_id: string;
+            header: string | null;
+            /** Format: uuid */
+            secret_id: string | null;
+            /** @description Holds `{secret}` once; never the secret. */
+            template: string | null;
+            url: string;
+            /** Format: int32 */
+            version: number | null;
         };
         /** @description Set or remove a custom server's logo. */
         McpServerIcon: {
@@ -6349,6 +6465,11 @@ export interface components {
             template?: string | null;
         };
         /**
+         * @description A server's status in Smith MCP.
+         * @enum {string}
+         */
+        ServerStatus: "active" | "paused" | "needs_sign_in" | "failing" | "not_checked";
+        /**
          * @description Why a relayed Postgres session ended (`db.session.closed`).
          * @enum {string}
          */
@@ -7949,6 +8070,39 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    get_mcp_server_check: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Check id */
+                check_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address and credential shape to try */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerCheck"];
+                };
+            };
+            /** @description No such check waiting in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -13037,6 +13191,76 @@ export interface operations {
             };
         };
     };
+    list_mcp_registry: {
+        parameters: {
+            query?: {
+                /** @description Words to look for in the server's title, name or description. */
+                search?: string;
+                /** @description At most 100; default 30. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpRegistryList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_mcp_rules_across_servers: {
         parameters: {
             query?: {
@@ -13518,6 +13742,92 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_mcp_server_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server with its new status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

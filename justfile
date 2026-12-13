@@ -22,20 +22,36 @@ lint:
 
 # a0-spikes' rls tests need `just up` (like ls-e2e); its header and lint tests run here.
 test-rust:
-    cargo nextest run --workspace --exclude ls-e2e -E 'not (package(a0-spikes) & binary(rls))'
-    cargo test --workspace --exclude ls-e2e --doc
+    just test-rust-part all
 
-# Pull requests: test only the crates the branch changes and the crates that depend on them (CI rust job).
-test-rust-affected base="origin/main":
+# One part of test-rust: `all`, `nextest` (the nextest run) or `doc` (doc tests). Extra arguments go to nextest; CI
+# splits the nextest run over runners with `--partition slice:M/N --no-tests=pass` and runs the doc tests once.
+test-rust-part part *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    pkgs=$(python3 -I scripts/affected-crates.py "$1")
+    part=$1; shift
+    if [ "$part" != doc ]; then
+        cargo nextest run --workspace --exclude ls-e2e -E 'not (package(a0-spikes) & binary(rls))' "$@"
+    fi
+    if [ "$part" != nextest ]; then cargo test --workspace --exclude ls-e2e --doc; fi
+
+# Pull requests: test only the crates the branch changes and the crates that depend on them (CI rust job).
+# `part` and the extra nextest arguments work as in test-rust-part.
+test-rust-affected base="origin/main" part="all" *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base=$1; part=$2; shift 2
+    pkgs=$(python3 -I scripts/affected-crates.py "$base")
     echo "test-rust-affected: $pkgs"
-    if [ "$pkgs" = --workspace ]; then exec just test-rust; fi
+    if [ "$pkgs" = --workspace ]; then exec just test-rust-part "$part" "$@"; fi
     [ -n "$pkgs" ] || { echo "test-rust-affected: no workspace crate changed"; exit 0; }
-    cargo nextest run $pkgs -E 'not (package(a0-spikes) & binary(rls))'
-    libs=$(python3 -I scripts/affected-crates.py --libs "$1")
-    if [ -n "$libs" ]; then cargo test $libs --doc; fi
+    if [ "$part" != doc ]; then
+        cargo nextest run $pkgs -E 'not (package(a0-spikes) & binary(rls))' "$@"
+    fi
+    if [ "$part" != nextest ]; then
+        libs=$(python3 -I scripts/affected-crates.py --libs "$base")
+        if [ -n "$libs" ]; then cargo test $libs --doc; fi
+    fi
 
 # Rust tests without Docker or the `just up` stack (macOS ci-platforms); filter in .config/nextest.toml.
 test-rust-portable:

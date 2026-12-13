@@ -566,8 +566,14 @@ async fn an_expiring_certificate_reaches_the_owner_with_its_days_left() {
         titles.contains(&"A certificate authority expires in 3 days"),
         "{titles:?}"
     );
+    // An authority is replaced on its own tab (PR review).
     for i in &items {
-        assert_eq!(i["payload"]["link"], "/app/certs/certificates");
+        let tab = if i["payload"]["reason"] == "authority" {
+            "/app/certs/authorities"
+        } else {
+            "/app/certs/certificates"
+        };
+        assert_eq!(i["payload"]["link"], tab);
     }
     let ca = items
         .iter()

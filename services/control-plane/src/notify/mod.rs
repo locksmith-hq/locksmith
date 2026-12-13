@@ -426,13 +426,17 @@ pub fn describe(p: &Payload) -> Described {
                 p.object_name.as_deref().unwrap_or("An agent")
             ),
             format!(
-                "An automatic security response blocked it{} and ended {} of its sessions, so it can use no secret until an admin unblocks it. Check what it was asked to do before you unblock it.",
+                "An automatic security response blocked it{}{}, so it can use no secret until an admin unblocks it. Check what it was asked to do before you unblock it.",
                 match p.reason.as_deref() {
                     Some("denied_burst") => " after a burst of refused requests",
                     Some("sign_in_failures") => " after repeated failed sign-ins",
                     _ => "",
                 },
-                p.count.unwrap_or(0)
+                // Only when the event says how many: an absent count is not zero.
+                match p.count {
+                    Some(n) => format!(" and ended {n} of its sessions"),
+                    None => String::new(),
+                }
             ),
             Level::Urgent,
             "Security",
@@ -618,6 +622,29 @@ mod tests {
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: kind.link().into(),
         }
+    }
+
+    #[test]
+    fn a_quarantine_names_the_sessions_ended_only_when_it_knows_how_many() {
+        let mut p = payload(Kind::AgentQuarantined);
+        p.object_name = Some("build-bot".into());
+        p.reason = Some("denied_burst".into());
+        let unknown = describe(&p);
+        assert!(!unknown.body.contains("sessions"), "{}", unknown.body);
+        assert!(
+            unknown.body.starts_with(
+                "An automatic security response blocked it after a burst of refused requests, so"
+            ),
+            "{}",
+            unknown.body
+        );
+        p.count = Some(3);
+        let known = describe(&p);
+        assert!(
+            known.body.contains("and ended 3 of its sessions,"),
+            "{}",
+            known.body
+        );
     }
 
     #[test]

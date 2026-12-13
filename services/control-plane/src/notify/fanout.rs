@@ -418,6 +418,7 @@ async fn payload(
     } else {
         (None, None)
     };
+    let link = payload_link(kind, reason.as_deref());
     Ok(Payload {
         kind,
         actor,
@@ -429,8 +430,18 @@ async fn payload(
         hold,
         stops,
         occurred_at: iso_millis(ev.try_get::<OffsetDateTime, _>("at")?),
-        link: kind.link().to_owned(),
+        link,
     })
+}
+
+/// The console page a notification opens: the kind's own page, except an expiring authority,
+/// which is replaced on the Authorities tab.
+fn payload_link(kind: Kind, reason: Option<&str>) -> String {
+    if kind == Kind::CertificateExpiring && reason == Some("authority") {
+        "/app/certs/authorities".to_owned()
+    } else {
+        kind.link().to_owned()
+    }
 }
 
 async fn actor(
@@ -515,6 +526,22 @@ async fn agent_name(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_expiring_authority_opens_the_authorities_tab() {
+        assert_eq!(
+            payload_link(Kind::CertificateExpiring, Some("authority")),
+            "/app/certs/authorities"
+        );
+        assert_eq!(
+            payload_link(Kind::CertificateExpiring, Some("certificate")),
+            "/app/certs/certificates"
+        );
+        assert_eq!(
+            payload_link(Kind::SecurityAlert, Some("authority")),
+            Kind::SecurityAlert.link()
+        );
+    }
 
     #[test]
     fn reads_ledger_references_and_nothing_else() {

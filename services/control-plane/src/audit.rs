@@ -347,6 +347,34 @@ pub fn mcp_server_changed(kind: Code, actor: Actor, org_id: Uuid, server_id: Uui
     )
 }
 
+/// `mcp.server_checked`: the gateway tried a server with its credential. `reason` when it failed.
+pub fn mcp_server_checked(
+    actor: Actor,
+    org_id: Uuid,
+    secret_id: Option<Uuid>,
+    server_id: Option<Uuid>,
+    reason: Option<ls_audit::Text>,
+) -> Event {
+    let mut attrs = Attrs::new();
+    if let Some(id) = secret_id {
+        attrs = attrs.id(attr::SECRET_ID, id);
+    }
+    if let Some(id) = server_id {
+        attrs = attrs.id(attr::SERVER_ID, id);
+    }
+    let failed = reason.is_some();
+    if let Some(r) = reason {
+        attrs = attrs.text(attr::REASON, r);
+    }
+    Event {
+        kind: kind::MCP_SERVER_CHECKED,
+        actor,
+        target: Some(Target::Org(org_id)),
+        outcome: if failed { outcome::ERROR } else { outcome::OK },
+        attrs,
+    }
+}
+
 /// `mcp.tool_reviewed`: who set which tool's risk.
 pub fn mcp_tool_reviewed(
     actor: Actor,

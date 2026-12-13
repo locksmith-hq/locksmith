@@ -30,7 +30,9 @@ productivity, AI and automation), with a search box.
 and lists the server's tools. The server is saved only if that works, and its tools then wait on the Tools tab for
 review. If it fails, nothing is saved and the panel says why: the address can't be reached, the server refused the
 credential or answered with an error, the address does not answer as an MCP server, or the address is private and
-this gateway may not reach it. Connecting needs the gateway (`LOCKSMITH_GATEWAY_URL` on the API).
+this gateway may not reach it. A new address or credential on a saved server is tested the same way before it is
+saved. Every test is in the audit log (`mcp.server_checked`), failed or not, since the gateway sent the credential.
+Connecting needs the gateway (`LOCKSMITH_GATEWAY_URL` on the API).
 
 Each server shows a logo beside its name. A directory server shows its company's logo. For a custom server, an admin
 can upload a PNG, JPEG or WebP image when connecting it or later on its Settings tab; without one, the console shows

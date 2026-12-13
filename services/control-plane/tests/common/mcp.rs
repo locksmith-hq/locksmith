@@ -348,11 +348,12 @@ pub async fn review(w: &World, org: Uuid, server: Uuid, tool: &str, risk: &str) 
         .expect(StatusCode::OK);
 }
 
+/// The org's `mcp.*` events in order, without the connection checks (asserted on their own).
 pub async fn kinds(w: &World, org: Uuid) -> Vec<String> {
     w.ledger(org)
         .await
         .into_iter()
         .map(|e| e.0)
-        .filter(|k| k.starts_with("mcp."))
+        .filter(|k| k.starts_with("mcp.") && k != "mcp.server_checked")
         .collect()
 }

@@ -3977,6 +3977,10 @@
               "null"
             ]
           },
+          "credential_hidden": {
+            "description": "The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is\nneither an owner, an admin nor one of the server's stewards, so they only see what the server offers.",
+            "type": "boolean"
+          },
           "display_name": {
             "type": "string"
           },
@@ -4069,6 +4073,7 @@
           "status",
           "checked_at",
           "check_problem",
+          "credential_hidden",
           "created_by",
           "created_at",
           "updated_at"

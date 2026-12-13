@@ -710,13 +710,19 @@ async fn who_may_write_which_rule() {
         .await
         .expect(StatusCode::FORBIDDEN);
 
-    // Every member reads the rules.
-    let listed = as_in(&w, "dave", x.id)
+    // A steward reads every rule; a member only those that cover them (mcp_policy_matrix has the table).
+    let listed = erin_()
         .get(&rules_uri(server))
         .await
         .expect(StatusCode::OK)
         .body;
     assert_eq!(listed["items"].as_array().unwrap().len(), 8);
+    let theirs = as_in(&w, "dave", x.id)
+        .get(&rules_uri(server))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert!(theirs["items"].as_array().unwrap().len() < 8, "{theirs}");
     let k = kinds(&w, x.id).await;
     assert_eq!(k.iter().filter(|k| *k == "mcp.rule_added").count(), 10);
     assert_eq!(k.iter().filter(|k| *k == "mcp.rule_removed").count(), 2);

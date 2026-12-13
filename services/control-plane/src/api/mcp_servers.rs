@@ -156,6 +156,9 @@ pub struct McpServer {
     /// What the last check found wrong, in words for the console; `null` when it worked or never ran.
     #[schema(required = true)]
     pub check_problem: Option<String>,
+    /// The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is
+    /// neither an owner, an admin nor one of the server's stewards, so they only see what the server offers.
+    pub credential_hidden: bool,
     #[schema(required = true)]
     pub created_by: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
@@ -303,6 +306,7 @@ fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
             .as_deref()
             .filter(|o| *o != "ok")
             .map(|o| check_failed(o).to_owned()),
+        credential_hidden: false,
         created_by: r.try_get("created_by")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
@@ -496,6 +500,31 @@ pub async fn power(
     })
 }
 
+/// The server as a caller with `power` sees it: a member does not see how its credential is set up.
+fn as_seen_by(mut server: McpServer, power: Power) -> McpServer {
+    if power == Power::Member {
+        server.secret_id = None;
+        server.secret_version = None;
+        server.header = None;
+        server.template = None;
+        server.credential_hidden = true;
+    }
+    server
+}
+
+/// The groups of the signed-in user, to tell which servers they steward; empty with no user.
+async fn my_groups(c: &mut PgConnection, org: &OrgBinding) -> Result<Vec<Uuid>, ApiError> {
+    let Some(user) = org.user else {
+        return Ok(Vec::new());
+    };
+    Ok(
+        sql::query_scalar("SELECT group_id FROM group_members WHERE user_id = $1")
+            .bind(user)
+            .fetch_all(c)
+            .await?,
+    )
+}
+
 /// The server's row, locked for the change, or `404`.
 pub async fn load_server(
     c: &mut PgConnection,
@@ -576,11 +605,26 @@ pub async fn list(
                     " FROM mcp_servers ORDER BY slug LIMIT $1"
                 ))
                 .bind(MAX_SERVERS)
-                .fetch_all(c)
+                .fetch_all(&mut *c)
                 .await?;
+                let groups = if is_admin(&org) {
+                    Vec::new()
+                } else {
+                    my_groups(c, &org).await?
+                };
                 rows.iter()
-                    .map(server_from_row)
-                    .collect::<Result<Vec<_>, _>>()
+                    .map(|r| {
+                        let s = server_from_row(r)?;
+                        let power = if is_admin(&org) {
+                            Power::Admin
+                        } else if s.steward_group_id.is_some_and(|g| groups.contains(&g)) {
+                            Power::Steward
+                        } else {
+                            Power::Member
+                        };
+                        Ok(as_seen_by(s, power))
+                    })
+                    .collect::<Result<Vec<_>, ApiError>>()
             })
         })
         .await?;
@@ -608,7 +652,11 @@ pub async fn get_one(
     let server = state
         .db()
         .with_org(org, move |c| {
-            Box::pin(async move { load_server(c, server_id, false).await })
+            Box::pin(async move {
+                let server = load_server(c, server_id, false).await?;
+                let power = power(c, &org, server.steward_group_id).await?;
+                Ok::<_, ApiError>(as_seen_by(server, power))
+            })
         })
         .await?;
     Ok(Json(server))
@@ -2137,14 +2185,30 @@ pub async fn rules(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                load_server(c, server_id, false).await?;
+                let server = load_server(c, server_id, false).await?;
+                // A member sees only the rules that cover them: everyone's, every user's agents', their own,
+                // their groups', their projects' and their agents'. The rest is the workspace's wiring, which
+                // they cannot change.
+                let all = power(c, &org, server.steward_group_id).await? != Power::Member;
                 let rows = sql::query(concat!(
                     "SELECT ",
                     rule_columns!(),
-                    " FROM mcp_access_rules WHERE server_id = $1 ORDER BY created_at, id LIMIT $2"
+                    " FROM mcp_access_rules WHERE server_id = $1 AND ($3 OR subject_kind IN \
+                       ('everyone', 'user_agents') \
+                     OR (subject_kind = 'user' AND user_id = $4) \
+                     OR (subject_kind = 'group' AND group_id IN \
+                         (SELECT group_id FROM group_members WHERE user_id = $4)) \
+                     OR (subject_kind = 'project' AND project_id IN \
+                         (SELECT project_id FROM project_members WHERE user_id = $4 OR group_id IN \
+                            (SELECT group_id FROM group_members WHERE user_id = $4))) \
+                     OR (subject_kind = 'agent' AND agent_id IN \
+                         (SELECT agent_id FROM agent_profiles WHERE connected_by = $4))) \
+                     ORDER BY created_at, id LIMIT $2"
                 ))
                 .bind(server_id)
                 .bind(MAX_RULES)
+                .bind(all)
+                .bind(org.user)
                 .fetch_all(c)
                 .await?;
                 rows.iter()

@@ -111,10 +111,18 @@ connected, a rule on the agent itself can only narrow what its person gets, neve
 | A project's admins | Rules for their own project, up to the most the server lets a project have (set in its **Settings**: none, or reviewed tools up to read, write or destructive). A deny is always allowed. |
 | A member | Needs approval or deny rules on an agent they connected, and removing such a rule they added. |
 
+## Who sees what
+
+Owners, admins and a server's stewards see all of its rules and how its credential is set up. Everyone else sees the
+servers, their status and their tools, but only the rules that cover them: rules for everyone, for every user's
+agents, for them, their groups, their projects and the agents they connected. They don't see which secret a server
+uses or its header.
+
 ## Check access
 
 The **Check access** tab shows, for one agent, what it gets on each known tool and which rule decided it, or that no
-rule covers the tool. Use it after you change a rule.
+rule covers the tool. Use it after you change a rule. Owners and admins can check any agent; anyone else can check
+their own agents and the agents of their projects.
 
 ## See access across servers
 

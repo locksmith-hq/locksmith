@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use ls_audit::Text;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::agents::no_store;
@@ -834,6 +834,99 @@ pub async fn invites(
     Ok(Json(Paged::new(all(&rows, invite_from_row)?, page, |i| {
         i.key
     })))
+}
+
+/// What an invite search looks for.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct CandidateQuery {
+    /// Part of a name or email address, any case. Empty lists the first few.
+    #[serde(default)]
+    q: String,
+}
+
+/// A user an invite search found.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InviteCandidate {
+    pub email: String,
+    /// The user's display name, when they set one.
+    pub name: Option<String>,
+}
+
+/// At most this many answers to one invite search.
+const MAX_CANDIDATES: i32 = 10;
+/// The longest search text.
+const MAX_CANDIDATE_QUERY: usize = 100;
+
+/// `GET /v1/orgs/current/invite-candidates`: for an owner or admin choosing whom to invite, the users they already
+/// share another workspace with (one not deleted), and the addresses of this workspace's invites that expired unaccepted
+/// (not revoked, and with no open invite since), whose name or email contains `q`. Members of the workspace are left
+/// out. Nobody else is listed, so the search never tells whether an address has an account.
+#[utoipa::path(
+    get,
+    path = "/v1/orgs/current/invite-candidates",
+    operation_id = "list_invite_candidates",
+    tag = "members",
+    summary = "Find users to invite",
+    params(CandidateQuery),
+    responses(
+        (status = 200, description = "OK", body = Vec<InviteCandidate>),
+        ListErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn invite_candidates(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiQuery(query): ApiQuery<CandidateQuery>,
+) -> Result<Json<Vec<InviteCandidate>>, ApiError> {
+    let me = org.manager(true)?;
+    let q = query.q.trim().to_lowercase();
+    if q.chars().count() > MAX_CANDIDATE_QUERY {
+        return Err(ApiError::validation("invalid field: q"));
+    }
+    let org_id = org.org_id;
+    let rows = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let rows = sql::query(
+                    "SELECT email, max(name) AS name FROM ( \
+                       SELECT email, display_name AS name FROM invite_candidates($1, $2, $3) \
+                       UNION ALL \
+                       SELECT lower(i.email), NULL FROM invites i \
+                        WHERE i.org_id = $4 AND i.accepted_at IS NULL AND i.revoked_at IS NULL \
+                          AND i.expires_at <= now() \
+                          AND NOT EXISTS (SELECT 1 FROM invites o WHERE o.org_id = $4 \
+                                           AND lower(o.email) = lower(i.email) AND o.accepted_at IS NULL \
+                                           AND o.revoked_at IS NULL AND o.expires_at > now()) \
+                          AND ($2 = '' OR strpos(lower(i.email), $2) > 0) \
+                          AND NOT EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
+                                           WHERE m.org_id = $4 AND lower(u.email) = lower(i.email)) \
+                     ) found GROUP BY email \
+                     ORDER BY lower(coalesce(max(name), email)), email LIMIT $3",
+                )
+                .bind(me)
+                .bind(&q)
+                .bind(MAX_CANDIDATES)
+                .bind(org_id)
+                .fetch_all(c)
+                .await?;
+                Ok::<_, ApiError>(rows)
+            })
+        })
+        .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(InviteCandidate {
+                email: r.try_get("email")?,
+                name: r.try_get("name")?,
+            })
+        })
+        .collect::<sql::Result<Vec<_>>>()
+        .map(Json)
+        .map_err(Into::into)
 }
 
 /// `DELETE /v1/orgs/current/invites/{invite_id}`: only an invite that is still open can be

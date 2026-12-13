@@ -41,7 +41,7 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { Dropdown, Option } from "../Dropdown";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Fragment, useContext, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
@@ -75,6 +75,7 @@ import {
   pollingAllowed,
   projectNameOf,
   refName,
+  remote,
   send,
   signInCodes,
   startWorkspace,
@@ -1891,6 +1892,11 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
   const known = new Map(
     users.map((u) => [u.email.toLowerCase(), u.invited ? ("invited" as const) : ("user" as const)]),
   );
+  const findUsers = useCallback(async (text: string) => {
+    if (seed.live.on) return remote.findInviteCandidates(text);
+    const t = text.toLowerCase();
+    return seed.inviteCandidates.filter((c) => c.email.includes(t) || (c.name ?? "").toLowerCase().includes(t));
+  }, []);
   const sendInvite = (email: string, a: InviteAccess) =>
     new Promise<{ url?: string; emailed?: boolean }>((resolve, reject) =>
       write(
@@ -2030,6 +2036,7 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                     : "Each user gets a link that works once, for 7 days. Copy each link after sending: Locksmith does not email it yet."
                   : "Each user gets an email with a link that works once, for 7 days."
               }
+              search={findUsers}
               send={sendInvite}
               onDone={invited}
               onClose={() => setInviting(false)}

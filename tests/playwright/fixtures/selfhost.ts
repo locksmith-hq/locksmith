@@ -1,5 +1,6 @@
 // The self-hosted bundle (infra/docker/compose.yaml): sign-up and sign-in on its Keycloak, and the console steps the
 // install and upgrade tests share. There is no mail server: setup and invite links prove the email.
+import { addAddress } from "./invite";
 import { expect, type Browser, type Page } from "@playwright/test";
 
 /** The password every account made by these tests gets. Dev-only, not a secret. */
@@ -70,7 +71,7 @@ export async function invite(page: Page, email: string): Promise<string> {
   await open(page, "#/members");
   await page.getByRole("button", { name: "Invite users" }).click();
   const dialog = page.getByRole("dialog", { name: "Invite users" });
-  await dialog.getByRole("textbox", { name: "Email addresses" }).fill(email);
+  await addAddress(dialog, email);
   await dialog.getByRole("button", { name: "Send invite" }).click();
   const sent = page.getByRole("dialog", { name: "Invites sent" });
   const link = (await sent.locator("code", { hasText: "#/invite/" }).innerText()).trim();

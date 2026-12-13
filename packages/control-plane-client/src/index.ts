@@ -64,6 +64,8 @@ export type OrgRole = OrgMembership["role"];
 /** One member of the bound org. */
 export type Member = Items<"/v1/orgs/current/members">;
 export type MemberDetail = components["schemas"]["MemberDetail"];
+/** A user an invite search found: someone the caller shares another workspace with, or an expired invite's address. */
+export type InviteCandidate = components["schemas"]["InviteCandidate"];
 /** What an invite gives besides its role: groups (public ids) and roles on single projects. */
 export type InviteAccess = Pick<components["schemas"]["NewInvite"], "groups" | "projects">;
 /** An invite as listed: never its token. */
@@ -391,6 +393,8 @@ export interface Client {
    */
   createInvite(email: string, role: OrgRole, access?: InviteAccess): Promise<InviteCreated>;
   listInvites(): Promise<Invite[]>;
+  /** Users to invite whose name or email contains `q`: people the caller shares another workspace with, and lapsed invites. */
+  findInviteCandidates(q: string): Promise<InviteCandidate[]>;
   revokeInvite(id: string): Promise<void>;
   /** Joins the inviting org. The token goes in the body; any failure is the same 404. */
   acceptInvite(token: string): Promise<AcceptedInvite>;
@@ -712,6 +716,8 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     createInvite: (email, role, access) =>
       run(c.POST("/v1/orgs/current/invites", { body: { email, role, ...access } })),
     listInvites: () => all((cursor) => run(c.GET("/v1/orgs/current/invites", { params: { query: q(cursor) } }))),
+    findInviteCandidates: (text) =>
+      run(c.GET("/v1/orgs/current/invite-candidates", { params: { query: { q: text } } })),
     revokeInvite: (invite_id) =>
       run(c.DELETE("/v1/orgs/current/invites/{invite_id}", { params: { path: { invite_id } } })),
     acceptInvite: (token) => run(c.POST("/v1/invites/accept", { body: { token } })),

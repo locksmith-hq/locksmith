@@ -691,6 +691,10 @@ export const remote = {
     ids.invite.set(email, made.invite.id);
     return { token: made.token, emailed: made.emailed };
   },
+  /** Users to invite whose name or email contains `text`. */
+  async findInviteCandidates(text: string) {
+    return api!.findInviteCandidates(text);
+  },
   async cancelInvite(email: string) {
     await api!.revokeInvite(id("invite", email));
     ids.invite.delete(email);

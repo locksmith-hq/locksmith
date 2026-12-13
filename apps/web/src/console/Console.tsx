@@ -2717,7 +2717,10 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const next = projectSlug(name);
-  const renamed = !!next && next !== p.id;
+  // A project made before names were kept lower case ("Shop Api") keeps its name until someone edits the field: the
+  // page neither offers nor saves a rename nobody asked for (self-host trial 8).
+  const edited = name !== p.id;
+  const renamed = edited && !!next && next !== p.id;
   const taken = renamed && seed.projects.some((x) => x.id === next);
   const changed = renamed || description.trim() !== p.description;
   const save = (e: React.FormEvent<HTMLFormElement>) => {
@@ -2800,7 +2803,7 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
                   ? "Enter a name."
                   : taken
                     ? `There is already a project named ${next}.`
-                    : next !== name.trim()
+                    : edited && next !== name.trim()
                       ? `It will be called ${next}.`
                       : "Lower case letters, numbers and dashes."}
               </span>

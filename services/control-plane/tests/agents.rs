@@ -710,15 +710,25 @@ async fn grants_lifecycle_and_internal_lookup() {
         keys(&items[0]),
         [
             "current_version",
+            "environment_name",
             "expires_at",
             "grant_id",
             "mode",
+            "project_name",
             "scope",
             "secret_id",
             "secret_name",
             "secret_public_id"
         ]
     );
+    // The key's project and environment, for `smith grants` (self-host trial 9).
+    for name in ["project_name", "environment_name"] {
+        assert!(
+            items[0][name].as_str().is_some_and(|n| !n.is_empty()),
+            "{name}: {}",
+            r.raw
+        );
+    }
     assert!(
         items[0]["secret_public_id"]
             .as_str()

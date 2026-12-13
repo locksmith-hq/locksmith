@@ -149,8 +149,9 @@ pub(crate) fn blocked_result(block: crate::auth::Block) -> CallToolResult {
     let (code, message) = match block {
         crate::auth::Block::Admin => (
             "agent_blocked",
-            "Locksmith has blocked this agent. A workspace admin blocked it in the Locksmith console (Agents page). \
-    Calls work again when the block ends or an admin unblocks it; no need to reconnect or sign in again.",
+            "Locksmith has blocked this agent: a workspace admin, or an automatic security response, stopped it. \
+    An admin can see why and unblock it in the Locksmith console (Agents page). Calls work again when the block \
+    ends or an admin unblocks it; no need to reconnect or sign in again.",
         ),
         crate::auth::Block::Removed => (
             "member_removed",

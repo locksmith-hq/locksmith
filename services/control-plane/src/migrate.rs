@@ -457,6 +457,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "invite_open_unique",
         include_str!("../migrations/0091_invite_open_unique.sql"),
     ),
+    (
+        92,
+        "certificate_and_quarantine_notifications",
+        include_str!("../migrations/0092_certificate_and_quarantine_notifications.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

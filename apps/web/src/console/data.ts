@@ -872,8 +872,7 @@ export const about: Record<string, string> = {
     "Fake secrets that look real. Anything that reads, shares, syncs or changes one is refused and raises an alert.",
   "scan/detections":
     "What raises a security alert: a decoy touched, an agent refused again and again, sign-in codes being guessed.",
-  "scan/webhooks":
-    "Send security alerts to your own HTTPS endpoints, each signed with Ed25519 and the post-quantum ML-DSA-65.",
+  "scan/webhooks": "Send security alerts to your own HTTPS endpoints, each signed with Ed25519 and ML-DSA-65.",
 };
 
 // Organization roles and what each may do. Built-in roles are fixed; custom ones can be edited.

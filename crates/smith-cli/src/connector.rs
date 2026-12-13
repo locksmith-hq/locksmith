@@ -377,10 +377,13 @@ pub fn grants(json: bool) -> Result<ExitCode, Fail> {
                 .get("public_id")
                 .and_then(|x| x.as_str())
                 .map_or_else(|| s(r, "secret_id"), str::to_owned);
+            // Project and environment tell apart two keys with one name (self-host trial 9).
             let line = format!(
-                "{}  {}  {}  host={}  expires={}",
+                "{}  {}  project={}  environment={}  {}  host={}  expires={}",
                 id,
                 s(r, "secret_name"),
+                s(r, "project"),
+                s(r, "environment"),
                 s(r, "mode"),
                 s(r, "allowed_origin"),
                 s(r, "expires_at"),

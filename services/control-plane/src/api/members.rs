@@ -1004,6 +1004,18 @@ pub struct InvitePreview {
     pub workspace: String,
     /// The role the invite gives.
     pub role: OrgRole,
+    /// `single_sign_on` when the workspace lets this person in only through its single sign-on, so the page offers
+    /// no other way to make an account. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub sign_in: Option<InviteSignIn>,
+}
+
+/// The only way an invited person may sign in, when the workspace allows just one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteSignIn {
+    SingleSignOn,
 }
 
 /// `POST /v1/invites/preview`: the address an open invite is for, so the sign-in page can fill it
@@ -1024,6 +1036,7 @@ pub async fn preview(
     ApiJson(input): ApiJson<AcceptInvite>,
 ) -> Result<Response, ApiError> {
     let token_hash = input.token.hash().ok_or_else(ApiError::not_found)?;
+    let policy = state.sign_in_policy();
     let preview = state
         .db()
         .without_org(move |c| {
@@ -1053,10 +1066,15 @@ pub async fn preview(
                 let Some(workspace) = workspace else {
                     return Ok(None);
                 };
+                let email: String = invite.try_get("email")?;
+                let sso_only = policy
+                    .invite_needs_single_sign_on(&mut *c, org, &email.to_lowercase())
+                    .await?;
                 Ok(Some(InvitePreview {
-                    email: invite.try_get("email")?,
+                    email,
                     workspace,
                     role: role_col(&invite, "role")?,
+                    sign_in: sso_only.then_some(InviteSignIn::SingleSignOn),
                 }))
             })
         })

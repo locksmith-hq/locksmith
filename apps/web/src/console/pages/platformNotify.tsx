@@ -564,7 +564,19 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     label: "Audit stream failing",
     about: "A destination has refused every batch for an hour.",
   },
-  { kind: "honey.triggered", product: "Security", label: "Honey token used", about: "Someone used a decoy secret." },
+  {
+    kind: "certificate.expiring",
+    product: "Certificates",
+    label: "Certificate expires soon",
+    about: "A certificate or an authority comes close to its end date.",
+  },
+  { kind: "honey.triggered", product: "Security", label: "Decoy used", about: "Someone used a decoy secret." },
+  {
+    kind: "agent.quarantined",
+    product: "Security",
+    label: "Agent quarantined",
+    about: "An automatic security response blocked an agent.",
+  },
   {
     kind: "auth.sign_in_pass.given",
     product: "Security",

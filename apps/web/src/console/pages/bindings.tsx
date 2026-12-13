@@ -38,6 +38,7 @@ import { KIND_ICONS, KindIcon, type KindIconComponent } from "@locksmith-hq/ui/k
 import { useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { write } from "../live";
+import { viewerIsAdmin } from "./mcp-servers";
 import { Empty, Head, Icon, NOW, ago, type PageProps, type Pages, warn } from "../kit";
 import {
   AUTH,
@@ -828,10 +829,13 @@ function DomainPanel({
   onEdit,
   onRemove,
   onClose,
+  canEdit,
 }: {
   d: Domain;
   secretOf: (id: string) => Secret | undefined;
   usage: ReturnType<typeof domainUsage>;
+  /** Only an owner or admin may change bindings; a member sees them read-only. */
+  canEdit: boolean;
   onAdd: () => void;
   onEdit: (b: Binding) => void;
   onRemove: (b: Binding) => void;
@@ -880,15 +884,17 @@ function DomainPanel({
                         <span className="mono truncate text-xs">{b.name}</span>
                       </span>
                     </span>
-                    <ItemActions>
-                      <RowActions
-                        name={b.name}
-                        actions={[
-                          { label: "Edit", run: () => onEdit(b) },
-                          { label: "Remove from this domain", danger: true, run: () => onRemove(b) },
-                        ]}
-                      />
-                    </ItemActions>
+                    {canEdit && (
+                      <ItemActions>
+                        <RowActions
+                          name={b.name}
+                          actions={[
+                            { label: "Edit", run: () => onEdit(b) },
+                            { label: "Remove from this domain", danger: true, run: () => onRemove(b) },
+                          ]}
+                        />
+                      </ItemActions>
+                    )}
                   </Item>
                 </li>
               );
@@ -908,10 +914,12 @@ function DomainPanel({
           )}
         </SheetBody>
         <SheetFooter className="flex-row border-t">
-          <Button type="button" onClick={onAdd}>
-            <Icon name="plus" />
-            Add a secret
-          </Button>
+          {canEdit && (
+            <Button type="button" onClick={onAdd}>
+              <Icon name="plus" />
+              Add a secret
+            </Button>
+          )}
           <Button variant="outline" type="button" onClick={onClose}>
             Close
           </Button>
@@ -928,6 +936,7 @@ type Open =
   | { panel: "edit"; id: string; key: string };
 
 function Bindings({ say }: PageProps) {
+  const canEdit = viewerIsAdmin();
   const [list, setList] = useBindings();
   const [secs] = useSecrets();
   const [reqs] = useReqs();
@@ -999,11 +1008,18 @@ function Bindings({ say }: PageProps) {
             Blocked attempts
           </a>
         </Button>
-        <Button type="button" onClick={() => setOpen({ panel: "new" })} disabled={open?.panel === "new"}>
-          <Icon name="plus" />
-          Add a binding
-        </Button>
+        {canEdit && (
+          <Button type="button" onClick={() => setOpen({ panel: "new" })} disabled={open?.panel === "new"}>
+            <Icon name="plus" />
+            Add a binding
+          </Button>
+        )}
       </Head>
+      {!canEdit && (
+        <p className="m-0 mb-4 text-[13px] text-muted-foreground">
+          Only an owner or admin of this workspace can add, change or remove bindings.
+        </p>
+      )}
       <ConfirmDialog
         danger
         open={!!removing}
@@ -1029,6 +1045,7 @@ function Bindings({ say }: PageProps) {
           d={domain}
           secretOf={secretOf}
           usage={usage(domain)}
+          canEdit={canEdit}
           onAdd={() => setOpen({ panel: "add", key: domain.key })}
           onEdit={(b) => setOpen({ panel: "edit", id: b.id, key: domain.key })}
           onRemove={(b) => setConfirming(b.id)}
@@ -1164,7 +1181,9 @@ function Bindings({ say }: PageProps) {
                         name={d.label}
                         actions={[
                           { label: "Open", run: openIt },
-                          { label: "Add a secret", run: () => setOpen({ panel: "add", key: d.key }) },
+                          ...(canEdit
+                            ? [{ label: "Add a secret", run: () => setOpen({ panel: "add", key: d.key }) }]
+                            : []),
                         ]}
                       />
                     </TableCell>

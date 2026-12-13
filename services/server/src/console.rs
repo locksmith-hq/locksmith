@@ -76,6 +76,10 @@ pub struct PublicSettings {
     /// The gateway's public address ([`ENV_GATEWAY_URL`]), for the agent sign-in command.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gateway_url: Option<String>,
+    /// The Hub MCP's public address (`LOCKSMITH_MCP_RESOURCE_URL`), shown on the console's Connect AI tools pages.
+    /// `None`: the Hub MCP is not set up on this install.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hub_mcp_url: Option<String>,
 }
 
 impl PublicSettings {
@@ -113,6 +117,7 @@ impl PublicSettings {
             single_workspace,
             oidc_providers,
             gateway_url: get(ENV_GATEWAY_URL),
+            hub_mcp_url: get(ls_control_plane::config::ENV_MCP_RESOURCE_URL),
         }
     }
 }
@@ -473,6 +478,29 @@ mod tests {
             None,
         );
         assert_eq!(chosen.oidc_providers.as_deref(), Some("google,email"));
+    }
+
+    #[test]
+    fn names_the_hub_mcp_only_when_it_is_set_up() {
+        let none = PublicSettings::from_lookup(lookup(&[]), None);
+        assert_eq!(none.hub_mcp_url, None);
+        let json = serde_json::to_value(&none).unwrap();
+        assert!(json.get("hubMcpUrl").is_none());
+        let set = PublicSettings::from_lookup(
+            lookup(&[(
+                ls_control_plane::config::ENV_MCP_RESOURCE_URL,
+                " https://locksmith.example.com/mcp ",
+            )]),
+            None,
+        );
+        assert_eq!(
+            set.hub_mcp_url.as_deref(),
+            Some("https://locksmith.example.com/mcp")
+        );
+        assert_eq!(
+            serde_json::to_value(&set).unwrap()["hubMcpUrl"],
+            "https://locksmith.example.com/mcp"
+        );
     }
 
     #[tokio::test]

@@ -69,6 +69,8 @@ export interface InviteInfo {
   workspace?: string;
   /** The role the invite gives: owner, admin or member. */
   role?: string;
+  /** The workspace lets this person in only through its single sign-on: no other way to make an account is offered. */
+  ssoOnly?: boolean;
 }
 
 const ROLE_NAMES: Record<string, string> = { owner: "an owner", admin: "an admin", member: "a member" };
@@ -170,7 +172,9 @@ export function SignIn({
   const providers = auth.providers ?? ["github", "google", "email"];
   const [sso, setSso] = useState(false);
   const purpose = linkPurpose(location.hash);
-  const linkFirst = !!purpose && !!auth.signUp;
+  // An invite the workspace takes only through single sign-on offers just that (self-host trial 18).
+  const ssoOnly = !!invite?.ssoOnly && !!auth.singleSignOn;
+  const linkFirst = !!purpose && !!auth.signUp && !ssoOnly;
   // A self-hosted install lets in only the users it invites: an account comes from an invite or setup link.
   const openSignUp = !!auth.signUp && !selfHosted();
   // Hovering the mark unlocks it, as on the console sidebar and the design-system site.
@@ -192,8 +196,10 @@ export function SignIn({
               {invite ? (
                 <>
                   You were invited{inviteRole(invite) ? <> as {inviteRole(invite)}</> : null}, with{" "}
-                  <strong className="text-foreground">{invite.email}</strong>. Sign in or create an account with that
-                  address.
+                  <strong className="text-foreground">{invite.email}</strong>.{" "}
+                  {ssoOnly
+                    ? "This workspace signs its users in through its single sign-on: continue with that address."
+                    : "Sign in or create an account with that address."}
                 </>
               ) : (
                 purpose.text
@@ -220,7 +226,7 @@ export function SignIn({
                 Create an account
               </Button>
             )}
-            {providers.map((p, i) => (
+            {(ssoOnly ? [] : providers).map((p, i) => (
               <Button
                 key={p}
                 variant={i === 0 && !linkFirst ? "default" : "outline"}
@@ -233,14 +239,19 @@ export function SignIn({
               </Button>
             ))}
             {auth.singleSignOn && (
-              <Button variant="outline" size="lg" className="w-full" onClick={() => setSso(true)}>
+              <Button
+                variant={ssoOnly ? "default" : "outline"}
+                size="lg"
+                className="w-full"
+                onClick={() => setSso(true)}
+              >
                 <Building2 aria-hidden="true" />
                 Continue with single sign-on
               </Button>
             )}
           </section>
         )}
-        {sso && auth.singleSignOn ? null : linkFirst ? (
+        {(sso && auth.singleSignOn) || ssoOnly ? null : linkFirst ? (
           <p className="m-0 mt-1.5 text-sm text-muted-foreground">Already have an account? Sign in with it above.</p>
         ) : openSignUp ? (
           <p className="m-0 mt-1.5 text-sm text-muted-foreground">

@@ -162,6 +162,15 @@ fn merged(
     Ok(out)
 }
 
+/// A `setup_progress` row: panel, chapter, celebrated, tours, audit_opened_at.
+type Row = (
+    String,
+    i16,
+    Vec<String>,
+    Vec<String>,
+    Option<OffsetDateTime>,
+);
+
 /// The caller's row for `track`, or the defaults.
 async fn load(
     c: &mut PgConnection,
@@ -169,13 +178,7 @@ async fn load(
     user: Uuid,
     track: SetupTrack,
 ) -> Result<SetupProgress, ApiError> {
-    let row: Option<(
-        String,
-        i16,
-        Vec<String>,
-        Vec<String>,
-        Option<OffsetDateTime>,
-    )> = sql::query_as(
+    let row: Option<Row> = sql::query_as(
         "SELECT panel, chapter, celebrated, tours, audit_opened_at FROM setup_progress \
          WHERE org_id = $1 AND user_id = $2 AND track = $3",
     )

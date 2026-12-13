@@ -99,7 +99,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: just
+          tool: just,cargo-nextest@0.9.152
       - run: just fmt
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
@@ -110,6 +110,13 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
       - run: just test-rust-part doc
         if: github.event_name != 'pull_request'
+      # The trybuild tests run cargo against the registry, which the rust-test shards do not have (justfile needs_cargo).
+      - run: just test-rust-needs-cargo "$BASE"
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+          NEXTEST_PROFILE: ci
+      - if: always()
+        run: python3 scripts/junit-annotate.py target/nextest/ci/junit.xml
 
   # Builds the test binaries once (cargo nextest archive) for every rust-test shard. A pull request builds only the
   # crates it changes and their dependents (scripts/affected-crates.py); main, nightly and manual runs build them all.
@@ -173,7 +180,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # Some tests still run cargo or rustc themselves (trybuild compile-fail tests).
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:

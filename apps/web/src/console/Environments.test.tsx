@@ -38,10 +38,29 @@ it("renames an environment everywhere from the page's menu", () => {
   const before = seed.projects.filter((p) => p.envs.includes(env)).map((p) => p.id);
   render(<Environments env={env} secrets={seed.secrets} />);
   fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${env}` }), { key: "Enter" });
-  fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename environment" }));
   const dialog = screen.getByRole("dialog", { name: `Rename ${env}` });
   fireEvent.change(within(dialog).getByLabelText("New name"), { target: { value: "Pre Prod" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
   for (const id of before) expect(seed.projects.find((p) => p.id === id)!.envs).toContain("pre-prod");
   expect(seed.defaults.envs.some((e) => e.name === "pre-prod")).toBe(true);
+});
+
+it("links projects that lack the environment", () => {
+  seed.projects.push({ id: "lonely", description: "", envs: ["development"], prod: [] });
+  render(<Environments env="production" secrets={seed.secrets} />);
+  fireEvent.click(screen.getByRole("button", { name: "Link projects" }));
+  const dialog = screen.getByRole("dialog", { name: "Link projects to production" });
+  fireEvent.click(within(dialog).getByRole("checkbox"));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Link 1 project" }));
+  expect(seed.projects.find((p) => p.id === "lonely")!.envs).toContain("production");
+});
+
+it("keeps the add dialog open when the save is refused", () => {
+  render(<Environments secrets={seed.secrets} />);
+  fireEvent.click(screen.getByRole("button", { name: "Add environment" }));
+  const dialog = screen.getByRole("dialog", { name: "Add an environment" });
+  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "x".repeat(201) } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Add environment" }));
+  expect(within(dialog).getByText(/at most 200 characters/)).toBeTruthy();
 });

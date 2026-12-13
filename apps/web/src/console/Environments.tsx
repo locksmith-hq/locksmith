@@ -4,6 +4,7 @@
 import { part } from "./page-key";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
+import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import {
   Dialog,
@@ -45,13 +46,16 @@ export function Environments({
   );
 }
 
-/** An environment name as the API takes it: lowercase letters, digits and dashes. */
+/** An environment name the way the console writes it: lowercase letters, digits and dashes. */
 export const envName = (raw: string) =>
   raw
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/^-+|-+$/g, "");
+
+/** The API's longest name (`MAX_NAME_CHARS`). */
+const MAX_NAME = 200;
 
 const href = (env: string) => `#/environments/${encodeURIComponent(env)}`;
 
@@ -67,16 +71,23 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   // The list is saved as a whole on every change; the page shows the change once the API took it.
-  const save = (next: seed.DefaultEnv[], said: string) =>
-    write(
-      (r) => r.setDefaultEnvs(next),
-      () => {
-        seed.defaults.envs = next;
-        setEnvsNow(next);
-        toast.success(said, { description: "New projects start with this list." });
-      },
-      warn,
-    );
+  // Resolves once the API took the change; rejects with its message, which the caller shows (or `warn` when none does).
+  const save = (next: seed.DefaultEnv[], said: string, fail: (m: string) => void = warn) =>
+    new Promise<void>((done, refused) =>
+      write(
+        (r) => r.setDefaultEnvs(next),
+        () => {
+          seed.defaults.envs = next;
+          setEnvsNow(next);
+          toast.success(said, { description: "New projects start with this list." });
+          done();
+        },
+        (m) => {
+          fail(m);
+          refused(new Error(m));
+        },
+      ),
+    ).catch(() => {});
   const move = (i: number, by: number) => {
     const next = [...envs];
     [next[i], next[i + by]] = [next[i + by]!, next[i]!];
@@ -126,9 +137,9 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
                     <RowActions
                       name={e.name}
                       actions={[
-                        { label: "Open", run: () => (location.hash = href(e.name)) },
+                        { label: "View details", run: () => (location.hash = href(e.name)) },
                         {
-                          label: e.production ? "Remove production tag" : "Tag as production",
+                          label: e.production ? "Unmark as production" : "Mark as production",
                           run: () =>
                             save(
                               envs.map((x) => (x === e ? { ...x, production: !x.production } : x)),
@@ -137,7 +148,9 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
                         },
                         ...(i > 0 ? [{ label: "Move up", run: () => move(i, -1) }] : []),
                         ...(i < envs.length - 1 ? [{ label: "Move down", run: () => move(i, 1) }] : []),
-                        ...(envs.length > 1 ? [{ label: "Remove", danger: true, run: () => setRemoving(e.name) }] : []),
+                        ...(envs.length > 1
+                          ? [{ label: "Remove from defaults", danger: true, run: () => setRemoving(e.name) }]
+                          : []),
                       ]}
                     />
                   </TableCell>
@@ -155,10 +168,11 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
         open={adding}
         taken={envs.map((e) => e.name)}
         onClose={() => setAdding(false)}
-        onAdd={(name, production) => {
-          setAdding(false);
-          save([...envs, { name, production }], `Added ${name}`);
-        }}
+        onAdd={(name, production, fail) =>
+          save([...envs, { name, production }], `Added ${name}`, fail).then(() => {
+            if (seed.defaults.envs.some((e) => e.name === name)) setAdding(false);
+          })
+        }
       />
       {removing && (
         <ConfirmDialog
@@ -190,27 +204,41 @@ function AddEnvironment({
   open: boolean;
   taken: string[];
   onClose: () => void;
-  onAdd: (name: string, production: boolean) => void;
+  /** Saves; calls `fail` with the API's refusal, which the dialog shows and stays open for. */
+  onAdd: (name: string, production: boolean, fail: (m: string) => void) => Promise<void>;
 }) {
   const [raw, setRaw] = useState("");
   const [production, setProduction] = useState(false);
   const [tried, setTried] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const name = envName(raw);
-  const error = !name ? "Enter a name." : taken.includes(name) ? `${name} is already in the list.` : null;
+  const error = !name
+    ? "Enter a name."
+    : name.length > MAX_NAME
+      ? `Use at most ${MAX_NAME} characters.`
+      : taken.includes(name)
+        ? `${name} is already in the list.`
+        : refused;
   const close = () => {
     setRaw("");
     setProduction(false);
     setTried(false);
+    setRefused(null);
     onClose();
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (error) return;
-    onAdd(name, production);
-    setRaw("");
-    setProduction(false);
-    setTried(false);
+    if (error || busy) return;
+    setBusy(true);
+    void onAdd(name, production, setRefused).then(() => {
+      setBusy(false);
+      if (!seed.defaults.envs.some((x) => x.name === name)) return;
+      setRaw("");
+      setProduction(false);
+      setTried(false);
+    });
   };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
@@ -225,7 +253,10 @@ function AddEnvironment({
             <Input
               id="env-name"
               value={raw}
-              onChange={(e) => setRaw(e.target.value)}
+              onChange={(e) => {
+                setRaw(e.target.value);
+                setRefused(null);
+              }}
               placeholder="preview"
               autoComplete="off"
               spellCheck={false}
@@ -259,7 +290,9 @@ function AddEnvironment({
             <Button type="button" variant="outline" onClick={close}>
               Cancel
             </Button>
-            <Button type="submit">Add environment</Button>
+            <Button type="submit" disabled={busy}>
+              Add environment
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -267,7 +300,7 @@ function AddEnvironment({
   );
 }
 
-/** One environment name: which projects have an environment by that name, and whether each tags it production. */
+/** One environment name across the workspace: the projects that have it, its secrets, and its actions. */
 function EnvironmentPage({
   env,
   secrets,
@@ -280,6 +313,28 @@ function EnvironmentPage({
   const u = usage(env, secrets);
   const isDefault = seed.defaults.envs.find((e) => e.name === env);
   const [renaming, setRenaming] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const unlinked = seed.projects.filter((p) => !p.envs.includes(env));
+  // Adds the environment to each chosen project; production follows the default's mark.
+  const link = (ids: string[]) =>
+    write(
+      async (r) => {
+        for (const p of ids) {
+          await r.createEnv(p, env);
+          if (isDefault?.production) await r.setProduction(p, env, true);
+        }
+      },
+      () => {
+        for (const p of seed.projects.filter((x) => ids.includes(x.id))) {
+          p.envs = [...p.envs, env];
+          if (isDefault?.production) p.prod = [...p.prod, env];
+        }
+        setLinking(false);
+        redraw((n) => n + 1);
+        toast.success(`Linked ${env} to ${plural(ids.length, "project")}`);
+      },
+      warn,
+    );
   const [deleting, setDeleting] = useState(false);
   const [, redraw] = useState(0);
   const defaults = (next: seed.DefaultEnv[], said: string) =>
@@ -360,24 +415,34 @@ function EnvironmentPage({
           </span>
         }
       >
+        <Button
+          onClick={() => setLinking(true)}
+          disabled={unlinked.length === 0}
+          title={unlinked.length === 0 ? "Every project already has this environment." : undefined}
+        >
+          <Icon name="plus" />
+          Link projects
+        </Button>
         <RowActions
           name={env}
           actions={[
-            { label: "Rename", run: () => setRenaming(true) },
+            { label: "Rename environment", run: () => setRenaming(true) },
             ...(isDefault
               ? [
                   {
-                    label: isDefault.production ? "Remove production tag" : "Tag as production",
+                    label: isDefault.production ? "Unmark as production" : "Mark as production",
                     run: () =>
                       defaults(
                         seed.defaults.envs.map((e) => (e === isDefault ? { ...e, production: !e.production } : e)),
-                        isDefault.production ? `${env} is no longer production` : `${env} is tagged production`,
+                        isDefault.production
+                          ? `${env} is no longer marked as production`
+                          : `${env} is marked as production`,
                       ),
                   },
                   ...(seed.defaults.envs.length > 1
                     ? [
                         {
-                          label: "Stop adding to new projects",
+                          label: "Exclude from new projects",
                           run: () =>
                             defaults(
                               seed.defaults.envs.filter((e) => e !== isDefault),
@@ -389,7 +454,7 @@ function EnvironmentPage({
                 ]
               : [
                   {
-                    label: "Add to new projects",
+                    label: "Include in new projects",
                     run: () =>
                       defaults(
                         [...seed.defaults.envs, { name: env, production: false }],
@@ -397,10 +462,17 @@ function EnvironmentPage({
                       ),
                   },
                 ]),
-            { label: "Delete", danger: true, run: () => setDeleting(true) },
+            { label: "Delete environment", danger: true, run: () => setDeleting(true) },
           ]}
         />
       </Head>
+      <LinkProjects
+        open={linking}
+        env={env}
+        projects={unlinked.map((p) => p.id)}
+        onClose={() => setLinking(false)}
+        onLink={link}
+      />
       <RenameEnvironment
         open={renaming}
         env={env}
@@ -476,7 +548,7 @@ function EnvironmentPage({
                       <RowActions
                         name={p.id}
                         actions={[
-                          { label: "Open secrets", run: () => (location.hash = open) },
+                          { label: "View secrets", run: () => (location.hash = open) },
                           {
                             label: "Project settings",
                             run: () => (location.hash = `#/projects/${part(p.id)}/settings`),
@@ -574,6 +646,68 @@ function RenameEnvironment({
             <Button type="submit">Rename</Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function LinkProjects({
+  open,
+  env,
+  projects,
+  onClose,
+  onLink,
+}: {
+  open: boolean;
+  env: string;
+  projects: string[];
+  onClose: () => void;
+  onLink: (ids: string[]) => void;
+}) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const close = () => {
+    setPicked([]);
+    onClose();
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && close()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Link projects to {env}</DialogTitle>
+          <DialogDescription>Each project you pick gets an empty {env} environment of its own.</DialogDescription>
+        </DialogHeader>
+        <ul className="grid gap-1 p-0 list-none max-h-72 overflow-y-auto">
+          {projects.map((id) => {
+            const p = seed.projects.find((x) => x.id === id);
+            return (
+              <li key={id}>
+                <label className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-muted [&_.av]:size-7 [&_.av]:text-[11px]">
+                  <Checkbox
+                    checked={picked.includes(id)}
+                    onCheckedChange={(on) => setPicked((xs) => (on ? [...xs, id] : xs.filter((x) => x !== id)))}
+                  />
+                  <PictureTile scope name={id} src={p?.avatar} />
+                  {id}
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={picked.length === 0}
+            onClick={() => {
+              onLink(picked);
+              setPicked([]);
+            }}
+          >
+            {picked.length ? `Link ${plural(picked.length, "project")}` : "Link projects"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

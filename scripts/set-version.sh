@@ -2,7 +2,7 @@
 # Set the release version everywhere it is written down:
 #   scripts/set-version.sh 0.1.0-beta.4
 # [workspace.package] in Cargo.toml, the crates that pin a sibling by version, the desktop app, the two OpenAPI contracts,
-# the Claude Code plugin, the docs site's latest release, and both lockfiles. The cut-release workflow runs it; it is also fine by hand.
+# the Claude Code plugin, the docs site's latest release, the console's and desktop app's package.json, and the lockfiles. The cut-release workflow runs it; it is also fine by hand.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 new=${1:?usage: scripts/set-version.sh <version>}
@@ -29,6 +29,23 @@ grep -rlE "VERSION=$o( |$|\`)" apps/docs/content | xargs -r sed -i.bak -E "s/VER
 sed -i.bak -E "s/^The latest release is \`$o\`\./The latest release is \`$new\`./" apps/docs/content/reference/releases.md
 find crates services apps integrations -name '*.bak' -delete
 rm -f services/control-plane/openapi.json.bak services/gateway/openapi.json.bak
+
+# The shipped front ends' package.json (the console, the desktop app) and their package-lock.json entries.
+python3 -I - "$new" <<'PY'
+import json, re, sys
+new = sys.argv[1]
+for app in ("apps/web", "apps/desktop"):
+    p = f"{app}/package.json"
+    s = open(p).read()
+    s2 = re.sub(r'^(  "version": )"[^"]*",$', rf'\g<1>"{new}",', s, count=1, flags=re.M)
+    assert s2 != s or json.loads(s)["version"] == new, f"no version line in {p}"
+    open(p, "w").write(s2)
+lock = open("package-lock.json").read()
+for app in ("apps/web", "apps/desktop"):
+    lock, n = re.subn(rf'(\n    "{re.escape(app)}": \{{\n      "name": "[^"]+",\n      "version": )"[^"]*"', rf'\g<1>"{new}"', lock, count=1)
+    assert n == 1, f"no {app} entry in package-lock.json"
+open("package-lock.json", "w").write(lock)
+PY
 
 # Lockfiles: cargo rewrites the versions of workspace members (no network needed beyond what is cached).
 cargo metadata --format-version 1 >/dev/null

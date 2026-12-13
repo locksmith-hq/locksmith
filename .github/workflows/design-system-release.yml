@@ -35,10 +35,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0 # the changeset step reads the commits since the last release
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -47,7 +47,7 @@ jobs:
       - run: npm ci
       - name: Write a changeset from the Conventional Commits since the last release
         run: node --test scripts/design-system-changeset.test.mjs && node scripts/design-system-changeset.mjs
-      - uses: changesets/action@v1
+      - uses: changesets/action@ae5c373a18fe02dac7d40bcbc0184758c90d94d2 # v1
         with:
           title: "design-system: version packages"
           commit: "design-system: version packages"

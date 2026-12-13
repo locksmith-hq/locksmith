@@ -200,7 +200,8 @@ async fn fetch(client: &reqwest::Client) -> Result<Vec<u8>, &'static str> {
 }
 
 /// The newest release in `releases` that is newer than `current`. A pre-release counts only while the running
-/// server is itself a pre-release or below 1.0 (every 0.x release is a pre-release on GitHub).
+/// server is itself a pre-release or below 1.0 (every 0.x release is a pre-release on GitHub). A version with a
+/// pre-release suffix (`0.2.0-rc.1`, a release candidate) is offered only to a server that runs one itself.
 fn newest(current: &semver::Version, releases: &[Release]) -> Option<Newer> {
     let betas = !current.pre.is_empty() || current.major == 0;
     releases
@@ -210,6 +211,7 @@ fn newest(current: &semver::Version, releases: &[Release]) -> Option<Newer> {
             let v = semver::Version::parse(r.tag_name.strip_prefix('v')?).ok()?;
             Some((v, r))
         })
+        .filter(|(v, _)| v.pre.is_empty() || !current.pre.is_empty())
         .filter(|(v, _)| v > current)
         .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|(v, r)| Newer {
@@ -324,6 +326,19 @@ mod tests {
             .record(&list(&[("v1.2.1", false)]), OffsetDateTime::UNIX_EPOCH)
             .unwrap();
         assert_eq!(n.map(|n| n.version).as_deref(), Some("1.2.1"));
+    }
+
+    #[test]
+    fn a_release_candidate_is_offered_only_to_a_pre_release_server() {
+        let releases = list(&[("v0.2.0-rc.1", true), ("v0.1.1", true)]);
+        let stable = UpdateCheck::new("0.1.0").unwrap();
+        let n = stable
+            .record(&releases, OffsetDateTime::UNIX_EPOCH)
+            .unwrap();
+        assert_eq!(n.map(|n| n.version).as_deref(), Some("0.1.1"));
+        let rc = UpdateCheck::new("0.2.0-rc.0").unwrap();
+        let n = rc.record(&releases, OffsetDateTime::UNIX_EPOCH).unwrap();
+        assert_eq!(n.map(|n| n.version).as_deref(), Some("0.2.0-rc.1"));
     }
 
     #[test]

@@ -14,7 +14,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Check live smoke secrets are set
         env:
           LIVE_STRIPE_TEST_KEY: ${{ secrets.LIVE_STRIPE_TEST_KEY }}
@@ -32,8 +34,8 @@ jobs:
           exit "$status"
       - name: Install SQLCipher build deps and curl
         run: sudo apt-get update -q && sudo apt-get install -y -q libssl-dev pkg-config curl
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Debug build: the e2e harness uses the debug-only fast-KDF switch for its throwaway vault.
       - run: cargo build -p locksmithd -p smith-cli
       - name: Stripe and OpenAI through the relay

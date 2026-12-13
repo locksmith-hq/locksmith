@@ -27,11 +27,12 @@ jobs:
     outputs:
       adversarial: ${{ github.event_name != 'pull_request' || steps.f.outputs.adversarial == 'true' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: github.event_name == 'pull_request'
         with:
+          persist-credentials: false
           sparse-checkout: .github
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: f
         if: github.event_name == 'pull_request'
         with:
@@ -48,7 +49,9 @@ jobs:
       # A case that skips (exit 77, e.g. A3 without Postgres) fails the run instead of passing.
       ADVERSARIAL_REQUIRE_ALL: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Install case prerequisites
         # A3 needs a Postgres server (initdb, postgres) and psql; A3b curl; both use ss/lsof and
         # openssl. The ubuntu image usually ships Postgres, so install only what is missing.
@@ -58,16 +61,17 @@ jobs:
           for t in psql:postgresql-client curl:curl lsof:lsof ss:iproute2 openssl:openssl; do
             command -v "${t%%:*}" >/dev/null 2>&1 || need="$need ${t#*:}"
           done
+          # shellcheck disable=SC2086 # one word per package
           sudo apt-get update -q && sudo apt-get install -y -q $need
           # The packaged cluster is not used (A3 runs its own throwaway server).
           sudo systemctl stop postgresql 2>/dev/null || true
       # F1 (the TypeScript agent adapters) runs on Node; F2 (the Python adapters) runs on uv.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - name: Scripted adversarial cases
         run: bash tests/adversarial/run.sh all
       - name: Live adversarial cases

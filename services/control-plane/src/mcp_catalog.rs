@@ -43,7 +43,8 @@ pub enum Category {
     AiAndAutomation,
 }
 
-/// A server that takes `Authorization: Bearer <secret>`.
+/// A server that takes `Authorization: Bearer <secret>`. One argument per column keeps the table below readable.
+#[allow(clippy::too_many_arguments)]
 const fn bearer(
     key: &'static str,
     display_name: &'static str,
@@ -73,6 +74,7 @@ const fn bearer(
 }
 
 /// A server that signs in only with OAuth.
+#[allow(clippy::too_many_arguments)]
 const fn oauth(
     key: &'static str,
     display_name: &'static str,

@@ -269,6 +269,7 @@ function ConnectDialog({
                 ? `Syncs write to ${entry.what ? entry.what.charAt(0).toLowerCase() + entry.what.slice(1) : entry.name} in ${entry.name}. Locksmith signs in with a secret you already keep in the project.`
                 : `Syncing to ${entry.name} is not available yet. It is planned for a coming release.`}
             </DialogDescription>
+            <DocsLink topic="integrations" />
           </DialogHeader>
           {p && auth && (
             <div className="grid max-h-[60vh] gap-5 overflow-y-auto pr-1">

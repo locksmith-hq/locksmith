@@ -120,7 +120,7 @@ const TOURS: Record<string, TourStep[]> = {
   ],
   call: [
     at(HEAD, "Sessions", "The gateway makes the call for the agent. It never sees the value."),
-    at("main table", "Every call", "Each session lands here. Revoke it at any time."),
+    at('main [data-slot="session-card"]', "Every call", "Each session lands here. Revoke it at any time."),
   ],
   sync: [
     at(HEAD, "Connections", "Sync secrets to the services that run your code."),
@@ -136,7 +136,7 @@ const TOURS: Record<string, TourStep[]> = {
   ],
   audit: [
     at(HEAD, "Audit log", "Every change and every agent call. Any edit to the log shows."),
-    at("main table, main ol", "Each event", "Filter by user, agent or area."),
+    at('main table, main ol, main [data-slot="empty"]', "Each event", "Filter by user, agent or area."),
   ],
 };
 
@@ -175,7 +175,7 @@ export function Onboarding({
   const seen = useRef(new Set(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []));
   const [fresh, setFresh] = useState<string[]>([]);
   // The step whose tour is running, if any.
-  const [touring, setTouring] = useState<string | null>(null);
+  const [touring, setTouring] = useState<{ id: string; steps: TourStep[] } | null>(null);
   const done = steps.filter((s) => s.done).length;
   const all = done === steps.length;
   // It stays until most of the setup is done; from then on it can be finished.
@@ -250,22 +250,28 @@ export function Onboarding({
 
   const tour = (
     <Tour
-      key={touring ?? "none"}
+      key={touring?.id ?? "none"}
       open={touring !== null}
-      steps={(touring && TOURS[touring]) || []}
+      steps={touring?.steps ?? []}
       onClose={() => setTouring(null)}
     />
   );
   const show = (s: SetupStep) => {
     if (location.hash !== s.href) location.hash = s.href;
     // Start once the page has loaded and its first spotlit part is on screen, so the tour never points at a skeleton.
-    const first = TOURS[s.id]?.[0]?.target;
+    // A part the page does not show (an empty list, a plan without the feature) is left out of the tour.
+    const all = TOURS[s.id] ?? [];
     const until = Date.now() + 5000;
+    const shown = (t: TourStep) => {
+      const el = document.querySelector(t.target);
+      return el !== null && el.getBoundingClientRect().height > 0;
+    };
     const ready = () => {
-      const el = first ? document.querySelector(first) : null;
-      const busy = document.querySelector('main[aria-busy="true"]');
-      if ((el && !busy && el.getBoundingClientRect().height > 0) || Date.now() > until) setTouring(s.id);
-      else requestAnimationFrame(ready);
+      const loading = document.querySelector('main[aria-busy="true"], main [data-slot="skeleton"]');
+      if ((all[0] && shown(all[0]) && !loading) || Date.now() > until) {
+        const steps = all.filter(shown);
+        if (steps.length) setTouring({ id: s.id, steps });
+      } else requestAnimationFrame(ready);
     };
     requestAnimationFrame(ready);
   };

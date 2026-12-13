@@ -3971,6 +3971,55 @@
         ],
         "type": "object"
       },
+      "McpServerCheck": {
+        "description": "The MCP server an owner or admin is connecting, for the gateway to try before it is saved. Ids, the address and\nthe header shape only: never the secret.",
+        "properties": {
+          "check_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "template": {
+            "description": "Holds `{secret}` once; never the secret.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "check_id",
+          "url",
+          "secret_id",
+          "version",
+          "header",
+          "template"
+        ],
+        "type": "object"
+      },
       "McpServerIcon": {
         "additionalProperties": false,
         "description": "Set or remove a custom server's logo.",
@@ -11756,6 +11805,57 @@
           }
         ],
         "summary": "A key's wrapped versions and an agent's grant on it (gateway only; never a key)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/mcp-checks/{check_id}": {
+      "get": {
+        "operationId": "get_mcp_server_check",
+        "parameters": [
+          {
+            "description": "Check id",
+            "in": "path",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerCheck"
+                }
+              }
+            },
+            "description": "The address and credential shape to try"
+          },
+          "404": {
+            "description": "No such check waiting in this org"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "An MCP server about to be connected, for the gateway to try first (gateway only)",
         "tags": [
           "internal"
         ]

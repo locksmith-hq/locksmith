@@ -97,6 +97,7 @@ const fake = {
     },
   ]),
   listMcpServers: vi.fn(async () => [server]),
+  createMcpServer: vi.fn(async (): Promise<McpServer> => server),
   getMcpServer: vi.fn(async () => server),
   updateMcpServer: vi.fn(async (_id: string, p: { enabled?: boolean | null }) => ({ ...server, ...p })),
   setMcpServerIcon: vi.fn(async (_id: string, icon: string | null) => ({ ...custom, icon })),
@@ -393,4 +394,35 @@ test("Custom server opens the form with a logo upload", async () => {
     }),
   );
   expect(await screen.findByRole("form", { name: "Add a custom server" })).toBeTruthy();
+});
+
+test("Connect waits for the gateway's check and says why it failed", async () => {
+  let refuse: (e: Error) => void = () => undefined;
+  fake.createMcpServer.mockImplementationOnce(
+    () =>
+      new Promise<McpServer>((_, reject) => {
+        refuse = reject;
+      }),
+  );
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Add an MCP server" })).getByRole("button", {
+      name: /Custom server/,
+    }),
+  );
+  const form = await screen.findByRole("form", { name: "Add a custom server" });
+  fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Notes" } });
+  fireEvent.change(within(form).getByLabelText("Address", { exact: true }), {
+    target: { value: "https://mcp.example.com/mcp" },
+  });
+  fireEvent.change(within(form).getByLabelText("Address on the gateway"), { target: { value: "notes" } });
+  fireEvent.click(within(form).getByRole("radio", { name: "No sign-in" }));
+  fireEvent.click(within(form).getByRole("button", { name: "Add server" }));
+  const checking = await within(form).findByRole("button", { name: /Checking/ });
+  expect(checking).toBeDisabled();
+  refuse(new Error("the gateway could not reach the server at that address: check the URL"));
+  expect(await within(form).findByText("Couldn't connect")).toBeTruthy();
+  expect(within(form).getByText("The gateway could not reach the server at that address: check the URL.")).toBeTruthy();
+  expect(within(form).getByRole("button", { name: "Add server" })).not.toBeDisabled();
 });

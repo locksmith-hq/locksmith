@@ -261,6 +261,14 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        // Connect means verified: the gateway reaches an MCP server and lists its tools before it is saved.
+        match crate::mcp_check::GatewayMcpCheck::new(url, token) {
+            Ok(g) => state = state.with_mcp_check(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
         // Certificate authorities sign after the root at the gateway, the only service that unwraps their keys.
         match crate::pki::GatewayCaSigner::new(url, token) {
             Ok(g) => state = state.with_ca_signer(Arc::new(g)),

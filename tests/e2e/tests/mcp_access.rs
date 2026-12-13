@@ -274,11 +274,12 @@ async fn start_upstream(cert_pem: &str, key_pem: &str, seen: Seen) -> String {
 
 /// A gateway that serves every org by the agent's token, as `locksmith serve` runs it on a single-workspace install.
 async fn start_gateway(c: &Client, ca_dir: &Path) -> (Proc, String) {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // On the port `just api` calls the gateway at (`LOCKSMITH_GATEWAY_URL`): connecting a server asks this gateway
+    // to reach it first.
+    let port = env::var("LOCKSMITH_GATEWAY_URL")
+        .ok()
+        .and_then(|u| u.rsplit(':').next()?.trim_end_matches('/').parse().ok())
+        .unwrap_or(8090_u16);
     let child = Command::new(bin("locksmith-gateway", "LOCKSMITH_GATEWAY_BIN"))
         .env_clear()
         .env("PATH", env::var("PATH").unwrap_or_default())

@@ -2,11 +2,12 @@
 //! servers and rules, and the gateway's decisions call. Used by `mcp_servers.rs` and `mcp_policy_matrix.rs`.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use ls_control_plane::auth::{OrgRole, ServiceToken};
 use ls_control_plane::db::sql;
+use ls_control_plane::mcp_check::{CheckFuture, CheckedTool, McpCheck, Outcome};
 use ls_control_plane::project_access::{
     AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
 };
@@ -67,10 +68,57 @@ impl ProjectAccessSource for RowAccess {
     }
 }
 
+/// The gateway's check, faked: it answers what the test set (no tools, at first) and keeps each check it ran.
+#[derive(Default)]
+pub struct FakeCheck {
+    pub answer: Mutex<Option<Outcome>>,
+    pub ran: Mutex<Vec<(Uuid, Uuid)>>,
+}
+
+impl FakeCheck {
+    pub fn lists(&self, names: &[&str]) {
+        let tools = names
+            .iter()
+            .map(|n| CheckedTool {
+                name: (*n).to_owned(),
+                title: None,
+                description_sha256: Some(sha('a')),
+                description: Some(format!("{n} does one thing")),
+                read_only_hint: Some(true),
+                destructive_hint: None,
+            })
+            .collect();
+        *self.answer.lock().unwrap() = Some(Outcome::Tools(tools));
+    }
+
+    pub fn fails(&self, reason: &str) {
+        *self.answer.lock().unwrap() = Some(Outcome::Failed(reason.to_owned()));
+    }
+}
+
+impl McpCheck for FakeCheck {
+    fn run(&self, org_id: Uuid, check_id: Uuid) -> CheckFuture<'_> {
+        self.ran.lock().unwrap().push((org_id, check_id));
+        let answer = self
+            .answer
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(Outcome::Tools(Vec::new()));
+        Box::pin(async move { Ok(answer) })
+    }
+}
+
 pub async fn world() -> World {
+    world_checked(Arc::new(FakeCheck::default())).await
+}
+
+/// The test world with the gateway's check the test drives.
+pub async fn world_checked(check: Arc<FakeCheck>) -> World {
     World::start_with(|s| {
         s.with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
             .with_project_access(Arc::new(RowAccess))
+            .with_mcp_check(check)
     })
     .await
 }

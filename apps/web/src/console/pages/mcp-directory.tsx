@@ -2,6 +2,7 @@
 // company's mark, publisher and what it does, plus a custom server by address. Picking one opens its detail panel:
 // what it does, how the gateway signs in to it, its links, and Connect. A server that signs in only with OAuth is
 // listed so people find it, but says it cannot be connected yet.
+import { DocsLink } from "../docs";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
@@ -70,6 +71,7 @@ export function McpDirectory({
           <SheetHeader>
             <SheetTitle>Add an MCP server</SheetTitle>
             <SheetDescription>Pick a server from Smith MCP, or add one by its address.</SheetDescription>
+            <DocsLink topic="mcp" />
           </SheetHeader>
           <SheetBody className="grid content-start gap-5">
             <InputGroup>

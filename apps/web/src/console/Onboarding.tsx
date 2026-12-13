@@ -158,9 +158,6 @@ export function Onboarding({
       <header className="onb-head">
         <span className="onb-ring">
           <ProgressRing value={(done / steps.length) * 100} size={48} label={label} tone={all ? "live" : undefined} />
-          <span className="onb-ring-n" aria-hidden="true">
-            {done}/{steps.length}
-          </span>
         </span>
         <span className="onb-titles">
           <h2 id="onb-title">Locksmith Onboard</h2>

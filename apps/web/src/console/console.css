@@ -440,7 +440,6 @@ main select[aria-hidden="true"] { min-width: 0; }
 }
 .onb-head { position: relative; display: flex; align-items: center; gap: 14px; padding: 0 4px 16px; border-bottom: 1px dashed var(--border); }
 .onb-ring { position: relative; display: grid; place-items: center; }
-.onb-ring-n { position: absolute; font: 600 9px var(--font-mono); font-variant-ligatures: none; }
 .onb[data-all] .onb-ring { animation: onb-glow 1.6s ease-in-out 2; border-radius: 50%; }
 .onb-titles { display: grid; flex: 1; gap: 2px; min-width: 0; }
 .onb-titles h2 { margin: 0; white-space: nowrap; font-size: var(--font-size-sm, 14px); font-weight: 600; letter-spacing: 0.01em; }

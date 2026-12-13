@@ -261,7 +261,6 @@ function AddEnvironment({
 function EnvironmentPage({ env, secrets }: { env: string; secrets: seed.Secret[] }) {
   const u = usage(env, secrets);
   const isDefault = seed.defaults.envs.find((e) => e.name === env);
-  const prodIn = u.projects.filter((p) => p.prod.includes(env));
   if (!isDefault && u.projects.length === 0)
     return (
       <EmptyState
@@ -281,19 +280,24 @@ function EnvironmentPage({ env, secrets }: { env: string; secrets: seed.Secret[]
       <Head
         title={env}
         sub={
-          isDefault
-            ? "A default environment: new projects start with it."
-            : "Not a default environment: only projects that added it have it."
+          <span className="flex flex-wrap items-center gap-2">
+            {isDefault?.production && <Badge className="tag-prod">Production</Badge>}
+            {isDefault
+              ? "A default environment: new projects start with it."
+              : "Not a default environment: only projects that added it have it."}
+          </span>
         }
       />
       <div className="mb-4 grid grid-cols-3 gap-4 max-[860px]:grid-cols-1">
         <Stat label="Projects" value={u.projects.length} note="Have an environment by this name" />
         <Stat label="Secrets" value={u.secrets.length} note="Across those projects" />
         <Stat
-          label="Production in"
-          value={prodIn.length}
-          unit={`/ ${u.projects.length}`}
-          note={prodIn.length ? "Projects that tag it production" : "No project tags it production"}
+          label="Last change"
+          value={(() => {
+            const t = latest(u.secrets);
+            return t ? ago(t) : "Never";
+          })()}
+          note="Newest secret change here"
         />
       </div>
       {u.projects.length === 0 ? (
@@ -326,7 +330,6 @@ function EnvironmentPage({ env, secrets }: { env: string; secrets: seed.Secret[]
                         <a className="ls-link" href={open}>
                           {p.id}
                         </a>
-                        {p.prod.includes(env) && <Badge className="tag-prod">Production</Badge>}
                       </span>
                     </TableCell>
                     <TableCell>{plural(rows.length, "secret")}</TableCell>

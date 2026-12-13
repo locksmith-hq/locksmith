@@ -2,6 +2,7 @@
 // their tools, and the rules that say which agents may call which tools. Pure helpers and the sample data the console
 // shows without a control plane, so the shapes are tested without a page.
 import type {
+  McpRegistryServer,
   McpAccessCheck,
   McpCatalogEntry,
   McpGrantMax,
@@ -257,6 +258,18 @@ export const formFromCatalog = (e: McpCatalogEntry | null, taken: readonly strin
   template: e?.template ?? "Bearer {secret}",
   grantMax: "read",
   icon: null,
+});
+
+/** The form for a server from the MCP Registry: a custom server with its address, header and logo filled in. */
+export const formFromRegistry = (e: McpRegistryServer, taken: readonly string[] = []): ServerForm => ({
+  ...formFromCatalog(null, taken),
+  displayName: e.title,
+  slug: slugify(e.title, taken),
+  url: e.url,
+  auth: e.header ? "secret_header" : "none",
+  header: e.header ?? "Authorization",
+  template: !e.header || e.header.toLowerCase() === "authorization" ? "Bearer {secret}" : "{secret}",
+  icon: e.icon,
 });
 
 export const formFromServer = (s: McpServer): ServerForm => ({

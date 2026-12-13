@@ -33,6 +33,7 @@ import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import type {
   McpAccessCheck,
   McpCatalogEntry,
+  McpRegistryServer,
   McpRule,
   McpServer,
   McpServerTool,
@@ -77,6 +78,7 @@ import {
   effectLabel,
   expired,
   formFromCatalog,
+  formFromRegistry,
   formFromServer,
   formProblems,
   grantMaxLabel,
@@ -120,6 +122,7 @@ const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 type Api = Pick<
   typeof remote,
   | "listMcpCatalog"
+  | "listMcpRegistry"
   | "listMcpServers"
   | "getMcpServer"
   | "createMcpServer"
@@ -145,6 +148,7 @@ const now = () => new Date().toISOString();
 
 const sampleApi: Api = {
   listMcpCatalog: async () => SAMPLE_CATALOG,
+  listMcpRegistry: async () => [],
   listMcpServers: async () => [...sampleRows().servers],
   getMcpServer: async (id) => sampleRows().servers.find((s) => s.id === id) ?? notFound(),
   createMcpServer: async (body) => {
@@ -480,20 +484,28 @@ function sentence(text: string): string {
  * signed in and listed its tools. */
 function ConnectSheet({
   entry,
+  registry,
   servers,
   onDone,
   onClose,
 }: {
   entry: McpCatalogEntry | null;
+  /** A server from the MCP Registry: a custom server, filled in from it. */
+  registry?: McpRegistryServer;
   servers: readonly McpServer[];
   onDone: (s: McpServer) => void;
   onClose: () => void;
 }) {
   const [f, setF] = useState(() =>
-    formFromCatalog(
-      entry,
-      servers.map((s) => s.slug),
-    ),
+    registry
+      ? formFromRegistry(
+          registry,
+          servers.map((s) => s.slug),
+        )
+      : formFromCatalog(
+          entry,
+          servers.map((s) => s.slug),
+        ),
   );
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -501,7 +513,11 @@ function ConnectSheet({
   const { all, offered } = useCredentialSecrets(servers);
   const set = (p: Partial<ServerForm>) => setF((x) => ({ ...x, ...p }));
   const errs = tried ? formProblems(f) : {};
-  const title = entry ? `Connect ${entry.display_name}` : "Add a custom server";
+  const title = entry
+    ? `Connect ${entry.display_name}`
+    : registry
+      ? `Connect ${registry.title}`
+      : "Add a custom server";
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
@@ -643,6 +659,8 @@ function ServerList({ say }: { say: (note: string) => void }) {
   const [failed, setFailed] = useState("");
   const [connecting, setConnecting] = useState<McpCatalogEntry | null | undefined>(undefined);
   const [browsing, setBrowsing] = useState(false);
+  const [fromRegistry, setFromRegistry] = useState<McpRegistryServer | null>(null);
+  const searchRegistry = useCallback((q: string) => call((r) => r.listMcpRegistry(q)), []);
   const [secs] = useSecrets();
 
   useEffect(() => {
@@ -704,15 +722,26 @@ function ServerList({ say }: { say: (note: string) => void }) {
             setBrowsing(false);
             setConnecting(e);
           }}
+          searchRegistry={searchRegistry}
+          onConnectRegistry={(e) => {
+            setBrowsing(false);
+            setFromRegistry(e);
+            setConnecting(null);
+          }}
         />
       )}
       {connecting !== undefined && (
         <ConnectSheet
           entry={connecting}
+          registry={fromRegistry ?? undefined}
           servers={servers}
-          onClose={() => setConnecting(undefined)}
+          onClose={() => {
+            setConnecting(undefined);
+            setFromRegistry(null);
+          }}
           onDone={(s) => {
             setConnecting(undefined);
+            setFromRegistry(null);
             setServers((l) => [...l, s]);
             say(`Connected ${s.display_name}. Add a rule so agents can use it.`);
             location.hash = `${BASE}/${s.id}/rules`;

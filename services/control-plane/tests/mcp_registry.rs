@@ -1,0 +1,292 @@
+//! Smith MCP's directory from the MCP Registry (`/v1/mcp-registry`): the mirror walks the registry's pages, keeps the
+//! remote servers, marks the ones that left, keeps checked icons only, and any member lists and searches them.
+
+mod common;
+
+use axum::http::StatusCode;
+use common::people::World;
+use ls_control_plane::db::PoolSettings;
+use ls_control_plane::mcp_registry::{self, Mirror};
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path, query_param, query_param_is_missing};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn server(name: &str, title: &str, description: &str, icon: Option<&str>) -> Value {
+    let mut s = json!({
+        "name": name, "title": title, "description": description, "version": "1.0.0",
+        "remotes": [{ "type": "streamable-http", "url": format!("https://{}.example.com/mcp", title.to_lowercase()),
+                      "headers": [{ "name": "Authorization", "isSecret": true, "description": "Bearer <key>" }] }],
+    });
+    if let Some(src) = icon {
+        s["icons"] = json!([{ "src": src, "mimeType": "image/png" }]);
+    }
+    json!({ "server": s, "_meta": { "io.modelcontextprotocol.registry/official": {
+        "status": "active", "isLatest": true, "updatedAt": "2026-12-13T05:34:20Z" } } })
+}
+
+async fn registry(pages: &[(Option<&str>, Value, Option<&str>)]) -> MockServer {
+    let mock = MockServer::start().await;
+    for (cursor, servers, next) in pages {
+        let answer = ResponseTemplate::new(200).set_body_json(json!({
+            "servers": servers, "metadata": { "nextCursor": next, "count": 1 } }));
+        let m = Mock::given(method("GET"))
+            .and(path("/v0.1/servers"))
+            .and(query_param("version", "latest"));
+        match cursor {
+            Some(c) => {
+                m.and(query_param("cursor", *c))
+                    .respond_with(answer)
+                    .mount(&mock)
+                    .await
+            }
+            None => {
+                m.and(query_param_is_missing("cursor"))
+                    .respond_with(answer)
+                    .mount(&mock)
+                    .await
+            }
+        }
+    }
+    mock
+}
+
+fn clients() -> (reqwest::Client, reqwest::Client) {
+    (
+        ls_http::builder().unwrap().build().unwrap(),
+        mcp_registry::icon_client().unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn the_mirror_keeps_remote_servers_and_any_member_lists_and_searches_them() {
+    let w = World::start().await;
+    let olga = w.person("olga").await;
+    let db = w.pg.app_db(PoolSettings::default());
+    let mock = registry(&[
+        (
+            None,
+            json!([
+                server(
+                    "com.example/notes",
+                    "Notes",
+                    "Notes for teams.",
+                    Some("https://notes.example.com/i.png")
+                ),
+                server(
+                    "io.github.acme/tickets",
+                    "Tickets",
+                    "Open and close tickets.",
+                    None
+                ),
+            ]),
+            Some("io.github.acme/tickets:1.0.0"),
+        ),
+        (
+            Some("io.github.acme/tickets:1.0.0"),
+            json!([server(
+                "com.example/calendar",
+                "Calendar",
+                "Meetings and rooms.",
+                None
+            )]),
+            None,
+        ),
+    ])
+    .await;
+    let mirror = Mirror {
+        db: db.clone(),
+        base: mock.uri(),
+    };
+    let (pages, icons) = clients();
+    assert_eq!(mirror.run_once(&pages, &icons).await, Ok(3));
+
+    // A checked PNG is kept; anything else is not.
+    let notes = mcp_registry::key_of("com.example/notes");
+    let png = b"\x89PNG\r\n\x1a\n-not-really-but-the-header-is".to_vec();
+    assert!(
+        !mcp_registry::store_icon(
+            &db,
+            notes.clone(),
+            "https://notes.example.com/i.png".into(),
+            b"<svg/>".to_vec()
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        !mcp_registry::store_icon(
+            &db,
+            notes.clone(),
+            "https://elsewhere.example/i.png".into(),
+            png.clone()
+        )
+        .await
+        .unwrap(),
+        "an icon from an address the server no longer names"
+    );
+    assert!(
+        mcp_registry::store_icon(
+            &db,
+            notes.clone(),
+            "https://notes.example.com/i.png".into(),
+            png
+        )
+        .await
+        .unwrap()
+    );
+
+    let all = w.as_("olga").org(olga.org).get("/v1/mcp-registry").await;
+    let all = all.expect(StatusCode::OK).body;
+    let titles: Vec<&str> = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["title"].as_str().unwrap())
+        .collect();
+    // Servers with a logo first, then by title.
+    assert_eq!(titles, ["Notes", "Calendar", "Tickets"]);
+    let first = &all["items"][0];
+    assert_eq!(first["publisher"], "example.com");
+    assert_eq!(first["url"], "https://notes.example.com/mcp");
+    assert_eq!(first["header"], "Authorization");
+    assert_eq!(first["header_is_credential"], true);
+    assert!(
+        first["icon"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+    assert_eq!(all["items"][2]["publisher"], "acme");
+    assert!(all["mirrored_at"].is_string());
+
+    let found = w
+        .as_("olga")
+        .org(olga.org)
+        .get("/v1/mcp-registry?search=close%20TICKETS")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(found["items"].as_array().unwrap().len(), 1);
+    assert_eq!(found["items"][0]["title"], "Tickets");
+    // `%` is a letter here, not a wildcard.
+    let none = w
+        .as_("olga")
+        .org(olga.org)
+        .get("/v1/mcp-registry?search=%25")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(none["items"], json!([]));
+    w.as_("olga")
+        .org(olga.org)
+        .get("/v1/mcp-registry?limit=0")
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    w.anonymous()
+        .get("/v1/mcp-registry")
+        .await
+        .expect(StatusCode::UNAUTHORIZED);
+
+    // The next walk no longer sees Calendar, and Notes's icon address changed: Calendar is hidden, Notes keeps no
+    // stale icon.
+    let mock = registry(&[(
+        None,
+        json!([
+            server(
+                "com.example/notes",
+                "Notes",
+                "Notes for teams.",
+                Some("https://notes.example.com/new.png")
+            ),
+            server(
+                "io.github.acme/tickets",
+                "Tickets",
+                "Open and close tickets.",
+                None
+            ),
+        ]),
+        None,
+    )])
+    .await;
+    let mirror = Mirror {
+        db: db.clone(),
+        base: mock.uri(),
+    };
+    assert_eq!(mirror.run_once(&pages, &icons).await, Ok(2));
+    let after = w
+        .as_("olga")
+        .org(olga.org)
+        .get("/v1/mcp-registry")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let titles: Vec<&str> = after["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Notes", "Tickets"]);
+    assert_eq!(after["items"][0]["icon"], Value::Null);
+    let mut c = w.pg.admin().await;
+    let kept: i64 = ls_control_plane::db::sql::query_scalar(
+        "SELECT count(*) FROM mcp_registry_servers WHERE removed_at IS NOT NULL",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(
+        kept, 1,
+        "a server that left the registry is kept, marked removed"
+    );
+}
+
+#[tokio::test]
+async fn a_walk_that_fails_part_way_marks_nothing_removed() {
+    let w = World::start().await;
+    let db = w.pg.app_db(PoolSettings::default());
+    let mock = registry(&[(
+        None,
+        json!([server(
+            "com.example/notes",
+            "Notes",
+            "Notes for teams.",
+            None
+        )]),
+        None,
+    )])
+    .await;
+    let (pages, icons) = clients();
+    Mirror {
+        db: db.clone(),
+        base: mock.uri(),
+    }
+    .run_once(&pages, &icons)
+    .await
+    .unwrap();
+    // The registry now answers its first page and fails on the second.
+    let broken = registry(&[(None, json!([]), Some("next"))]).await;
+    Mock::given(method("GET"))
+        .and(path("/v0.1/servers"))
+        .and(query_param("cursor", "next"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&broken)
+        .await;
+    assert!(
+        Mirror {
+            db: db.clone(),
+            base: broken.uri()
+        }
+        .run_once(&pages, &icons)
+        .await
+        .is_err()
+    );
+    let mut c = w.pg.admin().await;
+    let live: i64 = ls_control_plane::db::sql::query_scalar(
+        "SELECT count(*) FROM mcp_registry_servers WHERE removed_at IS NULL",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(live, 1);
+}

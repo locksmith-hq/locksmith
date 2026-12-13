@@ -482,6 +482,19 @@ where
             );
         }
     }
+    // Smith MCP's directory: the MCP Registry's remote servers, mirrored once a day.
+    let registry_mirror = if config.mcp_registry {
+        Some(
+            crate::mcp_registry::Mirror {
+                db: database.for_background(),
+                base: crate::mcp_registry::REGISTRY_URL.to_owned(),
+            }
+            .spawn(),
+        )
+    } else {
+        tracing::info!("{}=0: no MCP Registry mirror", config::ENV_MCP_REGISTRY);
+        None
+    };
     // A self-hosted install with one workspace: invite-only, and a setup link while nobody has signed in.
     let mut update_check = None;
     let setup_announce = match &config.install {
@@ -604,6 +617,9 @@ where
         task.abort();
     }
     if let Some(task) = update_check {
+        task.abort();
+    }
+    if let Some(task) = registry_mirror {
         task.abort();
     }
     if let Some(job) = checkpoints {

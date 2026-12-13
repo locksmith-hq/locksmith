@@ -1457,6 +1457,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp-registry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Remote servers from the MCP Registry
+         * @description The MCP Registry's remote servers the API mirrors once a day, by title. Empty when the mirror is off or has not run.
+         */
+        get: operations["list_mcp_registry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-rules": {
         parameters: {
             query?: never;
@@ -4472,6 +4492,38 @@ export interface components {
             hidden: number;
             reachable: boolean;
             server_id: string;
+        };
+        McpRegistryList: {
+            items: components["schemas"]["McpRegistryServer"][];
+            /**
+             * Format: date-time
+             * @description When the mirror last read the registry; `null` before its first run or when it is off.
+             */
+            mirrored_at: string | null;
+        };
+        /** @description One server from the MCP Registry. Its text is the registry's, shown as text. */
+        McpRegistryServer: {
+            description: string;
+            /** @description The header it asks for, when it asks for one. */
+            header: string | null;
+            /** @description What the registry says to put in the header. */
+            header_hint: string | null;
+            /** @description Whether that header holds a credential, such as an API key. */
+            header_is_credential: boolean;
+            /** @description Its logo as a data URL (PNG, JPEG or WebP, checked by the API), or `null`. */
+            icon: string | null;
+            /** @description The directory's id for it. */
+            listing_id: string;
+            /** @description The registry name, such as `com.example/notes`. */
+            name: string;
+            /** @description Who published it: the GitHub account of an `io.github.*` name, else its domain. */
+            publisher: string;
+            repository_url: string | null;
+            title: string;
+            /** @description Its streamable HTTP endpoint. */
+            url: string;
+            version: string;
+            website_url: string | null;
         };
         McpRule: {
             /** Format: date-time */
@@ -13042,6 +13094,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpCatalog"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_registry: {
+        parameters: {
+            query?: {
+                /** @description Words to look for in the server's title, name or description. */
+                search?: string;
+                /** @description At most 100; default 30. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpRegistryList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Missing or invalid org binding */

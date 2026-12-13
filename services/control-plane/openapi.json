@@ -3740,6 +3740,112 @@
         ],
         "type": "object"
       },
+      "McpRegistryList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/McpRegistryServer"
+            },
+            "type": "array"
+          },
+          "mirrored_at": {
+            "description": "When the mirror last read the registry; `null` before its first run or when it is off.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "mirrored_at"
+        ],
+        "type": "object"
+      },
+      "McpRegistryServer": {
+        "description": "One server from the MCP Registry. Its text is the registry's, shown as text.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "header": {
+            "description": "The header it asks for, when it asks for one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "header_hint": {
+            "description": "What the registry says to put in the header.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "header_is_credential": {
+            "description": "Whether that header holds a credential, such as an API key.",
+            "type": "boolean"
+          },
+          "icon": {
+            "description": "Its logo as a data URL (PNG, JPEG or WebP, checked by the API), or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "listing_id": {
+            "description": "The directory's id for it.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The registry name, such as `com.example/notes`.",
+            "type": "string"
+          },
+          "publisher": {
+            "description": "Who published it: the GitHub account of an `io.github.*` name, else its domain.",
+            "type": "string"
+          },
+          "repository_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "description": "Its streamable HTTP endpoint.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "website_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "listing_id",
+          "name",
+          "title",
+          "publisher",
+          "description",
+          "version",
+          "url",
+          "website_url",
+          "repository_url",
+          "header",
+          "header_is_credential",
+          "header_hint",
+          "icon"
+        ],
+        "type": "object"
+      },
       "McpRule": {
         "properties": {
           "created_at": {
@@ -18585,6 +18691,107 @@
           }
         ],
         "summary": "MCP servers the console offers to connect",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-registry": {
+      "get": {
+        "description": "The MCP Registry's remote servers the API mirrors once a day, by title. Empty when the mirror is off or has not run.",
+        "operationId": "list_mcp_registry",
+        "parameters": [
+          {
+            "description": "Words to look for in the server's title, name or description.",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "At most 100; default 30.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpRegistryList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Remote servers from the MCP Registry",
         "tags": [
           "mcp"
         ]

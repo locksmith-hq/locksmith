@@ -97,6 +97,25 @@ const fake = {
     },
   ]),
   listMcpServers: vi.fn(async () => [server]),
+  listMcpRegistry: vi.fn(async (search?: string) =>
+    [
+      {
+        listing_id: "a1b2c3d4e5f6a1b2c3d4e5f6",
+        name: "com.example/notes",
+        title: "Team Notes",
+        publisher: "example.com",
+        description: "Notes for teams.",
+        version: "1.2.0",
+        url: "https://notes.example.com/mcp",
+        website_url: "https://example.com",
+        repository_url: null,
+        header: "X-Api-Key",
+        header_is_credential: true,
+        header_hint: "Your notes key",
+        icon: null,
+      },
+    ].filter((e) => !search || e.title.toLowerCase().includes(search.toLowerCase())),
+  ),
   createMcpServer: vi.fn(async (): Promise<McpServer> => server),
   getMcpServer: vi.fn(async () => server),
   updateMcpServer: vi.fn(async (_id: string, p: { enabled?: boolean | null }) => ({ ...server, ...p })),
@@ -425,4 +444,32 @@ test("Connect waits for the gateway's check and says why it failed", async () =>
   expect(await within(form).findByText("Couldn't connect")).toBeTruthy();
   expect(within(form).getByText("The gateway could not reach the server at that address: check the URL.")).toBeTruthy();
   expect(within(form).getByRole("button", { name: "Add server" })).not.toBeDisabled();
+});
+
+test("the directory lists MCP Registry servers, marked, and connects one as a filled-in custom server", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  const section = await within(panel).findByRole("region", { name: "From the MCP Registry" });
+  fireEvent.click(within(section).getByRole("button", { name: /Team Notes/ }));
+  const detail = await screen.findByRole("dialog", { name: "Team Notes" });
+  expect(within(detail).getByText("From the MCP Registry")).toBeTruthy();
+  expect(within(detail).getByText(/Locksmith has not reviewed this server/)).toBeTruthy();
+  expect(within(detail).getByText(/The registry says: Your notes key/)).toBeTruthy();
+  fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
+  const form = await screen.findByRole("form", { name: "Connect Team Notes" });
+  expect((within(form).getByLabelText("Address", { exact: true }) as HTMLInputElement).value).toBe(
+    "https://notes.example.com/mcp",
+  );
+  expect((within(form).getByLabelText("Address on the gateway") as HTMLInputElement).value).toBe("team-notes");
+});
+
+test("a search with no curated match still finds MCP Registry servers on the API", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), { target: { value: "team notes" } });
+  await waitFor(() => expect(fake.listMcpRegistry).toHaveBeenLastCalledWith("team notes"));
+  expect(await within(panel).findByRole("button", { name: /Team Notes/ })).toBeTruthy();
+  expect(within(panel).queryByText("No server matches")).toBeNull();
 });

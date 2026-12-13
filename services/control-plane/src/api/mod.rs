@@ -29,6 +29,7 @@ pub(crate) mod integrations;
 mod internal;
 pub(crate) mod kms;
 mod mcp;
+pub mod mcp_registry;
 pub mod mcp_servers;
 mod me;
 mod me_setup;
@@ -146,6 +147,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(gateway_bindings::document))
         .routes(routes!(gateway_bindings::pin))
         .routes(routes!(mcp_servers::catalog))
+        .routes(routes!(mcp_registry::list))
         .routes(routes!(mcp_servers::list, mcp_servers::create))
         .routes(routes!(
             mcp_servers::get_one,

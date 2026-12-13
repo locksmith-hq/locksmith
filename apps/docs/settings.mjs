@@ -345,6 +345,13 @@ export const settings = [
       "`1`: once a day the server reads the public list of Locksmith releases from GitHub, and the console tells owners and admins when a newer one is out. The request is an anonymous `GET` that sends nothing about the install. `0` turns it off, for example on an install with no way out to the internet.",
   },
   {
+    name: "LOCKSMITH_MCP_REGISTRY",
+    group: "server",
+    default: "`1`",
+    meaning:
+      "`1`: once a day the server reads the public list of servers in the official MCP Registry, and keeps the remote ones for Smith MCP's directory, with their logos. The requests are anonymous `GET`s that send nothing about the install. `0` turns it off; the directory then shows Locksmith's curated servers only.",
+  },
+  {
     name: "LOCKSMITH_SECURITY_HOOK_SEED",
     group: "server",
     default: "unset: batches unsigned",

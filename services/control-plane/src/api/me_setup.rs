@@ -266,6 +266,25 @@ pub async fn patch(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let track = SetupTrack::of(c, role, org_id, user).await?;
+                // Lock the row (made first when there is none) before reading it, so two devices saving at once
+                // merge their ids one after the other instead of the second overwriting the first.
+                sql::query(
+                    "INSERT INTO setup_progress (org_id, user_id, track) VALUES ($1, $2, $3) \
+                     ON CONFLICT (org_id, user_id, track) DO NOTHING",
+                )
+                .bind(org_id)
+                .bind(user)
+                .bind(track.as_str())
+                .execute(&mut *c)
+                .await?;
+                sql::query(
+                    "SELECT 1 FROM setup_progress WHERE org_id = $1 AND user_id = $2 AND track = $3 FOR UPDATE",
+                )
+                .bind(org_id)
+                .bind(user)
+                .bind(track.as_str())
+                .execute(&mut *c)
+                .await?;
                 let now = load(c, org_id, user, track).await?;
                 let panel = input.panel.unwrap_or(now.panel);
                 let chapter = input.chapter.unwrap_or(now.chapter);

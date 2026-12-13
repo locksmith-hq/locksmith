@@ -158,3 +158,30 @@ async fn nobody_reads_another_users_progress() {
     assert_eq!(theirs["chapter"], json!(0));
     assert_eq!(theirs["celebrated"], json!([]));
 }
+
+#[tokio::test]
+async fn two_devices_saving_at_once_keep_both_ids() {
+    let w = World::start().await;
+    w.person("alice").await;
+    for round in 0..5 {
+        let (a, b) = (format!("a{round}"), format!("b{round}"));
+        let (x, y) = tokio::join!(
+            w.as_("alice")
+                .patch("/v1/me/setup", json!({ "celebrated": [a.clone()] })),
+            w.as_("alice").patch(
+                "/v1/me/setup",
+                json!({ "tours": [b.clone()], "celebrated": [b.clone()] })
+            ),
+        );
+        x.expect(StatusCode::OK);
+        y.expect(StatusCode::OK);
+        let now = w
+            .as_("alice")
+            .get("/v1/me/setup")
+            .await
+            .expect(StatusCode::OK)
+            .body;
+        let celebrated = now["celebrated"].as_array().unwrap();
+        assert!(celebrated.contains(&json!(a)) && celebrated.contains(&json!(b)));
+    }
+}

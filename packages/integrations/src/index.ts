@@ -36,5 +36,6 @@ export const INTEGRATIONS: Integration[] = [
 
 export { ICONS, type Icon } from "./icons";
 export { PROVIDER_ICONS, providerIcon } from "./provider-icons";
+export { SYNC_CATALOG, SYNC_CATEGORIES, type SyncCategory, type SyncTarget } from "./sync-catalog";
 export { render } from "./render";
 export type { Integration, Rendered, Server } from "./types";

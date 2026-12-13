@@ -44,7 +44,9 @@ import { Fragment, useContext, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
-import { providerIcon } from "@locksmith/integrations";
+import { SYNC_CATALOG, providerIcon } from "@locksmith/integrations";
+import { AddConnection } from "./AddConnection";
+import { sampleProviders } from "./sampleProviders";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
@@ -878,9 +880,14 @@ export function Console() {
     holds: !(seed.live.on && seed.signInRules.personal),
   });
   const here = current(nav, route);
-  // An Administration page other than a project's own settings: no project scopes it.
+  // A page no project scopes, so the project switcher would change nothing there: Administration (but a project's own
+  // settings), Integrations, the gateway's Policies, and the products that do not read the scope (Certificates, Access
+  // Broker, Security).
   const workspaceWide =
-    (here?.product?.id === "workspace" && here.page !== nav.projectSettings) || here?.section.id === "integrations";
+    (here?.product?.id === "workspace" && here.page !== nav.projectSettings) ||
+    here?.section.id === "integrations" ||
+    (here?.product?.id === "access" && here.page.id === "settings") ||
+    ["certs", "broker", "scan"].includes(here?.product?.id ?? "");
   // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
   const toTab = pageRedirect(nav, route);
   useEffect(() => {
@@ -1322,6 +1329,12 @@ export function Console() {
                     (lacks(planOf[at]!, gate) ||
                       !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
                     <section>
+                      {/* A page with no tabs draws its own title, so its locked notice needs one here. */}
+                      {here && tabs.length === 0 && (
+                        <PageHeader
+                          title={here.page.id === "overview" && here.product ? here.product.name : here.page.label}
+                        />
+                      )}
                       <Locked feature={gate} />
                     </section>
                   ) : page === "secrets" ? (
@@ -1473,6 +1486,10 @@ export function Console() {
                         }
                       />
                     )
+                  ) : route[0] && !["home", "activity", "upgrade"].includes(route[0]) ? (
+                    // Activity (admins only) and Upgrade (only where upgrades are offered) exist; a viewer who cannot
+                    // open them lands on Home, as before, rather than being told the page does not exist.
+                    <NotFound />
                   ) : (
                     <Hub db={db} org={ws.org} name={ws.name} admin={isAdmin} />
                   )}
@@ -1532,6 +1549,25 @@ function Hub({ db, org, name, admin }: { db: Db; org: boolean; name: string; adm
   );
 }
 
+/** An address the console has no page for: a mistyped or old link. Says so, rather than showing another page. */
+function NotFound() {
+  return (
+    <section>
+      <EmptyState
+        kind="no-results"
+        title="Page not found"
+        action={
+          <Button asChild variant="outline">
+            <a href="#/home">Back to home</a>
+          </Button>
+        }
+      >
+        This address has no page. The link may be mistyped or out of date.
+      </EmptyState>
+    </section>
+  );
+}
+
 function Soon({
   id,
   tab,
@@ -1548,24 +1584,14 @@ function Soon({
   say: (note: string) => void;
 }) {
   const p = [...seed.products, ...seed.extras].find((x) => x.id === id);
-  if (!p)
-    return (
-      <EmptyState
-        kind="no-results"
-        title="No such product"
-        action={
-          <Button asChild variant="outline">
-            <a href="#/home">Back to home</a>
-          </Button>
-        }
-      />
-    );
+  if (!p) return <NotFound />;
   const key = space ?? p.id;
   const Page = pageFor(`${key}/${tab}`);
   // Connected to the API, a page that still runs on example data says so instead of showing made-up rows.
   const offline = !!Page && seed.live.on && !liveReady(`${key}/${tab}`);
   if (Page && !offline) return <Page project={project} sub={sub} say={say} />;
   const item = seed.spaces[key]?.find(([t]) => t === tab);
+  if (tab && !item && !Page) return <NotFound />;
   const what = item ? `${item[1]} in ${p.name}` : p.name;
   return (
     <section>
@@ -1591,28 +1617,13 @@ function Integrations({ say }: { say: (note: string) => void }) {
   const [rows, setRows] = useState(seed.connections);
   const [kind, setKind] = useState<seed.Kind | "All">("All");
   const [adding, setAdding] = useState(false);
-  const [newKind, setNewKind] = useState<seed.Kind>("Source and CI");
   const [removing, setRemoving] = useState<string | null>(null);
   const shown = rows.filter((c) => kind === "All" || c.kind === kind);
   // The connection whose Remove waits for its confirmation (UX review M6).
   const gone = rows.find((c) => c.id === removing);
-  const add = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    setRows((r) => [
-      ...r,
-      {
-        id: `c_new${r.length}`,
-        kind: newKind,
-        provider: String(f.get("provider")),
-        name: String(f.get("name")),
-        icon: "relay",
-        uses: [],
-        scope: String(f.get("scope")),
-      },
-    ]);
-    say(`Connected ${f.get("name")}`);
-    setAdding(false);
+  const add = (c: Pick<seed.Connection, "name" | "provider" | "scope" | "kind">) => {
+    setRows((r) => [...r, { ...c, id: `c_new${r.length}`, icon: "relay", uses: [] }]);
+    say(`Connected ${c.name}`);
   };
   const remove = (c: seed.Connection) => {
     setRows((r) => r.filter((x) => x !== c));
@@ -1631,55 +1642,25 @@ function Integrations({ say }: { say: (note: string) => void }) {
         </Button>
       </Head>
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
-          <form className="contents" onSubmit={add} aria-label="Add connection">
-            <h2>Add a connection</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Kind
-                <Dropdown value={newKind} onChange={(e) => setNewKind(e as seed.Kind)}>
-                  {seed.kinds.map((k) => (
-                    <Option key={k}>{k}</Option>
-                  ))}
-                </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                System
-                <Dropdown name="provider" key={newKind}>
-                  {seed.providers[newKind].map((p) => (
-                    <Option key={p} value={p}>
-                      <span className="flex items-center gap-2">
-                        <SyncProviderMark name={p} size={16} />
-                        {p}
-                      </span>
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Name
-                <Input name="name" required autoFocus placeholder="Staging account" autoComplete="off" />
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Who may use it
-                <Dropdown name="scope">
-                  <Option>All projects</Option>
-                  {seed.projects.map((p) => (
-                    <Option key={p.id}>{p.id}</Option>
-                  ))}
-                </Dropdown>
-              </Label>
-              <Button type="submit">Connect</Button>
-              <Button variant="ghost" type="button" style={{ justifySelf: "start" }} onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-            </div>
-            <p className="hint">
-              The next step signs you in to that system. Its credential is kept as a Locksmith secret and rotated like
-              any other; nobody sees it here.
-            </p>
-          </form>
-        </Card>
+        <AddConnection
+          providers={sampleProviders}
+          projects={seed.projects.map((p) => p.id)}
+          onClose={() => setAdding(false)}
+          onConnect={async ({ project, provider, body }) => {
+            const category = SYNC_CATALOG.find((t) => t.id === provider.id)?.category;
+            add({
+              name: body.name,
+              provider: provider.name,
+              scope: project,
+              kind:
+                category === "CI and source control"
+                  ? "Source and CI"
+                  : category === "Data and infrastructure"
+                    ? "Databases"
+                    : "Cloud",
+            });
+          }}
+        />
       )}
       <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
         <ToggleGroup type="single" value={String(kind)} aria-label="Kind">
@@ -4235,7 +4216,7 @@ export function Agents({ db }: { db: Db }) {
                   >
                     <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "service"} />
                     <span className="grid min-w-0 gap-0.5">
-                      <span className="flex min-w-0 items-center gap-2">
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         <AgentName
                           name={a.name}
                           agent={a}
@@ -4258,11 +4239,14 @@ export function Agents({ db }: { db: Db }) {
                       </span>
                     </span>
                   </Button>
-                  <span className="text-muted-foreground small">{plural(gs.length, "secret")}</span>
-                  <span className="text-right text-muted-foreground small nowrap">
-                    {a.lastSeen === null ? "Never seen" : `Last seen ${ago(a.lastSeen)}`}
+                  {/* On a phone the count and the last sighting stack at the row's end; wider, each has its column. */}
+                  <span className="grid justify-items-end gap-0.5 text-muted-foreground small min-[761px]:contents">
+                    <span>{plural(gs.length, "secret")}</span>
+                    <span className="text-right nowrap">
+                      {a.lastSeen === null ? "Never seen" : `Last seen ${ago(a.lastSeen)}`}
+                    </span>
                   </span>
-                  <span />
+                  <span className="hidden min-[761px]:block" />
                 </div>
               </li>
             );

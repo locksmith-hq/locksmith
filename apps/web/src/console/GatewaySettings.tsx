@@ -93,7 +93,7 @@ export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; 
       </Card>
 
       <Card variant="panel" className="panel block" role="region" aria-labelledby="gw-policies">
-        <h2 id="gw-policies">Policies</h2>
+        <h2 id="gw-policies">Built-in rules</h2>
         <p className="muted">
           On for every workspace from the start, for users and their agents alike.
           {owner ? "" : " Only the workspace owner can turn one off."}

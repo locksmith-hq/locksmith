@@ -27,7 +27,9 @@ export interface FilterBarProps extends Omit<ComponentProps<"div">, "onChange" |
   onChange?: (value: FilterValue) => void;
   /**
    * One Filter button that opens every filter in a single popover, instead of a button per filter, and each pick shown
-   * as a chip that removes it. For lists with many filters, which would otherwise fill a phone's first screen.
+   * as a chip that removes it. For lists with many filters, which would otherwise fill a phone's first screen. On by
+   * default when there are more than two filters, so every list with many filters looks the same; pass `false` to keep
+   * a button per filter.
    */
   collapsed?: boolean;
 }
@@ -43,11 +45,12 @@ export function FilterBar({
   filters,
   defaultValue,
   onChange,
-  collapsed,
+  collapsed: collapsedProp,
   className,
   children,
   ...props
 }: FilterBarProps) {
+  const collapsed = collapsedProp ?? (filters?.length ?? 0) > 2;
   const t = useLabels();
   const [value, setValue] = useState<FilterValue>(defaultValue ?? {});
   const put = (next: FilterValue) => {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { PROVIDER_ICONS, providerIcon } from "./index";
+import { PROVIDER_ICONS, SYNC_CATALOG, providerIcon } from "./index";
 
 // The built-in secrets-sync providers: the ids in `BUILTIN` in crates/ls-providers/src/registry.rs.
 // A new provider there needs its mark here (and in provider-icons.ts).
@@ -42,7 +42,13 @@ describe("provider icons", () => {
     const ids = [...registry.matchAll(/\(\s*"([a-z0-9-]+)",\s*include_str!/g)].map((m) => m[1]);
     expect(ids).toEqual(BUILTIN_PROVIDERS);
     for (const id of BUILTIN_PROVIDERS) expect(PROVIDER_ICONS[id], id).toBeDefined();
-    expect(Object.keys(PROVIDER_ICONS).sort()).toEqual([...BUILTIN_PROVIDERS].sort());
+  });
+
+  it("lists every built-in provider in the sync catalog, and marks only catalog entries", () => {
+    const ids = SYNC_CATALOG.map((t) => t.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of BUILTIN_PROVIDERS) expect(ids, id).toContain(id);
+    for (const id of Object.keys(PROVIDER_ICONS)) expect(ids, id).toContain(id);
   });
 
   it.each(Object.entries(PROVIDER_ICONS))("%s is a single safe <svg>", (_id, icon) => {

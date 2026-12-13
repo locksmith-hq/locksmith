@@ -1,9 +1,5 @@
 set positional-arguments
 
-# Tests that run cargo themselves against the crates.io registry (trybuild compile-fail tests). The rust-test shards
-# have no registry, so CI runs these in rust-lint (test-rust-needs-cargo) and the shards skip them.
-needs_cargo := "package(/^(ls-crypto|ls-envelope)$/) & binary(no_debug)"
-
 ci: fmt lint test-rust test-web tree-check diagram-check docs-check public-check migration-guard dev-stack-check workflow-lint
 
 # Fast local check: fmt + lint only for files committed on this branch since `base`.
@@ -56,44 +52,6 @@ test-rust-affected base="origin/main" part="all" *args:
         libs=$(python3 -I scripts/affected-crates.py --libs "$base")
         if [ -n "$libs" ]; then cargo test $libs --doc; fi
     fi
-
-# Build the Rust test binaries once into a nextest archive (CI rust-build; rust-test shards run it). With `base`, only
-# the crates test-rust-affected would test; writes no archive when no workspace crate changed.
-test-rust-archive file base="":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    file=$1; base=${2:-}
-    pkgs="--workspace --exclude ls-e2e"
-    if [ -n "$base" ]; then
-        pkgs=$(python3 -I scripts/affected-crates.py "$base")
-        echo "test-rust-archive: $pkgs"
-        [ "$pkgs" != --workspace ] || pkgs="--workspace --exclude ls-e2e"
-        [ -n "$pkgs" ] || { echo "test-rust-archive: no workspace crate changed"; exit 0; }
-    fi
-    cargo nextest archive $pkgs --archive-file "$file"
-
-# Run the tests in a test-rust-archive archive against this checkout. Extra arguments go to nextest (CI: a partition).
-# Extracts into ./target, where the build left the binaries: tests that run a binary of the workspace find it through
-# env!("CARGO_BIN_EXE_…"), an absolute path fixed at build time, so the checkout must be at the build's path too.
-test-rust-from-archive file *args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    file=$1; shift
-    cargo nextest run --archive-file "$file" --workspace-remap . --extract-to . \
-        -E 'not (package(a0-spikes) & binary(rls)) & not ({{needs_cargo}})' "$@"
-
-# The tests the rust-test shards skip (needs_cargo), for the crates test-rust-archive would build with the same `base`.
-test-rust-needs-cargo base="":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    base=${1:-}
-    pkgs="--workspace --exclude ls-e2e"
-    if [ -n "$base" ]; then
-        pkgs=$(python3 -I scripts/affected-crates.py "$base")
-        [ "$pkgs" != --workspace ] || pkgs="--workspace --exclude ls-e2e"
-        [ -n "$pkgs" ] || { echo "test-rust-needs-cargo: no workspace crate changed"; exit 0; }
-    fi
-    cargo nextest run $pkgs -E '{{needs_cargo}}' --no-tests=pass
 
 # Rust tests without Docker or the `just up` stack (macOS ci-platforms); filter in .config/nextest.toml.
 test-rust-portable:

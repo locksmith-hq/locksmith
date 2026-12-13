@@ -275,7 +275,8 @@ export function InviteUsers({
             </Table>
           </div>
         ) : (
-          <div className="grid max-h-[65vh] gap-5 overflow-y-auto pr-1">
+          // Room for the 5px focus ring of the fields at its edges, which a scrolling box would clip.
+          <div className="-m-1.5 grid max-h-[65vh] gap-5 overflow-y-auto p-1.5">
             <Field>
               <FieldLabel htmlFor="invite-emails">Users</FieldLabel>
               <Combobox

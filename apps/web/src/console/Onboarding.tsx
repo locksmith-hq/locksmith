@@ -399,7 +399,11 @@ export function Onboarding({
       key={touring?.id ?? "none"}
       open={touring !== null}
       steps={touring?.steps ?? []}
-      onClose={() => setTouring(null)}
+      onClose={(finished) => {
+        // Only a tour played to the end counts as watched.
+        if (finished && touring) saveSetup({ tours: [touring.id] });
+        setTouring(null);
+      }}
     />
   );
   const show = (s: SetupStep) => {
@@ -417,10 +421,7 @@ export function Onboarding({
       const loading = document.querySelector('main[aria-busy="true"], main [data-slot="skeleton"]');
       if ((all.length > 0 && all.every(shown) && !loading) || Date.now() > until) {
         const steps = all.filter(shown);
-        if (steps.length) {
-          setTouring({ id: s.id, steps });
-          saveSetup({ tours: [s.id] });
-        }
+        if (steps.length) setTouring({ id: s.id, steps });
       } else requestAnimationFrame(ready);
     };
     requestAnimationFrame(ready);

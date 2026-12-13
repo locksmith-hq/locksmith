@@ -1451,6 +1451,7 @@ export async function load(
   // Setup progress is not needed either: a failed read leaves the panel on this browser's copy.
   connectSetup(
     (patch) => api.send("PATCH", "/v1/me/setup", patch),
+    org.id,
     await Promise.resolve()
       .then(() => api.send<SetupProgress>("GET", "/v1/me/setup"))
       .catch(() => null),

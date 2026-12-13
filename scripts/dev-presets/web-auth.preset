@@ -1,0 +1,6 @@
+# Dev-stack preset (see docs/dev-stack.md). Sourced by scripts/dev-stack.sh; set only the keys you need.
+DESCRIPTION='web plus Keycloak and the mail catcher: real sign-up and sign-in on :5173'
+INFRA=auth
+RUST=1
+WEB=1
+AUTH=1

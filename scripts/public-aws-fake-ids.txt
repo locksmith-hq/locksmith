@@ -1,0 +1,9 @@
+# AWS account IDs that may appear in this public repository: the documented fake ones and test values.
+# public-check.sh (accounts) fails on any other 12-digit account ID. Real IDs live in locksmith-cloud.
+123456789012
+111122223333
+222233334444
+444455556666
+012345678901
+999988887777
+000000000000

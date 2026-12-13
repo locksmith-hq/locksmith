@@ -170,6 +170,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "kms_usage",
             "mcp_access_rules",
             "mcp_clients",
+            "mcp_registry_servers",
             "mcp_requests",
             "mcp_server_checks",
             "mcp_server_tools",

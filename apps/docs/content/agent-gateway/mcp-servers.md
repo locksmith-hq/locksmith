@@ -18,6 +18,11 @@ productivity, AI and automation), with a search box.
 - **From the directory.** Pick a server to see what it does, who publishes it, how the gateway signs in to it and
   its links, then choose **Connect**. Its address and sign-in are filled in; you pick the secret that holds its key.
   A server marked **Soon** signs in only with OAuth, which the gateway does not do yet.
+- **From the MCP Registry.** After the curated list come the remote servers of the official MCP Registry, which the
+  API mirrors once a day (searching looks through all of them). Locksmith has not reviewed these: each is marked
+  **From the MCP Registry**, with its publisher and a link to its source. Connect fills in a custom server with its
+  address, header and logo. Set `LOCKSMITH_MCP_REGISTRY=0` to turn the mirror off; an install without internet shows
+  the curated list only.
 - **Custom server.** Give it a name, a slug (lowercase letters, digits and dashes, unique in the workspace) and its
   `https` address.
 

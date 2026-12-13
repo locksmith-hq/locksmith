@@ -566,6 +566,9 @@ export const remote = {
   listMcpCatalog() {
     return api!.listMcpCatalog();
   },
+  listMcpRegistry(search?: string) {
+    return api!.listMcpRegistry(search);
+  },
   listMcpServers() {
     return api!.listMcpServers();
   },

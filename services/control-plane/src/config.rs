@@ -35,6 +35,9 @@ pub const ENV_OTLP_ENDPOINT: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 /// list of Locksmith releases from GitHub and tells owners and admins in the console when a newer one is out. It sends
 /// nothing about the install. Default `1`; the hosted service never checks.
 pub const ENV_UPDATE_CHECK: &str = "LOCKSMITH_UPDATE_CHECK";
+/// `0` turns off the MCP Registry mirror ([`crate::mcp_registry`]): once a day the API reads the official MCP
+/// Registry's public list of servers for Smith MCP's directory. It sends nothing about the install. Default `1`.
+pub const ENV_MCP_REGISTRY: &str = "LOCKSMITH_MCP_REGISTRY";
 pub const ENV_DEV_AUTH: &str = "LOCKSMITH_DEV_AUTH";
 /// Explicit override that lets a release build start with `LOCKSMITH_DEV_AUTH=1`.
 pub const ENV_ALLOW_DEV_AUTH: &str = "LOCKSMITH_ALLOW_DEV_AUTH";
@@ -250,6 +253,8 @@ pub struct Config {
     pub install: crate::install::Install,
     /// `LOCKSMITH_UPDATE_CHECK` (default on). Used only by a self-hosted install with one workspace.
     pub update_check: bool,
+    /// `LOCKSMITH_MCP_REGISTRY` (default on).
+    pub mcp_registry: bool,
 }
 
 /// OpenBao transit settings for wrapping DEKs. No `Debug`/`Clone`: it holds the control
@@ -531,10 +536,16 @@ impl Config {
             Some("0") => false,
             Some(_) => return Err(ConfigError::Invalid(ENV_UPDATE_CHECK)),
         };
+        let mcp_registry = match get(ENV_MCP_REGISTRY).as_deref().map(str::trim) {
+            None | Some("") | Some("1") => true,
+            Some("0") => false,
+            Some(_) => return Err(ConfigError::Invalid(ENV_MCP_REGISTRY)),
+        };
 
         Ok(Self {
             install,
             update_check,
+            mcp_registry,
             database_url,
             database_owner_url,
             bind,
@@ -867,6 +878,13 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(err, ConfigError::Invalid(ENV_MIGRATE_ON_START));
+    }
+
+    #[test]
+    fn the_mcp_registry_mirror_is_on_by_default_and_0_turns_it_off() {
+        assert!(Config::from_lookup(lookup(&DB)).ok().unwrap().mcp_registry);
+        let off = Config::from_lookup(lookup(&with(&[(ENV_MCP_REGISTRY, "0")])));
+        assert!(!off.ok().unwrap().mcp_registry);
     }
 
     #[test]

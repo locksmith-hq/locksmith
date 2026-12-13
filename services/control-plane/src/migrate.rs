@@ -432,6 +432,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_server_checks",
         include_str!("../migrations/0086_mcp_server_checks.sql"),
     ),
+    (
+        87,
+        "mcp_registry",
+        include_str!("../migrations/0087_mcp_registry.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

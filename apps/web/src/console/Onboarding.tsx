@@ -287,7 +287,7 @@ const TOURS: Record<string, TourStep[]> = {
   ],
   invite: [
     at(HEAD, "Users", "Everyone who can sign in to this workspace."),
-    at(ACT, "Invite", "Send an invite link with a role."),
+    at(ACT, "Invite", "Invite many users at once, with one role for all or one each."),
   ],
   "sign-in": [
     at(HEAD, "Authentication", "Sign-in methods and 2FA for everyone in this workspace."),

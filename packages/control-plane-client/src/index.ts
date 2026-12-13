@@ -64,6 +64,8 @@ export type OrgRole = OrgMembership["role"];
 /** One member of the bound org. */
 export type Member = Items<"/v1/orgs/current/members">;
 export type MemberDetail = components["schemas"]["MemberDetail"];
+/** What an invite gives besides its role: groups (public ids) and roles on single projects. */
+export type InviteAccess = Pick<components["schemas"]["NewInvite"], "groups" | "projects">;
 /** An invite as listed: never its token. */
 export type Invite = Items<"/v1/orgs/current/invites">;
 type Json<R> = R extends { content: { "application/json": infer T } } ? T : never;
@@ -383,8 +385,11 @@ export interface Client {
   ): Promise<AgentBlock>;
   /** Ends the block on a person's agents. */
   unblockMemberAgents(userId: string): Promise<AgentBlock>;
-  /** Invites an address. No email is sent: pass the returned `token` on yourself; it is shown this once. */
-  createInvite(email: string, role: OrgRole): Promise<InviteCreated>;
+  /**
+   * Invites an address. Pass the returned `token` on yourself (it is shown this once) unless `emailed` says the server
+   * sent it. `access` gives groups and project roles on accept, where the build and plan have them.
+   */
+  createInvite(email: string, role: OrgRole, access?: InviteAccess): Promise<InviteCreated>;
   listInvites(): Promise<Invite[]>;
   revokeInvite(id: string): Promise<void>;
   /** Joins the inviting org. The token goes in the body; any failure is the same 404. */
@@ -704,7 +709,8 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       run(c.PUT("/v1/orgs/current/members/{user_id}/agent-block", { params: { path: { user_id } }, body: end })),
     unblockMemberAgents: (user_id) =>
       run(c.DELETE("/v1/orgs/current/members/{user_id}/agent-block", { params: { path: { user_id } } })),
-    createInvite: (email, role) => run(c.POST("/v1/orgs/current/invites", { body: { email, role } })),
+    createInvite: (email, role, access) =>
+      run(c.POST("/v1/orgs/current/invites", { body: { email, role, ...access } })),
     listInvites: () => all((cursor) => run(c.GET("/v1/orgs/current/invites", { params: { query: q(cursor) } }))),
     revokeInvite: (invite_id) =>
       run(c.DELETE("/v1/orgs/current/invites/{invite_id}", { params: { path: { invite_id } } })),

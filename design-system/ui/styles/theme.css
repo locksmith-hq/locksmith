@@ -161,6 +161,7 @@
 /* Dialog: a plate that lands with a small overshoot, over a dimmed page; its footer is a strip. */
 [data-slot="dialog-overlay"] { background: rgba(20, 18, 15, 0.46); backdrop-filter: none; }
 [data-slot="dialog-content"] { gap: 6px; width: min(440px, calc(100% - 32px)); max-width: none; padding: 20px; border: 1px solid var(--input); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-md); }
+[data-slot="dialog-content"][data-size="wide"] { width: min(640px, calc(100% - 32px)); }
 [data-slot="dialog-title"] { font-size: var(--font-size-lg); line-height: 22px; font-weight: 600; }
 [data-slot="dialog-description"] { font-size: var(--font-size-md); color: var(--muted-foreground); }
 [data-slot="dialog-footer"] { flex-direction: row; justify-content: flex-end; gap: 8px; margin: 14px -20px -20px; padding: 12px 20px; border-top: 1px solid var(--border); border-radius: 0 0 6px 6px; background: var(--secondary); }

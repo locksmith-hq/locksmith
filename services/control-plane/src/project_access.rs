@@ -240,6 +240,50 @@ pub trait ProjectAccessSource: Send + Sync {
     ) -> AccessFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }
+
+    /// Whether an invite may carry groups and project roles ([`InviteAccess`]) that [`Self::joined`] applies. The open
+    /// build gives every member every project, so it has nothing to apply and the API refuses them.
+    fn applies_invite_access(&self) -> bool {
+        false
+    }
+
+    /// Runs when an invite is accepted, in the accepting transaction bound to the invite's workspace, right after the
+    /// membership is inserted: a paid source puts the new member in the invite's groups and gives them its project
+    /// roles, skipping any group or project deleted since the invite was made.
+    fn joined<'a>(
+        &'a self,
+        _c: &'a mut PgConnection,
+        _org_id: Uuid,
+        _user: Uuid,
+        _access: &'a InviteAccess,
+    ) -> AccessFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// What an invite gives besides its workspace role, as the `invites.access` column keeps it (migration 0089): groups
+/// to join and roles on single projects, by internal id.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InviteAccess {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<InviteProjectRole>,
+}
+
+impl InviteAccess {
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.projects.is_empty()
+    }
+}
+
+/// A role on one project, given by an invite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InviteProjectRole {
+    pub project: Uuid,
+    pub role: ProjectRole,
 }
 
 /// The open build: every member is an admin of every project.

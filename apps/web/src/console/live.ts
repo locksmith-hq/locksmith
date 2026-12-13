@@ -137,6 +137,12 @@ const setApi = (c: Client) => {
   live.id = (kind, key) => ids[kind].get(key);
 };
 // The console names things (a project, an agent); the API wants their ids.
+/** A role on one project that an invite gives, as the console names it. */
+export interface InviteProjectPick {
+  project: string;
+  role: seed.ProjectRole;
+}
+
 const ids = {
   project: new Map<string, string>(),
   env: new Map<string, string>(),
@@ -670,8 +676,18 @@ export const remote = {
    * Returns the invite's token, shown once in a link and kept nowhere else, and whether the server also emailed the
    * link (a self-hosted install that sends email).
    */
-  async invite(email: string, role: string) {
-    const made = await api!.createInvite(email, orgRole(role));
+  async invite(email: string, role: string, access?: { groups: string[]; projects: InviteProjectPick[] }) {
+    const body =
+      access && (access.groups.length || access.projects.length)
+        ? {
+            groups: access.groups,
+            projects: access.projects.map((p) => ({
+              project_id: id("project", p.project),
+              role: p.role.toLowerCase() as "admin" | "developer" | "viewer",
+            })),
+          }
+        : undefined;
+    const made = await (body ? api!.createInvite(email, orgRole(role), body) : api!.createInvite(email, orgRole(role)));
     ids.invite.set(email, made.invite.id);
     return { token: made.token, emailed: made.emailed };
   },

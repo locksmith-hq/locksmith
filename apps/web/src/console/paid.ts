@@ -23,6 +23,12 @@ export interface Paid {
    */
   projectAccess?: ProjectAccess;
   /**
+   * The workspace's groups an invite can put a user in (groups and project roles, Team), by the API's group id. With
+   * `projectAccess` it also tells the Invite users dialog that this build gives project roles at invite. Without it an
+   * invite gives a workspace role only, as the open build gives every member every project.
+   */
+  inviteGroups?: () => Promise<{ id: string; name: string }[]>;
+  /**
    * Moves the workspace on screen to a plan through the API and answers its new entitlements. A dev build registers it
    * while no billing is connected; without it a real workspace's plan cannot be changed from the open console.
    */
@@ -75,6 +81,7 @@ export function registerPaid(more: Partial<Paid>) {
   if (more.billing) paid.billing = more.billing;
   if (more.plans) paid.plans = more.plans;
   if (more.projectAccess) paid.projectAccess = more.projectAccess;
+  if (more.inviteGroups) paid.inviteGroups = more.inviteGroups;
   if (more.changePlan) paid.changePlan = more.changePlan;
   if (more.Banner) paid.Banner = more.Banner;
   if (more.holdOwners) paid.holdOwners = [...(paid.holdOwners ?? []), ...more.holdOwners];

@@ -146,7 +146,14 @@ pub async fn resolve(
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
     let policy: Arc<dyn SignInPolicy> = state.sign_in_policy();
-    let user = users::resolve_linking(state.db(), identity, admission, policy.clone()).await?;
+    let user = users::resolve_linking(
+        state.db(),
+        identity,
+        admission,
+        policy.clone(),
+        state.project_access(),
+    )
+    .await?;
     policy.signed_in(state.db(), identity, &user).await?;
     Ok(user)
 }

@@ -18,6 +18,7 @@ use crate::audit;
 use crate::auth::human::HumanIdentity;
 use crate::db::{Database, bind_org, sql};
 use crate::problem::ApiError;
+use crate::project_access::{InviteAccess, OpenAccess, ProjectAccessSource};
 use crate::sign_in_policy::{Admit, OpenSignIn, SignInPolicy};
 
 /// Name of an auto-created personal org. Renaming is a later change (T6).
@@ -79,19 +80,21 @@ pub async fn resolve_with(
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
     let open: Arc<dyn SignInPolicy> = Arc::new(OpenSignIn);
-    resolve_linking(db, identity, admission, open).await
+    resolve_linking(db, identity, admission, open, Arc::new(OpenAccess)).await
 }
 
 /// [`resolve_with`] under a sign-in `policy` ([`crate::sign_in_policy`]). When the policy answers
 /// [`SignInPolicy::links_by_email`] false (a workspace's own connection vouched for the identity), a new identity stays
 /// out of an existing user's personal org even when their verified emails match: it gets a personal org of its own.
 /// Such an identity takes an invite sent to its address, or gets into an install that admits invited users only
-/// without one, only as far as [`SignInPolicy::admits`] vouches for it.
+/// without one, only as far as [`SignInPolicy::admits`] vouches for it. An invite accepted on the way gives its groups
+/// and project roles through `access` ([`ProjectAccessSource::joined`]).
 pub async fn resolve_linking(
     db: &Database,
     identity: &HumanIdentity,
     admission: Admission,
     policy: Arc<dyn SignInPolicy>,
+    access: Arc<dyn ProjectAccessSource>,
 ) -> Result<ResolvedUser, ApiError> {
     if !identity.email_verified && !admission.links_prove_email() {
         record_unverified(db, identity).await;
@@ -101,6 +104,7 @@ pub async fn resolve_linking(
     let vouching = Vouching {
         policy,
         identity: identity.clone(),
+        access,
     };
     let verified = identity.email_verified;
     let email = identity
@@ -301,6 +305,8 @@ struct Login<'a> {
 struct Vouching {
     policy: Arc<dyn SignInPolicy>,
     identity: HumanIdentity,
+    /// Applies an accepted invite's groups and project roles.
+    access: Arc<dyn ProjectAccessSource>,
 }
 
 impl Vouching {
@@ -414,9 +420,11 @@ async fn resolve_in_tx(
         };
         let invited = match (admission, email) {
             _ if !admit.invite => false,
-            (Admission::Invited, Some(email)) => accept_install_invite(c, user_id, email).await?,
+            (Admission::Invited, Some(email)) => {
+                accept_install_invite(c, user_id, email, &*vouching.access).await?
+            }
             (Admission::InviteLink(hash), Some(email)) => {
-                accept_invite_link(c, user_id, email, hash).await?
+                accept_invite_link(c, user_id, email, hash, &*vouching.access).await?
             }
             _ => true,
         };
@@ -445,13 +453,14 @@ async fn accept_install_invite(
     c: &mut sql::PgConnection,
     user_id: Uuid,
     email: &str,
+    access: &dyn ProjectAccessSource,
 ) -> Result<bool, ApiError> {
     let Some(workspace) = crate::install::workspace_in(c).await? else {
         return Ok(false);
     };
     bind_org(c, workspace).await?;
-    let invite: Option<(Uuid, String)> = sql::query_as(
-        "SELECT id, role FROM invites \
+    let invite: Option<(Uuid, String, String)> = sql::query_as(
+        "SELECT id, role, access::text FROM invites \
          WHERE org_id = $1 AND email = lower($2) \
            AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now() \
          ORDER BY created_at, id LIMIT 1 FOR UPDATE",
@@ -460,7 +469,7 @@ async fn accept_install_invite(
     .bind(email)
     .fetch_optional(&mut *c)
     .await?;
-    let Some((invite_id, role)) = invite else {
+    let Some((invite_id, role, given)) = invite else {
         return Ok(false);
     };
     sql::query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)")
@@ -477,7 +486,24 @@ async fn accept_install_invite(
         ls_audit::Text::parse(&role).map_err(|_| ApiError::bare(crate::problem::Kind::Internal))?;
     let event = audit::invite_accepted(user_id, workspace, invite_id, role);
     audit::append(c, workspace, &event).await?;
+    give_invite_access(c, access, workspace, user_id, &given).await?;
     Ok(true)
+}
+
+/// The groups and project roles an accepted invite gives (its `access` column as text), after its membership.
+async fn give_invite_access(
+    c: &mut sql::PgConnection,
+    source: &dyn ProjectAccessSource,
+    org_id: Uuid,
+    user_id: Uuid,
+    given: &str,
+) -> Result<(), ApiError> {
+    let given: InviteAccess =
+        serde_json::from_str(given).map_err(|_| ApiError::bare(crate::problem::Kind::Internal))?;
+    if given.is_empty() {
+        return Ok(());
+    }
+    source.joined(c, org_id, user_id, &given).await
 }
 
 /// Accept the open invite whose token hash is `hash`, when it is for `email`: as
@@ -488,6 +514,7 @@ async fn accept_invite_link(
     user_id: Uuid,
     email: &str,
     hash: crate::invite_token::TokenHash,
+    access: &dyn ProjectAccessSource,
 ) -> Result<bool, ApiError> {
     sql::query(
         "SELECT set_config('app.login_user', $1, true), set_config('app.invite_hash', $2, true)",
@@ -496,15 +523,15 @@ async fn accept_invite_link(
     .bind(hex::encode(hash))
     .execute(&mut *c)
     .await?;
-    let invite: Option<(Uuid, Uuid, String, String)> = sql::query_as(
-        "SELECT id, org_id, email, role FROM invites \
+    let invite: Option<(Uuid, Uuid, String, String, String)> = sql::query_as(
+        "SELECT id, org_id, email, role, access::text FROM invites \
          WHERE token_hash = $1 AND accepted_at IS NULL AND revoked_at IS NULL \
            AND expires_at > now() FOR UPDATE",
     )
     .bind(hash.as_slice())
     .fetch_optional(&mut *c)
     .await?;
-    let Some((invite_id, org_id, invited, role)) = invite else {
+    let Some((invite_id, org_id, invited, role, given)) = invite else {
         return Ok(false);
     };
     if invited != email.to_lowercase() {
@@ -529,6 +556,7 @@ async fn accept_invite_link(
         ls_audit::Text::parse(&role).map_err(|_| ApiError::bare(crate::problem::Kind::Internal))?;
     let event = audit::invite_accepted(user_id, org_id, invite_id, role);
     audit::append(c, org_id, &event).await?;
+    give_invite_access(c, access, org_id, user_id, &given).await?;
     Ok(true)
 }
 

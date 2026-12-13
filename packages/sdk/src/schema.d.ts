@@ -4103,10 +4103,14 @@ export interface components {
             email: string;
             /** Format: date-time */
             expires_at: string;
+            /** @description The groups (public ids) the user joins when they accept; a group deleted since is left out. */
+            groups: string[];
             /** @description The invite's public id (`inv_` and 14 characters). */
             id: string;
             /** @description Public id of the user who sent it; null once they are no longer a member of the org. */
             invited_by: string | null;
+            /** @description The project roles the user gets when they accept; a project deleted since is left out. */
+            projects: components["schemas"]["InviteProject"][];
             /** Format: date-time */
             revoked_at: string | null;
             role: components["schemas"]["OrgRole"];
@@ -4136,6 +4140,12 @@ export interface components {
             role: components["schemas"]["OrgRole"];
             /** @description The name of the workspace the invite is to, as the invite email names it. */
             workspace: string;
+        };
+        /** @description A role on one project that an invite gives. */
+        InviteProject: {
+            /** @description The project's public id. */
+            project_id: string;
+            role: components["schemas"]["ProjectRole"];
         };
         /** @description A certificate an authority issued. */
         IssuedCertificate: {
@@ -5092,6 +5102,13 @@ export interface components {
         NewInvite: {
             /** @description Trimmed and lower-cased before it is checked: an invite is bound to that exact form. */
             email: string;
+            /**
+             * @description Groups (public ids) the user joins when they accept. Needs groups and project roles in the plan and the build;
+             *     otherwise a non-empty list is refused.
+             */
+            groups?: string[];
+            /** @description Roles on single projects the user gets when they accept, one per project. Same condition as `groups`. */
+            projects?: components["schemas"]["InviteProject"][];
             role: components["schemas"]["OrgRole"];
         };
         NewKmsGrant: {
@@ -5696,10 +5713,14 @@ export interface components {
                 email: string;
                 /** Format: date-time */
                 expires_at: string;
+                /** @description The groups (public ids) the user joins when they accept; a group deleted since is left out. */
+                groups: string[];
                 /** @description The invite's public id (`inv_` and 14 characters). */
                 id: string;
                 /** @description Public id of the user who sent it; null once they are no longer a member of the org. */
                 invited_by: string | null;
+                /** @description The project roles the user gets when they accept; a project deleted since is left out. */
+                projects: components["schemas"]["InviteProject"][];
                 /** Format: date-time */
                 revoked_at: string | null;
                 role: components["schemas"]["OrgRole"];

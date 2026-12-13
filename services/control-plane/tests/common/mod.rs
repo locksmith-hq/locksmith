@@ -34,12 +34,16 @@ impl Pg {
     }
 
     /// Fresh database: migrate as the bootstrap superuser, as on a first `just up`.
+    /// With a shared test server (`LS_PG_TEST_PORT`), a copy of a template migrated once.
     pub async fn migrated() -> Self {
-        let pg = Self::start().await;
-        migrate::run(pg.bootstrap())
-            .await
-            .expect("migrations apply");
-        pg
+        Self(
+            ls_pg_test::Pg::from_template("embedded", async |pg: &ls_pg_test::Pg| {
+                migrate::run(pg.bootstrap())
+                    .await
+                    .expect("migrations apply");
+            })
+            .await,
+        )
     }
 
     /// The internal uuid of the row with public id `public` (any kind), read as the superuser. Tests use it where

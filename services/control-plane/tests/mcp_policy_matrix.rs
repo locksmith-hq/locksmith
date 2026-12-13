@@ -476,12 +476,37 @@ fn may_add(actor: Actor, subject: Subj, effect: &str, shape: Shape, ceiling: &st
     may_write(actor, subject, effect, shape, ceiling)
 }
 
-#[tokio::test]
-async fn who_may_add_which_rule() {
+/// One test per actor, so the matrix runs on several test threads (one test for all nine took about 110 s).
+macro_rules! per_actor {
+    ($run:ident: $($name:ident => $actor:ident),* $(,)?) => {
+        $(
+            #[tokio::test]
+            async fn $name() {
+                $run($actor).await;
+            }
+        )*
+    };
+}
+
+per_actor! {
+    who_may_add_which_rule:
+    who_may_add_which_rule_owner => Owner,
+    who_may_add_which_rule_admin => Admin,
+    who_may_add_which_rule_dev => Dev,
+    who_may_add_which_rule_steward => Steward,
+    who_may_add_which_rule_admin_of_p => AdminOfP,
+    who_may_add_which_rule_admin_of_q => AdminOfQ,
+    who_may_add_which_rule_developer_of_p => DeveloperOfP,
+    who_may_add_which_rule_connector => Connector,
+    who_may_add_which_rule_member => Member,
+}
+
+async fn who_may_add_which_rule(actor: Actor) {
     let w = world().await;
     let x = cast(&w, "add-matrix").await;
     let mut cells = 0;
-    for (n, actor) in ACTORS.into_iter().enumerate() {
+    {
+        let n = ACTORS.iter().position(|a| *a == actor).unwrap();
         let server = server(&w, &x, &format!("add-{n}")).await;
         for subject in SUBJECTS {
             for effect in EFFECTS {
@@ -506,7 +531,7 @@ async fn who_may_add_which_rule() {
             }
         }
     }
-    assert_eq!(cells, 9 * 9 * 3 * 9);
+    assert_eq!(cells, 9 * 3 * 9);
 }
 
 async fn add_rule_as(w: &World, x: &Cast, actor: Actor, server: Uuid, body: Value) -> Reply {
@@ -587,12 +612,25 @@ fn may_remove(actor: Actor, subject: Subj, effect: &str, shape: Shape, by_dave: 
     }
 }
 
-#[tokio::test]
-async fn who_may_remove_which_rule() {
+per_actor! {
+    who_may_remove_which_rule:
+    who_may_remove_which_rule_owner => Owner,
+    who_may_remove_which_rule_admin => Admin,
+    who_may_remove_which_rule_dev => Dev,
+    who_may_remove_which_rule_steward => Steward,
+    who_may_remove_which_rule_admin_of_p => AdminOfP,
+    who_may_remove_which_rule_admin_of_q => AdminOfQ,
+    who_may_remove_which_rule_developer_of_p => DeveloperOfP,
+    who_may_remove_which_rule_connector => Connector,
+    who_may_remove_which_rule_member => Member,
+}
+
+async fn who_may_remove_which_rule(actor: Actor) {
     let w = world().await;
     let x = cast(&w, "remove-matrix").await;
     let shapes = [Shape::All, Shape::Risk("read"), Shape::Named(&["w1"])];
-    for (n, actor) in ACTORS.into_iter().enumerate() {
+    {
+        let n = ACTORS.iter().position(|a| *a == actor).unwrap();
         let server = server(&w, &x, &format!("remove-{n}")).await;
         // (subject, effect, shape, made by dave, id)
         let mut made = Vec::new();
@@ -648,6 +686,12 @@ async fn who_may_remove_which_rule() {
             &format!("{actor:?} removes a missing rule"),
         );
     }
+}
+
+#[tokio::test]
+async fn a_rule_of_another_server_is_not_found_and_the_remove_spec_holds() {
+    let w = world().await;
+    let x = cast(&w, "remove-matrix").await;
     let a = server(&w, &x, "remove-a").await;
     let b = server(&w, &x, "remove-b").await;
     let on_a = rule(

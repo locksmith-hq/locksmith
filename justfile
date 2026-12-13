@@ -24,6 +24,25 @@ lint:
 test-rust:
     just test-rust-part all
 
+# A Postgres for the tests to share: with LS_PG_TEST_PORT set, each migrated test (ls-pg-test) gets a fresh copy of
+# a template migrated once, instead of a container of its own plus every migration. CI runs one per rust-test shard.
+#   just pg-test-server && LS_PG_TEST_PORT=55432 just test-rust
+pg-test-server port="55432":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    docker rm -f ls-pg-test >/dev/null 2>&1 || true
+    # Throwaway data on tmpfs, no fsync: safe only because nothing here outlives the run.
+    docker run -d --name ls-pg-test -p "127.0.0.1:$1:5432" -e POSTGRES_PASSWORD=bootstrap-test-only \
+        --tmpfs /var/lib/postgresql postgres:18 \
+        -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=1000 >/dev/null
+    for _ in $(seq 120); do
+        docker exec ls-pg-test pg_isready -q -h 127.0.0.1 -U postgres && exit 0
+        sleep 0.5
+    done
+    docker logs ls-pg-test
+    echo "ls-pg-test did not start" >&2
+    exit 1
+
 # One part of test-rust: `all`, `nextest` (the nextest run) or `doc` (doc tests). Extra arguments go to nextest; CI
 # splits the nextest run over runners with `--partition slice:M/N --no-tests=pass` and runs the doc tests once.
 test-rust-part part *args:

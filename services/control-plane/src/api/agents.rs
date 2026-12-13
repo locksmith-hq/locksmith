@@ -379,7 +379,10 @@ pub async fn list(
                 let rows = sql::query(concat!(
                     "SELECT ",
                     agent_cols!(),
-                    " FROM agents WHERE ($1::uuid IS NULL OR id > $1) ORDER BY id LIMIT $2"
+                    // A removed member's agents end with their membership: left out of the list.
+                    " FROM agents a WHERE ($1::uuid IS NULL OR id > $1) AND NOT ",
+                    agent_rights::agent_person_left!(),
+                    " ORDER BY id LIMIT $2"
                 ))
                 .bind(page.after)
                 .bind(page.fetch())

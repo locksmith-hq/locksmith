@@ -282,7 +282,12 @@ pub async fn list_clients(
             Box::pin(async move {
                 let rows = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
                     "SELECT {CLIENT_COLS} FROM mcp_clients \
-                     WHERE ($1::uuid IS NULL OR id > $1) ORDER BY id LIMIT $2"
+                     WHERE ($1::uuid IS NULL OR id > $1) \
+                       AND NOT (layer = 'agent' AND EXISTS (SELECT 1 FROM agents a \
+                         WHERE a.id::text = mcp_clients.principal AND {LEFT})) \
+                     ORDER BY id LIMIT $2",
+                    // An agent-layer client of a removed member's agent leaves the list with it.
+                    LEFT = agent_rights::agent_person_left!(),
                 )))
                 .bind(page.after)
                 .bind(page.fetch())

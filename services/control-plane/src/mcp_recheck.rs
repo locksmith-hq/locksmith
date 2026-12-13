@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::api::mcp_servers::check_saved;
 use crate::db::Database;
 use crate::db::sql;
+use crate::holds::stop;
 use crate::mcp_check::McpCheck;
 use crate::problem::ApiError;
 
@@ -124,6 +125,23 @@ impl Recheck {
                             .bind(org_id)
                             .execute(&mut *c)
                             .await?;
+                        return Ok(Some((org_id, Vec::new())));
+                    }
+                    // A hold that stops changes, agents or relayed requests stops this too: a check opens the
+                    // workspace's credential and sends it to the server, which a person's Check now could not do
+                    // under the same hold. The org is tried again in an hour.
+                    let holds = crate::holds::active(c, org_id).await?;
+                    if [stop::CHANGES, stop::AGENTS, stop::RELAY]
+                        .iter()
+                        .any(|s| holds.stopping(s).is_some())
+                    {
+                        sql::query(
+                            "UPDATE mcp_server_check_jobs SET due_at = now() + interval '1 hour' \
+                             WHERE org_id = $1",
+                        )
+                        .bind(org_id)
+                        .execute(&mut *c)
+                        .await?;
                         return Ok(Some((org_id, Vec::new())));
                     }
                     let due: Vec<Uuid> = sql::query_scalar(

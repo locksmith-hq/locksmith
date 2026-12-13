@@ -168,6 +168,12 @@ export function Settings({
     <Switch label={label} checked={s[k]} disabled={fixed || off || locked(k)} onChange={(on) => set(k, on)} />
   );
   const noSignIn = !s.password && !s.google && !s.github;
+  // Why Save is off, said in the save bar, which shows on every tab (the field may be on another one).
+  const blocked = noSignIn
+    ? "Every sign-in method is off. Turn one on under Sign-in."
+    : !s.name.trim()
+      ? "The workspace needs a name."
+      : "";
   const rulesChanged = (["password", "google", "github", "emailCode"] as const).some((k) => s[k] !== saved[k]);
   const save = () => {
     const rules = {
@@ -199,7 +205,7 @@ export function Settings({
       className="settings"
       onSubmit={(e) => {
         e.preventDefault();
-        if (noSignIn || !dirty) return;
+        if (blocked || !dirty) return;
         save();
       }}
     >
@@ -413,11 +419,11 @@ export function Settings({
 
       {dirty && (
         <div className="savebar" role="status">
-          <span>You have unsaved changes.</span>
+          <span>{blocked || "You have unsaved changes."}</span>
           <Button variant="ghost" type="button" onClick={() => setS(saved)}>
             Discard
           </Button>
-          <Button type="submit" disabled={noSignIn}>
+          <Button type="submit" disabled={!!blocked}>
             Save changes
           </Button>
         </div>

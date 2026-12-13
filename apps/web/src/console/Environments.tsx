@@ -4,6 +4,7 @@
 import { part } from "./page-key";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
+import { Card } from "@locksmith-hq/ui/card";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import {
@@ -17,10 +18,12 @@ import {
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
+import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
+import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import * as seed from "./data";
 import { write } from "./live";
@@ -32,15 +35,23 @@ type SetSecrets = (f: (ss: seed.Secret[]) => seed.Secret[]) => void;
 
 export function Environments({
   env,
+  tab,
   secrets,
   setSecrets = () => {},
 }: {
   env?: string;
+  /** "settings" opens the environment's Settings tab; anything else its Projects tab. */
+  tab?: string;
   secrets: seed.Secret[];
   setSecrets?: SetSecrets;
 }) {
   return env ? (
-    <EnvironmentPage env={decodeURIComponent(env)} secrets={secrets} setSecrets={setSecrets} />
+    <EnvironmentPage
+      env={decodeURIComponent(env)}
+      settings={tab === "settings"}
+      secrets={secrets}
+      setSecrets={setSecrets}
+    />
   ) : (
     <EnvironmentList secrets={secrets} />
   );
@@ -300,34 +311,41 @@ function AddEnvironment({
   );
 }
 
-/** One environment name across the workspace: the projects that have it, its secrets, and its actions. */
+/** One environment name across the workspace: a Projects tab (the default) and a Settings tab that saves its changes. */
 function EnvironmentPage({
   env,
+  settings,
   secrets,
   setSecrets,
 }: {
   env: string;
+  settings: boolean;
   secrets: seed.Secret[];
   setSecrets: SetSecrets;
 }) {
   const u = usage(env, secrets);
   const isDefault = seed.defaults.envs.find((e) => e.name === env);
-  const [renaming, setRenaming] = useState(false);
+  // Production belongs to the environment: the default's mark, or, for one that is not a default, every project's.
+  const production = isDefault
+    ? isDefault.production
+    : u.projects.length > 0 && u.projects.every((p) => p.prod.includes(env));
   const [linking, setLinking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [, redraw] = useState(0);
   const unlinked = seed.projects.filter((p) => !p.envs.includes(env));
-  // Adds the environment to each chosen project; production follows the default's mark.
+  // Adds the environment to each chosen project; production follows the environment's mark.
   const link = (ids: string[]) =>
     write(
       async (r) => {
         for (const p of ids) {
           await r.createEnv(p, env);
-          if (isDefault?.production) await r.setProduction(p, env, true);
+          if (production) await r.setProduction(p, env, true);
         }
       },
       () => {
         for (const p of seed.projects.filter((x) => ids.includes(x.id))) {
           p.envs = [...p.envs, env];
-          if (isDefault?.production) p.prod = [...p.prod, env];
+          if (production) p.prod = [...p.prod, env];
         }
         setLinking(false);
         redraw((n) => n + 1);
@@ -335,39 +353,45 @@ function EnvironmentPage({
       },
       warn,
     );
-  const [deleting, setDeleting] = useState(false);
-  const [, redraw] = useState(0);
-  const defaults = (next: seed.DefaultEnv[], said: string) =>
-    write(
-      (r) => r.setDefaultEnvs(next),
-      () => {
-        seed.defaults.envs = next;
-        redraw((n) => n + 1);
-        toast.success(said);
-      },
-      warn,
-    );
-  // Renaming changes the name in every project that has it and in the defaults, so the page keeps meaning one thing.
-  const rename = (name: string) =>
-    write(
-      async (r) => {
-        for (const p of u.projects) await r.renameEnv(p.id, env, name);
-        if (isDefault) await r.setDefaultEnvs(seed.defaults.envs.map((e) => (e.name === env ? { ...e, name } : e)));
-      },
-      () => {
-        for (const p of u.projects) {
-          p.envs = p.envs.map((e) => (e === env ? name : e));
-          p.prod = p.prod.map((e) => (e === env ? name : e));
-        }
-        seed.defaults.envs = seed.defaults.envs.map((e) => (e.name === env ? { ...e, name } : e));
-        setSecrets((ss) =>
-          ss.map((s) => (s.env === env && u.projects.some((p) => p.id === s.project) ? { ...s, env: name } : s)),
-        );
-        setRenaming(false);
-        toast.success(`Renamed ${env} to ${name}`);
-        location.hash = href(name);
-      },
-      warn,
+  // One save for the whole Settings tab: the name (in every project that has it and in the defaults, so the page
+  // keeps meaning one thing), the production mark and whether new projects start with it.
+  // Resolves once the save is done or refused, so the form stays busy (and Save off) until then.
+  const save = (next: EnvSettings) =>
+    new Promise<void>((settled) =>
+      write(
+        async (r) => {
+          const name = next.name;
+          if (name !== env) for (const p of u.projects) await r.renameEnv(p.id, env, name);
+          if (next.production !== production)
+            for (const p of u.projects) await r.setProduction(p.id, name, next.production);
+          const defaults = nextDefaults(env, next);
+          if (defaults) await r.setDefaultEnvs(defaults);
+        },
+        () => {
+          const name = next.name;
+          const defaults = nextDefaults(env, next);
+          for (const p of u.projects) {
+            p.envs = p.envs.map((e) => (e === env ? name : e));
+            // Only a changed mark is written, so a project keeps its own mark otherwise.
+            const mark = next.production !== production ? next.production : p.prod.includes(env);
+            const rest = p.prod.filter((e) => e !== env);
+            p.prod = mark ? [...rest, name] : rest;
+          }
+          if (defaults) seed.defaults.envs = defaults;
+          if (name !== env)
+            setSecrets((ss) =>
+              ss.map((s) => (s.env === env && u.projects.some((p) => p.id === s.project) ? { ...s, env: name } : s)),
+            );
+          redraw((n) => n + 1);
+          toast.success(`Saved ${name}`);
+          settled();
+          if (name !== env) location.hash = `${href(name)}/settings`;
+        },
+        (message) => {
+          warn(message);
+          settled();
+        },
+      ),
     );
   const remove = () =>
     write(
@@ -400,7 +424,6 @@ function EnvironmentPage({
         }
       />
     );
-  const latest = (rows: seed.Secret[]) => (rows.length ? Math.max(...rows.map((s) => s.updated)) : null);
   return (
     <section>
       <Crumbs trail={[["Environments", "#/environments"], [env]]} />
@@ -408,78 +431,47 @@ function EnvironmentPage({
         title={env}
         sub={
           <span className="flex flex-wrap items-center gap-2">
-            {isDefault?.production && <Badge className="tag-prod">Production</Badge>}
+            {production && <Badge className="tag-prod">Production</Badge>}
             {isDefault
               ? "A default environment: new projects start with it."
               : "Not a default environment: only projects that added it have it."}
           </span>
         }
       >
-        <Button
-          onClick={() => setLinking(true)}
-          disabled={unlinked.length === 0}
-          title={unlinked.length === 0 ? "Every project already has this environment." : undefined}
-        >
-          <Icon name="plus" />
-          Link projects
-        </Button>
-        <RowActions
-          name={env}
-          actions={[
-            { label: "Rename environment", run: () => setRenaming(true) },
-            ...(isDefault
-              ? [
-                  {
-                    label: isDefault.production ? "Unmark as production" : "Mark as production",
-                    run: () =>
-                      defaults(
-                        seed.defaults.envs.map((e) => (e === isDefault ? { ...e, production: !e.production } : e)),
-                        isDefault.production
-                          ? `${env} is no longer marked as production`
-                          : `${env} is marked as production`,
-                      ),
-                  },
-                  ...(seed.defaults.envs.length > 1
-                    ? [
-                        {
-                          label: "Exclude from new projects",
-                          run: () =>
-                            defaults(
-                              seed.defaults.envs.filter((e) => e !== isDefault),
-                              `New projects will not get ${env}`,
-                            ),
-                        },
-                      ]
-                    : []),
-                ]
-              : [
-                  {
-                    label: "Include in new projects",
-                    run: () =>
-                      defaults(
-                        [...seed.defaults.envs, { name: env, production: false }],
-                        `New projects will get ${env}`,
-                      ),
-                  },
-                ]),
-            { label: "Delete environment", danger: true, run: () => setDeleting(true) },
-          ]}
-        />
+        {!settings && (
+          <Button
+            onClick={() => setLinking(true)}
+            disabled={unlinked.length === 0}
+            title={unlinked.length === 0 ? "Every project already has this environment." : undefined}
+          >
+            <Icon name="plus" />
+            Link projects
+          </Button>
+        )}
       </Head>
+      <PageTabs
+        className="mb-5"
+        label={env}
+        current={settings ? "settings" : "projects"}
+        items={[
+          {
+            id: "projects",
+            href: href(env),
+            label: (
+              <>
+                Projects <span className="n">{u.projects.length}</span>
+              </>
+            ),
+          },
+          { id: "settings", href: `${href(env)}/settings`, label: "Settings" },
+        ]}
+      />
       <LinkProjects
         open={linking}
         env={env}
         projects={unlinked.map((p) => p.id)}
         onClose={() => setLinking(false)}
         onLink={link}
-      />
-      <RenameEnvironment
-        open={renaming}
-        env={env}
-        taken={[...taken].filter((n) => n !== env)}
-        projects={u.projects.length}
-        onClose={() => setRenaming(false)}
-        onRename={rename}
       />
       {deleting && (
         <ConfirmDialog
@@ -498,6 +490,42 @@ function EnvironmentPage({
           purged.
         </ConfirmDialog>
       )}
+      {settings ? (
+        <EnvironmentSettings
+          key={env}
+          env={env}
+          saved={{ name: env, production, included: !!isDefault }}
+          onlyDefault={!!isDefault && seed.defaults.envs.length === 1}
+          taken={[...taken].filter((n) => n !== env)}
+          projects={u.projects.length}
+          secrets={u.secrets.length}
+          onSave={save}
+          onDelete={() => setDeleting(true)}
+        />
+      ) : (
+        <EnvironmentProjects env={env} u={u} />
+      )}
+    </section>
+  );
+}
+
+type EnvSettings = { name: string; production: boolean; included: boolean };
+
+/** The default environments after a save, or null when they do not change. */
+function nextDefaults(env: string, next: EnvSettings): seed.DefaultEnv[] | null {
+  const was = seed.defaults.envs.find((e) => e.name === env);
+  if (!next.included) return was ? seed.defaults.envs.filter((e) => e !== was) : null;
+  const row = { name: next.name, production: next.production };
+  if (!was) return [...seed.defaults.envs, row];
+  if (was.name === row.name && was.production === row.production) return null;
+  return seed.defaults.envs.map((e) => (e === was ? row : e));
+}
+
+const latest = (rows: seed.Secret[]) => (rows.length ? Math.max(...rows.map((s) => s.updated)) : null);
+
+function EnvironmentProjects({ env, u }: { env: string; u: ReturnType<typeof usage> }) {
+  return (
+    <>
       <div className="mb-4 grid grid-cols-3 gap-4 max-[860px]:grid-cols-1">
         <Stat label="Projects" value={u.projects.length} note="Associated with this environment" />
         <Stat label="Secrets" value={u.secrets.length} note="In this environment, across projects" />
@@ -563,73 +591,88 @@ function EnvironmentPage({
           </Table>
         </div>
       )}
-    </section>
+    </>
   );
 }
 
-function RenameEnvironment({
-  open,
+/** The Settings tab: a form that saves name, production mark and default together, then the delete zone. */
+function EnvironmentSettings({
   env,
+  saved,
+  onlyDefault,
   taken,
   projects,
-  onClose,
-  onRename,
+  secrets,
+  onSave,
+  onDelete,
 }: {
-  open: boolean;
   env: string;
+  saved: EnvSettings;
+  onlyDefault: boolean;
   taken: string[];
   projects: number;
-  onClose: () => void;
-  onRename: (name: string) => void;
+  secrets: number;
+  onSave: (next: EnvSettings) => Promise<unknown> | void;
+  onDelete: () => void;
 }) {
-  const [raw, setRaw] = useState(env);
-  const [tried, setTried] = useState(false);
+  const [raw, setRaw] = useState(saved.name);
+  const [production, setProduction] = useState(saved.production);
+  const [included, setIncluded] = useState(saved.included);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setRaw(saved.name);
+    setProduction(saved.production);
+    setIncluded(saved.included);
+  }, [saved.name, saved.production, saved.included]);
   const name = envName(raw);
   const error = !name
     ? "Enter a name."
-    : name === env
-      ? "That is its name already."
+    : name.length > MAX_NAME
+      ? `Use at most ${MAX_NAME} characters.`
       : taken.includes(name)
         ? `${name} already exists.`
         : null;
-  const close = () => {
-    setRaw(env);
-    setTried(false);
-    onClose();
-  };
-  const submit = (e: FormEvent) => {
+  const changed = name !== saved.name || production !== saved.production || included !== saved.included;
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    setTried(true);
-    if (!error) onRename(name);
+    if (error || !changed) return;
+    setBusy(true);
+    try {
+      await onSave({ name, production, included });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reset = () => {
+    setRaw(saved.name);
+    setProduction(saved.production);
+    setIncluded(saved.included);
   };
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="sm:max-w-md">
-        <form onSubmit={submit} className="grid gap-4">
-          <DialogHeader>
-            <DialogTitle>Rename {env}</DialogTitle>
-            <DialogDescription>
-              {projects
-                ? `The new name applies in ${plural(projects, "project")} and for new projects. Secrets, access and syncs stay as they are.`
-                : "The new name applies for new projects."}
-            </DialogDescription>
-          </DialogHeader>
-          <Field data-invalid={(tried && !!error) || undefined}>
-            <FieldLabel htmlFor="env-rename">New name</FieldLabel>
+    <>
+      <Card variant="panel" className="panel form mb-4" role="region" aria-labelledby="env-general">
+        <form onSubmit={submit}>
+          <h2 id="env-general">General</h2>
+          <p className="text-muted-foreground">
+            {projects
+              ? `Changes apply in ${plural(projects, "project")} that have ${env}. Secrets, access and syncs stay as they are.`
+              : "Changes apply to projects made from now on."}
+          </p>
+          <Field className="mt-4 max-w-md" data-invalid={!!error || undefined}>
+            <FieldLabel htmlFor="env-name">Name</FieldLabel>
             <Input
-              id="env-rename"
+              id="env-name"
               value={raw}
               onChange={(e) => setRaw(e.target.value)}
               autoComplete="off"
               spellCheck={false}
-              autoFocus
-              aria-invalid={(tried && !!error) || undefined}
+              aria-invalid={!!error || undefined}
             />
-            {tried && error ? (
+            {error ? (
               <FieldError>{error}</FieldError>
             ) : (
               <FieldDescription>
-                {name && name !== raw.trim() ? (
+                {name !== raw.trim() ? (
                   <>
                     Saved as <span className="font-mono">{name}</span>.
                   </>
@@ -639,15 +682,54 @@ function RenameEnvironment({
               </FieldDescription>
             )}
           </Field>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={close}>
-              Cancel
+          <div className="mt-4">
+            <SettingRow
+              title="Production"
+              about="Marks this environment as production in every project that has it, so production rules and alerts apply."
+            >
+              <Switch label="Production" checked={production} onChange={setProduction} />
+            </SettingRow>
+            <SettingRow
+              title="Include in new projects"
+              about={
+                onlyDefault && included
+                  ? "This is the only default environment, so new projects keep it until another one is added."
+                  : "New projects start with this environment. Existing projects are not changed."
+              }
+            >
+              <Switch
+                label="Include in new projects"
+                checked={included}
+                disabled={onlyDefault && saved.included}
+                onChange={setIncluded}
+              />
+            </SettingRow>
+          </div>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button type="button" variant="outline" disabled={!changed || busy} onClick={reset}>
+              Discard
             </Button>
-            <Button type="submit">Rename</Button>
-          </DialogFooter>
+            <Button type="submit" disabled={!changed || !!error || busy}>
+              Save changes
+            </Button>
+          </div>
         </form>
-      </DialogContent>
-    </Dialog>
+      </Card>
+      <Card variant="panel" className="panel block" role="region" aria-label="Delete environment">
+        <SettingRow
+          title="Delete environment"
+          about={
+            projects
+              ? `Removes ${env} from ${plural(projects, "project")} with ${plural(secrets, "secret")}. Agents lose access to them.`
+              : `Removes ${env} from the default environments.`
+          }
+        >
+          <Button variant="destructive" onClick={onDelete}>
+            Delete environment
+          </Button>
+        </SettingRow>
+      </Card>
+    </>
   );
 }
 

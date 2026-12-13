@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it } from "vitest";
 import type { SetupStep } from "./Dashboard";
+
+// The panel is titled by its open chapter.
+const CHAPTER_TITLE = /^(Getting started|Connect your agents|Run it as a team|All set)$/;
 import { Onboarding, onboardingState } from "./Onboarding";
 
 const step = (id: string, done: boolean): SetupStep => ({
@@ -31,7 +34,7 @@ beforeEach(() => {
 
 it("shows only the open chapter's steps, and a step's button opens its page", () => {
   render(<Onboarding workspace="acme" steps={steps} />);
-  expect(screen.getByRole("heading", { name: "Locksmith Setup" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: CHAPTER_TITLE })).toBeTruthy();
   expect(screen.getByText("Getting started")).toBeTruthy();
   expect(screen.queryByText("Step connect")).toBeNull();
   expect(screen.getByRole("progressbar", { name: "1 of 3 steps of Getting started done" })).toBeTruthy();
@@ -45,17 +48,17 @@ it("closes into the ring and opens again", () => {
   const pill = screen.getByRole("button", { name: /Open Locksmith Setup/ });
   expect(onboardingState("acme")).toBe("folded");
   fireEvent.click(pill);
-  expect(screen.getByRole("heading", { name: "Locksmith Setup" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: CHAPTER_TITLE })).toBeTruthy();
 });
 
 it("goes for good when closed with Don't show again ticked", () => {
   const { unmount } = render(<Onboarding workspace="acme" steps={steps} />);
   fireEvent.click(screen.getByRole("checkbox", { name: "Don't show again" }));
   fireEvent.click(screen.getByRole("button", { name: "Close Locksmith Setup for good" }));
-  expect(screen.queryByRole("heading", { name: "Locksmith Setup" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: CHAPTER_TITLE })).toBeNull();
   unmount();
   render(<Onboarding workspace="acme" steps={steps} />);
-  expect(screen.queryByRole("heading", { name: "Locksmith Setup" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: CHAPTER_TITLE })).toBeNull();
   expect(onboardingState("other")).toBe("open");
 });
 
@@ -63,7 +66,7 @@ it("closes into the ring once its animation ends", () => {
   reduced = false;
   render(<Onboarding workspace="acme" steps={steps} />);
   fireEvent.click(screen.getByRole("button", { name: "Close Locksmith Setup" }));
-  expect(screen.getByRole("heading", { name: "Locksmith Setup" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: CHAPTER_TITLE })).toBeTruthy();
   // jsdom has no AnimationEvent, so React listens for the prefixed name there; send both.
   const panel = document.querySelector(".onb")!;
   fireEvent.animationEnd(panel);

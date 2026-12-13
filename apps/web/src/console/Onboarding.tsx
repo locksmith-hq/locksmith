@@ -141,10 +141,11 @@ const TOURS: Record<string, TourStep[]> = {
 };
 
 /** The setup in short chapters, shown one at a time: a few steps each, so the list never gets long. */
-const CHAPTERS: { name: string; steps: string[] }[] = [
-  { name: "Getting started", steps: ["project", "environments", "secret"] },
-  { name: "Connect your agents", steps: ["connect", "access", "call"] },
-  { name: "Run it as a team", steps: ["sync", "invite", "sign-in", "audit"] },
+// Each chapter has its own colour from the Locksmith palette (console.css `.onb[data-tone]`): brand, agent, info.
+const CHAPTERS: { name: string; tone: string; steps: string[] }[] = [
+  { name: "Getting started", tone: "brand", steps: ["project", "environments", "secret"] },
+  { name: "Connect your agents", tone: "agent", steps: ["connect", "access", "call"] },
+  { name: "Run it as a team", tone: "info", steps: ["sync", "invite", "sign-in", "audit"] },
 ];
 // The chapter the panel shows in each workspace, so a finished one stays on screen until its owner moves on.
 const CHAPTER = "locksmith.console.setup-chapter";
@@ -153,6 +154,7 @@ const CHAPTER = "locksmith.console.setup-chapter";
 function chaptersOf(steps: SetupStep[]) {
   return CHAPTERS.map((c) => ({
     name: c.name,
+    tone: c.tone,
     steps: c.steps.flatMap((id) => steps.filter((s) => s.id === id)),
   })).filter((c) => c.steps.length > 0);
 }
@@ -188,7 +190,7 @@ export function Onboarding({
   const [picked, setPicked] = useState<number | undefined>(() => read<Record<string, number>>(CHAPTER, {})[workspace]);
   // The stored chapter until it is finished and its owner moves on; never one past the first that is still open.
   const at = Math.min(picked ?? firstOpen, chapters.length - 1, all ? chapters.length - 1 : firstOpen);
-  const chapter = chapters[at] ?? { name: "", steps: [] };
+  const chapter = chapters[at] ?? { name: "", tone: "brand", steps: [] };
   // The first visit pins the chapter it opens on, so finishing it shows its end before the next one.
   useEffect(() => {
     if (picked !== undefined) return;
@@ -287,9 +289,7 @@ export function Onboarding({
       value={share * 100}
       size={size}
       label={label}
-      style={
-        { "--tone": `color-mix(in oklab, var(--live) ${Math.round(share * 100)}%, var(--brand))` } as CSSProperties
-      }
+      style={{ "--tone": `color-mix(in oklab, var(--live) ${Math.round(share * 100)}%, var(--onb))` } as CSSProperties}
     />
   );
 
@@ -301,12 +301,13 @@ export function Onboarding({
         }}
         variant="outline"
         className="onb-pill"
+        data-tone={chapter.tone}
         data-all={all || undefined}
         aria-label={`Open Locksmith Setup, ${label}`}
         onClick={() => go("open")}
       >
         {ring(18)}
-        <span className="onb-pill-name">Setup</span>
+        <span className="onb-pill-name">{all ? "All set" : chapter.name}</span>
         <span className="onb-count">
           {inChapter}/{chapter.steps.length}
         </span>
@@ -319,6 +320,7 @@ export function Onboarding({
       <aside
         ref={box}
         className="onb"
+        data-tone={chapter.tone}
         aria-labelledby="onb-title"
         data-leaving={leaving ?? undefined}
         data-all={all || undefined}
@@ -328,8 +330,10 @@ export function Onboarding({
         <header className="onb-head">
           <span className="onb-ring">{ring(28)}</span>
           <span className="onb-titles">
-            <h2 id="onb-title">Locksmith Setup</h2>
-            <span className="onb-sub">{all ? "All set" : chapter.name}</span>
+            <h2 id="onb-title">{all ? "All set" : chapter.name}</h2>
+            <span className="onb-sub">
+              Setup · chapter {at + 1} of {chapters.length}
+            </span>
           </span>
           <Button
             variant="ghost"

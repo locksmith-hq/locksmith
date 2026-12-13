@@ -225,6 +225,10 @@
 /* Chip: one picked value, removable. */
 .ls-chip { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 8px; border: 1px solid var(--input); border-radius: var(--radius-md); background: var(--card); font: 500 var(--font-size-xs) var(--font-sans); color: var(--foreground); white-space: nowrap; animation: ls-pop var(--duration-base) var(--ease-out); }
 .ls-chip:has(button) { padding-right: 2px; }
+.ls-docs-chip { gap: 5px; color: var(--muted-foreground); text-decoration: none; animation: none; transition: color var(--duration-base), border-color var(--duration-base); }
+.ls-docs-chip svg { width: 13px; height: 13px; }
+.ls-docs-chip:hover { color: var(--foreground); border-color: color-mix(in oklab, var(--brand) 60%, var(--input)); }
+.ls-docs-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ls-chip button { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted-foreground); cursor: pointer; }
 .ls-chip button:hover { background: var(--state-hover); color: var(--foreground); }
 

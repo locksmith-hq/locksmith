@@ -116,7 +116,10 @@ const GROUPS: [string, string[]][] = [
       "tour",
     ],
   ],
-  ["Navigation", ["sidebar", "tabs", "page-tabs", "breadcrumb", "pagination", "stepper", "step-list", "link"]],
+  [
+    "Navigation",
+    ["sidebar", "tabs", "page-tabs", "breadcrumb", "pagination", "stepper", "step-list", "link", "docs-chip"],
+  ],
   ["Layout and surfaces", ["page-header", "card", "accordion", "collapsible", "separator", "setting-row"]],
   ["Plans", ["plan-badge", "upgrade-notice"]],
   ["Setup", ["labels"]],

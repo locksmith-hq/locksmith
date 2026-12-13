@@ -70,6 +70,7 @@ import {
 } from "@locksmith-hq/ui/command";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Tour } from "@locksmith-hq/ui/tour";
+import { DocsChip } from "@locksmith-hq/ui/docs-chip";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { CopyableId } from "@locksmith-hq/ui/copyable-id";
 import { DataTable } from "@locksmith-hq/ui/data-table";
@@ -1613,6 +1614,10 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   "confirm-dialog": [
     "AlertDialog with one addition: for the worst actions, the person types the name first.",
     <ConfirmDemo />,
+  ],
+  "docs-chip": [
+    "A link to the docs page that explains this part, beside its title.",
+    <DocsChip href="https://example.com/docs/secrets/">Docs</DocsChip>,
   ],
   tour: ["A guided walk through a page: one spotlit element at a time, with a short note.", <TourDemo />],
   sheet: [

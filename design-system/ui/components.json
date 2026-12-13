@@ -29,6 +29,7 @@
   "date-picker": "the DatePicker component.",
   "date-range-picker": "the DateRangePicker component.",
   "dialog": "Dialog, from shadcn/ui.",
+  "docs-chip": "DocsChip: a small link with a book icon to the docs page that explains a part of the product.",
   "dropdown-menu": "DropdownMenu, from shadcn/ui.",
   "empty": "Empty, from shadcn/ui.",
   "empty-state": "EmptyState, the four empty states built on Empty.",

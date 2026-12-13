@@ -494,7 +494,7 @@ function BindingPanel({
                       }))}
                     />
                     <FieldDescription>
-                      An MCP server? Connect it under <a href="#/access/mcp-servers">MCP servers</a>, where you choose
+                      An MCP server? Connect it under <a href="#/access/mcp-servers">Smith MCP</a>, where you choose
                       which agents may use which tools.
                     </FieldDescription>
                   </FieldSet>
@@ -1060,7 +1060,7 @@ function Bindings({ say }: PageProps) {
       {domains.length === 0 ? (
         <Empty icon="http">
           <b>No bindings yet.</b> They appear as secrets are saved and used. Add one by hand for a Git host or AWS role,
-          or to choose the address yourself. MCP servers have their own page.
+          or to choose the address yourself. MCP servers have their own page, Smith MCP.
         </Empty>
       ) : (
         <div className="table-wrap">

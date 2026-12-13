@@ -26,7 +26,7 @@ test("Agent Gateway: Sessions holds Sessions and Activity, Agents holds Agent pl
   expect(tabs("access", "Agents")).toEqual(["#/access/agents", "#/access/platforms"]);
   expect(where("access/platforms")).toEqual(["Agent Gateway", "Agents", "Agent platforms"]);
   for (const p of ["Grants", "Bindings", "Policies"]) expect(tabs("access", p)).toHaveLength(1);
-  expect(where("access/mcp-servers/s1/rules")).toEqual(["Agent Gateway", "MCP servers", "MCP servers"]);
+  expect(where("access/mcp-servers/s1/rules")).toEqual(["Agent Gateway", "Smith MCP", "MCP servers"]);
   expect(where("access/activity")).toEqual(["Agent Gateway", "Sessions", "Activity"]);
   expect(where("access")).toEqual(["Agent Gateway", "Sessions", "Sessions"]);
   expect(where("access/sessions/s-1")).toEqual(["Agent Gateway", "Sessions", "Sessions"]);
@@ -168,25 +168,25 @@ test("a page's own address opens its first tab", () => {
   expect(pageRedirect(n, ["secrets", "acme-api", "nothing"])).toBeUndefined();
 });
 
-test("MCP servers has a Requests tab only in a build with the requests inbox", () => {
+test("Smith MCP has a Requests tab only in a build with the requests inbox", () => {
   const views = ["#/access/mcp-servers", "#/access/mcp-access", "#/access/mcp-mine", "#/access/mcp-activity"];
-  expect(tabs("access", "MCP servers")).toEqual(views);
+  expect(tabs("access", "Smith MCP")).toEqual(views);
   expect(where("access/mcp-requests")).toBeUndefined();
   const inbox = { mcpRequests: true };
-  expect(tabs("access", "MCP servers", inbox)).toEqual([...views, "#/access/mcp-requests"]);
-  expect(where("access/mcp-requests", inbox)).toEqual(["Agent Gateway", "MCP servers", "Requests"]);
-  expect(where("access/mcp-servers/s1/rules", inbox)).toEqual(["Agent Gateway", "MCP servers", "MCP servers"]);
+  expect(tabs("access", "Smith MCP", inbox)).toEqual([...views, "#/access/mcp-requests"]);
+  expect(where("access/mcp-requests", inbox)).toEqual(["Agent Gateway", "Smith MCP", "Requests"]);
+  expect(where("access/mcp-servers/s1/rules", inbox)).toEqual(["Agent Gateway", "Smith MCP", "MCP servers"]);
 });
 
 test("the access map across every server is for owners and admins; everyone has My access and Tool calls", () => {
   const member = { isAdmin: false };
-  expect(tabs("access", "MCP servers", member)).toEqual([
+  expect(tabs("access", "Smith MCP", member)).toEqual([
     "#/access/mcp-servers",
     "#/access/mcp-mine",
     "#/access/mcp-activity",
   ]);
-  expect(where("access/mcp-access")).toEqual(["Agent Gateway", "MCP servers", "Access map"]);
-  expect(where("access/mcp-activity/claude-laptop")).toEqual(["Agent Gateway", "MCP servers", "Tool calls"]);
+  expect(where("access/mcp-access")).toEqual(["Agent Gateway", "Smith MCP", "Access map"]);
+  expect(where("access/mcp-activity/claude-laptop")).toEqual(["Agent Gateway", "Smith MCP", "Tool calls"]);
   expect(where("secrets/acme-api/mcp")).toEqual(["Secret Management", "Access", "MCP tools"]);
 });
 

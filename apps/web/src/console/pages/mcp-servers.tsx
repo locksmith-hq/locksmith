@@ -1,4 +1,4 @@
-// MCP servers: the remote MCP servers agents use through the gateway. The gateway signs in to each with one secret, so
+// Smith MCP > MCP servers: the remote MCP servers agents use through the gateway. The gateway signs in to each with one secret, so
 // no agent ever holds the credential. A person reviews each tool's risk, and access rules say which agents may call
 // which tools: allow, allow after a person approves the call, or deny. No rule means no access.
 // Addresses: #/access/mcp-servers, and #/access/mcp-servers/<id>/<tab> for one server.
@@ -11,7 +11,7 @@ import { DatePicker } from "@locksmith-hq/ui/date-picker";
 import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@locksmith-hq/ui/input-group";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@locksmith-hq/ui/item";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@locksmith-hq/ui/item";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
@@ -107,6 +107,7 @@ import {
 import { sampleAgentAccess, sampleCallEvents, sampleMap, sampleRulesNaming } from "./mcp-access-data";
 import { SecretPicker } from "./secret-picker";
 import { ServerLogo } from "./mcp-logo";
+import { McpDirectory } from "./mcp-directory";
 
 const BASE = "#/access/mcp-servers";
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -626,6 +627,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState("");
   const [connecting, setConnecting] = useState<McpCatalogEntry | null | undefined>(undefined);
+  const [browsing, setBrowsing] = useState(false);
   const [secs] = useSecrets();
 
   useEffect(() => {
@@ -667,13 +669,28 @@ function ServerList({ say }: { say: (note: string) => void }) {
         sub="Remote MCP servers your agents use through the gateway. The gateway signs in with the server's secret, so agents never hold it. No rule means no access."
       >
         {admin && (
-          <Button type="button" onClick={() => setConnecting(null)}>
+          <Button type="button" onClick={() => setBrowsing(true)}>
             <Icon name="plus" />
-            Add custom server
+            Add server
           </Button>
         )}
       </Head>
       <Problem message={failed} />
+      {browsing && (
+        <McpDirectory
+          catalog={catalog}
+          servers={servers}
+          onClose={() => setBrowsing(false)}
+          onCustom={() => {
+            setBrowsing(false);
+            setConnecting(null);
+          }}
+          onConnect={(e) => {
+            setBrowsing(false);
+            setConnecting(e);
+          }}
+        />
+      )}
       {connecting !== undefined && (
         <ConnectSheet
           entry={connecting}
@@ -687,38 +704,6 @@ function ServerList({ say }: { say: (note: string) => void }) {
           }}
         />
       )}
-      {admin && catalog.length > 0 && (
-        <>
-          <SectionHead>
-            <h2>Connect a server</h2>
-          </SectionHead>
-          <ul className="mb-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Servers you can connect">
-            {catalog.map((e) => {
-              const n = servers.filter((s) => s.catalog_key === e.catalog_key).length;
-              return (
-                <li key={e.catalog_key}>
-                  <Item asChild variant="outline" size="sm">
-                    <button type="button" onClick={() => setConnecting(e)} aria-label={`Connect ${e.display_name}`}>
-                      <ItemMedia>
-                        <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={24} />
-                      </ItemMedia>
-                      <ItemContent>
-                        <ItemTitle>{e.display_name}</ItemTitle>
-                        <ItemDescription>{e.credential_hint}</ItemDescription>
-                      </ItemContent>
-                      {n > 0 && (
-                        <ItemActions>
-                          <Badge variant="secondary">Connected</Badge>
-                        </ItemActions>
-                      )}
-                    </button>
-                  </Item>
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
       <SectionHead>
         <h2>Connected</h2>
         {servers.length > 0 && <span className="n">{servers.length}</span>}
@@ -727,7 +712,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
         <Loader />
       ) : servers.length === 0 ? (
         <Empty icon="s_terminal">
-          No MCP servers yet. {admin ? "Connect one above, or add a custom server." : "Owners and admins connect them."}
+          No MCP servers yet. {admin ? "Add one from Smith MCP, or by its address." : "Owners and admins add them."}
         </Empty>
       ) : (
         <div className="table-wrap">

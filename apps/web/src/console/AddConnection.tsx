@@ -35,7 +35,7 @@ export type ConnectionDraft = {
 };
 
 /** A company's mark, or its initials on a tile when Simple Icons has no mark for it. Decorative: the name is beside it. */
-export function CompanyMark({ id, name, size = 20 }: { id: string; name: string; size?: number }) {
+function CompanyMark({ id, name, size = 20 }: { id: string; name: string; size?: number }) {
   const icon = providerIcon(id);
   if (icon) return <BrandIcon svg={icon.svg} mono={icon.mono} size={size} className="flex-none" />;
   const letters = name

@@ -3,6 +3,65 @@
 Every release, newest first. The Cut release workflow (.github/workflows/cut-release.yml) writes each entry from
 the pull requests merged since the previous release.
 
+## v0.1.1 (2026-12-13)
+
+### Breaking changes
+
+* **audit:** ledger codes and a failing notice for audit streams ([#1058](https://github.com/locksmith-hq/locksmith/pull/1058))
+
+### Features
+
+* **release:** versions and changelog from Conventional Commit PR titles ([#1051](https://github.com/locksmith-hq/locksmith/pull/1051))
+* **api:** a paid build can refuse invites to addresses a directory manages ([#1052](https://github.com/locksmith-hq/locksmith/pull/1052))
+* **self-host:** console update notice and a published Helm chart ([#1056](https://github.com/locksmith-hq/locksmith/pull/1056))
+* **api:** mark decoy secrets in the secret list ([#1063](https://github.com/locksmith-hq/locksmith/pull/1063))
+* **gateway:** send a body to a saved destination with its sealed credential ([#1059](https://github.com/locksmith-hq/locksmith/pull/1059))
+* **mcp:** keep each tool's description and show it in review ([#1070](https://github.com/locksmith-hq/locksmith/pull/1070))
+* **console:** setup checklist on Home for owners and admins ([#1080](https://github.com/locksmith-hq/locksmith/pull/1080))
+* **console:** folded sidebar shows tooltips and each product's pages ([#1086](https://github.com/locksmith-hq/locksmith/pull/1086))
+* **console:** Settings tabs and a ⌘K page search ([#1089](https://github.com/locksmith-hq/locksmith/pull/1089))
+* **console:** Integrations gets its own sidebar item under Notifications ([#1091](https://github.com/locksmith-hq/locksmith/pull/1091))
+
+### Fixes
+
+* **docs:** send section addresses with no page to the section's first page ([#1055](https://github.com/locksmith-hq/locksmith/pull/1055))
+* **gateway:** close on-prem gaps from self-host trial 5 and record each synced secret ([#1057](https://github.com/locksmith-hq/locksmith/pull/1057))
+* **console:** say why certificate cards are empty and Issue certificate is off ([#1065](https://github.com/locksmith-hq/locksmith/pull/1065))
+* **design-system:** picture tile shows an image mark before a name is typed ([#1062](https://github.com/locksmith-hq/locksmith/pull/1062))
+* **console:** real hold state, admin holds and trial-6 page fixes ([#1064](https://github.com/locksmith-hq/locksmith/pull/1064))
+* **console:** readable MCP tool calls, activity labels and session results ([#1061](https://github.com/locksmith-hq/locksmith/pull/1061))
+* **ui:** compact empty states show an icon, not the loader's dial ([#1068](https://github.com/locksmith-hq/locksmith/pull/1068))
+* **api:** let single sign-on users into invite-only installs and through invites ([#1067](https://github.com/locksmith-hq/locksmith/pull/1067))
+* **gateway:** KMS by public key ids, smith login --user against the bundled sign-in ([#1069](https://github.com/locksmith-hq/locksmith/pull/1069))
+* **console:** label the project.created event in Activity ([#1073](https://github.com/locksmith-hq/locksmith/pull/1073))
+* **api:** close self-host trial 6 permission and audit gaps ([#1071](https://github.com/locksmith-hq/locksmith/pull/1071))
+* **console:** Resume lifts any admin hold's agent stop ([#1075](https://github.com/locksmith-hq/locksmith/pull/1075))
+* **console:** open projects whose names have spaces ([#1079](https://github.com/locksmith-hq/locksmith/pull/1079))
+* **console:** empty Sessions page shows one action ([#1076](https://github.com/locksmith-hq/locksmith/pull/1076))
+* **console:** invite-only sign-in copy, require-SSO page and self-host roles ([#1078](https://github.com/locksmith-hq/locksmith/pull/1078))
+* **console:** Activity rows name the environment, project or user ([#1082](https://github.com/locksmith-hq/locksmith/pull/1082))
+* **security:** count every decoy touch and link a password account at its first single sign-on ([#1087](https://github.com/locksmith-hq/locksmith/pull/1087))
+* **console:** tell held changed MCP tools apart, show the old description, fit tabs on a phone ([#1084](https://github.com/locksmith-hq/locksmith/pull/1084))
+* **gateway:** public key ids in MCP tools and clearer agent refusals ([#1085](https://github.com/locksmith-hq/locksmith/pull/1085))
+* **api:** leave a removed member's agents out of the agent, session and client lists ([#1083](https://github.com/locksmith-hq/locksmith/pull/1083))
+* **self-host:** MCP behind a proxy, ship locksmith-audit, release names and upgrade notes ([#1081](https://github.com/locksmith-hq/locksmith/pull/1081))
+* **console:** empty Agents page shows one New agent action ([#1088](https://github.com/locksmith-hq/locksmith/pull/1088))
+* **console:** trial 7 and UX review fixes ([#1090](https://github.com/locksmith-hq/locksmith/pull/1090))
+
+### Documentation
+
+* **licensing:** cover apps, design system and infra ([#1054](https://github.com/locksmith-hq/locksmith/pull/1054))
+* **self-host:** set up single sign-on, KMS, certificates and smith login --user ([#1060](https://github.com/locksmith-hq/locksmith/pull/1060))
+* **kms:** use a key with smith kms ([#1072](https://github.com/locksmith-hq/locksmith/pull/1072))
+* audit streaming, signing seed and locksmith-audit downloads ([#1077](https://github.com/locksmith-hq/locksmith/pull/1077))
+
+### Maintenance
+
+* require the pr-title check and keep Renovate titles conventional ([#1053](https://github.com/locksmith-hq/locksmith/pull/1053))
+* **e2e:** match the invite heading that now names the workspace ([#1074](https://github.com/locksmith-hq/locksmith/pull/1074))
+
+**Full Changelog**: https://github.com/locksmith-hq/locksmith/compare/v0.1.0-beta.7...v0.1.1
+
 ## v0.1.0 (2026-12-12)
 
 ### Breaking changes

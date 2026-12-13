@@ -80,8 +80,18 @@ export function connectSetup(to: Send, workspaceId: string, read: SetupProgress 
   if (waiting) saveSetup({});
 }
 
-/** What the server holds for this page load's workspace; null on sample data or when the read failed. */
-export const serverSetup = (): SetupProgress | null => progress;
+// The track the panel shows on this page. The server picks its own from the role; while the two differ (the API does
+// not tell viewers apart yet), the panel keeps its progress in this browser only, so one track never takes another's.
+let showing: SetupProgress["track"] | "viewer" | undefined;
+export function showingTrack(track: "workspace" | "member" | "viewer") {
+  showing = track;
+}
+const sameTrack = () =>
+  progress !== null &&
+  (showing === undefined || progress.track === showing || (showing === "workspace" && progress.track === "personal"));
+
+/** What the server holds for this page load's workspace and track; null on sample data, a failed read, or a track the server does not keep. */
+export const serverSetup = (): SetupProgress | null => (sameTrack() ? progress : null);
 
 /** True when the server has nothing saved yet: every field is still its default. */
 export const blankSetup = (s: SetupProgress) =>
@@ -90,7 +100,7 @@ export const blankSetup = (s: SetupProgress) =>
 let sending = 0;
 /** Send a change, together with any earlier one that did not save; it stays waiting until a save goes through. */
 export function saveSetup(patch: SetupPatch) {
-  if (!send) return;
+  if (!send || (progress && !sameTrack())) return;
   const all = mergePatch(pendingAll()[scope] ?? {}, patch);
   setPending(all);
   const mine = ++sending;

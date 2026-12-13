@@ -56,7 +56,7 @@ import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin"
 import { orgNoun, selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
-import { Onboarding, useOnboardingSteps } from "./Onboarding";
+import { memberTrackOf, Onboarding, ownWork, useMemberSteps, useOnboardingSteps } from "./Onboarding";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
@@ -73,6 +73,7 @@ import {
   isLive,
   pollingAllowed,
   projectNameOf,
+  refName,
   send,
   signInCodes,
   startWorkspace,
@@ -1515,7 +1516,17 @@ export function Console() {
           </SidebarProvider>
         </SheetContent>
       </Sheet>
-      {isAdmin && <OnboardingDock workspace={ws.name} org={ws.org} db={db} onHeight={setOnbHeight} />}
+      {isAdmin ? (
+        <OnboardingDock workspace={ws.name} org={ws.org} db={db} onHeight={setOnbHeight} />
+      ) : (
+        <MemberOnboarding
+          workspace={ws.name}
+          email={viewer.email}
+          track={memberTrackOf(seed.projects.map((p) => acl.roleIn(p.id)))}
+          db={db}
+          onHeight={setOnbHeight}
+        />
+      )}
       <Toaster
         theme={appearance}
         position="bottom-right"
@@ -1535,6 +1546,32 @@ function Shell({ plan, scope, children }: { plan: PlanId; scope: Scope; children
       <ScopeContext value={scope}>{children}</ScopeContext>
     </PlanContext>
   );
+}
+
+/** A member's own first steps, on every page: a member who can only view gets the short track. */
+function MemberOnboarding({
+  workspace,
+  email,
+  track,
+  db,
+  onHeight,
+}: {
+  workspace: string;
+  email: string;
+  track: "member" | "viewer";
+  db: Db;
+  onHeight: (px: number) => void;
+}) {
+  const sso = seed.account.login.kind === "sso";
+  const own = ownWork({ email, agents: db.agents, sessions: db.sessions, events: seed.events, nameOf: refName });
+  const steps = useMemberSteps({
+    workspace: `${workspace}:${track}`,
+    write: track === "member",
+    ...own,
+    twoFactor: Boolean(seed.account.askEverySignIn) || sso,
+    canTwoFactor: seed.signInRules.canSend || sso,
+  });
+  return <Onboarding workspace={`${workspace}:${track}`} track={track} steps={steps} onHeight={onHeight} />;
 }
 
 /** Onboarding for owners and admins, on every page; it reads the whole workspace, not only the project in scope. */

@@ -12,8 +12,8 @@ import { setupOf, type SetupStep } from "./Dashboard";
 import { useClients } from "./pages/platform-store";
 import { useLocked } from "./plans";
 import * as seed from "./data";
-import type { Agent, Member, Secret } from "./data";
-import { blankSetup, saveSetup, serverSetup } from "./setup-sync";
+import type { Agent, Event, Member, Secret, Session } from "./data";
+import { blankSetup, saveSetup, serverSetup, showingTrack } from "./setup-sync";
 
 /** How the panel is left in a workspace, in this browser: open, folded into the ring, or off for good. */
 export type OnboardingState = "open" | "folded" | "off";
@@ -47,7 +47,8 @@ const hydrated = new Set<string>();
  * Brings this browser's copy in line with the server's, once per workspace and page load. The server wins; when it
  * has nothing yet, what this browser already has is sent up, so progress made before the server kept it is not lost.
  */
-function hydrate(workspace: string) {
+function hydrate(workspace: string, track: SetupTrack) {
+  showingTrack(track);
   if (hydrated.has(workspace)) return;
   hydrated.add(workspace);
   const s = serverSetup();
@@ -103,7 +104,7 @@ export function useOnboardingSteps(i: {
   const [clients] = useClients();
   const noSso = useLocked("sso");
   const [auditSeen, setAuditSeen] = useState(() => {
-    hydrate(i.workspace);
+    hydrate(i.workspace, "workspace");
     return read<string[]>(AUDIT, []).includes(i.workspace);
   });
   useEffect(() => {
@@ -136,6 +137,115 @@ export function useOnboardingSteps(i: {
     ssoLogin: seed.account.login.kind === "sso",
     auditSeen,
   });
+}
+
+/** Which chapters the panel shows: the workspace's setup for owners and admins, or a member's own first steps. */
+export type SetupTrack = "workspace" | "member" | "viewer";
+
+// The pages a member's step asks them to open; opening one is what gets the step done.
+const VISITED = "locksmith.console.setup-visited";
+const VISITS: [prefix: string, id: string][] = [
+  ["#/projects", "projects"],
+  ["#/secrets", "secrets-seen"],
+  ["#/access/sessions", "sessions-seen"],
+];
+
+/** The member steps this user has opened, in this workspace; a step the server already celebrated counts too. */
+function useVisits(workspace: string, track: SetupTrack) {
+  const mine = () =>
+    new Set([
+      ...(read<Record<string, string[]>>(VISITED, {})[workspace] ?? []),
+      ...(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []),
+    ]);
+  const [visits, setVisits] = useState(() => {
+    hydrate(workspace, track);
+    return mine();
+  });
+  useEffect(() => {
+    const look = () => {
+      const hit = VISITS.find(([prefix]) => location.hash.startsWith(prefix))?.[1];
+      const all = read<Record<string, string[]>>(VISITED, {});
+      const list = all[workspace] ?? [];
+      if (hit && !list.includes(hit)) keep(VISITED, { ...all, [workspace]: [...list, hit] });
+      setVisits(mine());
+    };
+    look();
+    addEventListener("hashchange", look);
+    return () => removeEventListener("hashchange", look);
+  }, [workspace]);
+  return visits;
+}
+
+/** What a member's steps are made of. `write`: they can add secrets to at least one project. */
+export interface MemberSetupInput {
+  write: boolean;
+  /** They saved a version of a secret (the audit log names them). */
+  wroteSecret: boolean;
+  agents: number;
+  sessions: number;
+  /** They are asked for a code at every sign-in, or sign in with single sign-on. */
+  twoFactor: boolean;
+  /** This Locksmith can send email, or they use single sign-on: 2FA is something they can turn on. */
+  canTwoFactor: boolean;
+  visited: (id: string) => boolean;
+}
+
+/** A member's own first steps. A member who can only view gets the short track: look around, then turn on 2FA. */
+export function memberSetupOf(i: MemberSetupInput): SetupStep[] {
+  const step = (id: string, title: string, href: string, action: string, done: boolean): SetupStep => ({
+    id,
+    title,
+    href,
+    action,
+    done,
+  });
+  const steps = [step("projects", "Open your projects", "#/projects", "Open", i.visited("projects"))];
+  if (i.write) steps.push(step("secret", "Add a secret", "#/secrets", "Add", i.wroteSecret));
+  else steps.push(step("secrets-seen", "See the secrets you can use", "#/secrets", "Open", i.visited("secrets-seen")));
+  if (i.write)
+    steps.push(
+      step("connect", "Connect your AI tool", "#/mcp", "Connect", i.agents > 0),
+      step("call", "Make a first gateway call", "#/access/sessions", "Watch", i.sessions > 0),
+    );
+  if (i.canTwoFactor) steps.push(step("two-factor", "Turn on 2FA", "#/account", "Turn on", i.twoFactor));
+  if (i.write)
+    steps.push(step("sessions-seen", "See your sessions", "#/access/sessions", "Open", i.visited("sessions-seen")));
+  return steps;
+}
+
+/**
+ * The member track for anyone who can write in a project, or who has no project yet (their first role is still to
+ * come); the short viewer track only for someone who can only view.
+ */
+export function memberTrackOf(roles: (string | null | undefined)[]): "member" | "viewer" {
+  const held = roles.filter(Boolean);
+  return held.length === 0 || held.some((r) => r === "Admin" || r === "Developer") ? "member" : "viewer";
+}
+
+/**
+ * What this member did themselves, so a step is never ticked by someone else's work: their own agents (a sample row
+ * without a profile counts), those agents' sessions, and a secret version the audit log says they saved.
+ */
+export function ownWork(i: {
+  email: string;
+  agents: Agent[];
+  sessions: Session[];
+  events: Event[];
+  nameOf: (ref: string) => string;
+}) {
+  const mine = i.agents.filter((a) => !a.profile || a.profile.person?.email === i.email);
+  const names = new Set(mine.map((a) => a.name));
+  return {
+    agents: mine.length,
+    sessions: i.sessions.filter((s) => names.has(s.agent)).length,
+    wroteSecret: i.events.some((e) => e.label === "secret.version_created" && i.nameOf(e.actor) === i.email),
+  };
+}
+
+/** A member's steps, from what they did and the pages they opened. */
+export function useMemberSteps(i: Omit<MemberSetupInput, "visited"> & { workspace: string }) {
+  const visits = useVisits(i.workspace, i.write ? "member" : "viewer");
+  return memberSetupOf({ ...i, visited: (id) => visits.has(id) });
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -191,32 +301,46 @@ const TOURS: Record<string, TourStep[]> = {
 
 /** The setup in short chapters, shown one at a time: a few steps each, so the list never gets long. */
 // Each chapter has its own colour from the Locksmith palette (console.css `.onb[data-tone]`): brand, agent, info.
-const CHAPTERS: { name: string; tone: string; steps: string[] }[] = [
-  { name: "Getting started", tone: "brand", steps: ["project", "environments", "secret"] },
-  { name: "Connect your agents", tone: "agent", steps: ["connect", "access", "call"] },
-  { name: "Run it as a team", tone: "info", steps: ["sync", "invite", "sign-in", "audit"] },
-];
+type Chapter = { name: string; tone: string; steps: string[] };
+const CHAPTERS: Record<SetupTrack, Chapter[]> = {
+  workspace: [
+    { name: "Getting started", tone: "brand", steps: ["project", "environments", "secret"] },
+    { name: "Connect your agents", tone: "agent", steps: ["connect", "access", "call"] },
+    { name: "Run it as a team", tone: "info", steps: ["sync", "invite", "sign-in", "audit"] },
+  ],
+  member: [
+    { name: "Getting started", tone: "brand", steps: ["projects", "secret"] },
+    { name: "Connect your agents", tone: "agent", steps: ["connect", "call"] },
+    { name: "Stay secure", tone: "info", steps: ["two-factor", "sessions-seen"] },
+  ],
+  viewer: [{ name: "Getting started", tone: "brand", steps: ["projects", "secrets-seen", "two-factor"] }],
+};
 /** The chapters of these steps, each with only the steps this workspace has. */
-function chaptersOf(steps: SetupStep[]) {
-  return CHAPTERS.map((c) => ({
-    name: c.name,
-    tone: c.tone,
-    steps: c.steps.flatMap((id) => steps.filter((s) => s.id === id)),
-  })).filter((c) => c.steps.length > 0);
+function chaptersOf(steps: SetupStep[], track: SetupTrack) {
+  return CHAPTERS[track]
+    .map((c) => ({
+      name: c.name,
+      tone: c.tone,
+      steps: c.steps.flatMap((id) => steps.filter((s) => s.id === id)),
+    }))
+    .filter((c) => c.steps.length > 0);
 }
 
 export function Onboarding({
   workspace,
   steps,
+  track = "workspace",
   onHeight,
 }: {
+  /** Where its progress is kept: the workspace, and for a member's track the workspace and the track. */
   workspace: string;
   steps: SetupStep[];
+  track?: SetupTrack;
   /** Tells the shell how tall the panel or its pill is (0 when off), so toasts sit above it. */
   onHeight?: (px: number) => void;
 }) {
   const [state, setState] = useState<OnboardingState>(() => {
-    hydrate(workspace);
+    hydrate(workspace, track);
     return onboardingState(workspace);
   });
   // "leaving" plays the way out before the state changes: folding into the ring, or going for good.
@@ -231,7 +355,7 @@ export function Onboarding({
   const all = done === steps.length;
   // It stays until most of the setup is done; from then on it can be finished.
   const most = done >= Math.ceil(steps.length * 0.8);
-  const chapters = chaptersOf(steps);
+  const chapters = chaptersOf(steps, track);
   const firstOpen = Math.max(
     0,
     chapters.findIndex((c) => c.steps.some((s) => !s.done)),
@@ -256,7 +380,7 @@ export function Onboarding({
   const next = chapter.steps.find((s) => !s.done);
 
   useEffect(() => {
-    hydrate(workspace);
+    hydrate(workspace, track);
     setState(onboardingState(workspace));
     setPicked(read<Record<string, number>>(CHAPTER, {})[workspace]);
     seen.current = new Set(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []);

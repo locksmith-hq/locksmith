@@ -147,6 +147,15 @@ pub struct McpServer {
     /// knows by `catalog_key`, and for a custom server without one.
     #[schema(required = true)]
     pub icon: Option<String>,
+    /// Whether the gateway can serve it now, from the last check and the server's settings.
+    pub status: ServerStatus,
+    /// When the gateway last checked it (Connect, Check now, the daily re-check, or an agent listing its tools).
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub checked_at: Option<OffsetDateTime>,
+    /// What the last check found wrong, in words for the console; `null` when it worked or never ran.
+    #[schema(required = true)]
+    pub check_problem: Option<String>,
     #[schema(required = true)]
     pub created_by: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
@@ -155,6 +164,43 @@ pub struct McpServer {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub updated_at: OffsetDateTime,
+}
+
+/// A server's status in Smith MCP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerStatus {
+    /// The last check reached the server, signed in and listed its tools.
+    Active,
+    /// Turned off: the gateway serves nothing.
+    Paused,
+    /// Its credential's secret was deleted or cannot be opened: someone has to set one.
+    NeedsSignIn,
+    /// The last check could not reach the server, sign in or list its tools.
+    Failing,
+    /// Never checked yet (connected before checks were kept).
+    NotChecked,
+}
+
+/// The status from the settings and the last check's outcome.
+pub fn status_of(
+    enabled: bool,
+    auth: ServerAuth,
+    secret_id: Option<Uuid>,
+    outcome: Option<&str>,
+) -> ServerStatus {
+    if !enabled {
+        return ServerStatus::Paused;
+    }
+    if auth == ServerAuth::SecretHeader && secret_id.is_none() {
+        return ServerStatus::NeedsSignIn;
+    }
+    match outcome {
+        None => ServerStatus::NotChecked,
+        Some("ok") => ServerStatus::Active,
+        Some("secret_unavailable" | "secret_unusable") => ServerStatus::NeedsSignIn,
+        Some(_) => ServerStatus::Failing,
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -219,33 +265,44 @@ pub struct McpServerPatch {
 macro_rules! server_columns {
     () => {
         "id, slug, display_name, catalog_key, url, auth, secret_id, secret_version, header, template, \
-         require_secret_grant, enabled, project_grant_max, steward_group_id, icon, created_by, created_at, updated_at"
+         require_secret_grant, enabled, project_grant_max, steward_group_id, icon, check_outcome, checked_at, \
+         created_by, created_at, updated_at"
     };
 }
 
 fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
     let auth: String = r.try_get("auth")?;
+    let auth = if auth == "none" {
+        ServerAuth::None
+    } else {
+        ServerAuth::SecretHeader
+    };
     let max: String = r.try_get("project_grant_max")?;
+    let enabled: bool = r.try_get("enabled")?;
+    let secret_id: Option<Uuid> = r.try_get("secret_id")?;
+    let outcome: Option<String> = r.try_get("check_outcome")?;
     Ok(McpServer {
         id: r.try_get("id")?,
         slug: r.try_get("slug")?,
         display_name: r.try_get("display_name")?,
         catalog_key: r.try_get("catalog_key")?,
         url: r.try_get("url")?,
-        auth: if auth == "none" {
-            ServerAuth::None
-        } else {
-            ServerAuth::SecretHeader
-        },
-        secret_id: r.try_get("secret_id")?,
+        auth,
+        secret_id,
         secret_version: r.try_get("secret_version")?,
         header: r.try_get("header")?,
         template: r.try_get("template")?,
         require_secret_grant: r.try_get("require_secret_grant")?,
-        enabled: r.try_get("enabled")?,
+        enabled,
         project_grant_max: GrantMax::parse(&max).ok_or_else(|| ApiError::bare(Kind::Internal))?,
         steward_group_id: r.try_get("steward_group_id")?,
         icon: r.try_get("icon")?,
+        status: status_of(enabled, auth, secret_id, outcome.as_deref()),
+        checked_at: super::agents::optional_utc(r, "checked_at")?,
+        check_problem: outcome
+            .as_deref()
+            .filter(|o| *o != "ok")
+            .map(|o| check_failed(o).to_owned()),
         created_by: r.try_get("created_by")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
@@ -728,8 +785,9 @@ pub async fn create(
                     .await?;
                 let row = sql::query(concat!(
                     "INSERT INTO mcp_servers (org_id, slug, display_name, source, catalog_key, url, auth, \
-                     secret_id, secret_version, header, template, enabled, project_grant_max, icon, created_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) \
+                     secret_id, secret_version, header, template, enabled, project_grant_max, icon, created_by, \
+                     check_outcome, checked_at) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'ok', now()) \
                      ON CONFLICT DO NOTHING RETURNING ",
                     server_columns!()
                 ))
@@ -804,14 +862,6 @@ async fn note_check(
         .await
 }
 
-/// A reason the store keeps: the gateway's fixed slugs, anything else as `internal`.
-fn outcome_slug(reason: &str) -> String {
-    let ok = !reason.is_empty()
-        && reason.len() <= 40
-        && reason.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
-    if ok { reason } else { "internal" }.to_owned()
-}
-
 /// What a failed check tells the person connecting, by the gateway's reason.
 fn check_failed(reason: &str) -> &'static str {
     match reason {
@@ -864,6 +914,175 @@ fn seen_tool_ok(t: &SeenTool) -> bool {
         && t.description.as_ref().is_none_or(|s| {
             s.chars().count() <= MAX_DESCRIPTION && !s.chars().any(char::is_control)
         })
+}
+
+/// A reason the store keeps: the gateway's fixed slugs, anything else as `internal`.
+fn outcome_slug(reason: &str) -> String {
+    let ok = !reason.is_empty()
+        && reason.len() <= 40
+        && reason.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    if ok { reason } else { "internal" }.to_owned()
+}
+
+/// Has the gateway check a saved server now (Check now and the daily re-check) and keeps the answer on the server:
+/// its status, and the tools it listed. A server whose secret was deleted is not tried. If the server's settings
+/// changed while the check ran, the answer is dropped: it described the old settings. A gateway that does not
+/// answer changes nothing and is an error.
+pub async fn check_saved(
+    db: &crate::db::Database,
+    checker: &dyn mcp_check::McpCheck,
+    org_id: Uuid,
+    server_id: Uuid,
+    user: Option<Uuid>,
+    actor: ls_audit::Actor,
+) -> Result<McpServer, ApiError> {
+    let started = db
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                let s = load_server(c, server_id, false).await?;
+                if s.auth == ServerAuth::SecretHeader && s.secret_id.is_none() {
+                    return Ok::<_, ApiError>((s.updated_at, None, None));
+                }
+                let id: Uuid = sql::query_scalar(
+                    "INSERT INTO mcp_server_checks (org_id, url, auth, secret_id, secret_version, header, \
+                     template, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+                )
+                .bind(org_id)
+                .bind(&s.url)
+                .bind(s.auth.as_str())
+                .bind(s.secret_id)
+                .bind(s.secret_version)
+                .bind(&s.header)
+                .bind(&s.template)
+                .bind(user)
+                .fetch_one(&mut *c)
+                .await?;
+                Ok((s.updated_at, Some(id), s.secret_id))
+            })
+        })
+        .await?;
+    let (seen_at, check_id, secret_id) = started;
+    let (outcome, tools) = match check_id {
+        None => ("secret_unavailable".to_owned(), Vec::new()),
+        Some(check_id) => match checker.run(org_id, check_id).await {
+            Ok(mcp_check::Outcome::Tools(tools)) => ("ok".to_owned(), seen_tools(tools)),
+            Ok(mcp_check::Outcome::Failed(reason)) => (outcome_slug(&reason), Vec::new()),
+            Err(e) => {
+                tracing::warn!(check.id = %check_id, reason = e.reason(), "mcp server re-check failed");
+                db.with_org(org_id, move |c| {
+                    Box::pin(async move {
+                        sql::query("UPDATE mcp_server_checks SET outcome = 'gateway_unavailable' WHERE id = $1")
+                            .bind(check_id)
+                            .execute(&mut *c)
+                            .await?;
+                        let reason = Text::parse("gateway_unavailable")
+                            .map_err(|_| ApiError::bare(Kind::Internal))?;
+                        let event = audit::mcp_server_checked(
+                            actor,
+                            org_id,
+                            secret_id,
+                            Some(server_id),
+                            Some(reason),
+                        );
+                        audit::append(c, org_id, &event).await?;
+                        Ok::<_, ApiError>(())
+                    })
+                })
+                .await?;
+                return Err(ApiError::new(
+                    Kind::Unavailable,
+                    "the gateway did not answer, so the server could not be checked: try again",
+                ));
+            }
+        },
+    };
+    db.with_org(org_id, move |c| {
+        Box::pin(async move {
+            if let Some(check_id) = check_id {
+                sql::query("UPDATE mcp_server_checks SET outcome = $2 WHERE id = $1")
+                    .bind(check_id)
+                    .bind(&outcome)
+                    .execute(&mut *c)
+                    .await?;
+                // The gateway sent the credential: every try is in the audit log.
+                let reason = if outcome == "ok" {
+                    None
+                } else {
+                    Some(Text::parse(&outcome).map_err(|_| ApiError::bare(Kind::Internal))?)
+                };
+                let event =
+                    audit::mcp_server_checked(actor, org_id, secret_id, Some(server_id), reason);
+                audit::append(c, org_id, &event).await?;
+            }
+            let current = load_server(c, server_id, true).await?;
+            if current.updated_at != seen_at {
+                return Ok(current);
+            }
+            if !tools.is_empty() {
+                record_tools(c, org_id, server_id, tools).await?;
+            }
+            let row = sql::query(concat!(
+                "UPDATE mcp_servers SET check_outcome = $2, checked_at = now() WHERE id = $1 RETURNING ",
+                server_columns!()
+            ))
+            .bind(server_id)
+            .bind(&outcome)
+            .fetch_one(&mut *c)
+            .await?;
+            server_from_row(&row)
+        })
+    })
+    .await
+}
+
+/// Owners, admins and the server's stewards have the gateway check the server now: it reaches the server, signs in
+/// and lists its tools. The answer becomes the server's status.
+#[utoipa::path(
+    post,
+    path = "/v1/mcp-servers/{server_id}/connection-check",
+    operation_id = "check_mcp_server_connection",
+    tag = "mcp",
+    summary = "Check an MCP server's connection now",
+    params(("server_id" = String, Path, description = "Server id")),
+    responses(
+        (status = 200, description = "The server with its new status", body = McpServer),
+        WriteErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn check_connection(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+) -> Result<Json<McpServer>, ApiError> {
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let server = load_server(c, server_id, false).await?;
+                if power(c, &org, server.steward_group_id).await? == Power::Member {
+                    return Err(ApiError::forbidden());
+                }
+                Ok(())
+            })
+        })
+        .await?;
+    let checker = state.mcp_check().cloned().ok_or_else(|| {
+        ApiError::new(
+            Kind::Unavailable,
+            "checking an MCP server needs the gateway, and none is set up (LOCKSMITH_GATEWAY_URL)",
+        )
+    })?;
+    let server = check_saved(
+        state.db(),
+        checker.as_ref(),
+        org.org_id,
+        server_id,
+        org.user,
+        org.actor(),
+    )
+    .await?;
+    Ok(Json(server))
 }
 
 #[utoipa::path(
@@ -951,6 +1170,8 @@ pub async fn update(
                      header = CASE WHEN $6 THEN $10 ELSE header END, \
                      template = CASE WHEN $6 THEN $11 ELSE template END, \
                      require_secret_grant = CASE WHEN $6 THEN false ELSE require_secret_grant END, \
+                     check_outcome = CASE WHEN $6 OR $3 IS NOT NULL THEN 'ok' ELSE check_outcome END, \
+                     checked_at = CASE WHEN $6 OR $3 IS NOT NULL THEN now() ELSE checked_at END, \
                      updated_at = now() \
                      WHERE id = $1 RETURNING ",
                     server_columns!()
@@ -2423,7 +2644,19 @@ pub async fn decisions(
                 let rules = eval_rules(c, &server).await?;
                 let enabled = server_on(&server);
                 let now = OffsetDateTime::now_utc();
+                let listed = !input.tools.is_empty();
                 let tools = record_tools(c, org_id, server_id, input.tools).await?;
+                if listed {
+                    // The server answered the gateway with its tools: it works. At most once a minute.
+                    sql::query(
+                        "UPDATE mcp_servers SET check_outcome = 'ok', checked_at = now() WHERE id = $1 \
+                         AND (check_outcome IS DISTINCT FROM 'ok' OR checked_at IS NULL \
+                              OR checked_at < now() - interval '1 minute')",
+                    )
+                    .bind(server_id)
+                    .execute(&mut *c)
+                    .await?;
+                }
                 let answers = tools
                     .into_iter()
                     .map(|tool| {

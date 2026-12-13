@@ -45,6 +45,22 @@ most one server. If the secret is deleted, the server serves nothing until you p
 
 Turning a server off hides all its tools from every agent at once, whatever the rules say. The rules stay.
 
+## Status
+
+Each server shows a status in the list and on its page:
+
+| Status | Meaning |
+|---|---|
+| Active | The last check reached the server, signed in and listed its tools. |
+| Needs sign-in | The credential's secret was deleted or cannot be opened: set another on the Settings tab. |
+| Failing | The last check could not reach the server, sign in or list its tools. Its page says why. |
+| Paused | The server is off, so agents get none of its tools. |
+| Not checked | Connected before checks were kept, and not checked since. |
+
+The gateway checks every server that is on once a day. An agent listing a server's tools through the gateway also
+counts as a check that worked. Owners, admins and the server's stewards can choose **Check now** on its page. Each
+check is in the audit log.
+
 ## Review each tool's risk
 
 The gateway records the tools a server offers the first time an agent lists them. Each tool starts **unreviewed**.

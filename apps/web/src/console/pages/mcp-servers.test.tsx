@@ -1,5 +1,5 @@
 import type { McpRule, McpServer, McpServerTool } from "@locksmith/control-plane-client";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { members } from "../kit";
@@ -20,6 +20,9 @@ const server: McpServer = {
   project_grant_max: "read",
   steward_group_id: null,
   icon: null,
+  status: "active",
+  checked_at: "2026-12-01T00:00:00Z",
+  check_problem: null,
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
@@ -119,6 +122,12 @@ const fake = {
   createMcpServer: vi.fn(async (): Promise<McpServer> => server),
   getMcpServer: vi.fn(async () => server),
   updateMcpServer: vi.fn(async (_id: string, p: { enabled?: boolean | null }) => ({ ...server, ...p })),
+  checkMcpServerConnection: vi.fn(async (): Promise<McpServer> => ({
+    ...server,
+    status: "failing",
+    checked_at: new Date().toISOString(),
+    check_problem: "the gateway could not reach the server at that address: check the URL",
+  })),
   setMcpServerIcon: vi.fn(async (_id: string, icon: string | null) => ({ ...custom, icon })),
   listMcpServerTools: vi.fn(async () => [
     tool("get_issue", "read", { read_only_hint: true }),
@@ -472,4 +481,17 @@ test("a search with no curated match still finds MCP Registry servers on the API
   await waitFor(() => expect(fake.listMcpRegistry).toHaveBeenLastCalledWith("team notes"));
   expect(await within(panel).findByRole("button", { name: /Team Notes/ })).toBeTruthy();
   expect(within(panel).queryByText("No server matches")).toBeNull();
+});
+
+test("each server shows its status; an admin checks it now and reads what failed", async () => {
+  const say = vi.fn();
+  render(<McpServers say={say} />);
+  expect(await screen.findByText("Active")).toBeTruthy();
+  cleanup();
+  render(<McpServers sub="s1/tools" say={say} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+  await waitFor(() => expect(fake.checkMcpServerConnection).toHaveBeenCalledWith("s1"));
+  expect(await screen.findByText("Failing", { selector: "[data-slot='alert-title']" })).toBeTruthy();
+  expect(screen.getByText(/could not reach the server at that address/)).toBeTruthy();
+  expect(say).toHaveBeenCalledWith("GitHub: Failing");
 });

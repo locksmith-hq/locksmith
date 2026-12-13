@@ -1406,7 +1406,7 @@ export function Console() {
                   ) : page === "projects" ? (
                     <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
                   ) : page === "environments" ? (
-                    <Environments env={route[1]} secrets={db.secrets} setSecrets={db.setSecrets} />
+                    <Environments env={route[1]} tab={route[2]} secrets={db.secrets} setSecrets={db.setSecrets} />
                   ) : page === "settings" ? (
                     <Settings
                       key={ws.name}

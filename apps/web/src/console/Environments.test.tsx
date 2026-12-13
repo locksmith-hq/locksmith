@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import * as seed from "./data";
 import { Environments, envName } from "./Environments";
@@ -33,17 +33,28 @@ it("shows one environment's projects with counts", () => {
     expect(screen.getByRole("link", { name: p.id })).toBeTruthy();
 });
 
-it("renames an environment everywhere from the page's menu", () => {
+it("saves a new name and production mark from the Settings tab", async () => {
   const env = "staging";
   const before = seed.projects.filter((p) => p.envs.includes(env)).map((p) => p.id);
-  render(<Environments env={env} secrets={seed.secrets} />);
-  fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${env}` }), { key: "Enter" });
-  fireEvent.click(screen.getByRole("menuitem", { name: "Rename environment" }));
-  const dialog = screen.getByRole("dialog", { name: `Rename ${env}` });
-  fireEvent.change(within(dialog).getByLabelText("New name"), { target: { value: "Pre Prod" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
-  for (const id of before) expect(seed.projects.find((p) => p.id === id)!.envs).toContain("pre-prod");
-  expect(seed.defaults.envs.some((e) => e.name === "pre-prod")).toBe(true);
+  render(<Environments env={env} tab="settings" secrets={seed.secrets} />);
+  expect(screen.getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBeTruthy();
+  const save = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Pre Prod" } });
+  fireEvent.click(screen.getByRole("switch", { name: "Production" }));
+  fireEvent.click(save);
+  await waitFor(() => expect(seed.defaults.envs.some((e) => e.name === "pre-prod" && e.production)).toBe(true));
+  for (const id of before) {
+    const p = seed.projects.find((x) => x.id === id)!;
+    expect(p.envs).toContain("pre-prod");
+    expect(p.prod).toContain("pre-prod");
+  }
+});
+
+it("keeps Link projects on the Projects tab only", () => {
+  render(<Environments env="production" tab="settings" secrets={seed.secrets} />);
+  expect(screen.queryByRole("button", { name: "Link projects" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Delete environment" })).toBeTruthy();
 });
 
 it("links projects that lack the environment", () => {

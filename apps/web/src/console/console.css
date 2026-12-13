@@ -419,8 +419,8 @@ main select[aria-hidden="true"] { min-width: 0; }
 .heat-cell:hover { outline: 2px solid var(--foreground); outline-offset: 1px; }
 .heat-axis span:not(.heat-day) { font-size: 11px; color: var(--muted-foreground); }
 
-/* Locksmith Onboard (Onboarding.tsx): a panel at the bottom right of every page that folds into a ring. */
-.onb, .onb-pill { gap: 8px; border-radius: 999px; padding-inline: 10px 12px; box-shadow: var(--shadow-md); animation: onb-pill-in 260ms var(--ease-out, ease-out) both; }
+/* Locksmith Setup (Onboarding.tsx): a panel at the bottom right of every page that folds into a ring. */
+.onb, .onb-pill { position: fixed; right: 20px; bottom: 20px; z-index: 40; }
 .onb {
   width: min(288px, calc(100vw - 32px)); overflow: hidden; padding: 12px 12px 10px; border: 1px solid var(--border);
   border-radius: 16px; background: color-mix(in oklab, var(--card) 92%, transparent); backdrop-filter: blur(10px);

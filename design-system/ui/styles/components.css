@@ -508,10 +508,28 @@
 
 /* Reduced motion, loaders: nothing turns or travels. Each holds one still picture and breathes, so it still
    reads as working. Last in the file so it wins over the rules above. */
+/* Tour (src/tour): the card next to a spotlit element. */
+.ls-tour {
+  width: min(300px, calc(100vw - 32px)); padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px;
+  background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-lg);
+  animation: ls-tour-in var(--duration-slow, 240ms) var(--ease-out, ease-out) both;
+}
+.ls-tour-head { display: flex; align-items: center; justify-content: space-between; margin: -4px -6px 4px 0; }
+.ls-tour-count { font: 11px var(--font-mono); letter-spacing: 0.04em; color: var(--brand); font-variant-ligatures: none; }
+.ls-tour-title { font-size: 14px; font-weight: 600; line-height: 1.3; }
+.ls-tour-body { margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--muted-foreground); }
+.ls-tour-bar { display: flex; gap: 3px; margin-top: 12px; }
+.ls-tour-bar span { flex: 1; height: 2px; border-radius: 2px; background: var(--input); transition: background var(--duration-slow, 240ms); }
+.ls-tour-bar span[data-on] { background: var(--brand); }
+.ls-tour-foot { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+/* The spotlit part gets a brand ring, drawn on the cut-out's own outline. */
+.react-joyride__spotlight path + path { opacity: 1 !important; fill: transparent; stroke: var(--brand); stroke-width: 2; }
+@keyframes ls-tour-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
 @media (prefers-reduced-motion: reduce) {
   [data-slot="spinner"], .ls-loader:not([data-done]) .ls-vault-mark, .ls-tumblers, [data-slot="progress"][data-state="indeterminate"] [data-slot="progress-indicator"] { animation: ls-breathe 2s var(--ease-in-out) infinite !important; }
   .ls-tumblers i { transform: none; background: var(--brand); }
   .ls-vault-mark[data-animated] :is(.ls-vm-ring, .ls-vm-inner, .ls-vm-bolts, .ls-vm-bolt), .ls-loader .ls-vault-mark :is(.ls-vm-ring, .ls-vm-bolt) { animation: none !important; }
   [data-slot="progress"][data-state="indeterminate"] [data-slot="progress-indicator"] { margin-inline: auto; transform: none !important; }
+  .ls-tour { animation: none; }
 }
 }

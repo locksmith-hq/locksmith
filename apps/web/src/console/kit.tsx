@@ -147,7 +147,12 @@ export const Head = ({ title, sub, children }: { title: string; sub?: ReactNode;
   const repeats = tabs?.some((t) => t.toLowerCase() === title.toLowerCase());
   return (
     <PageHeader title={repeats ? undefined : title} level={tabs ? 2 : 1} lede={sub}>
-      {children}
+      {/* One box for the actions, so a setup tour can point at them. */}
+      {children && (
+        <span data-tour="actions" className="inline-flex flex-wrap items-center gap-3">
+          {children}
+        </span>
+      )}
     </PageHeader>
   );
 };

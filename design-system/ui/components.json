@@ -88,6 +88,7 @@
   "toggle": "Toggle, from shadcn/ui.",
   "toggle-group": "ToggleGroup, from shadcn/ui.",
   "tooltip": "Tooltip, from shadcn/ui.",
+  "tour": "Tour: a guided walk through a page that spotlights one element at a time, built on react-joyride (MIT).",
   "tumblers": "the Tumblers component.",
   "upgrade-notice": "UpgradeNotice: stands in place of a page or section the plan does not include, built on EmptyState.",
   "wordmark": "the Wordmark component."

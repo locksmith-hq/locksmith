@@ -69,6 +69,7 @@ import {
   CommandShortcut,
 } from "@locksmith-hq/ui/command";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import { Tour } from "@locksmith-hq/ui/tour";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { CopyableId } from "@locksmith-hq/ui/copyable-id";
 import { DataTable } from "@locksmith-hq/ui/data-table";
@@ -400,6 +401,30 @@ function ConfirmDemo() {
         This deletes 8 secrets and revokes 3 grants. It cannot be undone.
       </ConfirmDialog>
     </Row>
+  );
+}
+
+function TourDemo() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex items-center gap-3">
+      <Button variant="outline" data-tour="demo-start" onClick={() => setOpen(true)}>
+        Show me
+      </Button>
+      <Badge data-tour="demo-badge">Production</Badge>
+      <Tour
+        open={open}
+        onClose={() => setOpen(false)}
+        steps={[
+          {
+            target: '[data-tour="demo-start"]',
+            title: "Start here",
+            body: "Each step spotlights one part of the page.",
+          },
+          { target: '[data-tour="demo-badge"]', title: "Production", body: "Back and Next move between steps." },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -1589,6 +1614,7 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     "AlertDialog with one addition: for the worst actions, the person types the name first.",
     <ConfirmDemo />,
   ],
+  tour: ["A guided walk through a page: one spotlit element at a time, with a short note.", <TourDemo />],
   sheet: [
     "Detail beside the list, without leaving it.",
     <Sheet>

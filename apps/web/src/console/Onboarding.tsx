@@ -1,11 +1,13 @@
 // "Locksmith Setup": the first steps of a workspace, in a small panel at the bottom right of every page for its
 // owners and admins. It folds into a ring that shows how far they got, and it can be turned off for good. Each step
 // ticks itself from what the workspace already holds (setupOf in Dashboard.tsx), so there is nothing to mark by hand.
+// A step's button opens its page and walks through it with the kit's Tour: one spotlit part at a time, with a note.
 import { Check, X } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { ProgressRing } from "@locksmith-hq/ui/progress";
-import { useEffect, useRef, useState, type AnimationEvent } from "react";
+import { Tour, type TourStep } from "@locksmith-hq/ui/tour";
+import { useEffect, useRef, useState, type AnimationEvent, type CSSProperties } from "react";
 import { setupOf, type SetupStep } from "./Dashboard";
 import { useClients } from "./pages/platform-store";
 import { useLocked } from "./plans";
@@ -18,6 +20,8 @@ export type OnboardingState = "open" | "folded" | "off";
 const KEY = "locksmith.console.onboarding";
 // The steps already seen done, so a step that got done since is the one that animates.
 const SEEN = "locksmith.console.onboarding-seen";
+// The workspaces whose audit log the viewer has opened.
+const AUDIT = "locksmith.console.audit-seen";
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -44,14 +48,36 @@ function setOnboardingState(workspace: string, state: OnboardingState) {
   keep(KEY, { ...read<Record<string, OnboardingState>>(KEY, {}), [workspace]: state });
 }
 
-/** The workspace's steps, from the same facts as the Home page. */
-export function useOnboardingSteps(i: { secrets: Secret[]; agents: Agent[]; members: Member[]; org: boolean }) {
+/** The workspace's setup steps, from what it holds. */
+export function useOnboardingSteps(i: {
+  workspace: string;
+  secrets: Secret[];
+  agents: Agent[];
+  sessions: number;
+  members: Member[];
+  org: boolean;
+}) {
   const [clients] = useClients();
   const noSso = useLocked("sso");
+  const [auditSeen, setAuditSeen] = useState(() => read<string[]>(AUDIT, []).includes(i.workspace));
+  useEffect(() => {
+    const look = () => {
+      const seen = read<string[]>(AUDIT, []);
+      if (!location.hash.startsWith("#/activity")) return setAuditSeen(seen.includes(i.workspace));
+      if (!seen.includes(i.workspace)) keep(AUDIT, [...seen, i.workspace]);
+      setAuditSeen(true);
+    };
+    look();
+    addEventListener("hashchange", look);
+    return () => removeEventListener("hashchange", look);
+  }, [i.workspace]);
   return setupOf({
+    projects: seed.projects,
     secrets: i.secrets,
     agents: i.agents,
     clients: clients.length,
+    sessions: i.sessions,
+    connections: seed.connections.length,
     members: i.members,
     scopeGrants: seed.agentScopeGrants.length,
     org: i.org && !seed.signInRules.personal,
@@ -59,20 +85,77 @@ export function useOnboardingSteps(i: { secrets: Secret[]; agents: Agent[]; memb
     canSend: seed.signInRules.canSend,
     sso: !noSso,
     ssoLogin: seed.account.login.kind === "sso",
+    auditSeen,
   });
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
 
-// The panel is small, so each step gets a few words and a one-word action; the page it opens explains the rest.
-const SHORT: Record<string, [string, string]> = {
-  secret: ["Add a secret", "Add"],
-  connect: ["Connect an AI tool", "Connect"],
-  access: ["Give an agent access", "Grant"],
-  invite: ["Invite a user", "Invite"],
-  "sign-in": ["Turn on 2FA or SSO", "Set up"],
+// The page's header (what it is) and its main actions (what to do), the same on every page.
+const HEAD = 'main [data-slot="page-header"]';
+const ACT = 'main [data-tour="actions"]';
+const at = (target: string, title: string, body: string): TourStep => ({ target, title, body });
+
+/** What each step's tour points at on its page, in a few words each. */
+export const TOURS: Record<string, TourStep[]> = {
+  project: [
+    at(HEAD, "Projects", "One project per app or service. Each keeps its secrets apart."),
+    at(ACT, "New project", "Create one. It gets your default environments."),
+  ],
+  environments: [
+    at(HEAD, "Environments", "Every new project gets these."),
+    at(ACT, "Production", "Open one to mark it as production. Agents then need an owner's say to use it."),
+  ],
+  secret: [
+    at(HEAD, "Secrets", "Values are sealed in your browser. The server never reads them."),
+    at(ACT, "Add a secret", "Paste a value or import a .env file."),
+  ],
+  connect: [
+    at(HEAD, "AI tools", "Connect Claude, Cursor or any MCP client."),
+    at(ACT, "Connect", "Pick your tool and follow its steps."),
+  ],
+  access: [
+    at(HEAD, "Grants", "A grant says which secrets an agent may use, and for how long."),
+    at(ACT, "Give access", "Pick agents, then keys, environments or whole projects."),
+  ],
+  call: [
+    at(HEAD, "Sessions", "The gateway makes the call for the agent. It never sees the value."),
+    at("main table", "Every call", "Each session lands here. Revoke it at any time."),
+  ],
+  sync: [
+    at(HEAD, "Connections", "Sync secrets to the services that run your code."),
+    at(ACT, "Add a connection", "Pick a service. It is tested before it is saved."),
+  ],
+  invite: [
+    at(HEAD, "Users", "Everyone who can sign in to this workspace."),
+    at(ACT, "Invite", "Send an invite link with a role."),
+  ],
+  "sign-in": [
+    at(HEAD, "Sign-in", "Rules for everyone who signs in to this workspace."),
+    at('main [role="switch"]', "Turn it on", "Require it here."),
+  ],
+  audit: [
+    at(HEAD, "Audit log", "Every change and every agent call. Any edit to the log shows."),
+    at("main table, main ol", "Each event", "Filter by user, agent or area."),
+  ],
 };
-const short = (s: SetupStep) => SHORT[s.id] ?? [s.title, s.action];
+
+/** The setup in short chapters, shown one at a time: a few steps each, so the list never gets long. */
+export const CHAPTERS: { name: string; steps: string[] }[] = [
+  { name: "Getting started", steps: ["project", "environments", "secret"] },
+  { name: "Connect your agents", steps: ["connect", "access", "call"] },
+  { name: "Run it as a team", steps: ["sync", "invite", "sign-in", "audit"] },
+];
+// The chapter the panel shows in each workspace, so a finished one stays on screen until its owner moves on.
+const CHAPTER = "locksmith.console.setup-chapter";
+
+/** The chapters of these steps, each with only the steps this workspace has. */
+export function chaptersOf(steps: SetupStep[]) {
+  return CHAPTERS.map((c) => ({
+    name: c.name,
+    steps: c.steps.flatMap((id) => steps.filter((s) => s.id === id)),
+  })).filter((c) => c.steps.length > 0);
+}
 
 export function Onboarding({
   workspace,
@@ -91,12 +174,39 @@ export function Onboarding({
   const [never, setNever] = useState(false);
   const seen = useRef(new Set(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []));
   const [fresh, setFresh] = useState<string[]>([]);
+  // The step whose tour is running, if any.
+  const [touring, setTouring] = useState<string | null>(null);
   const done = steps.filter((s) => s.done).length;
   const all = done === steps.length;
-  const next = steps.find((s) => !s.done);
+  // It stays until most of the setup is done; from then on it can be finished.
+  const most = done >= Math.ceil(steps.length * 0.8);
+  const chapters = chaptersOf(steps);
+  const firstOpen = Math.max(
+    0,
+    chapters.findIndex((c) => c.steps.some((s) => !s.done)),
+  );
+  const [picked, setPicked] = useState<number | undefined>(() => read<Record<string, number>>(CHAPTER, {})[workspace]);
+  // The stored chapter until it is finished and its owner moves on; never one past the first that is still open.
+  const at = Math.min(picked ?? firstOpen, chapters.length - 1, all ? chapters.length - 1 : firstOpen);
+  const chapter = chapters[at] ?? { name: "", steps: [] };
+  // The first visit pins the chapter it opens on, so finishing it shows its end before the next one.
+  useEffect(() => {
+    if (picked !== undefined) return;
+    keep(CHAPTER, { ...read<Record<string, number>>(CHAPTER, {}), [workspace]: firstOpen });
+    setPicked(firstOpen);
+  }, [picked, firstOpen, workspace]);
+  const chapterDone = chapter.steps.every((s) => s.done);
+  const moveOn = () => {
+    const to = chapters.findIndex((c, k) => k > at && c.steps.some((s) => !s.done));
+    const n = to < 0 ? chapters.length - 1 : to;
+    keep(CHAPTER, { ...read<Record<string, number>>(CHAPTER, {}), [workspace]: n });
+    setPicked(n);
+  };
+  const next = chapter.steps.find((s) => !s.done);
 
   useEffect(() => {
     setState(onboardingState(workspace));
+    setPicked(read<Record<string, number>>(CHAPTER, {})[workspace]);
     seen.current = new Set(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []);
   }, [workspace]);
   const box = useRef<HTMLElement | null>(null);
@@ -138,8 +248,43 @@ export function Onboarding({
     if (e.target === e.currentTarget && leaving) go(leaving);
   };
 
+  const tour = (
+    <Tour
+      key={touring ?? "none"}
+      open={touring !== null}
+      steps={(touring && TOURS[touring]) || []}
+      onClose={() => setTouring(null)}
+    />
+  );
+  const show = (s: SetupStep) => {
+    if (location.hash !== s.href) location.hash = s.href;
+    // Start once the page has loaded and its first spotlit part is on screen, so the tour never points at a skeleton.
+    const first = TOURS[s.id]?.[0]?.target;
+    const until = Date.now() + 5000;
+    const ready = () => {
+      const el = first ? document.querySelector(first) : null;
+      const busy = document.querySelector('main[aria-busy="true"]');
+      if ((el && !busy && el.getBoundingClientRect().height > 0) || Date.now() > until) setTouring(s.id);
+      else requestAnimationFrame(ready);
+    };
+    requestAnimationFrame(ready);
+  };
+
   if (state === "off") return null;
-  const label = `${done} of ${steps.length} onboarding steps done`;
+  // The ring follows the open chapter, and turns from brand to green as the chapter gets done.
+  const inChapter = chapter.steps.filter((x) => x.done).length;
+  const share = chapter.steps.length ? inChapter / chapter.steps.length : 1;
+  const label = `${inChapter} of ${chapter.steps.length} steps of ${chapter.name} done`;
+  const ring = (size: number) => (
+    <ProgressRing
+      value={share * 100}
+      size={size}
+      label={label}
+      style={
+        { "--tone": `color-mix(in oklab, var(--live) ${Math.round(share * 100)}%, var(--brand))` } as CSSProperties
+      }
+    />
+  );
 
   if (state === "folded")
     return (
@@ -153,82 +298,114 @@ export function Onboarding({
         aria-label={`Open Locksmith Setup, ${label}`}
         onClick={() => go("open")}
       >
-        <ProgressRing value={(done / steps.length) * 100} size={18} label={label} tone={all ? "live" : undefined} />
+        {ring(18)}
         <span className="onb-pill-name">Setup</span>
         <span className="onb-count">
-          {done}/{steps.length}
+          {inChapter}/{chapter.steps.length}
         </span>
       </Button>
     );
 
   return (
-    <aside
-      ref={box}
-      className="onb"
-      aria-labelledby="onb-title"
-      data-leaving={leaving ?? undefined}
-      data-all={all || undefined}
-      onAnimationEnd={ended}
-    >
-      <div className="onb-scan" aria-hidden="true" />
-      <header className="onb-head">
-        <span className="onb-ring">
-          <ProgressRing value={(done / steps.length) * 100} size={28} label={label} tone={all ? "live" : undefined} />
-        </span>
-        <span className="onb-titles">
-          <h2 id="onb-title">Locksmith Setup</h2>
-          <span className="onb-sub">{all ? "All set" : `${done} of ${steps.length} done`}</span>
-        </span>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="onb-close"
-          aria-label={never ? "Close Locksmith Setup for good" : "Close Locksmith Setup"}
-          title={never ? "Close for good" : "Close"}
-          onClick={() => leave(never ? "off" : "folded")}
-        >
-          <X />
-        </Button>
-      </header>
-      <ol className="onb-steps">
-        {steps.map((s, i) => (
-          <li
-            key={s.id}
-            className="onb-step"
-            data-done={s.done || undefined}
-            data-next={s === next || undefined}
-            data-fresh={fresh.includes(s.id) || undefined}
+    <>
+      {tour}
+      <aside
+        ref={box}
+        className="onb"
+        aria-labelledby="onb-title"
+        data-leaving={leaving ?? undefined}
+        data-all={all || undefined}
+        onAnimationEnd={ended}
+      >
+        <div className="onb-scan" aria-hidden="true" />
+        <header className="onb-head">
+          <span className="onb-ring">{ring(28)}</span>
+          <span className="onb-titles">
+            <h2 id="onb-title">Locksmith Setup</h2>
+            <span className="onb-sub">{all ? "All set" : chapter.name}</span>
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="onb-close"
+            aria-label={never ? "Close Locksmith Setup for good" : "Close Locksmith Setup"}
+            title={never ? "Close for good" : "Close"}
+            onClick={() => leave(never ? "off" : "folded")}
           >
-            <span className="onb-mark" aria-hidden="true">
-              {s.done ? <Check /> : two(i + 1)}
+            <X />
+          </Button>
+        </header>
+        <div className="onb-chapters" aria-label={`Chapter ${at + 1} of ${chapters.length}`} role="img">
+          {chapters.map((c, k) => (
+            <span
+              key={c.name}
+              title={c.name}
+              data-done={c.steps.every((x) => x.done) || undefined}
+              data-here={k === at || undefined}
+            />
+          ))}
+        </div>
+        {chapterDone ? (
+          <div className="onb-cleared" data-all={all || undefined}>
+            <span className="onb-cleared-mark" aria-hidden="true">
+              <Check />
             </span>
-            <span className="onb-step-body">
-              <span className="onb-step-title" title={s.title}>
-                {short(s)[0]}
-                {s.done && <span className="sr-only"> (done)</span>}
-              </span>
+            <span className="onb-cleared-text">
+              <strong>{all ? "Setup complete" : `${chapter.name} done`}</strong>
+              {!all && chapters[at + 1] && <span>Next: {chapters[at + 1]!.name}</span>}
             </span>
-            {!s.done && (
-              <Button asChild variant={s === next ? "default" : "ghost"} size="xs" className="onb-go">
-                <a href={s.href} aria-label={s.action}>
-                  {short(s)[1]}
-                </a>
+            {!all && (
+              <Button size="xs" onClick={moveOn}>
+                Continue
               </Button>
             )}
-          </li>
-        ))}
-      </ol>
-      <footer className="onb-foot">
-        <label className="onb-never">
-          <Checkbox checked={never} onCheckedChange={(c) => setNever(c === true)} />
-          Don't show again
-        </label>
-        {all && (
-          <Button size="sm" onClick={() => leave("off")}>
-            Finish
-          </Button>
+          </div>
+        ) : (
+          <ol className="onb-steps" key={chapter.name}>
+            {chapter.steps.map((s, i) => (
+              <li
+                key={s.id}
+                className="onb-step"
+                data-done={s.done || undefined}
+                data-next={s === next || undefined}
+                data-fresh={fresh.includes(s.id) || undefined}
+              >
+                <span className="onb-mark" aria-hidden="true">
+                  {s.done ? <Check /> : two(i + 1)}
+                </span>
+                <span className="onb-step-body">
+                  <span className="onb-step-title" title={s.title}>
+                    {s.title}
+                    {s.done && <span className="sr-only"> (done)</span>}
+                  </span>
+                </span>
+                {!s.done && (
+                  <Button
+                    variant={s === next ? "default" : "ghost"}
+                    size="xs"
+                    className="onb-go"
+                    aria-label={`${s.action}: ${s.title}`}
+                    onClick={() => show(s)}
+                  >
+                    {s.action}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ol>
         )}
-      </footer>
-    </aside>
+        <footer className="onb-foot">
+          <label className="onb-never">
+            <Checkbox checked={never} onCheckedChange={(c) => setNever(c === true)} />
+            Don't show again
+          </label>
+          {(all || (most && at === chapters.length - 1)) && (
+            <Button size="sm" onClick={() => leave("off")}>
+              Finish
+            </Button>
+          )}
+        </footer>
+      </aside>
+    </>
   );
 }

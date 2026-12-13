@@ -113,6 +113,7 @@ const GROUPS: [string, string[]][] = [
       "row-actions",
       "command",
       "tooltip",
+      "tour",
     ],
   ],
   ["Navigation", ["sidebar", "tabs", "page-tabs", "breadcrumb", "pagination", "stepper", "step-list", "link"]],

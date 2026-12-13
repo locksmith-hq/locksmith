@@ -10,7 +10,6 @@ import {
   CommandList,
 } from "@locksmith-hq/ui/command";
 import { Button } from "@locksmith-hq/ui/button";
-import { Kbd } from "@locksmith-hq/ui/kbd";
 import { Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { matchScore, valueOf, type Entry } from "./page-search";
@@ -40,8 +39,8 @@ export function PageSearch({ entries }: { entries: Entry[] }) {
   return (
     <>
       <Button
-        variant="outline"
-        size="sm"
+        variant="ghost"
+        size="icon-sm"
         type="button"
         className="page-search"
         aria-label="Search pages and settings"
@@ -50,8 +49,6 @@ export function PageSearch({ entries }: { entries: Entry[] }) {
         onClick={() => setOpen(true)}
       >
         <Search aria-hidden="true" />
-        <span className="page-search-label">Search</span>
-        <Kbd className="page-search-key">{key}</Kbd>
       </Button>
       <CommandDialog
         open={open}

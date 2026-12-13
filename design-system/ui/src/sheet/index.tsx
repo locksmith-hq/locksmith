@@ -85,11 +85,15 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
  * The part of a side panel that scrolls, between `SheetHeader` and `SheetFooter`, which stay put. It scrolls down
  * only: content never makes the panel scroll sideways, and long text wraps.
  */
+// pt-1 leaves room for the focus ring of a field at the very top, which the scrolling box would otherwise cut.
 function SheetBody({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-body"
-      className={cn("min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pb-4 wrap-break-word", className)}
+      className={cn(
+        "min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-1 pb-4 wrap-break-word",
+        className,
+      )}
       {...props}
     />
   );

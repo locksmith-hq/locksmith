@@ -1544,7 +1544,14 @@ function OnboardingDock({
   db: Db;
   onHeight: (px: number) => void;
 }) {
-  const steps = useOnboardingSteps({ secrets: db.secrets, agents: db.agents, members: seed.members, org });
+  const steps = useOnboardingSteps({
+    workspace,
+    secrets: db.secrets,
+    agents: db.agents,
+    sessions: db.sessions.length,
+    members: seed.members,
+    org,
+  });
   return <Onboarding workspace={workspace} steps={steps} onHeight={onHeight} />;
 }
 

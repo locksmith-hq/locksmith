@@ -3,7 +3,7 @@
 //!
 //! The mirror reads `GET {registry}/v0.1/servers?limit=100&version=latest&cursor=…` page by page, keeps each active
 //! latest server that has an `https` streamable HTTP endpoint (no URL template), and writes it by name. A server
-//! missing from a complete walk gets `removed_at`. Icons are fetched only when their address changed, from public
+//! missing from a complete walk gets `removed_at`. Missing icons are fetched a batch per run, from public
 //! addresses only (every resolved address is checked, so a name that points inside is refused), and kept only when
 //! their bytes are PNG, JPEG or WebP of at most 64 KB; the API serves them as data URLs, so the console never loads a
 //! third party's URL and a hostile SVG cannot run.
@@ -60,10 +60,9 @@ pub struct Entry {
 
 #[derive(Deserialize)]
 struct Page {
-    #[serde(default)]
+    // Both required: a 200 with another shape (an error page, a format change) is not an empty registry.
     servers: Vec<Item>,
-    #[serde(default)]
-    metadata: Option<Metadata>,
+    metadata: Metadata,
 }
 
 #[derive(Deserialize)]
@@ -155,6 +154,17 @@ fn https(url: &str) -> Option<String> {
         && url.len() > "https://".len()
         && !url.contains(|c: char| c.is_whitespace() || c == '{' || c == '}'))
     .then(|| url.to_owned())
+}
+
+/// An address whose host is a name, or a public IP. An IP literal is never looked up, so the resolver that refuses
+/// private answers never sees it: it is checked here.
+fn public_host(url: &str) -> bool {
+    match url::Url::parse(url).ok().as_ref().and_then(url::Url::host) {
+        Some(url::Host::Domain(_)) => true,
+        Some(url::Host::Ipv4(ip)) => ls_oidc_verify::issuers::address_allowed(ip.into(), false),
+        Some(url::Host::Ipv6(ip)) => ls_oidc_verify::issuers::address_allowed(ip.into(), false),
+        None => false,
+    }
 }
 
 /// Trim, drop control characters and cut to `max` characters.
@@ -251,7 +261,10 @@ fn entry(item: Item) -> Option<Entry> {
             .map(|d| text(d, 300))
             .filter(|d| !d.is_empty()),
         header: header.map(|h| h.name),
-        icon_src: icons.first().and_then(|i| https(&i.src)),
+        icon_src: icons
+            .first()
+            .and_then(|i| https(&i.src))
+            .filter(|u| public_host(u)),
         updated_at,
         name: s.name,
     })
@@ -287,10 +300,7 @@ fn any_uuid(e: &Entry) -> bool {
 /// One page of the registry: the servers it keeps and the cursor of the next page.
 pub fn parse_page(body: &[u8]) -> Result<(Vec<Entry>, Option<String>), serde_json::Error> {
     let page: Page = serde_json::from_slice(body)?;
-    let next = page
-        .metadata
-        .and_then(|m| m.next_cursor)
-        .filter(|c| !c.is_empty());
+    let next = page.metadata.next_cursor.filter(|c| !c.is_empty());
     Ok((
         page.servers
             .into_iter()
@@ -327,8 +337,9 @@ pub fn publisher(name: &str) -> String {
     ns.split('.').rev().collect::<Vec<_>>().join(".")
 }
 
-/// Write one walk's servers. With `complete`, a live server the walk did not see gets `removed_at`. Returns the
-/// keys whose icon address is new or changed, so their icons can be fetched.
+/// Write one walk's servers. With `complete`, a live server the walk did not see gets `removed_at`, unless the walk
+/// kept under half of the live servers (a registry that answered oddly is not a registry that emptied). Returns up
+/// to [`ICONS_PER_RUN`] live servers whose icon is still missing, least recently tried first, marked as tried.
 pub async fn store(
     db: &Database,
     entries: Vec<Entry>,
@@ -337,18 +348,10 @@ pub async fn store(
     db.without_org(move |c| {
         Box::pin(async move {
             let mut seen = BTreeSet::new();
-            let mut fetch = Vec::new();
             for e in entries {
                 if !seen.insert(e.key.clone()) {
                     continue;
                 }
-                let old: Option<Option<String>> = sql::query_scalar(
-                    "SELECT icon_src FROM mcp_registry_servers WHERE key = $1",
-                )
-                .bind(&e.key)
-                .fetch_optional(&mut *c)
-                .await?;
-                let icon_changed = old.as_ref().is_none_or(|o| *o != e.icon_src);
                 sql::query(
                     "INSERT INTO mcp_registry_servers (key, name, title, description, version, url, website_url, \
                        repository_url, header, header_secret, header_hint, icon_src, registry_updated_at) \
@@ -362,6 +365,8 @@ pub async fn store(
                               THEN NULL ELSE mcp_registry_servers.icon END, \
                        icon_type = CASE WHEN mcp_registry_servers.icon_src IS DISTINCT FROM excluded.icon_src \
                               THEN NULL ELSE mcp_registry_servers.icon_type END, \
+                       icon_tried_at = CASE WHEN mcp_registry_servers.icon_src IS DISTINCT FROM excluded.icon_src \
+                              THEN NULL ELSE mcp_registry_servers.icon_tried_at END, \
                        registry_updated_at = excluded.registry_updated_at, mirrored_at = now(), removed_at = NULL",
                 )
                 .bind(&e.key)
@@ -379,11 +384,13 @@ pub async fn store(
                 .bind(e.updated_at)
                 .execute(&mut *c)
                 .await?;
-                if let (true, Some(src)) = (icon_changed, e.icon_src) {
-                    fetch.push((e.key, src));
-                }
             }
-            if complete {
+            let live: i64 = sql::query_scalar(
+                "SELECT count(*) FROM mcp_registry_servers WHERE removed_at IS NULL",
+            )
+            .fetch_one(&mut *c)
+            .await?;
+            if complete && (seen.len() as i64) * 2 >= live {
                 let keys: Vec<String> = seen.into_iter().collect();
                 sql::query(
                     "UPDATE mcp_registry_servers SET removed_at = now() \
@@ -393,6 +400,16 @@ pub async fn store(
                 .execute(&mut *c)
                 .await?;
             }
+            let fetch: Vec<(String, String)> = sql::query_as(
+                "UPDATE mcp_registry_servers SET icon_tried_at = now() WHERE key IN ( \
+                   SELECT key FROM mcp_registry_servers \
+                   WHERE removed_at IS NULL AND icon IS NULL AND icon_src IS NOT NULL \
+                   ORDER BY icon_tried_at NULLS FIRST, key LIMIT $1) \
+                 RETURNING key, icon_src",
+            )
+            .bind(ICONS_PER_RUN as i64)
+            .fetch_all(&mut *c)
+            .await?;
             Ok(fetch)
         })
     })
@@ -475,7 +492,7 @@ impl Mirror {
         let fetch = store(&self.db, entries, complete)
             .await
             .map_err(|_| "store failed")?;
-        for (key, src) in fetch.into_iter().take(ICONS_PER_RUN) {
+        for (key, src) in fetch {
             if let Some(bytes) = fetch_icon(icons, &src).await {
                 let _ = store_icon(&self.db, key, src, bytes).await;
             }
@@ -530,6 +547,8 @@ pub fn icon_client() -> Option<reqwest::Client> {
     ls_http::builder()
         .ok()?
         .https_only(true)
+        // A redirect could lead to an IP literal, which the resolver never sees.
+        .redirect(reqwest::redirect::Policy::none())
         .dns_resolver(Arc::new(PublicOnly))
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
@@ -539,6 +558,9 @@ pub fn icon_client() -> Option<reqwest::Client> {
 }
 
 async fn fetch_icon(client: &reqwest::Client, src: &str) -> Option<Vec<u8>> {
+    if !public_host(src) {
+        return None;
+    }
     let resp = client.get(src).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
@@ -688,5 +710,52 @@ mod tests {
             assert!(!answers_public(&[public, bad]));
         }
         assert!(!answers_public(&[]));
+    }
+
+    #[test]
+    fn a_page_of_another_shape_is_an_error_not_an_empty_registry() {
+        for body in [
+            &b"{}"[..],
+            br#"{"servers":[]}"#,
+            br#"{"metadata":{}}"#,
+            br#"{"error":"busy"}"#,
+        ] {
+            assert!(
+                parse_page(body).is_err(),
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
+        assert_eq!(
+            parse_page(&page(serde_json::json!([]), None))
+                .unwrap()
+                .0
+                .len(),
+            0
+        );
+    }
+
+    #[test]
+    fn an_icon_at_a_private_ip_literal_is_not_kept() {
+        for bad in [
+            "https://10.0.0.5/i.png",
+            "https://[::1]/i.png",
+            "https://169.254.169.254/i.png",
+            "https://[fd00::1]/i.png",
+            "https://127.0.0.1:8443/i.png",
+        ] {
+            assert!(!public_host(bad), "{bad}");
+        }
+        for good in ["https://example.com/i.png", "https://93.184.215.14/i.png"] {
+            assert!(public_host(good), "{good}");
+        }
+        let body = page(
+            serde_json::json!([{ "server": { "name": "com.example/inside", "version": "1.0.0",
+                "icons": [{ "src": "https://10.0.0.5/i.png", "mimeType": "image/png" }],
+                "remotes": [{ "type": "streamable-http", "url": "https://example.com/mcp" }] } }]),
+            None,
+        );
+        let (found, _) = parse_page(&body).unwrap();
+        assert_eq!(found[0].icon_src, None);
     }
 }

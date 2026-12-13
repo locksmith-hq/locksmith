@@ -30,6 +30,8 @@ CREATE TABLE mcp_registry_servers (
     icon_src       text        CHECK (icon_src ~ '^https://[^\s]+$' AND length(icon_src) <= 2048),
     icon           bytea       CHECK (length(icon) <= 65536),
     icon_type      text        CHECK (icon_type IN ('image/png', 'image/jpeg', 'image/webp')),
+    -- When the mirror last tried to fetch the icon: missing icons are tried oldest try first, a batch per run.
+    icon_tried_at  timestamptz,
     registry_updated_at timestamptz,
     mirrored_at    timestamptz NOT NULL DEFAULT now(),
     removed_at     timestamptz,

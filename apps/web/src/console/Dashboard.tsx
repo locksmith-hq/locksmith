@@ -20,8 +20,6 @@ import { Stat } from "@locksmith-hq/ui/stat";
 import { blockOf } from "./AgentBlock";
 import { useEffect, useState } from "react";
 import { isLive, remote } from "./live";
-import { useClients } from "./pages/platform-store";
-import { useLocked } from "./plans";
 import * as seed from "./data";
 import type { Agent, Event, Member, Secret, Session } from "./data";
 
@@ -420,78 +418,6 @@ function BannerStack({ banners }: { banners: Banner[] }) {
   );
 }
 
-const HIDDEN = "locksmith.console.setup-hidden";
-const readHidden = (): string[] => {
-  try {
-    return JSON.parse(localStorage.getItem(HIDDEN) ?? "[]") as string[];
-  } catch {
-    return [];
-  }
-};
-
-/** The setup card: shown to owners and admins until every step is done or they hide it (per workspace, this browser). */
-function SetupCard({ steps, workspace }: { steps: SetupStep[]; workspace: string }) {
-  const [hidden, setHidden] = useState(readHidden);
-  const done = steps.filter((s) => s.done).length;
-  if (done === steps.length || hidden.includes(workspace)) return null;
-  const hide = () => {
-    const next = [...hidden, workspace];
-    try {
-      localStorage.setItem(HIDDEN, JSON.stringify(next));
-    } catch {
-      // private window: hidden for this page only
-    }
-    setHidden(next);
-  };
-  return (
-    <Card className="dash-setup" aria-labelledby="dash-setup-title">
-      <CardHeader>
-        <CardTitle id="dash-setup-title" role="heading" aria-level={2}>
-          Set up your workspace
-        </CardTitle>
-        <CardDescription>
-          {done} of {steps.length} done
-        </CardDescription>
-        <CardAction>
-          <Button variant="ghost" size="sm" onClick={hide}>
-            Hide
-          </Button>
-        </CardAction>
-        <Progress
-          className="dash-setup-progress"
-          value={(done / steps.length) * 100}
-          aria-label={`${done} of ${steps.length} setup steps done`}
-        />
-      </CardHeader>
-      <CardContent>
-        <ItemGroup>
-          {steps.map((s) => (
-            <Item key={s.id} size="sm" role="listitem" data-done={s.done || undefined} className="dash-setup-step">
-              <ItemMedia variant="icon" aria-hidden="true">
-                {s.done ? <Check /> : <Circle />}
-              </ItemMedia>
-              <ItemContent>
-                <ItemTitle>
-                  {s.title}
-                  {s.done && <span className="sr-only"> (done)</span>}
-                </ItemTitle>
-                <ItemDescription>{s.text}</ItemDescription>
-              </ItemContent>
-              {!s.done && (
-                <ItemActions>
-                  <Button asChild variant="outline" size="sm">
-                    <a href={s.href}>{s.action}</a>
-                  </Button>
-                </ItemActions>
-              )}
-            </Item>
-          ))}
-        </ItemGroup>
-      </CardContent>
-    </Card>
-  );
-}
-
 function useRecentRefusals(now: number) {
   const [got, setGot] = useState<{ events: Pick<Event, "at" | "outcome">[]; capped: boolean }>({
     events: isLive() ? [] : seed.events,
@@ -508,35 +434,15 @@ function useRecentRefusals(now: number) {
   return got;
 }
 
-export interface DashboardProps extends Omit<DashboardInput, "events" | "capped"> {
-  /** Owners and admins see the setup card; it reads the whole workspace, not only the project in scope. */
-  setup?: { workspace: string; org: boolean; secrets: Secret[] };
-}
+export type DashboardProps = Omit<DashboardInput, "events" | "capped">;
 
-export function Dashboard({ setup, ...props }: DashboardProps) {
+export function Dashboard(props: DashboardProps) {
   const recent = useRecentRefusals(props.now);
-  const [clients] = useClients();
-  const noSso = useLocked("sso");
   const d = dashboardOf({ ...props, ...recent });
-  const steps =
-    setup &&
-    setupOf({
-      secrets: setup.secrets,
-      agents: props.agents,
-      clients: clients.length,
-      members: props.members,
-      scopeGrants: seed.agentScopeGrants.length,
-      org: setup.org && !seed.signInRules.personal,
-      requireCode: seed.signInRules.require_email_code,
-      canSend: seed.signInRules.canSend,
-      sso: !noSso,
-      ssoLogin: seed.account.login.kind === "sso",
-    });
   const charts = d.charts;
   return (
     <div className="dash">
       <BannerStack banners={d.banners} />
-      {steps && <SetupCard steps={steps} workspace={setup.workspace} />}
       <div className="dash-stats">
         <Stat
           label="Live sessions"

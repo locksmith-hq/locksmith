@@ -24,7 +24,7 @@ import { ServerLogo } from "./mcp-logo";
 type Category = McpCatalogEntry["category"];
 
 /** The directory's groups, in the order the API sorts them. */
-export const CATEGORY_LABELS: Record<Category, string> = {
+const CATEGORY_LABELS: Record<Category, string> = {
   developer_tools: "Developer tools",
   data_and_analytics: "Data and analytics",
   payments: "Payments",
@@ -35,21 +35,13 @@ export const CATEGORY_LABELS: Record<Category, string> = {
 const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[];
 
 /** Whether an entry matches the search: its name, publisher, summary or category. */
-export const matches = (e: McpCatalogEntry, q: string) => {
+const matches = (e: McpCatalogEntry, q: string) => {
   const needle = q.trim().toLowerCase();
   if (!needle) return true;
   return [e.display_name, e.publisher, e.summary, CATEGORY_LABELS[e.category]].some((t) =>
     t.toLowerCase().includes(needle),
   );
 };
-
-/** How the gateway signs in to an entry, in a few words. */
-export const signInOf = (e: McpCatalogEntry) =>
-  e.oauth_only
-    ? "OAuth"
-    : e.auth === "none"
-      ? "No sign-in"
-      : `${e.credential_hint}, sent in the ${e.header ?? "Authorization"} header`;
 
 export function McpDirectory({
   catalog,
@@ -180,7 +172,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** One directory entry: what it does, how the gateway signs in, its links, and Connect. */
-export function ServerDetail({
+function ServerDetail({
   entry: e,
   connected,
   onBack,

@@ -86,9 +86,8 @@ test("planned products: one page per section, under their own list", () => {
 
 test("Administration: admin pages only for admins", () => {
   const labels = (isAdmin: boolean) => navModel(input({ isAdmin })).workspace.pages.map((p) => p.label);
-  expect(labels(false)).toEqual(["Integrations", "Connect AI tools"]);
+  expect(labels(false)).toEqual(["Connect AI tools"]);
   expect(labels(true)).toEqual([
-    "Integrations",
     "Connect AI tools",
     "User Management",
     "Projects",
@@ -233,4 +232,12 @@ test("Administration > Settings: one tab each for General, Sign-in, Single sign-
   expect(tabs("workspace", "Settings", { holds: false })).not.toContain("#/settings/holds");
   // Its Holds address then opens General, which the console draws.
   expect(where("settings/holds", { holds: false })).toEqual(["Administration", "Settings", "General"]);
+});
+
+test("Integrations is its own sidebar item under Notifications, at the same address", () => {
+  const n = navModel(input());
+  expect(n.top.map((t) => t.id)).toEqual(["home", "notifications", "integrations"]);
+  expect(n.workspace.pages.some((p) => p.id === "integrations")).toBe(false);
+  expect(at("integrations")?.section.href).toBe("#/integrations");
+  expect(at("integrations")?.product).toBeUndefined();
 });

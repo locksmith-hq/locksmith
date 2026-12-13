@@ -155,7 +155,6 @@ export function navModel({
     sections: [{ id, label, href: `#/${id}` }],
   });
   const wsPages = [
-    ws("integrations", "Integrations", "s_code"),
     ws("mcp", "Connect AI tools", "s_terminal"),
     ...(isAdmin
       ? [
@@ -181,10 +180,12 @@ export function navModel({
     top: [
       { id: "home", label: "Home", href: "#/home", icon: "grid" },
       { id: "notifications", label: "Notifications", href: "#/notifications", icon: "alert" },
+      // Connections every product uses, so not under Administration (its address is unchanged).
+      { id: "integrations", label: "Integrations", href: "#/integrations", icon: "s_code" },
     ],
     products: products.filter((p) => !p.planned).map(product),
     planned: products.filter((p) => p.planned).map(product),
-    workspace: { id: "workspace", name: "Administration", icon: "building", href: "#/integrations", pages: wsPages },
+    workspace: { id: "workspace", name: "Administration", icon: "building", href: "#/mcp", pages: wsPages },
     // One page, no tabs: its environments sit on it with its picture, description and delete.
     projectSettings:
       project && projectAdmin

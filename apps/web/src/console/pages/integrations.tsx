@@ -1,4 +1,4 @@
-// Administration > Integrations on a real workspace: every project's connections to other systems in one list. A
+// Integrations (its own sidebar item, under Notifications) on a real workspace: every project's connections to other systems in one list. A
 // connection belongs to its project (its sign-in secret is one of the project's secrets), so it is made and changed on
 // that project's Syncs page; this page shows them all and links there. Projects the viewer does not manage are left
 // out: the API refuses their connections.

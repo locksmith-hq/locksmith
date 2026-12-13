@@ -157,7 +157,7 @@ export function Onboarding({
       <div className="onb-scan" aria-hidden="true" />
       <header className="onb-head">
         <span className="onb-ring">
-          <ProgressRing value={(done / steps.length) * 100} size={48} label={label} tone={all ? "live" : undefined} />
+          <ProgressRing value={(done / steps.length) * 100} size={28} label={label} tone={all ? "live" : undefined} />
         </span>
         <span className="onb-titles">
           <h2 id="onb-title">Locksmith Onboard</h2>
@@ -193,7 +193,7 @@ export function Onboarding({
               </span>
             </span>
             {!s.done && (
-              <Button asChild variant={s === next ? "default" : "ghost"} size="sm" className="onb-go">
+              <Button asChild variant={s === next ? "default" : "ghost"} size="xs" className="onb-go">
                 <a href={s.href} aria-label={s.action}>
                   {short(s)[1]}
                 </a>

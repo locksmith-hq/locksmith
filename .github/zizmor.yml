@@ -22,3 +22,7 @@ rules:
     ignore:
       # image.yml publishes nothing (release.yml does, with no build cache); its npm cache only speeds the smoke test.
       - image.yml
+  unpinned-uses:
+    ignore:
+      # Owner-reviewed (CODEOWNERS): pinned in the owner's CODEOWNERS follow-up, not in an auto-merged PR.
+      - design-system-release.yml

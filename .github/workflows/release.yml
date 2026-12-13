@@ -190,7 +190,7 @@ jobs:
           trivy image --quiet --format sarif --output trivy.sarif --severity HIGH,CRITICAL "$ref"
           trivy image --quiet --severity CRITICAL --ignore-unfixed --exit-code 1 "$ref"
 
-      - uses: github/codeql-action/upload-sarif@ffc7fcb0bf2af26a8781c331b5da2f3c9cbe7a2e # v4.39.6
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: always() && hashFiles('trivy.sarif') != ''
         with:
           sarif_file: trivy.sarif

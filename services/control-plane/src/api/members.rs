@@ -860,9 +860,9 @@ const MAX_CANDIDATES: i32 = 10;
 const MAX_CANDIDATE_QUERY: usize = 100;
 
 /// `GET /v1/orgs/current/invite-candidates`: for an owner or admin choosing whom to invite, the users they already
-/// share another workspace with, and the addresses of this workspace's invites that lapsed unaccepted, whose name or
-/// email contains `q`. Members of the workspace are left out. Nobody else is listed, so the search never tells
-/// whether an address has an account.
+/// share another workspace with (one not deleted), and the addresses of this workspace's invites that expired unaccepted
+/// (not revoked, and with no open invite since), whose name or email contains `q`. Members of the workspace are left
+/// out. Nobody else is listed, so the search never tells whether an address has an account.
 #[utoipa::path(
     get,
     path = "/v1/orgs/current/invite-candidates",
@@ -896,8 +896,11 @@ pub async fn invite_candidates(
                        SELECT email, display_name AS name FROM invite_candidates($1, $2, $3) \
                        UNION ALL \
                        SELECT lower(i.email), NULL FROM invites i \
-                        WHERE i.org_id = $4 AND i.accepted_at IS NULL \
-                          AND (i.revoked_at IS NOT NULL OR i.expires_at <= now()) \
+                        WHERE i.org_id = $4 AND i.accepted_at IS NULL AND i.revoked_at IS NULL \
+                          AND i.expires_at <= now() \
+                          AND NOT EXISTS (SELECT 1 FROM invites o WHERE o.org_id = $4 \
+                                           AND lower(o.email) = lower(i.email) AND o.accepted_at IS NULL \
+                                           AND o.revoked_at IS NULL AND o.expires_at > now()) \
                           AND ($2 = '' OR strpos(lower(i.email), $2) > 0) \
                           AND NOT EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
                                            WHERE m.org_id = $4 AND lower(u.email) = lower(i.email)) \

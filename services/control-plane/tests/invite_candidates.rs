@@ -60,13 +60,22 @@ async fn an_owner_finds_only_the_users_they_share_a_workspace_with() {
         .await
         .expect(StatusCode::OK);
     assert_eq!(nobody.body, json!([]));
+
+    // A workspace that was deleted shares nothing any more.
+    w.exec(
+        "UPDATE orgs SET deleted_at = now() WHERE id = $1",
+        &[bob.org],
+    )
+    .await;
+    let gone = w.as_("alice").get(FIND).await.expect(StatusCode::OK);
+    assert_eq!(gone.body, json!([]));
 }
 
 #[tokio::test]
-async fn a_lapsed_invite_is_found_and_an_open_one_is_not() {
+async fn an_expired_invite_is_found_and_an_open_or_revoked_one_is_not() {
     let w = World::start().await;
     let alice = w.person("alice").await;
-    for email in ["frank@acme.test", "gina@acme.test"] {
+    for email in ["frank@acme.test", "gina@acme.test", "hank@acme.test"] {
         w.as_("alice")
             .post(
                 "/v1/orgs/current/invites",
@@ -81,8 +90,26 @@ async fn a_lapsed_invite_is_found_and_an_open_one_is_not() {
         &[alice.org],
     )
     .await;
+    // An invite an owner revoked was cancelled on purpose: it is never suggested again.
+    w.exec(
+        "UPDATE invites SET revoked_at = now(), expires_at = now() - interval '1 day' \
+          WHERE org_id = $1 AND email = 'hank@acme.test'",
+        &[alice.org],
+    )
+    .await;
     let found = w.as_("alice").get(FIND).await.expect(StatusCode::OK);
     assert_eq!(emails(&found.body), ["frank@acme.test"]);
+
+    // Invited again: the open invite stands, so the lapsed one is no longer suggested.
+    w.as_("alice")
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "frank@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let found = w.as_("alice").get(FIND).await.expect(StatusCode::OK);
+    assert_eq!(found.body, json!([]));
 }
 
 #[tokio::test]

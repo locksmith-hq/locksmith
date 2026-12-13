@@ -37,7 +37,7 @@ impl Pg {
     /// With a shared test server (`LS_PG_TEST_PORT`), a copy of a template migrated once.
     pub async fn migrated() -> Self {
         Self(
-            ls_pg_test::Pg::from_template("embedded", async |pg: &ls_pg_test::Pg| {
+            ls_pg_test::Pg::from_template(async |pg: &ls_pg_test::Pg| {
                 migrate::run(pg.bootstrap())
                     .await
                     .expect("migrations apply");

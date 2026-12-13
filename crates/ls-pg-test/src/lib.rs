@@ -211,7 +211,7 @@ impl Pg {
     /// bootstrap superuser, as on a first `just up`. The control plane's own tests use its
     /// embedded migrator instead; a unit test there keeps the two identical.
     pub async fn migrated() -> Self {
-        Self::from_template("dir", async |pg: &Pg| {
+        Self::from_template(async |pg: &Pg| {
             pg.migrate_dir(&control_plane_migrations())
                 .await
                 .expect("migrations apply");
@@ -219,17 +219,20 @@ impl Pg {
         .await
     }
 
-    /// A database that `migrate` has run on. With a shared server, `migrate` runs once per
-    /// `kind` and set of migration files, on a template that every later call clones; `kind`
-    /// keeps apart templates that different migrators made. Without one, a container of its own
-    /// is started and migrated.
-    pub async fn from_template(kind: &str, migrate: impl AsyncFnOnce(&Pg)) -> Self {
+    /// A database that `migrate` has run on. With a shared server, `migrate` runs once per set of
+    /// migration files, on the one template that every later call clones, whichever migrator
+    /// built it (the control plane's embedded migrator and the directory are kept identical by a
+    /// unit test there). One template means one build: roles belong to the whole server, and the
+    /// migrations create and later drop some (`locksmith_gateway`, 0019 and 0036), so a second
+    /// build running beside a test would change what that test sees. Without a shared server, a
+    /// container of its own is started and migrated.
+    pub async fn from_template(migrate: impl AsyncFnOnce(&Pg)) -> Self {
         let Some(port) = shared_port() else {
             let pg = Self::start().await;
             migrate(&pg).await;
             return pg;
         };
-        let template = format!("tpl_{kind}_{:016x}", migrations_hash());
+        let template = format!("tpl_{:016x}", migrations_hash());
         let mut admin = PgConnection::connect_with(&shared_admin(port))
             .await
             .unwrap_or_else(|e| panic!("connect to the shared test Postgres on {port}: {e}"));

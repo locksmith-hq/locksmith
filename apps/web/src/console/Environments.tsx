@@ -427,8 +427,8 @@ function EnvironmentPage({
         </ConfirmDialog>
       )}
       <div className="mb-4 grid grid-cols-3 gap-4 max-[860px]:grid-cols-1">
-        <Stat label="Projects" value={u.projects.length} note="Have an environment by this name" />
-        <Stat label="Secrets" value={u.secrets.length} note="Across those projects" />
+        <Stat label="Projects" value={u.projects.length} note="Associated with this environment" />
+        <Stat label="Secrets" value={u.secrets.length} note="In this environment, across projects" />
         <Stat
           label="Last change"
           value={(() => {

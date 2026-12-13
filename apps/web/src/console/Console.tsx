@@ -1586,6 +1586,8 @@ function Integrations({ say }: { say: (note: string) => void }) {
   const [newKind, setNewKind] = useState<seed.Kind>("Source and CI");
   const [removing, setRemoving] = useState<string | null>(null);
   const shown = rows.filter((c) => kind === "All" || c.kind === kind);
+  // The connection whose Remove waits for its confirmation (UX review M6).
+  const gone = rows.find((c) => c.id === removing);
   const add = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -1725,32 +1727,28 @@ function Integrations({ say }: { say: (note: string) => void }) {
                     {c.problem}
                   </p>
                 )}
-                {removing === c.id && (
-                  <Alert variant="destructive" style={{ margin: "10px 0 0" }}>
-                    <AlertDescription>
-                      Removing this stops {c.uses.map(([p, what]) => `${what} in ${p}`).join(", ")}.
-                      <Button variant="destructive" size="sm" type="button" onClick={() => remove(c)}>
-                        Remove anyway
-                      </Button>
-                      <Button variant="ghost" size="sm" type="button" onClick={() => setRemoving(null)}>
-                        Keep
-                      </Button>
-                    </AlertDescription>
-                  </Alert>
-                )}
               </div>
               <span className="meta">
                 <span title="Which projects may pick this connection">{c.scope}</span>
-                <RowActions
-                  name={c.name}
-                  actions={[
-                    { label: "Remove", run: () => (c.uses.length ? setRemoving(c.id) : remove(c)), danger: true },
-                  ]}
-                />
+                <RowActions name={c.name} actions={[{ label: "Remove", run: () => setRemoving(c.id), danger: true }]} />
               </span>
             </li>
           ))}
         </ul>
+      )}
+      {gone && (
+        <ConfirmDialog
+          danger
+          open
+          onClose={() => setRemoving(null)}
+          title={`Remove ${gone.name}?`}
+          confirmLabel="Remove"
+          onConfirm={() => remove(gone)}
+        >
+          {gone.uses.length
+            ? `Removing it stops ${gone.uses.map(([p, what]) => `${what} in ${p}`).join(", ")}.`
+            : "No product uses it yet, so nothing stops."}
+        </ConfirmDialog>
       )}
     </section>
   );

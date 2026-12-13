@@ -1486,7 +1486,9 @@ export function Console() {
                         }
                       />
                     )
-                  ) : route[0] && route[0] !== "home" ? (
+                  ) : route[0] && !["home", "activity", "upgrade"].includes(route[0]) ? (
+                    // Activity (admins only) and Upgrade (only where upgrades are offered) exist; a viewer who cannot
+                    // open them lands on Home, as before, rather than being told the page does not exist.
                     <NotFound />
                   ) : (
                     <Hub db={db} org={ws.org} name={ws.name} admin={isAdmin} />

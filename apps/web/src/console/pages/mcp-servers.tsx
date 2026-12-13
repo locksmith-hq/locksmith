@@ -2,6 +2,7 @@
 // no agent ever holds the credential. A person reviews each tool's risk, and access rules say which agents may call
 // which tools: allow, allow after a person approves the call, or deny. No rule means no access.
 // Addresses: #/access/mcp-servers, and #/access/mcp-servers/<id>/<tab> for one server.
+import { DocsLink } from "../docs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -1025,6 +1026,7 @@ function RuleSheet({
               Say who may call which of {server.display_name}'s tools. A deny wins over everything; otherwise the most
               specific rule decides.
             </SheetDescription>
+            <DocsLink topic="mcp" />
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
             <Field data-invalid={!!errs.subject || undefined}>

@@ -2,6 +2,7 @@
 // mark; picking one opens that company's own dialog. A built provider's dialog asks for exactly the fields its
 // manifest declares (from the API's provider list). A planned one says it is not available yet. Secret sign-in fields
 // name a secret the project already keeps, so no key is ever typed here.
+import { DocsLink } from "./docs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
@@ -98,6 +99,7 @@ export function AddConnection({
           <SheetHeader>
             <SheetTitle>Add a connection</SheetTitle>
             <SheetDescription>Pick the system to sync secrets to.</SheetDescription>
+            <DocsLink topic="integrations" />
           </SheetHeader>
           <SheetBody className="grid content-start gap-5">
             <InputGroup>
@@ -267,6 +269,7 @@ function ConnectDialog({
                 ? `Syncs write to ${entry.what ? entry.what.charAt(0).toLowerCase() + entry.what.slice(1) : entry.name} in ${entry.name}. Locksmith signs in with a secret you already keep in the project.`
                 : `Syncing to ${entry.name} is not available yet. It is planned for a coming release.`}
             </DialogDescription>
+            <DocsLink topic="integrations" />
           </DialogHeader>
           {p && auth && (
             <div className="grid max-h-[60vh] gap-5 overflow-y-auto pr-1">

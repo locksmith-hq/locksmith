@@ -22,6 +22,9 @@
 .pf-flag[data-l="urgent"] { background: var(--destructive-weak); color: var(--destructive-text); }
 .pf-flag[data-l="action"] { background: var(--warning-chip); color: var(--warning-text); }
 .pf-when { color: var(--muted-foreground); font-size: 13px; }
+/* Marked read: the row slides out of the inbox and folds away. */
+.pf-row[data-leaving] { animation: pf-leave 220ms var(--ease-in, ease-in) both; pointer-events: none; }
+@keyframes pf-leave { to { opacity: 0; transform: translateX(24px); } }
 .pf-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
 .pf-st { font-size: 13px; font-weight: 600; margin-left: 6px; }
 .pf-st[data-s="connected"] { color: var(--live-text); }

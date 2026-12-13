@@ -1,6 +1,7 @@
 // Certificates product: your own certificate authorities. Overview, the certificates they
 // issued, and the authorities themselves. Reads and writes the control plane's `/v1/pki` when the console is connected
 // to one, and sample rows otherwise (./certs-data). Expiry alerts (Team) and outside roots (Enterprise) are paid pages.
+import { DocsLink } from "../docs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
@@ -770,6 +771,7 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
               Paste a certificate request made where the key lives. Locksmith signs it, and the private key never leaves
               that machine.
             </DialogDescription>
+            <DocsLink topic="certificates" />
           </DialogHeader>
           {usable.length === 0 ? (
             <Alert>
@@ -1032,6 +1034,7 @@ function AuthorityDialog({
               Locksmith makes its key and keeps it wrapped. Only the gateway can unwrap it, to sign, and nobody can
               export it.
             </DialogDescription>
+            <DocsLink topic="certificates" />
           </DialogHeader>
           <ToggleGroup
             type="single"

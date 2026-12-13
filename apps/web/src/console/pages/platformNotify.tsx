@@ -1,4 +1,5 @@
 // Notification center: inbox, channels and rules. Sample data; nothing is sent.
+import { Check, Undo2 } from "lucide-react";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { Card } from "@locksmith-hq/ui/card";
@@ -121,10 +122,21 @@ export function Notifications({ sub, say }: PageProps) {
 
 function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
   const [notices, setNotices] = useNotices();
-  const [view, setView] = useState<"all" | "unread" | "action">("all");
-  const shown = notices
-    .filter((x) => view === "all" || (view === "unread" ? !x.read : needsAction(x)))
-    .sort((a, b) => b.at - a.at);
+  // The inbox holds what is still unread; marking one read clears it from there into Read, like clearing a pile.
+  const [view, setView] = useState<"inbox" | "action" | "read">("inbox");
+  const inView = (x: Notice) => (view === "read" ? x.read : !x.read && (view === "inbox" || needsAction(x)));
+  const shown = notices.filter(inView).sort((a, b) => b.at - a.at);
+  // Rows on their way out of the inbox: they slide away, then move to Read.
+  const [leaving, setLeaving] = useState<Set<string>>(new Set());
+  const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const clear = (ids: string[], read: boolean) => {
+    if (still()) return ids.forEach((id) => setRead(id, read));
+    setLeaving((l) => new Set([...l, ...ids]));
+    setTimeout(() => {
+      ids.forEach((id) => setRead(id, read));
+      setLeaving((l) => new Set([...l].filter((id) => !ids.includes(id))));
+    }, 220);
+  };
   const days = [...new Set(shown.map((x) => dayOf(x.at)))];
   const setRead = (id: string, read: boolean) =>
     write(
@@ -141,9 +153,11 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
     for (const x of list) by.set(x.title, [...(by.get(x.title) ?? []), x]);
     return [...by.values()];
   };
-  const markAll = (xs: Notice[]) => {
-    for (const x of xs) if (!x.read) setRead(x.id, true);
-  };
+  const markAll = (xs: Notice[]) =>
+    clear(
+      xs.filter((x) => !x.read).map((x) => x.id),
+      true,
+    );
   const group = (xs: Notice[]) => {
     const [first, ...rest] = xs as [Notice, ...Notice[]];
     if (rest.length === 0) return row(first);
@@ -180,6 +194,7 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
         key={x.id}
         className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border pf-row"
         data-unread={!x.read}
+        data-leaving={leaving.has(x.id) || undefined}
       >
         <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground mt-0.5">
           <Icon name={PRODUCT_ICON[x.product] ?? "alert"} />
@@ -189,7 +204,6 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
             {x.title}
           </a>
           {many && <span className="pf-flag">{many.count} times</span>}
-          {(many ? many.unread > 0 : !x.read) && <span className="pf-flag">Unread</span>}
           {x.level === "urgent" && (
             <span className="pf-flag" data-l="urgent">
               Urgent
@@ -219,8 +233,15 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
           )}
           {/* Connected, read is for good: the API keeps no "mark unread". */}
           {!many && !(live.on && x.read) && (
-            <Button variant="ghost" size="sm" type="button" onClick={() => setRead(x.id, !x.read)}>
-              {x.read ? "Mark unread" : "Mark read"}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              type="button"
+              aria-label={x.read ? `Move back to the inbox: ${x.title}` : `Mark read: ${x.title}`}
+              title={x.read ? "Move back to the inbox" : "Mark read"}
+              onClick={() => clear([x.id], !x.read)}
+            >
+              {x.read ? <Undo2 /> : <Check />}
             </Button>
           )}
         </span>
@@ -256,9 +277,9 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
         <ToggleGroup type="single" value={String(view)} aria-label="Show">
           {(
             [
-              ["all", "All", notices.length],
-              ["unread", "Unread", unread],
-              ["action", "Needs action", notices.filter(needsAction).length],
+              ["inbox", "Inbox", unread],
+              ["action", "Needs action", notices.filter((x) => !x.read && needsAction(x)).length],
+              ["read", "Read", notices.length - unread],
             ] as const
           ).map(([k, label, count]) => (
             <ToggleGroupItem key={k} size="sm" value={String(k)} onClick={() => setView(k)}>
@@ -270,8 +291,8 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
       </div>
       {shown.length === 0 ? (
         <Empty icon="alert">
-          <b>{view === "all" ? "No notifications yet." : "Nothing matches this filter."}</b> When an agent is blocked or
-          a key needs attention, it shows up here.
+          <b>{view === "read" ? "Nothing read yet." : "All caught up."}</b> When an agent is blocked or a key needs
+          attention, it shows up here.
         </Empty>
       ) : (
         days.map((d) => (

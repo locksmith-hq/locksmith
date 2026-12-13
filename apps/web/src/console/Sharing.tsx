@@ -36,6 +36,7 @@ import { Dropdown, Option } from "../Dropdown";
 import * as seed from "./data";
 import { Head, Icon, NOW, ago, inTime } from "./kit";
 import { isLive, linkFor, openSharedLink, send } from "./live";
+import { DocsLink } from "./docs";
 
 const TTLS = [
   [3600, "1 hour"],
@@ -196,6 +197,7 @@ export function ShareSheet({
               <SheetDescription>
                 Create an expiring, view-limited link for someone outside this workspace. Agents cannot use share links.
               </SheetDescription>
+              <DocsLink topic="share" />
             </SheetHeader>
             <SheetBody className="grid content-start gap-5 pb-2">
               {!secret && (

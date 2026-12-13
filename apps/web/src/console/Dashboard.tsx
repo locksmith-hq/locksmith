@@ -8,7 +8,7 @@ import { Card } from "@locksmith-hq/ui/card";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@locksmith-hq/ui/chart";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { blockOf } from "./AgentBlock";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { isLive, remote } from "./live";
 import * as seed from "./data";
 import type { Agent, Event, Member, Secret, Session } from "./data";
@@ -163,11 +163,17 @@ export function dashboardOf({ sessions, secrets: all, agents, members, paused, e
 }
 
 export interface SetupInput {
+  /** Every project of the workspace, with the environments it marks as production. */
+  projects: { prod: string[] }[];
   /** Every secret of the workspace, not only the project in scope. */
   secrets: Secret[];
   agents: Agent[];
   /** AI tools connected now (MCP clients that are not disconnected). */
   clients: number;
+  /** Agent sessions so far: an agent used a secret through the gateway. */
+  sessions: number;
+  /** Connections that sync secrets to another service. */
+  connections: number;
   members: Member[];
   /** Whole environments or projects given to agents. */
   scopeGrants: number;
@@ -180,75 +186,69 @@ export interface SetupInput {
   sso: boolean;
   /** The viewer signed in through the company's identity provider, so single sign-on is set up. */
   ssoLogin: boolean;
+  /** The viewer has opened the audit log in this workspace. */
+  auditSeen: boolean;
 }
 
 export interface SetupStep {
   id: string;
   title: string;
-  text: string;
   href: string;
   action: string;
   done: boolean;
 }
 
 /**
- * The first steps of a new workspace, each ticked from what the workspace already holds. Pure, so dashboard.test.ts
- * checks it. A personal workspace has no invite or sign-in step.
+ * The setup of a workspace, in order, each step ticked from what the workspace already holds. Pure, so
+ * dashboard.test.ts checks it. A personal workspace has no invite or sign-in step.
  */
 export function setupOf(i: SetupInput): SetupStep[] {
   const secrets = i.secrets.filter((s) => !s.decoy);
+  const step = (id: string, title: string, href: string, action: string, done: boolean): SetupStep => ({
+    id,
+    title,
+    href,
+    action,
+    done,
+  });
   const steps: SetupStep[] = [
-    {
-      id: "secret",
-      title: "Add a project and a secret",
-      text: "Keep each value in a project and an environment.",
-      href: "#/secrets",
-      action: "Add a secret",
-      done: secrets.length > 0,
-    },
-    {
-      id: "connect",
-      title: "Connect an AI tool",
-      text: "Your agents use secrets through Locksmith and never see the values.",
-      href: "#/mcp",
-      action: "Connect",
-      done: i.clients > 0 || i.agents.length > 0,
-    },
-    {
-      id: "access",
-      title: "Give an agent access",
-      text: "Choose the secrets each agent may use.",
-      href: "#/access/grants",
-      action: "Give access",
-      done: i.scopeGrants > 0 || secrets.some((s) => s.grants.length > 0),
-    },
+    step("project", "Create a project", "#/projects", "Create", i.projects.length > 0),
+    // Marking production is what protects it: agents need an owner's say before they touch it.
+    step(
+      "environments",
+      "Mark production",
+      "#/environments",
+      "Review",
+      i.projects.some((p) => p.prod.length > 0),
+    ),
+    step("secret", "Add a secret", "#/secrets", "Add", secrets.length > 0),
+    step("connect", "Connect an AI tool", "#/mcp", "Connect", i.clients > 0 || i.agents.length > 0),
+    step(
+      "access",
+      "Give an agent access",
+      "#/access/grants",
+      "Grant",
+      i.scopeGrants > 0 || secrets.some((s) => s.grants.length > 0),
+    ),
+    step("call", "Make a first gateway call", "#/access/sessions", "Watch", i.sessions > 0),
+    step("sync", "Add a connection", "#/integrations", "Add", i.connections > 0),
   ];
-  if (!i.org) return steps;
-  steps.push({
-    id: "invite",
-    title: "Invite a user",
-    text: "Add the users you work with.",
-    href: "#/members",
-    action: "Invite",
+  if (i.org) {
     // The owner is the first member; an invite not yet accepted counts.
-    done: i.members.length > 1,
-  });
-  // Without email and without single sign-on there is nothing this step could turn on, so it is left out.
-  if (!i.canSend && !i.sso) return steps;
-  const code = i.canSend;
-  steps.push({
-    id: "sign-in",
-    title: code && i.sso ? "Require 2FA or set up single sign-on" : code ? "Require 2FA" : "Set up single sign-on",
-    text:
-      code && i.sso
-        ? "Require an email verification code after every sign-in, or sign in through your identity provider."
-        : code
-          ? "Require an email verification code after every sign-in."
-          : "Users sign in through your identity provider.",
-    href: "#/settings",
-    action: "Open settings",
-    done: i.requireCode || i.ssoLogin,
-  });
+    steps.push(step("invite", "Invite a user", "#/members", "Invite", i.members.length > 1));
+    // Without email and without single sign-on there is nothing this step could turn on, so it is left out.
+    if (i.canSend || i.sso)
+      steps.push(
+        step(
+          "sign-in",
+          i.canSend && i.sso ? "Require 2FA or set up SSO" : i.canSend ? "Require 2FA" : "Set up SSO",
+          i.canSend ? "#/settings/sign-in" : "#/settings/sso",
+          "Set up",
+          i.requireCode || i.ssoLogin,
+        ),
+      );
+  }
+  steps.push(step("audit", "Check the audit log", "#/activity", "Open", i.auditSeen));
   return steps;
 }
 
@@ -355,16 +355,30 @@ function BannerStack({ banners }: { banners: Banner[] }) {
     }
     setAcked(next);
   };
-  return (
+  // The alerts after this one sit behind it, a little lower and narrower, so the stack shows how many wait.
+  const behind = [1, 2].filter((d) => d < open.length).map((d) => open[(i + d) % open.length]!);
+  const card = (x: Banner, depth: number, body: ReactNode) => (
     <div
-      className="dash-banners"
-      data-behind={Math.min(open.length - 1, 2) || undefined}
-      data-next={open[(i + 1) % open.length]!.tone}
+      key={`${depth}-${x.title}`}
+      className="dash-stack-card"
+      data-depth={depth}
+      aria-hidden={depth > 0 || undefined}
+      inert={depth > 0 || undefined}
     >
-      <Alert key={b.title} variant={b.tone === "danger" ? "destructive" : "warning"} aria-live="polite">
-        {b.tone === "danger" ? <OctagonAlert /> : <TriangleAlert />}
-        <AlertTitle>{b.title}</AlertTitle>
-        <AlertDescription>{b.text}</AlertDescription>
+      <Alert variant={x.tone === "danger" ? "destructive" : "warning"} aria-live={depth ? undefined : "polite"}>
+        {x.tone === "danger" ? <OctagonAlert /> : <TriangleAlert />}
+        <AlertTitle>{x.title}</AlertTitle>
+        <AlertDescription>{x.text}</AlertDescription>
+        {body}
+      </Alert>
+    </div>
+  );
+  return (
+    <div className="dash-banners" data-behind={behind.length || undefined}>
+      {behind.map((x, d) => card(x, d + 1, null)).reverse()}
+      {card(
+        b,
+        0,
         <AlertAction className="dash-banner-actions">
           {open.length > 1 && (
             <span className="dash-banner-nav">
@@ -397,8 +411,8 @@ function BannerStack({ banners }: { banners: Banner[] }) {
           <Button variant="ghost" size="sm" onClick={acknowledge}>
             Acknowledge
           </Button>
-        </AlertAction>
-      </Alert>
+        </AlertAction>,
+      )}
     </div>
   );
 }

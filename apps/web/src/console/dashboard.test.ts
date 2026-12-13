@@ -118,9 +118,12 @@ test("a new workspace draws no empty chart", () => {
 });
 
 const fresh: SetupInput = {
+  projects: [],
   secrets: [],
   agents: [],
   clients: 0,
+  sessions: 0,
+  connections: 0,
   members: [member("Owner", now)],
   scopeGrants: 0,
   org: true,
@@ -128,60 +131,75 @@ const fresh: SetupInput = {
   canSend: true,
   sso: false,
   ssoLogin: false,
+  auditSeen: false,
 };
-const ticked = (i: SetupInput) => setupOf(i).map((s) => [s.id, s.done]);
+const ticked = (i: SetupInput) => Object.fromEntries(setupOf(i).map((s) => [s.id, s.done]));
+const ids = (i: SetupInput) => setupOf(i).map((s) => s.id);
 
-test("setup: a new workspace has five steps to do, each with its page", () => {
+test("setup: a new workspace has ten steps to do, each with its page", () => {
   const steps = setupOf(fresh);
   expect(steps.map((s) => [s.id, s.done, s.href])).toEqual([
+    ["project", false, "#/projects"],
+    ["environments", false, "#/environments"],
     ["secret", false, "#/secrets"],
     ["connect", false, "#/mcp"],
     ["access", false, "#/access/grants"],
+    ["call", false, "#/access/sessions"],
+    ["sync", false, "#/integrations"],
     ["invite", false, "#/members"],
-    ["sign-in", false, "#/settings"],
+    ["sign-in", false, "#/settings/sign-in"],
+    ["audit", false, "#/activity"],
   ]);
-  expect(steps[4]?.title).toBe("Require 2FA");
-  expect(setupOf({ ...fresh, sso: true })[4]?.title).toBe("Require 2FA or set up single sign-on");
+  expect(steps.find((s) => s.id === "sign-in")?.title).toBe("Require 2FA");
+  expect(setupOf({ ...fresh, sso: true }).find((s) => s.id === "sign-in")?.title).toBe("Require 2FA or set up SSO");
 });
 
 test("setup: each step ticks itself from what the workspace holds", () => {
   const all = ticked({
     ...fresh,
+    projects: [{ prod: ["production"] }],
     secrets: input.secrets,
     clients: 1,
+    sessions: 1,
+    connections: 1,
     members: input.members,
     requireCode: true,
+    auditSeen: true,
   });
-  expect(all.every(([, done]) => done)).toBe(true);
+  expect(Object.values(all).every(Boolean)).toBe(true);
+  // A project with no production environment is made, but production is not marked yet.
+  expect(ticked({ ...fresh, projects: [{ prod: [] }] })).toMatchObject({ project: true, environments: false });
   // An enrolled agent counts as a connected tool; a whole-environment grant counts as access.
-  expect(ticked({ ...fresh, agents: input.agents, scopeGrants: 1 }).slice(1, 3)).toEqual([
-    ["connect", true],
-    ["access", true],
-  ]);
+  expect(ticked({ ...fresh, agents: input.agents, scopeGrants: 1 })).toMatchObject({ connect: true, access: true });
   // Signing in through the company's provider means single sign-on is set up.
-  expect(ticked({ ...fresh, ssoLogin: true })[4]).toEqual(["sign-in", true]);
+  expect(ticked({ ...fresh, ssoLogin: true })["sign-in"]).toBe(true);
 });
 
 test("setup: a decoy is not a first secret, and a secret with no grant is not access", () => {
   const decoy = { ...secret("api", now, null, [{ agent: "a", expires: null }]), decoy: true };
-  expect(ticked({ ...fresh, secrets: [decoy] }).slice(0, 3)).toEqual([
-    ["secret", false],
-    ["connect", false],
-    ["access", false],
-  ]);
-  expect(ticked({ ...fresh, secrets: [secret("api", now, null)] }).slice(0, 3)).toEqual([
-    ["secret", true],
-    ["connect", false],
-    ["access", false],
-  ]);
+  expect(ticked({ ...fresh, secrets: [decoy] })).toMatchObject({ secret: false, connect: false, access: false });
+  expect(ticked({ ...fresh, secrets: [secret("api", now, null)] })).toMatchObject({
+    secret: true,
+    connect: false,
+    access: false,
+  });
 });
 
 test("setup: a personal workspace has no invite or sign-in step", () => {
-  expect(setupOf({ ...fresh, org: false }).map((s) => s.id)).toEqual(["secret", "connect", "access"]);
+  expect(ids({ ...fresh, org: false })).toEqual([
+    "project",
+    "environments",
+    "secret",
+    "connect",
+    "access",
+    "call",
+    "sync",
+    "audit",
+  ]);
 });
 
 test("setup: without email the sign-in step is single sign-on only, or left out when the plan has none", () => {
-  const steps = setupOf({ ...fresh, canSend: false, sso: true });
-  expect(steps[4]?.title).toBe("Set up single sign-on");
-  expect(setupOf({ ...fresh, canSend: false }).map((s) => s.id)).toEqual(["secret", "connect", "access", "invite"]);
+  const sso = setupOf({ ...fresh, canSend: false, sso: true }).find((s) => s.id === "sign-in");
+  expect([sso?.title, sso?.href]).toEqual(["Set up SSO", "#/settings/sso"]);
+  expect(ids({ ...fresh, canSend: false })).not.toContain("sign-in");
 });

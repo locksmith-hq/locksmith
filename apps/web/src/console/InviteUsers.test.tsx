@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { InviteUsers, addressOf, parseAddresses, refusal, type InviteAccess } from "./InviteUsers";
 
@@ -24,6 +25,12 @@ const open = (
       projectRoles
       room={null}
       emailNote="Each user gets an email."
+      search={async (text) =>
+        [
+          { email: "mina@acme.test", name: "Mina Park" },
+          { email: "dana@acme.test", name: "Dana Levi" },
+        ].filter((c) => c.email.includes(text) || c.name.toLowerCase().includes(text.toLowerCase()))
+      }
       send={send}
       onDone={onDone}
       onClose={() => {}}
@@ -33,8 +40,8 @@ const open = (
   return { send, onDone };
 };
 
-const paste = (text: string) =>
-  fireEvent.change(screen.getByRole("textbox", { name: "Email addresses" }), { target: { value: text } });
+const input = () => document.getElementById("invite-emails") as HTMLInputElement;
+const paste = (text: string) => fireEvent.paste(input(), { clipboardData: { getData: () => text } });
 
 it("reads an address out of a pasted name and refuses members, open invites and non-addresses", () => {
   expect(addressOf("Dana Levi <Dana@Acme.test>")).toBe("dana@acme.test");
@@ -57,7 +64,8 @@ it("lists an address it cannot invite, keeps Send off until it is removed", () =
   expect((screen.getByRole("button", { name: "Send invite" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   expect((screen.getByRole("button", { name: "Send invite" }) as HTMLButtonElement).disabled).toBe(false);
-  expect((screen.getByRole("textbox", { name: "Email addresses" }) as HTMLTextAreaElement).value).toBe("new@acme.test");
+  expect(screen.getByText("new@acme.test")).toBeTruthy();
+  expect(screen.queryByText(/dana@acme.test/)).toBeNull();
 });
 
 it("invites many addresses with the same role and projects", async () => {
@@ -108,4 +116,24 @@ it("sends no project roles or groups for an Owner or Admin, which the dialog hid
   fireEvent.click(await screen.findByRole("option", { name: "Admin" }));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send invite" })));
   await waitFor(() => expect(send).toHaveBeenCalledWith("boss@acme.test", { role: "Admin", projects: [], groups: [] }));
+});
+
+it("finds users by name as you type, leaves out workspace users, and takes a typed address", async () => {
+  const { send } = open();
+  const user = userEvent.setup();
+  await user.type(input(), "a");
+  const mina = await screen.findByRole("option", { name: /Mina Park/ });
+  // Dana is already a user of this workspace, so she is not offered.
+  expect(screen.queryByRole("option", { name: /Dana Levi/ })).toBeNull();
+  fireEvent.click(mina);
+  await user.type(input(), "ops@acme.test,");
+  expect([...document.querySelectorAll("[data-slot=combobox-chip]")].map((c) => c.textContent)).toEqual([
+    "mina@acme.test",
+    "ops@acme.test",
+  ]);
+  // The open list hides the rest of the dialog from the accessibility tree until it closes.
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send 2 invites", hidden: true })));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send).toHaveBeenCalledWith("mina@acme.test", expect.anything());
+  expect(send).toHaveBeenCalledWith("ops@acme.test", expect.anything());
 });

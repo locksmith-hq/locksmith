@@ -1,3 +1,4 @@
+import { addAddress } from "../../fixtures/invite";
 import { expect, open, reload, signIn, signInAgain, signInHere, stamp, test, USERS } from "../../fixtures/console";
 
 // One organization's whole life: create it, invite a person who accepts, rename it, remove them, delete it.
@@ -20,7 +21,7 @@ test("a team organization: create, invite and accept, rename, remove a member, d
 
   await open(page, "#/members");
   await page.getByRole("button", { name: "Invite users" }).click();
-  await page.getByRole("textbox", { name: "Email addresses" }).fill(USERS.bob.email);
+  await addAddress(page.getByRole("dialog", { name: "Invite users" }), USERS.bob.email);
   await page.getByRole("button", { name: "Send invite" }).click();
   const link = (
     await page.getByRole("dialog", { name: "Invites sent" }).locator("code", { hasText: "#/invite/" }).innerText()

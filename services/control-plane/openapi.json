@@ -2686,6 +2686,25 @@
         ],
         "type": "object"
       },
+      "InviteCandidate": {
+        "description": "A user an invite search found.",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "description": "The user's display name, when they set one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
       "InviteCreated": {
         "description": "The create response: the only place the invite token is ever returned (T6 decision 3). No\n`Debug`: it carries the token.",
         "properties": {
@@ -23857,6 +23876,99 @@
         "summary": "Set or clear the bound org's icon",
         "tags": [
           "orgs"
+        ]
+      }
+    },
+    "/v1/orgs/current/invite-candidates": {
+      "get": {
+        "operationId": "list_invite_candidates",
+        "parameters": [
+          {
+            "description": "Part of a name or email address, any case. Empty lists the first few.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InviteCandidate"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Find users to invite",
+        "tags": [
+          "members"
         ]
       }
     },

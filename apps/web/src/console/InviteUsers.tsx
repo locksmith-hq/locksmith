@@ -1,5 +1,5 @@
 // Invite users: a dialog that invites many addresses at once (owner 2026-12-13; design locksmith-roadmap
-// docs/design/invites.md IV-3, IV-7). Paste or type up to 50 addresses, then give everyone the same access or set it
+// docs/design/invites.md IV-3, IV-7). Search users by name or email, type or paste up to 50 addresses, then give everyone the same access or set it
 // per user: a workspace role and, where the plan and build have project roles (Team), roles on single projects and
 // groups. Each invite is sent on its own, so one refused address never stops the others, and the result lists every
 // address with its outcome and, when the server did not email it, its link to copy (shown this once).
@@ -19,11 +19,21 @@ import {
 import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { Label } from "@locksmith-hq/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Chip } from "@locksmith-hq/ui/chip";
-import { Textarea } from "@locksmith-hq/ui/textarea";
+import {
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxValue,
+  useComboboxAnchor,
+} from "@locksmith-hq/ui/combobox";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { ChevronDown, ChevronRight, Plus, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Dropdown, Option } from "../Dropdown";
 import type { ProjectRole } from "./data";
 import { GateBadge } from "./plans";
@@ -38,6 +48,12 @@ export interface InviteAccess {
   role: string;
   projects: { project: string; role: ProjectRole }[];
   groups: string[];
+}
+
+/** A user the search found: someone the inviter shares another workspace with, or a lapsed invite's address. */
+export interface InviteCandidate {
+  email: string;
+  name?: string | null;
 }
 
 /** One address's outcome after Send. */
@@ -103,6 +119,7 @@ export function InviteUsers({
   projectRoles,
   room,
   emailNote,
+  search,
   send,
   onDone,
   onClose,
@@ -120,6 +137,8 @@ export function InviteUsers({
   room: number | null;
   /** What happens to the link: emailed by the server, or passed on by the inviter. */
   emailNote: string;
+  /** Finds users to invite whose name or email contains the text (empty: the first few). */
+  search: (text: string) => Promise<InviteCandidate[]>;
   /** Sends one invite. Answers its link, or throws with a message to show. */
   send: (email: string, access: InviteAccess) => Promise<{ url?: string; emailed?: boolean }>;
   /** Called after Send with every address that was invited, so the page can list them. */
@@ -128,8 +147,15 @@ export function InviteUsers({
 }) {
   const fallbackRole = roles.includes("Member") ? "Member" : roles[roles.length - 1]!;
   const blank = (): InviteAccess => ({ role: fallbackRole, projects: [], groups: [] });
-  const [text, setText] = useState("");
-  const parsed = parseAddresses(text, known);
+  // Every address added so far, in order, including ones that cannot be invited (listed with the reason).
+  const [entries, setEntries] = useState<string[]>([]);
+  const parsed = parseAddresses(entries.join("\n"), known);
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<InviteCandidate[]>([]);
+  const anchor = useComboboxAnchor();
+  // The list opens inside the dialog: a modal dialog takes pointer events from anything outside it.
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
+  const [listOpen, setListOpen] = useState(false);
   const emails = parsed.filter((p) => !p.error).map((p) => p.email);
   const bad = parsed.filter((p) => p.error);
   const [mode, setMode] = useState<"same" | "each">("same");
@@ -144,14 +170,33 @@ export function InviteUsers({
   const noRoom = room !== null && emails.length > room;
   const setOne = (email: string, a: InviteAccess) => setEach((m) => ({ ...m, [email]: a }));
 
-  // Removing a chip rewrites the text as the addresses that are left.
-  const drop = (email: string) =>
-    setText(
-      parsed
-        .filter((p) => p.email !== email)
-        .map((p) => p.email)
-        .join(", "),
-    );
+  const drop = (email: string) => setEntries((es) => es.filter((e) => e !== email));
+  // Typed or pasted text becomes addresses: a list splits on commas, semicolons, spaces and new lines.
+  const add = (raw: string) => {
+    const more = parseAddresses(raw, known).map((p) => p.email);
+    if (more.length) setEntries((es) => [...es, ...more.filter((e) => !es.includes(e))]);
+    setQuery("");
+  };
+  // Search as the user types; a slower answer to older text is dropped.
+  useEffect(() => {
+    let stale = false;
+    const t = setTimeout(() => {
+      search(query.trim()).then(
+        (r) => !stale && setFound(r),
+        () => !stale && setFound([]),
+      );
+    }, 150);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
+  }, [query, search]);
+  const names = new Map(found.map((c) => [c.email.toLowerCase(), c.name ?? undefined]));
+  const typed = addressOf(query);
+  const options = [
+    ...(EMAIL.test(typed) && !entries.includes(typed) && !names.has(typed) ? [typed] : []),
+    ...found.map((c) => c.email.toLowerCase()).filter((e) => !entries.includes(e) && !known.has(e)),
+  ];
 
   const submit = async () => {
     const made: { email: string; access: InviteAccess }[] = [];
@@ -181,12 +226,13 @@ export function InviteUsers({
   return (
     <Dialog open onOpenChange={(o) => !o && busy === null && onClose()}>
       <DialogContent size="wide" aria-describedby="invite-users-about">
+        <div ref={setLayer} className="contents" />
         <DialogHeader>
           <DialogTitle>{results ? "Invites sent" : "Invite users"}</DialogTitle>
           <DialogDescription id="invite-users-about">
             {results
               ? `${sent} of ${results.length} ${results.length === 1 ? "invite" : "invites"} sent. ${links.length ? "Copy each link now: it is shown only once and works for 7 days." : ""}`
-              : `Add up to ${MAX_INVITES} email addresses. ${emailNote}`}
+              : `Invite up to ${MAX_INVITES} users at once. ${emailNote}`}
           </DialogDescription>
         </DialogHeader>
 
@@ -231,29 +277,78 @@ export function InviteUsers({
         ) : (
           <div className="grid max-h-[65vh] gap-5 overflow-y-auto pr-1">
             <Field>
-              <FieldLabel htmlFor="invite-emails">Email addresses</FieldLabel>
-              <Textarea
-                id="invite-emails"
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="name@company.com, name2@company.com"
-                rows={3}
-                autoFocus
-                aria-invalid={bad.length > 0 || undefined}
-                aria-describedby="invite-emails-help"
-              />
+              <FieldLabel htmlFor="invite-emails">Users</FieldLabel>
+              <Combobox
+                multiple
+                items={options}
+                filter={null}
+                autoHighlight
+                value={emails}
+                // Picking a user or removing a chip; addresses that cannot be invited stay listed below.
+                onValueChange={(next: string[]) => setEntries([...next, ...bad.map((b) => b.email)])}
+                inputValue={query}
+                onInputValueChange={setQuery}
+                // Nothing typed and nobody to suggest: no empty list under the field.
+                open={listOpen && (options.length > 0 || query.trim() !== "")}
+                onOpenChange={setListOpen}
+              >
+                <ComboboxChips ref={anchor} aria-invalid={bad.length > 0 || undefined}>
+                  <ComboboxValue>
+                    {(values: string[]) => (
+                      <>
+                        {values.map((e) => (
+                          <ComboboxChip key={e} aria-label={e}>
+                            {e}
+                          </ComboboxChip>
+                        ))}
+                        <ComboboxChipsInput
+                          id="invite-emails"
+                          autoFocus
+                          placeholder={values.length ? "" : "Search by name or email, or paste addresses"}
+                          aria-describedby="invite-emails-help"
+                          onKeyDown={(e) => {
+                            // A separator, or Enter with nothing to pick, adds what was typed.
+                            const sep = e.key === "," || e.key === ";";
+                            if ((sep || (e.key === "Enter" && !options.length)) && query.trim()) {
+                              e.preventDefault();
+                              add(query);
+                            }
+                          }}
+                          onPaste={(e) => {
+                            const pasted = e.clipboardData.getData("text");
+                            // A list, or one whole address, becomes chips at once.
+                            if (/[\s,;]/.test(pasted.trim()) || EMAIL.test(addressOf(query + pasted))) {
+                              e.preventDefault();
+                              add(query + pasted);
+                            }
+                          }}
+                          onBlur={() => {
+                            if (EMAIL.test(addressOf(query))) add(query);
+                          }}
+                        />
+                      </>
+                    )}
+                  </ComboboxValue>
+                </ComboboxChips>
+                <ComboboxContent anchor={anchor} container={layer}>
+                  <ComboboxEmpty>No users found. Type a full email address.</ComboboxEmpty>
+                  <ComboboxList>
+                    {(email: string) => (
+                      <ComboboxItem key={email} value={email}>
+                        <span className="grid min-w-0">
+                          <span className="truncate">{names.get(email) ?? email}</span>
+                          {names.get(email) && (
+                            <span className="truncate text-[12px] text-muted-foreground">{email}</span>
+                          )}
+                        </span>
+                      </ComboboxItem>
+                    )}
+                  </ComboboxList>
+                </ComboboxContent>
+              </Combobox>
               <FieldDescription id="invite-emails-help">
-                Type or paste addresses, separated by commas, semicolons, spaces or new lines.
+                Search users you already work with, type an email address, or paste a list.
               </FieldDescription>
-              {emails.length > 0 && (
-                <div className="flex flex-wrap gap-1.5" aria-label="Addresses to invite">
-                  {emails.map((e) => (
-                    <Chip key={e} onRemove={() => drop(e)}>
-                      {e}
-                    </Chip>
-                  ))}
-                </div>
-              )}
             </Field>
             {bad.length > 0 && (
               <Alert variant="destructive">

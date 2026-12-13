@@ -1,3 +1,4 @@
+import { addAddress } from "../../fixtures/invite";
 import { expect, test } from "@playwright/test";
 import {
   acceptInvite,
@@ -58,7 +59,7 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   for (const again of [MEMBER, OWNER]) {
     await page.getByRole("button", { name: "Invite users" }).click();
     const dialog = page.getByRole("dialog", { name: "Invite users" });
-    await dialog.getByRole("textbox", { name: "Email addresses" }).fill(again);
+    await addAddress(dialog, again);
     await expect(dialog.getByText(/already has an open invite|already a user of this workspace/).first()).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Send invite" })).toBeDisabled();
     await dialog.getByRole("button", { name: "Cancel" }).click();

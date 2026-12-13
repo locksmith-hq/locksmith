@@ -642,6 +642,14 @@ export const members: Member[] = [
   },
 ];
 
+/** Sample users from the viewer's other workspaces, offered when inviting; the API's search replaces them when connected. */
+export const inviteCandidates: { name: string | null; email: string }[] = [
+  { name: "Mina Park", email: "mina@acme.example" },
+  { name: "Omar Haddad", email: "omar@acme.example" },
+  { name: "Jonas Berg", email: "jonas@northwind.example" },
+  { name: null, email: "priya@northwind.example" },
+];
+
 const keyOf = (project: string, env: string, name: string) =>
   secrets.find((x) => x.project === project && x.env === env && x.name === name)?.id ?? null;
 

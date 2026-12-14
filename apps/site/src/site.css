@@ -66,20 +66,42 @@
   .fan { position: relative; display: grid; grid-template-columns: 24% 32% 44%; align-items: center; justify-items: center; min-height: 100%; padding-block: 16px; }
   .fan > svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-linecap: round; }
   .fan-rail { stroke: var(--input); stroke-width: 1.5; }
+  .fan-end { fill: var(--input); stroke: none; }
+  .fan [data-on] .fan-end { fill: var(--brand); }
+  .fan [data-no] .fan-end { fill: var(--destructive-border, var(--destructive)); }
   .fan-pulse { stroke: var(--muted-foreground); stroke-width: 2; stroke-dasharray: 7 93; stroke-dashoffset: 100; opacity: 0; }
   .fan-pulse[data-agent] { stroke: var(--agent); }
   .fan [data-on] .fan-rail { stroke: var(--brand-border, var(--brand)); }
   .fan [data-on] .fan-pulse { stroke: var(--brand); stroke-width: 2.5; }
   .fan [data-no] .fan-rail { stroke: var(--destructive-border, var(--destructive)); stroke-dasharray: 2 6; }
   .fan-agent, .fan-vault { position: relative; display: grid; place-items: center; border: 1.5px solid var(--input); background: var(--card); }
-  .fan-agent { gap: 8px; padding: 10px; border-color: color-mix(in oklab, var(--agent) 55%, var(--input)); border-radius: var(--radius-lg); }
-  .fan-vault { width: 68px; height: 68px; border: 2px solid var(--brand); border-radius: 50%; transition: background-color var(--duration-slow, 0.4s) var(--ease-out); }
+  .fan-agent { gap: 12px; padding: 14px; border-color: color-mix(in oklab, var(--agent) 55%, var(--input)); border-radius: var(--radius-lg); }
+  .fan-agent svg, .fan-agent img { width: 26px; height: 26px; }
+  .fan-vault { width: 96px; height: 96px; border: 2px solid var(--brand); border-radius: 50%; transition: background-color var(--duration-slow, 0.4s) var(--ease-out); }
+  /* The stream: calls as small round beads, flowing along the agent's line and the picked tool's line. */
+  .fan-stream { stroke: var(--brand); stroke-width: 3; stroke-dasharray: 0 12; }
+  .fan-stream[data-agent] { stroke: var(--agent); }
+  /* Without Smith MCP: the vault steps out and the lines glide back to the agent, which holds every key. */
+  .mcp-picture { position: relative; display: grid; }
+  .mcp-mode { position: absolute; z-index: 2; top: 16px; left: 16px; }
+  .fan :is(.fan-rail, .fan-pulse, .fan-stream) { transition: d 0.6s var(--ease-out), stroke 0.3s, opacity 0.3s; }
+  .fan-vault { transition: opacity 0.35s var(--ease-out), scale 0.35s var(--ease-out), background-color 0.4s; }
+  .fan[data-bare] .fan-vault { opacity: 0; scale: 0.7; }
+  .fan[data-bare] .fan-in { opacity: 0; }
+  .fan[data-bare] .fan-rail { stroke: color-mix(in oklab, var(--destructive) 40%, var(--input)); }
+  .fan[data-bare] .fan-stream { stroke: var(--destructive); }
+  .fan[data-bare] .fan-agent { border-color: var(--destructive-border, var(--destructive)); }
+  .fan-keys { position: absolute; top: calc(100% + 10px); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap; color: var(--destructive-text, var(--destructive)); opacity: 0; transition: opacity 0.3s; }
+  .fan-keys svg { width: 14px; height: 14px; }
+  .fan[data-bare] .fan-keys { opacity: 1; }
+  .mcp-nopolicy { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--destructive-text, var(--destructive)); }
+  .mcp-nopolicy svg { width: 16px; height: 16px; }
   /* The name hangs under the vault, so the vault stays on the line. */
-  .fan-vault strong { position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; font-size: 13px; line-height: 18px; font-weight: 600; white-space: nowrap; color: var(--foreground); }
+  .fan-vault strong { position: absolute; top: calc(100% + 24px); left: 50%; translate: -50% 0; font-size: 13px; line-height: 18px; font-weight: 600; white-space: nowrap; color: var(--foreground); }
   .fan-vault[data-open] { background: color-mix(in oklab, var(--brand) 14%, var(--card)); }
   .fan-tools { position: relative; justify-self: stretch; padding-left: 6px; }
-  .fan-tools button { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding-right: 12px; font-size: 14px; line-height: 20px; color: var(--ink-soft); cursor: pointer; transition: color var(--duration-fast) var(--ease-out); }
-  .fan-tools img { box-sizing: content-box; flex: none; width: 20px; height: 20px; padding: 5px; border: 1.5px solid var(--input); border-radius: var(--radius-md); background: #f1eee8; object-fit: contain; transition: border-color var(--duration-fast) var(--ease-out), translate var(--duration-fast) var(--ease-out); }
+  .fan-tools button { display: flex; align-items: center; gap: 12px; width: 100%; height: 54px; padding-right: 12px; font-size: 15px; line-height: 20px; color: var(--ink-soft); cursor: pointer; transition: color var(--duration-fast) var(--ease-out); }
+  .fan-tools img { box-sizing: content-box; flex: none; width: 24px; height: 24px; padding: 7px; border: 1.5px solid var(--input); border-radius: var(--radius-md); background: #f1eee8; object-fit: contain; transition: border-color var(--duration-fast) var(--ease-out), translate var(--duration-fast) var(--ease-out); }
   .fan-tools button:hover, .fan-tools button[aria-pressed="true"] { color: var(--foreground); }
   .fan-tools button:hover img { translate: 2px 0; }
   .fan-tools button[aria-pressed="true"] { font-weight: 600; }
@@ -177,6 +199,9 @@
 
   /* Hero */
   .hero { padding-bottom: 24px; overflow-x: clip; }
+  /* Dust drifts across the whole hero, under its words and its mark. */
+  .hero { position: relative; isolation: isolate; }
+  .hero-dust { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
   .hero-grid { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 24px; min-height: calc(100svh - var(--padt) - 24px); }
   .hero-words { display: grid; justify-items: start; gap: 16px; }
   .hero h1 { font-size: 36px; line-height: 1.06; font-weight: 500; letter-spacing: -0.025em; }
@@ -239,9 +264,8 @@
   .collage { position: relative; display: grid; justify-items: center; align-content: center; gap: 20px; min-width: 0; }
   .collage-vault { position: relative; display: grid; place-items: center; width: min(100%, 420px); aspect-ratio: 1; color: var(--foreground); }
   .collage-vault::before { content: ""; position: absolute; inset: -18%; z-index: -1; border-radius: 50%; background: radial-gradient(closest-side, var(--brand-weak), transparent); }
-  .collage-face { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-  .collage-face circle { fill: color-mix(in oklab, var(--sidebar) 70%, transparent); stroke: var(--border); }
-  .collage-mark { position: relative; width: 84%; height: 84%; }
+  /* The points cover the whole hero, under its words; the mark itself forms in the vault's box. */
+  .vault-dots { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
   .collage-set { position: relative; }
   .typed { display: inline-block; overflow: hidden; vertical-align: bottom; white-space: nowrap; }
   /* A set off stage is hidden outright, not only clear, so its words are never read through the dial. */
@@ -279,10 +303,22 @@
   .leak-term-head span:first-child { color: var(--foreground); font-weight: 500; }
   .leak-term pre { margin: 0; padding: 20px; overflow-x: auto; font: inherit; color: var(--ink-soft); }
   .leak-line { display: block; min-height: 1lh; white-space: pre; }
-  /* Each line wipes in from the left as the terminals run; a replay hides them again at once. */
+  /* A live shell: lines wait unseen (keeping their room), commands type behind a block cursor with noise ahead
+     of it, output decodes out of noise, and a key line glitches once as it lands. */
+  .leak-line[data-wait] { visibility: hidden; }
+  .leak-noise { color: var(--destructive-text); opacity: 0.75; }
+  .leak-side[data-safe] .leak-noise { color: var(--live-text); }
+  .leak-cursor { display: inline-block; width: 0.6em; height: 1.15em; margin-left: 1px; vertical-align: -0.22em; background: var(--foreground); }
   @media (prefers-reduced-motion: no-preference) {
-    .leak-line { clip-path: inset(0 100% 0 0); opacity: 0; translate: -6px 0; }
-    .leak-line[data-on] { clip-path: inset(0 -2em 0 0); opacity: 1; translate: 0 0; transition: clip-path 0.5s var(--ease-out), opacity 0.3s var(--ease-out), translate 0.5s var(--ease-out); }
+    .leak-term pre [data-key][data-landed] { animation: leak-glitch 0.5s steps(1) 1; }
+  }
+  @keyframes leak-glitch {
+    0% { clip-path: inset(15% -12px 55% -12px); translate: -4px 0; text-shadow: 2px 0 var(--destructive-text), -2px 0 var(--brand-text); }
+    20% { clip-path: inset(60% -12px 8% -12px); translate: 4px 0; }
+    40% { clip-path: inset(0 -12px 70% -12px); translate: -2px 0; text-shadow: -2px 0 var(--destructive-text), 2px 0 var(--brand-text); }
+    60% { clip-path: inset(35% -12px 30% -12px); translate: 3px 0; }
+    80% { clip-path: inset(0 -12px); translate: -1px 0; text-shadow: 1px 0 var(--destructive-text), -1px 0 var(--brand-text); }
+    100% { clip-path: none; translate: 0 0; text-shadow: none; }
   }
   /* The count: one large figure, red where the key leaked and green where it did not. */
   .leak-count { display: inline-flex; align-items: baseline; gap: 10px; padding-top: 6px; font: 500 40px/1 var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; color: var(--destructive-text); }
@@ -381,17 +417,55 @@
   /* The stage: the relay as large as the screen leaves room for, the facts along its foot. */
   .ways-stage { display: grid; gap: 20px; padding: 20px; }
   .ways-stage .ways-path { max-width: none; margin-inline: auto; }
-  .ways-stage figcaption { display: none; }
+  /* The call through the gate: the agent and the service as cards, Locksmith's mark between them as the gate,
+     and the calls as pills on two rails that slip into the keyhole and out of it. The two sides are tinted, and
+     the gate's disc carries the same split so it sits in the picture without an edge. */
+  .flow { --tint: linear-gradient(90deg, color-mix(in oklab, var(--agent) 7%, var(--card)) 50%, color-mix(in oklab, var(--brand) 8%, var(--card)) 50%); position: relative; width: 100%; height: 280px; margin: 0; border-radius: 10px; background: var(--tint); overflow: hidden; }
+  .flow::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px dashed color-mix(in oklab, var(--brand) 55%, transparent); }
+  .flow-zone { position: absolute; top: 14px; left: 16px; font: 600 10px/1 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--agent-text); }
+  .flow-zone.flow-keyed { left: auto; right: 16px; color: var(--brand-text); }
+  .flow-rail { position: absolute; left: 13%; right: 13%; top: calc(50% - 18px); border-top: 1px dashed color-mix(in oklab, var(--foreground) 22%, transparent); }
+  .flow-rail.flow-back { top: calc(50% + 18px); }
+  .flow-pill { position: absolute; top: calc(50% - 18px); left: 13%; translate: 0 0; display: flex; gap: 10px; padding: 4px 12px 4px 22px; border: 1px solid; border-radius: 999px; font: 500 12px/18px var(--font-mono); white-space: nowrap; opacity: 0; transform: translate(-50%, -50%); }
+  .flow-pill[data-back] { top: calc(50% + 18px); }
+  .flow-pill::before { content: ""; position: absolute; left: 10px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: currentColor; }
+  .flow-pill b { font-weight: 500; }
+  .flow-more { opacity: 0.8; }
+  .flow-pill[data-tone="agent"] { color: var(--agent-text); border-color: color-mix(in oklab, var(--agent) 70%, transparent); background: color-mix(in oklab, var(--agent) 16%, var(--background)); }
+  .flow-pill[data-tone="key"] { color: var(--brand-text); border-color: color-mix(in oklab, var(--brand) 70%, transparent); background: color-mix(in oklab, var(--brand) 14%, var(--background)); }
+  .flow-pill[data-tone="plain"] { color: var(--foreground); border-color: color-mix(in oklab, var(--foreground) 45%, transparent); background: var(--background); }
+  .flow-node { position: absolute; z-index: 2; top: 50%; left: 13%; translate: -50% -50%; display: grid; justify-items: center; align-content: center; gap: 8px; width: 116px; height: 96px; border: 1px solid var(--input); border-radius: 12px; background: var(--card); box-shadow: inset 0 -2px 0 var(--input); font: 600 13px/1.2 var(--font-sans); text-align: center; color: var(--foreground); }
+  .flow-node svg { width: 30px; height: 30px; color: var(--muted-foreground); }
+  .flow-agent { border-color: color-mix(in oklab, var(--agent) 55%, var(--input)); }
+  .flow-agent svg { color: var(--agent-text); }
+  .flow-service { left: 87%; }
+  .flow-hit { position: absolute; inset: -7px; border: 1.5px solid var(--brand); border-radius: 17px; opacity: 0; pointer-events: none; }
+  .flow-agent .flow-hit { border-color: var(--agent); }
+  .flow-gate { --g: 136px; position: absolute; z-index: 2; top: 50%; left: 50%; width: var(--g); height: var(--g); translate: -50% -50%; border-radius: 50%; background: var(--tint); }
+  .flow-mark { position: relative; width: 100%; height: 100%; }
+  .flow-halo { position: absolute; inset: -30%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in oklab, var(--brand) 30%, transparent), transparent); opacity: 0; }
+  .flow-name { position: absolute; top: calc(100% + 6px); left: 50%; translate: -50% 0; font: 600 12px/1 var(--font-sans); white-space: nowrap; color: var(--foreground); }
+  .flow-lit { opacity: 0; }
+  @media (max-width: 639px) {
+    .flow { height: 260px; }
+    .flow-node { left: 15%; width: 84px; height: 78px; font-size: 12px; }
+    .flow-node svg { width: 24px; height: 24px; }
+    .flow-service { left: 85%; }
+    .flow-rail { left: 15%; right: 15%; }
+    .flow-gate { --g: 92px; }
+    .flow-mark { width: 92px; height: 92px; }
+    .flow-more { display: none; }
+    .flow-zone { max-width: 40%; line-height: 1.3; }
+  }
   .ways-foot { display: flex; align-items: end; justify-content: space-between; gap: 16px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 14px; }
   @media (prefers-reduced-motion: no-preference) {
     .ways-stage .ways-path { animation: site-fade 0.5s var(--ease-out); }
   }
   @media (min-width: 1024px) {
     .ways-pick { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 24px; }
-    #ways > .wrap { display: flex; flex-direction: column; height: max(600px, 100svh - var(--padt) - var(--padb)); }
-    .ways-stage { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) auto; padding: 24px 28px 20px; }
-    .ways-stage .ways-path { display: flex; justify-content: center; height: 100%; min-height: 0; width: 100%; }
-    .ways-stage .ways-path svg { width: auto; max-width: 100%; height: 100%; }
+    #ways > .wrap { display: flex; flex-direction: column; min-height: max(600px, 100svh - var(--padt) - var(--padb)); }
+    .ways-stage { flex: 1; min-height: 0; grid-template-rows: minmax(320px, 1fr) auto; padding: 24px 28px 20px; }
+    .ways-stage .ways-path { height: 100%; }
   }
 
   /* Secrets and readers: the tables */
@@ -595,7 +669,18 @@
   .pq-words { display: grid; gap: 20px; position: relative; z-index: 1; }
   .pq-kicker { display: flex; flex-wrap: wrap; gap: 8px; }
   .pq-kicker code { padding: 3px 10px; border: 1px solid color-mix(in oklab, var(--brand) 50%, var(--border)); border-radius: var(--radius-full); background: color-mix(in oklab, var(--brand) 10%, transparent); color: var(--brand-text); font-size: 12px; line-height: 18px; letter-spacing: 0.04em; }
+  /* A section title with an icon before it, in the brand colour (it sets its own colour, since the quantum
+     title's colour is clipped to its gradient). */
+  .icon-title { display: flex; align-items: center; gap: 0.3em; }
+  .icon-title > svg { flex: none; width: 0.85em; height: 0.85em; color: var(--brand-text); stroke-width: 2.25; }
   .pq h2 { font-size: 40px; line-height: 1.02; letter-spacing: -0.03em; }
+  /* The owner's choice: the title fades from the text colour into the brand and agent colours, and the light moves
+     slowly across it. */
+  .pq h2 { background: linear-gradient(100deg, var(--foreground) 30%, var(--brand-text) 60%, var(--agent-text) 85%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  @media (prefers-reduced-motion: no-preference) {
+    .pq h2 { background-size: 200% 100%; animation: pq-sheen 8s ease-in-out infinite alternate; }
+    @keyframes pq-sheen { from { background-position: 0% 0; } to { background-position: 100% 0; } }
+  }
   .pq-lead { max-width: 56ch; font-size: 18px; line-height: 28px; color: var(--ink-soft); text-wrap: pretty; }
   .pq-points { display: grid; gap: 14px; margin-top: 4px; }
   .pq-points > div { padding-top: 12px; border-top: 1px solid var(--border); }
@@ -761,6 +846,7 @@
   @keyframes site-turn { to { rotate: 360deg; } }
   @keyframes site-shut { from { translate: 0 -3px; } }
   @keyframes site-pulse { to { stroke-dashoffset: 0; } }
+  @keyframes fan-stream { to { stroke-dashoffset: -12; } }
   @keyframes site-ring { 0% { opacity: 0.7; scale: 1; } 70%, 100% { opacity: 0; scale: 2.5; } }
   @keyframes site-type { from { width: 0; } to { width: calc(var(--n) * 1ch); } }
   @media (prefers-reduced-motion: no-preference) {
@@ -780,7 +866,8 @@
     .deck-term .typed { animation: site-type 0.7s steps(var(--n)) both; }
     .fan-pulse { opacity: 0.5; animation: site-pulse 3.2s linear infinite; animation-delay: calc(var(--i, 0) * -0.53s); }
     .fan-pulse[data-agent], .fan [data-on] .fan-pulse { opacity: 1; animation-duration: 1.4s; }
-    .fan[data-paused] .fan-pulse { animation-play-state: paused; }
+    .fan-stream { animation: fan-stream 0.9s linear infinite; }
+    .fan[data-paused] :is(.fan-pulse, .fan-stream) { animation-play-state: paused; }
     button.sealed[data-tried] svg { animation: site-shut 0.25s var(--ease-out); }
     .collage-set[data-on] .typed { animation: site-type 0.9s steps(var(--n)) both; }
   }

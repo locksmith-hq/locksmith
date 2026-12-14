@@ -3,6 +3,7 @@ import { Mark } from "@locksmith-hq/ui/mark";
 import type { CSSProperties } from "react";
 import { Agents } from "../Agents";
 import { Collage } from "../Collage";
+import { HeroDust } from "../Particles";
 import { HERO } from "../content";
 import { Waitlist } from "../Waitlist";
 import type { WaitlistProps } from "../Waitlist";
@@ -15,6 +16,7 @@ const at = (i: number) => ({ "--i": i }) as CSSProperties;
 export function Hero(props: Pick<WaitlistProps, "joined" | "onJoined">) {
   return (
     <section className="hero" id="top" data-enter aria-labelledby="hero-h">
+      <HeroDust />
       <div className="wrap">
         <div className="hero-text hero-grid">
           <div className="hero-words">

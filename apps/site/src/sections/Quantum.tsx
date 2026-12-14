@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, LockKeyhole } from "lucide-react";
 import { QUANTUM } from "../content";
 import { ease, fade, useScene, type Frame, type Vec } from "../scene";
 
@@ -194,7 +194,10 @@ export function Quantum() {
     <section id="quantum" className="ground-surface pq" aria-labelledby="quantum-h">
       <div className="wrap cols pq-cols">
         <div className="side pq-words">
-          <h2 id="quantum-h">{QUANTUM.title}</h2>
+          <h2 id="quantum-h" className="icon-title">
+            <LockKeyhole aria-hidden="true" />
+            {QUANTUM.title}
+          </h2>
           <p className="pq-lead">{QUANTUM.lead}</p>
           <p className="pq-kicker">
             {QUANTUM.algs.map((a) => (

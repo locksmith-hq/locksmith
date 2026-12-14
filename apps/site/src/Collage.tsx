@@ -1,19 +1,23 @@
-// The hero's picture: the Locksmith vault mark as the face of a combination dial, as large as the screen
+// The hero's picture: the Locksmith vault mark made of points (Particles.tsx), scattering over the whole hero, as large as the screen
 // allows. Two pieces of the product stand in a row
 // under it, the agent's terminal and the ledger entry the call leaves, and change every 5.2 s (Git, an HTTP API,
-// AWS). The mark plays its one motion on a loop (outer ring, inner ring, bolts out, bolts in); joining the waiting
-// list leaves it open. The loops rest on a phone, under reduced motion, and off screen.
+// AWS). Joining the waiting list leaves the mark open. The mark rests under reduced motion and off screen; the pieces
+// also rest on a phone.
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { CSSProperties } from "react";
 import { useInView, useReducedMotion } from "motion/react";
 import { Card, CardContent } from "@locksmith-hq/ui/card";
-import { Mark } from "@locksmith-hq/ui/mark";
 import { Timeline } from "@locksmith-hq/ui/timeline";
 import { AgentLogo } from "./Agents";
 import { CALLS } from "./content";
+import { Particles } from "./Particles";
 
 export function Collage({ unlocked = false }: { unlocked?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
+  const vault = useRef<HTMLDivElement>(null);
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  useEffect(() => setHost(root.current?.closest("section") ?? null), []);
   const seen = useInView(root, { amount: 0.3 });
   const still = useReducedMotion();
   const [wide, setWide] = useState(false);
@@ -37,13 +41,9 @@ export function Collage({ unlocked = false }: { unlocked?: boolean }) {
 
   return (
     <div className="collage ly-collage" ref={root}>
-      <div className="collage-vault">
-        {/* The plate the mark sits on. */}
-        <svg className="collage-face" viewBox="-300 -300 600 600" aria-hidden="true">
-          <circle r="298" />
-        </svg>
-        <Mark size={320} open={unlocked} animated={run && !unlocked} className="collage-mark" />
-      </div>
+      {/* The points cover the whole hero, so they live in the hero section; the mark forms in the vault's box. */}
+      {host ? createPortal(<Particles open={unlocked} anchor={vault} />, host) : null}
+      <div className="collage-vault" ref={vault} />
       {CALLS.map((c, i) => (
         <div key={c.scope} className="collage-set" data-on={i === at || undefined} inert={i !== at}>
           <div className="piece piece-term" data-ui>

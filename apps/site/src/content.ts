@@ -200,6 +200,12 @@ export const MCP = {
   /** Over the steps of the picture: what is asked, and the switch that lets it. */
   /** Under the vault in the picture: the one server every agent connects to. */
   hub: "Smith MCP",
+  /** The switch over the picture between Locksmith in the middle and the agent holding every key. */
+  modes: { with: "With Smith MCP", without: "Without" },
+  /** Under the agent when it holds every key itself. */
+  keys: "6 keys in its config",
+  /** In place of the policy switch when there is no Locksmith to check. */
+  nopolicy: "No policy to check",
   asks: "The agent asks for",
   policy: "Emily's policy allows it",
   /** Names the list of tools in the picture for a screen reader. */

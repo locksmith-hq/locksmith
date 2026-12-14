@@ -7,7 +7,7 @@ import { useInView, useReducedMotion } from "motion/react";
 
 export type Vec = readonly [number, number, number];
 
-export type Colors = { brand: string; accent: string; violet: string; ink: string; bg: string; dark: boolean };
+type Colors = { brand: string; accent: string; violet: string; ink: string; bg: string; dark: boolean };
 
 export type Frame = {
   ctx: CanvasRenderingContext2D;
@@ -30,7 +30,7 @@ export const fade = (hex: string, a: number) => {
 };
 
 // How light a hex colour is, 0 to 1.
-export const luma = (hex: string) => {
+const luma = (hex: string) => {
   const m = /^#([0-9a-f]{6})$/i.exec(hex);
   if (!m) return 0;
   const n = parseInt(m[1]!, 16);

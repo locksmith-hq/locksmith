@@ -170,7 +170,7 @@ export function Particles({ open, anchor }: { open: boolean; anchor: RefObject<H
       d.vy *= 0.96;
       const a = d.life / d.max;
       ctx.globalAlpha = a;
-      ctx.fillStyle = d.brand ? colors.brand : colors.ink;
+      ctx.fillStyle = d.brand ? (colors.dark ? colors.brand : colors.accent) : colors.ink;
       const sz = 1.2 + a * 1.4;
       ctx.fillRect(d.x - sz / 2, d.y - sz / 2, sz, sz);
     }
@@ -198,7 +198,8 @@ export function Particles({ open, anchor }: { open: boolean; anchor: RefObject<H
     // gather back into the mark (about 2 s). The page opens with the dots floating, so they gather soon after load.
     const p = ((t + PERIOD * 0.62) % PERIOD) / PERIOD;
     const burst = isOpen.current ? 0 : smooth(0.45, 0.53, p) * (1 - smooth(0.82, 0.97, p));
-    const size = Math.max(1.2, STEP * unit * 0.62);
+    // Fuller points on a light page: thin ones antialias into a pale wash on the light ground.
+    const size = Math.max(colors.dark ? 1.2 : 1.6, STEP * unit * (colors.dark ? 0.62 : 0.82));
     for (const d of dots.current) {
       // In the burst every dot flies to its own place anywhere in the picture.
       const sx = toX(across(d.fx, w, 0.25) + 0.04 * Math.sin(t * 0.35 + d.seed));
@@ -232,8 +233,12 @@ export function Particles({ open, anchor }: { open: boolean; anchor: RefObject<H
         d.y += d.vy * k;
       }
       // A faint shimmer, so the settled mark still breathes.
-      ctx.globalAlpha = 0.72 + 0.28 * Math.sin(t * 2 + d.seed * 3);
-      ctx.fillStyle = d.t.bolt ? colors.brand : colors.ink;
+      // On a light page the points are stronger and the bolts take the darker brand text colour, so the mark
+      // keeps its contrast on the pale ground.
+      ctx.globalAlpha = colors.dark
+        ? 0.72 + 0.28 * Math.sin(t * 2 + d.seed * 3)
+        : 0.9 + 0.1 * Math.sin(t * 2 + d.seed * 3);
+      ctx.fillStyle = d.t.bolt ? (colors.dark ? colors.brand : colors.accent) : colors.ink;
       ctx.fillRect(offX + d.x * unit - size / 2, offY + d.y * unit - size / 2, size, size);
     }
   });
@@ -248,8 +253,9 @@ export function HeroDust() {
     for (const d of DUST) {
       const fx = across(d.fx, w, 0.5) + 0.01 * Math.sin(t * 0.2 + d.seed); // it drifts up, not across
       const fy = (d.fy - t * d.speed * 0.6 + 1) % 1;
-      ctx.globalAlpha = 0.32 + 0.16 * Math.sin(t * 1.3 + d.seed);
-      ctx.fillRect(fx * w, fy * h + Math.sin(t * 0.7 + d.seed) * 6, d.size, d.size);
+      ctx.globalAlpha = (colors.dark ? 0.32 : 0.5) + 0.16 * Math.sin(t * 1.3 + d.seed);
+      const z = colors.dark ? d.size : d.size + 0.4;
+      ctx.fillRect(fx * w, fy * h + Math.sin(t * 0.7 + d.seed) * 6, z, z);
     }
   });
   return <canvas ref={ref} className="hero-dust" aria-hidden="true" />;

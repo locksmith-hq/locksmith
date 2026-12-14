@@ -37,7 +37,7 @@ const SESSIONS = [
 
 // The product, big: the desktop app on its Sessions screen, the list beside the open session, made from the
 // app's own parts. One control in it is live, as in the app: hold "Revoke session" and the open session ends
-// at once, its timer stops, the list marks it and the activity gains the entry. "Start it again" resets the
+// at once, its timer stops, the list marks it and the activity gains the entry. "Start the session again" resets the
 // picture. Everything else in the window is a picture and takes no keyboard.
 export function Frame() {
   const [start] = useState(() => Date.now());
@@ -119,7 +119,7 @@ export function Frame() {
                   </p>
                   {revoked ? (
                     <Button variant="outline" size="sm" onClick={() => flip(false)}>
-                      Start it again
+                      Start the session again
                     </Button>
                   ) : (
                     <HoldToConfirm size="sm" onConfirm={() => flip(true)}>
@@ -169,7 +169,7 @@ export function Frame() {
                       title: "Call to pastebin.com blocked",
                       when: "14 min ago",
                       tone: "danger",
-                      children: "The host is not in this session's grant.",
+                      children: "The host is not in this session's scopes.",
                     },
                     {
                       title: "Session started",

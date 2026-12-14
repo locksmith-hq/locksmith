@@ -1,4 +1,3 @@
-import { Check, X } from "lucide-react";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { READERS } from "../content";
 
@@ -16,10 +15,8 @@ export function Readers() {
             <li key={r.who} data-can={r.can}>
               <p className="readers-who">
                 <strong>{r.who}</strong>{" "}
-                <Pill tone={r.can ? "live" : "danger"}>
-                  {r.can ? <Check aria-hidden="true" /> : <X aria-hidden="true" />}
-                  {r.can ? "Yes" : "No"}
-                </Pill>
+                {/* "No" is the reassuring answer, so it carries the calm tone; "Yes" is the exposure to weigh. */}
+                <Pill tone={r.can ? "warning" : "live"}>{r.can ? "Yes" : "No"}</Pill>
               </p>
               <p className="readers-how">{r.text}</p>
             </li>

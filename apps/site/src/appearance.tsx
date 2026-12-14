@@ -29,6 +29,10 @@ export function AppearanceToggle({ className }: { className?: string }) {
       // Storage is blocked: the choice still holds for this visit.
     }
     document.documentElement.dataset.theme = pref;
+    // The browser's own chrome follows the page (the colours are --background, as in index.html).
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", pref === "light" ? "#f4f4f2" : "#1b1a18");
   }, [pref]);
   // The new theme spreads as a circle from where the toggle was pressed (site.css), where the browser can.
   const from = useRef<[number, number] | null>(null);

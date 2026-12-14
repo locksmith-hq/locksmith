@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, RotateCcw, X } from "lucide-react";
-import { animate, useInView, useReducedMotion } from "motion/react";
+import { useInView, useReducedMotion } from "motion/react";
 import { Button } from "@locksmith-hq/ui/button";
 import { LEAK } from "../content";
 
@@ -13,8 +13,16 @@ function Count({ to, run }: { to: number; run: boolean }) {
   const [n, setN] = useState(run ? to : 0);
   useEffect(() => {
     if (!run) return setN(0);
-    const c = animate(0, to, { duration: 0.9, ease: [0.16, 1, 0.3, 1], onUpdate: (v) => setN(Math.round(v)) });
-    return () => c.stop();
+    // A quartic ease-out over 0.9 s, close to the site's --ease-out.
+    const t0 = performance.now();
+    let f = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - t0) / 900);
+      setN(Math.round(to * (1 - Math.pow(1 - t, 4))));
+      if (t < 1) f = requestAnimationFrame(tick);
+    };
+    f = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(f);
   }, [to, run]);
   return <>{n}</>;
 }

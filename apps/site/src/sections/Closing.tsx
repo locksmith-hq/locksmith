@@ -1,4 +1,4 @@
-import { Cloud, Gift, Server } from "lucide-react";
+import { ArrowRight, Cloud, Gift, Server } from "lucide-react";
 import { Link } from "@locksmith-hq/ui/link";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { CLOSE, DOCS, REPO } from "../content";
@@ -47,7 +47,16 @@ export function Join(props: Pick<WaitlistProps, "joined" | "onJoined">) {
                 <span className="starts-icon">
                   <Icon aria-hidden="true" />
                 </span>
-                <strong>{x.name}</strong>
+                <strong>
+                  {"href" in x ? (
+                    <a className="starts-link" href={x.href}>
+                      {x.name}
+                      <ArrowRight aria-hidden="true" />
+                    </a>
+                  ) : (
+                    x.name
+                  )}
+                </strong>
                 <span>{x.text}</span>
               </li>
             );
@@ -69,7 +78,7 @@ export function Closing() {
           </a>
           {GROUPS.map(([title, links]) => (
             <nav key={title} aria-label={title}>
-              <h3>{title}</h3>
+              <h2>{title}</h2>
               <ul>
                 {links.map(([label, href]) => (
                   <li key={label}>

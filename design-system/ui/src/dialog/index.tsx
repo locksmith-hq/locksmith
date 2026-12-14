@@ -41,14 +41,17 @@ function DialogContent({
   children,
   showCloseButton = true,
   size = "default",
+  container,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
+  /** Where the dialog is mounted; the page body by default. A docs page or a preview passes its own frame. */
+  container?: HTMLElement | null;
   /** `wide` for a dialog that holds a list or a table (640px instead of 440px); both shrink to fit a phone. */
   size?: "default" | "wide";
 }) {
   return (
-    <DialogPortal>
+    <DialogPortal container={container}>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"

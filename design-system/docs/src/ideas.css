@@ -36,7 +36,7 @@
 .dual-slot small { font-size: 11px; color: var(--muted-foreground); }
 .dual-bar { position: relative; width: 150px; height: 26px; margin-bottom: 18px; overflow: hidden; border-radius: 4px; background: var(--input); }
 .dual-bar i { position: absolute; inset: 0; transform-origin: center; background: var(--brand); }
-.dual-bar span { position: relative; display: grid; place-items: center; height: 100%; font-size: 11px; font-weight: 600; }
+.dual-bar span { position: relative; display: grid; place-items: center; height: 100%; font-size: var(--font-size-2xs); font-weight: 600; color: var(--foreground); }
 .dual-bar[data-on] span { color: var(--brand-foreground); }
 
 .policy { margin: 0; max-width: 280px; font-size: 16px; line-height: 34px; text-align: center; }

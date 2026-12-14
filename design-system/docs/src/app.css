@@ -170,3 +170,6 @@
 .demo-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; width: 100%; }
 /* Props tables keep a reading width and scroll sideways on a phone rather than wrap a word per line. */
 .api-props [data-slot="table"] { min-width: 600px; }
+/* The frame an open dialog or side panel is shown in: it becomes their viewport, with the scrim drawn in. */
+.demo-frame { position: relative; height: 360px; overflow: hidden; transform: translateZ(0); border: 1px dashed var(--input); border-radius: 6px; padding: 16px; }
+.demo-frame:has([data-slot="dialog-content"], [data-slot="sheet-content"])::before { content: ""; position: absolute; inset: 0; z-index: 1; background: var(--scrim); }

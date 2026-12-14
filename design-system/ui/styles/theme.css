@@ -116,7 +116,7 @@
 /* Busy: a button whose work is running keeps its colour and shows a progress cursor. */
 .group\/button[aria-busy="true"] { cursor: progress; }
 /* A label next to a control that is off dims with it. */
-:is([data-slot="label"], [data-slot="field-label"]):has(:disabled, [data-disabled]), [data-slot="field"]:has(> :disabled, > [data-disabled]) > :is([data-slot="label"], [data-slot="field-label"]) { color: var(--state-disabled-foreground); cursor: not-allowed; }
+:is([data-slot="label"], [data-slot="field-label"]):has(:disabled, [data-disabled]), :is(:disabled, [data-disabled]) ~ [data-slot="label"], :where(.group)[data-disabled="true"] [data-slot="label"], [data-slot="field"]:has(> :disabled, > [data-disabled]) > :is([data-slot="label"], [data-slot="field-label"]) { color: var(--state-disabled-foreground); cursor: not-allowed; }
 .group\/button[data-variant="secondary"] { --lip: var(--border); background: var(--secondary); border-color: var(--border); }
 
 /* Input and textarea: recessed wells. */

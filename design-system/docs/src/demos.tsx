@@ -212,6 +212,18 @@ import { Wordmark } from "@locksmith-hq/ui/wordmark";
 export const OpenOnArrival = createContext(true);
 const stay = (e: Event) => e.preventDefault(); // opening on arrival must not take focus from the page
 
+// A frame the open dialog or side panel is mounted in, so the page shows it without taking over the screen.
+function InFrame({ children }: { children: (frame: HTMLElement | undefined, open: boolean) => ReactNode }) {
+  const open = useContext(OpenOnArrival);
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  if (!open) return children(undefined, false);
+  return (
+    <div className="demo-frame" ref={setEl}>
+      {el ? children(el, true) : null}
+    </div>
+  );
+}
+
 const Row = (p: { children: ReactNode }) => <div className="demo-row">{p.children}</div>;
 // A labelled grid: one row per variant, size or state, so a page shows the component in every look it has.
 const Grid = (p: { rows: [string, ReactNode][] }) => (
@@ -1720,29 +1732,33 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   ],
   dialog: [
     "A plate over a dimmed page, for a short form or a detail. Escape closes it.",
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="outline">Add a secret</Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Add a secret</DialogTitle>
-          <DialogDescription>It is sealed as soon as you save.</DialogDescription>
-        </DialogHeader>
-        <Field>
-          <FieldLabel htmlFor="d-key">Key</FieldLabel>
-          <Input id="d-key" className="font-mono" placeholder="STRIPE_SECRET_KEY" />
-        </Field>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="ghost">Cancel</Button>
-          </DialogClose>
-          <DialogClose asChild>
-            <Button>Save</Button>
-          </DialogClose>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>,
+    <InFrame>
+      {(frame, open) => (
+        <Dialog defaultOpen={open} modal={!open}>
+          <DialogTrigger asChild>
+            <Button variant="outline">Add a secret</Button>
+          </DialogTrigger>
+          <DialogContent container={frame} onOpenAutoFocus={open ? stay : undefined}>
+            <DialogHeader>
+              <DialogTitle>Add a secret</DialogTitle>
+              <DialogDescription>It is sealed as soon as you save.</DialogDescription>
+            </DialogHeader>
+            <Field>
+              <FieldLabel htmlFor="d-key">Key</FieldLabel>
+              <Input id="d-key" className="font-mono" placeholder="STRIPE_SECRET_KEY" />
+            </Field>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button variant="ghost">Cancel</Button>
+              </DialogClose>
+              <DialogClose asChild>
+                <Button>Save</Button>
+              </DialogClose>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </InFrame>,
   ],
   "alert-dialog": [
     "Asks before an action that is hard to undo. It cannot be dismissed by clicking outside.",
@@ -1775,31 +1791,35 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   tour: ["A guided walk through a page: one spotlit element at a time, with a short note.", <TourDemo />],
   sheet: [
     "Detail beside the list, without leaving it.",
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button variant="outline">Open deploy-bot</Button>
-      </SheetTrigger>
-      <SheetContent>
-        <SheetHeader>
-          <SheetTitle>deploy-bot</SheetTitle>
-          <SheetDescription>Signed in 2 minutes ago from production.</SheetDescription>
-        </SheetHeader>
-        <SheetBody>
-          <Facts
-            items={[
-              { label: "Grants", value: "3" },
-              { label: "Calls today", value: "1,204" },
-              { label: "Last address", value: "https://deploy.acme.example/hooks/production/very-long-path" },
-            ]}
-          />
-        </SheetBody>
-        <SheetFooter>
-          <SheetClose asChild>
-            <Button variant="outline">Close</Button>
-          </SheetClose>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>,
+    <InFrame>
+      {(frame, open) => (
+        <Sheet defaultOpen={open} modal={!open}>
+          <SheetTrigger asChild>
+            <Button variant="outline">Open deploy-bot</Button>
+          </SheetTrigger>
+          <SheetContent container={frame} onOpenAutoFocus={open ? stay : undefined}>
+            <SheetHeader>
+              <SheetTitle>deploy-bot</SheetTitle>
+              <SheetDescription>Signed in 2 minutes ago from production.</SheetDescription>
+            </SheetHeader>
+            <SheetBody>
+              <Facts
+                items={[
+                  { label: "Grants", value: "3" },
+                  { label: "Calls today", value: "1,204" },
+                  { label: "Last address", value: "https://deploy.acme.example/hooks/production/very-long-path" },
+                ]}
+              />
+            </SheetBody>
+            <SheetFooter>
+              <SheetClose asChild>
+                <Button variant="outline">Close</Button>
+              </SheetClose>
+            </SheetFooter>
+          </SheetContent>
+        </Sheet>
+      )}
+    </InFrame>,
   ],
   popover: [
     "A floating plate on a button, for content that is more than a list of actions. It flips to stay on screen.",

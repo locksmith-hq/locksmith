@@ -14,7 +14,7 @@ export const ACTION = "Join the waiting list";
 export const HERO = {
   title: "Secret management, built for AI agents",
   // The count is the agent plugins in integrations/.
-  lead: "Secrets and agent governance in one console, from one developer to a whole organization. Give every person and every agent the access they need, no more, and see what each one did.",
+  lead: "Secrets management and agent governance in one platform. Least-privilege access for every person and every agent, with each action recorded in a tamper-evident audit ledger.",
   note: "We email you when Locksmith Cloud opens. Nothing else, and you can unsubscribe any time.",
   /** AGENTS.md: anything that touches plaintext secrets, keys or proxies is Rust, secrets in zeroizing types. */
   rust: {

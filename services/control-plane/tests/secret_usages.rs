@@ -4,14 +4,35 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use common::mcp::*;
 use common::people::World;
+use ls_control_plane::app::AgentOAuth;
+use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::sql;
+use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use secrecy::SecretString;
 use serde_json::Value;
 use uuid::Uuid;
+
+/// A mailer that keeps what it was given.
+#[derive(Default)]
+struct Outbox(Mutex<Vec<OutboundMail>>);
+
+impl Mailer for Outbox {
+    fn kind(&self) -> &'static str {
+        "test"
+    }
+
+    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(mail.clone());
+            Ok(())
+        })
+    }
+}
 
 async fn path_of(w: &World, secret: Uuid) -> String {
     let mut c = w.pg.admin().await;
@@ -27,7 +48,16 @@ async fn path_of(w: &World, secret: Uuid) -> String {
 #[tokio::test]
 async fn deleting_a_secret_lists_its_uses_first_and_tells_owners_and_admins() {
     let check = Arc::new(FakeCheck::default());
-    let w = world_checked(check.clone()).await;
+    let outbox = Arc::new(Outbox::default());
+    let (probe, mailer) = (check.clone(), outbox.clone());
+    let w = World::start_with(|s| {
+        s.with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
+            .with_project_access(Arc::new(RowAccess))
+            .with_mcp_check(probe)
+            .with_mailer(mailer)
+            .with_agent_oauth(AgentOAuth::new("https://console.example.test", None))
+    })
+    .await;
     let x = workspace(&w, "usages").await;
     let [s1, s2, _] = x.secrets;
     member(&w, x.id, "adam", "admin").await;
@@ -116,6 +146,33 @@ async fn deleting_a_secret_lists_its_uses_first_and_tells_owners_and_admins() {
             .iter()
             .any(|i| i["kind"] == "mcp.server_needs_attention"),
         "{page}"
+    );
+
+    // The same words go by email to the owner and the admin, once each, linking to the server's settings.
+    let mail = outbox.0.lock().unwrap().clone();
+    let mut to: Vec<&str> = mail
+        .iter()
+        .filter(|m| m.subject.contains("linear needs a new secret"))
+        .map(|m| m.to.as_str())
+        .collect();
+    to.sort_unstable();
+    assert_eq!(
+        to.len(),
+        2,
+        "{:?}",
+        mail.iter().map(|m| (&m.to, &m.subject)).collect::<Vec<_>>()
+    );
+    assert!(
+        to.iter()
+            .all(|t| t.starts_with("olga@") || t.starts_with("adam@")),
+        "{to:?}"
+    );
+    assert!(
+        mail.iter()
+            .filter(|m| m.subject.contains("linear needs a new secret"))
+            .all(|m| m
+                .text
+                .contains(&format!("/access/mcp-servers/{linear}/settings")))
     );
 
     // A new secret makes it active again by itself.

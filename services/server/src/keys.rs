@@ -234,7 +234,7 @@ fn make_private_dir(dir: &Path) -> Result<(), KeyError> {
 
 fn make(kind: Kind) -> Result<Zeroizing<String>, KeyError> {
     let mut bytes = Zeroizing::new([0u8; 32]);
-    getrandom::getrandom(&mut bytes[..]).map_err(|_| KeyError::Random)?;
+    getrandom::fill(&mut bytes[..]).map_err(|_| KeyError::Random)?;
     Ok(Zeroizing::new(match kind {
         Kind::Seed32 => B64.encode(&bytes[..]),
         Kind::Token => URL_SAFE_NO_PAD.encode(&bytes[..]),
@@ -272,7 +272,7 @@ fn read(path: &Path, kind: Kind) -> Result<Option<Zeroizing<String>>, KeyError> 
 fn create_once(dir: &Path, name: &str, value: &str) -> Result<bool, KeyError> {
     let target = dir.join(name);
     let mut suffix = [0u8; 8];
-    getrandom::getrandom(&mut suffix).map_err(|_| KeyError::Random)?;
+    getrandom::fill(&mut suffix).map_err(|_| KeyError::Random)?;
     let tmp = dir.join(format!(".{name}.{}", URL_SAFE_NO_PAD.encode(suffix)));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

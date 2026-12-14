@@ -241,7 +241,7 @@ impl ShortLivedStore {
             return Err(StoreError::TooMany);
         }
         let mut raw = Zeroizing::new([0u8; 32]);
-        getrandom::getrandom(raw.as_mut()).map_err(|_| StoreError::Rng)?;
+        getrandom::fill(raw.as_mut()).map_err(|_| StoreError::Rng)?;
         let mut text = Zeroizing::new(String::with_capacity(TOKEN_LEN));
         text.push_str(PREFIX);
         URL_SAFE_NO_PAD.encode_string(raw.as_ref(), &mut text);

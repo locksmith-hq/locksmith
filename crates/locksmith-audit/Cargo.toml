@@ -32,7 +32,7 @@ reqwest = { version = "0.13.5", default-features = false }
 secrecy = "0.10"
 # The checkpoint key's fingerprint, computed from the key `pull` verifies with.
 hex = "0.4"
-sha2 = "0.10"
+sha2 = "0.11"
 
 [dev-dependencies]
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["alloc", "fast", "zeroize"] }

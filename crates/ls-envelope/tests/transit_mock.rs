@@ -64,10 +64,10 @@ impl Respond for FakeTransit {
             };
             let pt = B64.decode(body["plaintext"].as_str().unwrap()).unwrap();
             let mut nonce = [0u8; 12];
-            getrandom::getrandom(&mut nonce).unwrap();
+            getrandom::fill(&mut nonce).unwrap();
             let ct = aes_gcm::Aes256Gcm::new(key.into())
                 .encrypt(
-                    aes_gcm::Nonce::from_slice(&nonce),
+                    &nonce.into(),
                     Payload {
                         msg: &pt,
                         aad: &aad,
@@ -90,7 +90,7 @@ impl Respond for FakeTransit {
             };
             let raw = B64.decode(b64).unwrap();
             match aes_gcm::Aes256Gcm::new(key.into()).decrypt(
-                aes_gcm::Nonce::from_slice(&raw[..12]),
+                &aes_gcm::Nonce::try_from(&raw[..12]).unwrap(),
                 Payload {
                     msg: &raw[12..],
                     aad: &aad,

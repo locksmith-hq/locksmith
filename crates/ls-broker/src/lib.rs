@@ -228,7 +228,7 @@ pub struct Leases {
 
 fn new_id() -> String {
     let mut b = [0u8; 8];
-    getrandom::getrandom(&mut b).expect("OS RNG");
+    getrandom::fill(&mut b).expect("OS RNG");
     format!(
         "ls_{}",
         b.iter().map(|x| format!("{x:02x}")).collect::<String>()

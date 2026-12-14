@@ -40,6 +40,6 @@ impl std::error::Error for CryptoError {}
 
 pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N], CryptoError> {
     let mut b = [0u8; N];
-    getrandom::getrandom(&mut b).map_err(|_| CryptoError::Rng)?;
+    getrandom::fill(&mut b).map_err(|_| CryptoError::Rng)?;
     Ok(b)
 }

@@ -15,7 +15,7 @@ jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust
 secrecy = "0.10"
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = "0.10"
+sha2 = "0.11"
 uuid = { workspace = true, features = ["serde", "v4", "v7"] }
 tracing = { workspace = true }
 http = "1"

@@ -1,7 +1,7 @@
 //! `vault.header`: CBOR sidecar holding the KDF parameters and key wraps, HMAC-protected under a
 //! key derived from the vault key (checked right after unwrapping it).
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use ls_crypto::SecretKey32;
 use ls_crypto::aead::Sealed;
 use ls_crypto::kdf::{KdfParams, hkdf, label};

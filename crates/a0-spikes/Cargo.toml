@@ -12,7 +12,7 @@ workspace = true
 [dependencies]
 ls-crypto = { path = "../ls-crypto" }
 # Same AEAD crate and version as ls-crypto; used directly only for the fixed-nonce KAT path.
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 ls-tenant-lint = { path = "../ls-tenant-lint" }
 # sqlx's facade crate cannot be used here: it pulls sqlx-sqlite (libsqlite3-sys <0.38) into
 # resolution even when the feature is off, which conflicts with ls-vault's rusqlite 0.42

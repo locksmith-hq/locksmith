@@ -159,7 +159,7 @@ impl KeyMaterial {
         if self.spec != KeySpec::HmacSha256 {
             return Err(KmsError::Unsupported);
         }
-        use hmac::Mac as _;
+        use hmac::{KeyInit as _, Mac as _};
         let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(self.seed.expose())
             .expect("HMAC takes any key length");
         m.update(msg);
@@ -171,7 +171,7 @@ impl KeyMaterial {
         if self.spec != KeySpec::HmacSha256 {
             return Err(KmsError::Unsupported);
         }
-        use hmac::Mac as _;
+        use hmac::{KeyInit as _, Mac as _};
         let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(self.seed.expose())
             .expect("HMAC takes any key length");
         m.update(msg);
@@ -258,7 +258,7 @@ pub(crate) fn xwing_seal(
     let pk = <XWing as KemTrait>::PublicKey::from_bytes(public_key)
         .map_err(|_| KmsError::BadPublicKey)?;
     let mut rnd = Zeroizing::new([0u8; 64]);
-    getrandom::getrandom(&mut rnd[..]).map_err(|_| KmsError::Rng)?;
+    getrandom::fill(&mut rnd[..]).map_err(|_| KmsError::Rng)?;
     xwing_seal_with(&pk, plaintext, info, aad, &rnd[..])
 }
 

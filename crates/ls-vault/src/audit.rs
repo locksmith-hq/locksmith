@@ -11,7 +11,7 @@
 //! recovery phrase additionally detects an attacker who held VK forging any event but the newest.
 
 use crate::vault::{Error, Vault};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use ls_audit::{BreakKind, Encoder, Link};
 use ls_crypto::SecretKey32;
 use ls_crypto::aead::{self, Aad, Sealed};
@@ -83,7 +83,7 @@ pub struct VerifyReport {
 }
 
 fn hmac(k: &[u8; 32], data: &[u8]) -> [u8; 32] {
-    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(k).expect("any key length");
+    let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(k).expect("any key length");
     m.update(data);
     m.finalize().into_bytes().into()
 }

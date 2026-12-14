@@ -9,15 +9,7 @@ import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
-import {
-  Sheet,
-  SheetBody,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@locksmith-hq/ui/sheet";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import type { McpCatalogEntry, McpProbe, McpRegistryServer, McpServer } from "@locksmith/control-plane-client";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { ExternalLink } from "lucide-react";
@@ -121,14 +113,14 @@ export function McpDirectory({
   const connected = (e: McpCatalogEntry) => servers.filter((s) => s.catalog_key === e.catalog_key).length;
   return (
     <>
-      <Sheet open={!picked && !pickedRegistry} onOpenChange={(o) => !o && onClose()}>
-        <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
-          <SheetHeader>
-            <SheetTitle>Add an MCP server</SheetTitle>
-            <SheetDescription>Pick a server from Smith MCP, or add one by its address.</SheetDescription>
+      {!picked && !pickedRegistry && (
+        <Modal wide onClose={onClose} label="Add an MCP server">
+          <ModalHeader>
+            <ModalTitle>Add an MCP server</ModalTitle>
+            <ModalDescription>Pick a server from Smith MCP, or add one by its address.</ModalDescription>
             <DocsLink topic="mcp" />
-          </SheetHeader>
-          <SheetBody className="grid content-start gap-5">
+          </ModalHeader>
+          <ModalBody className="grid content-start gap-5">
             <InputGroup>
               <InputGroupAddon>
                 <Icon name="search" />
@@ -259,9 +251,9 @@ export function McpDirectory({
                 </span>
               </Button>
             </section>
-          </SheetBody>
-        </SheetContent>
-      </Sheet>
+          </ModalBody>
+        </Modal>
+      )}
       {pickedRegistry && (
         <RegistryDetail
           entry={pickedRegistry}
@@ -317,65 +309,63 @@ function RegistryDetail({
   onConnect: () => void;
 }) {
   return (
-    <Sheet open onOpenChange={(o) => !o && onBack()}>
-      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
-        <SheetHeader>
-          <SheetTitle className="flex items-center gap-2.5">
-            <ServerLogo icon={e.icon} name={e.title} size={28} />
-            {e.title}
-          </SheetTitle>
-          <SheetDescription>{e.description}</SheetDescription>
-          <Badge variant="outline" className="w-fit">
-            From the MCP Registry
-          </Badge>
-        </SheetHeader>
-        <SheetBody>
-          <dl className="m-0 grid gap-5">
-            <Fact label="Publisher">
-              {e.publisher} <span className="mono text-muted-foreground">({e.name})</span>
-            </Fact>
-            <Fact label="Sign-in">
-              {e.header ? (
-                <>
-                  A key in the <span className="mono">{e.header}</span> header, kept as a secret in Locksmith, so agents
-                  never hold it.{e.header_hint ? ` The registry says: ${e.header_hint}` : ""}
-                </>
-              ) : (
-                "None listed. Connect checks the server, and says so if it asks for a sign-in."
-              )}
-            </Fact>
-            <Fact label="Tools">
-              {connected > 0
-                ? "Connected. Its Tools tab lists them."
-                : "Listed when you connect it. Nobody can call one until you add an access rule."}
-            </Fact>
-            <Fact label="Address">
-              <span className="mono break-all">{e.url}</span>
-            </Fact>
-            {e.version && <Fact label="Version">{e.version}</Fact>}
-            {(e.website_url || e.repository_url) && (
-              <Fact label="Links">
-                <span className="flex flex-wrap gap-x-4 gap-y-1">
-                  {e.website_url && external(e.website_url, "Website")}
-                  {e.repository_url && external(e.repository_url, "Source code")}
-                </span>
-              </Fact>
+    <Modal wide onClose={onBack}>
+      <ModalHeader>
+        <ModalTitle className="flex items-center gap-2.5">
+          <ServerLogo icon={e.icon} name={e.title} size={28} />
+          {e.title}
+        </ModalTitle>
+        <ModalDescription>{e.description}</ModalDescription>
+        <Badge variant="outline" className="w-fit">
+          From the MCP Registry
+        </Badge>
+      </ModalHeader>
+      <ModalBody>
+        <dl className="m-0 grid gap-5">
+          <Fact label="Publisher">
+            {e.publisher} <span className="mono text-muted-foreground">({e.name})</span>
+          </Fact>
+          <Fact label="Sign-in">
+            {e.header ? (
+              <>
+                A key in the <span className="mono">{e.header}</span> header, kept as a secret in Locksmith, so agents
+                never hold it.{e.header_hint ? ` The registry says: ${e.header_hint}` : ""}
+              </>
+            ) : (
+              "None listed. Connect checks the server, and says so if it asks for a sign-in."
             )}
-            <Fact label="Review">
-              Locksmith has not reviewed this server. Check its publisher before you give agents its tools.
+          </Fact>
+          <Fact label="Tools">
+            {connected > 0
+              ? "Connected. Its Tools tab lists them."
+              : "Listed when you connect it. Nobody can call one until you add an access rule."}
+          </Fact>
+          <Fact label="Address">
+            <span className="mono break-all">{e.url}</span>
+          </Fact>
+          {e.version && <Fact label="Version">{e.version}</Fact>}
+          {(e.website_url || e.repository_url) && (
+            <Fact label="Links">
+              <span className="flex flex-wrap gap-x-4 gap-y-1">
+                {e.website_url && external(e.website_url, "Website")}
+                {e.repository_url && external(e.repository_url, "Source code")}
+              </span>
             </Fact>
-          </dl>
-        </SheetBody>
-        <SheetFooter className="flex-row border-t">
-          <Button type="button" onClick={onConnect}>
-            Connect
-          </Button>
-          <Button type="button" variant="outline" onClick={onBack}>
-            Back
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+          )}
+          <Fact label="Review">
+            Locksmith has not reviewed this server. Check its publisher before you give agents its tools.
+          </Fact>
+        </dl>
+      </ModalBody>
+      <ModalFooter>
+        <Button type="button" onClick={onConnect}>
+          Connect
+        </Button>
+        <Button type="button" variant="outline" onClick={onBack}>
+          Back
+        </Button>
+      </ModalFooter>
+    </Modal>
   );
 }
 
@@ -393,55 +383,53 @@ function ServerDetail({
   onConnect: () => void;
 }) {
   return (
-    <Sheet open onOpenChange={(o) => !o && onBack()}>
-      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
-        <SheetHeader>
-          <SheetTitle className="flex items-center gap-2.5">
-            <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={28} />
-            {e.display_name}
-          </SheetTitle>
-          <SheetDescription>{e.summary}</SheetDescription>
-        </SheetHeader>
-        <SheetBody>
-          <dl className="m-0 grid gap-5">
-            <Fact label="Publisher">{e.publisher}</Fact>
-            <Fact label="Sign-in">
-              {e.oauth_only ? (
-                <>{e.display_name} signs in with OAuth. Connecting it through the gateway is coming soon.</>
-              ) : e.auth === "none" ? (
-                "None. The server takes no credential."
-              ) : (
-                <>
-                  {e.credential_hint}, kept as a secret in Locksmith. The gateway sends it in the{" "}
-                  <span className="mono">{e.header}</span> header, so agents never hold it.
-                </>
-              )}
-            </Fact>
-            <Fact label="Tools">
-              {connected > 0
-                ? `Connected ${connected === 1 ? "once" : `${connected} times`}. Each server's Tools tab lists them.`
-                : "Listed when you connect it. Nobody can call one until you add an access rule."}
-            </Fact>
-            <Fact label="Address">
-              <span className="mono break-all">{e.url}</span>
-            </Fact>
-            <Fact label="Links">
-              <span className="flex flex-wrap gap-x-4 gap-y-1">
-                {external(e.website_url, "Website")}
-                {e.docs_url !== e.website_url && external(e.docs_url, "Documentation")}
-              </span>
-            </Fact>
-          </dl>
-        </SheetBody>
-        <SheetFooter className="flex-row border-t">
-          <Button type="button" disabled={e.oauth_only} onClick={onConnect}>
-            Connect
-          </Button>
-          <Button type="button" variant="outline" onClick={onBack}>
-            Back
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+    <Modal wide onClose={onBack}>
+      <ModalHeader>
+        <ModalTitle className="flex items-center gap-2.5">
+          <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={28} />
+          {e.display_name}
+        </ModalTitle>
+        <ModalDescription>{e.summary}</ModalDescription>
+      </ModalHeader>
+      <ModalBody>
+        <dl className="m-0 grid gap-5">
+          <Fact label="Publisher">{e.publisher}</Fact>
+          <Fact label="Sign-in">
+            {e.oauth_only ? (
+              <>{e.display_name} signs in with OAuth. Connecting it through the gateway is coming soon.</>
+            ) : e.auth === "none" ? (
+              "None. The server takes no credential."
+            ) : (
+              <>
+                {e.credential_hint}, kept as a secret in Locksmith. The gateway sends it in the{" "}
+                <span className="mono">{e.header}</span> header, so agents never hold it.
+              </>
+            )}
+          </Fact>
+          <Fact label="Tools">
+            {connected > 0
+              ? `Connected ${connected === 1 ? "once" : `${connected} times`}. Each server's Tools tab lists them.`
+              : "Listed when you connect it. Nobody can call one until you add an access rule."}
+          </Fact>
+          <Fact label="Address">
+            <span className="mono break-all">{e.url}</span>
+          </Fact>
+          <Fact label="Links">
+            <span className="flex flex-wrap gap-x-4 gap-y-1">
+              {external(e.website_url, "Website")}
+              {e.docs_url !== e.website_url && external(e.docs_url, "Documentation")}
+            </span>
+          </Fact>
+        </dl>
+      </ModalBody>
+      <ModalFooter>
+        <Button type="button" disabled={e.oauth_only} onClick={onConnect}>
+          Connect
+        </Button>
+        <Button type="button" variant="outline" onClick={onBack}>
+          Back
+        </Button>
+      </ModalFooter>
+    </Modal>
   );
 }

@@ -66,7 +66,19 @@ import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
 import { current, navModel, pageRedirect, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
-import { Head, Icon, agentLogoOf, Logo, Switch, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
+import {
+  DetailTrail,
+  Head,
+  Icon,
+  agentLogoOf,
+  Logo,
+  Switch,
+  TabBusy,
+  TabLoader,
+  UnderTabs,
+  warn,
+  type Trail,
+} from "./kit";
 import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { Pill } from "@locksmith-hq/ui/pill";
@@ -951,6 +963,10 @@ export function Console() {
   };
   const scoped: Scope = { scope, project: inScope, pick: pickScope };
   const tabs = here && "sections" in here.page && here.page.sections.length > 1 ? here.page.sections : [];
+  // A detail page open under the page (one server, one key...): its trail from <Crumbs>. The top bar's breadcrumb gets
+  // a layer per step and the page's tabs give way to the detail's own, so a page never shows tabs under tabs.
+  const [trail, setTrail] = useState<Trail | null>(null);
+  const detail = trail && trail.length > 0 ? trail : null;
   // On a phone the tabs scroll sideways; keep the open one in view.
   useEffect(() => {
     document
@@ -1294,8 +1310,32 @@ export function Console() {
                         <span>{here.product.name}</span>
                       </>
                     )}
-                    <i aria-hidden="true">/</i>
-                    <span>{here.page.label}</span>
+                    {/* The page, then a detail's trail: the list links back, the item is where you are. The list's
+                        name is left out when it only repeats the page's. */}
+                    {(!detail || detail[0]![0] !== here.page.label) && (
+                      <>
+                        <i aria-hidden="true">/</i>
+                        {detail ? (
+                          <a className="crumb-link" href={here.page.sections[0]?.href}>
+                            {here.page.label}
+                          </a>
+                        ) : (
+                          <span aria-current="page">{here.page.label}</span>
+                        )}
+                      </>
+                    )}
+                    {detail?.map(([label, href], i) => (
+                      <Fragment key={`${i}:${label}`}>
+                        <i aria-hidden="true">/</i>
+                        {href && i < detail.length - 1 ? (
+                          <a className="crumb-link" href={href}>
+                            {label}
+                          </a>
+                        ) : (
+                          <span aria-current={i === detail.length - 1 ? "page" : undefined}>{label || "…"}</span>
+                        )}
+                      </Fragment>
+                    ))}
                   </>
                 )}
               </nav>
@@ -1361,7 +1401,7 @@ export function Console() {
                 {/* A self-hosted install's owners and admins: a newer release is out. */}
                 <UpdateNotice isAdmin={isAdmin} />
                 {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
-                {here && tabs.length > 0 && (
+                {here && tabs.length > 0 && !detail && (
                   <>
                     <PageHeader title={here.page.label} />
                     <div className="page-tabs mb-6 border-b border-border">
@@ -1381,178 +1421,183 @@ export function Console() {
                     </div>
                   </>
                 )}
-                <UnderTabs.Provider value={here && tabs.length > 0 ? [here.page.label, here.section.label] : null}>
-                  {loaded.whole !== whole ? (
-                    <Loader />
-                  ) : gate &&
-                    (lacks(planOf[at]!, gate) ||
-                      !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
-                    <section>
-                      {/* A page with no tabs draws its own title, so its locked notice needs one here. */}
-                      {here && tabs.length === 0 && (
-                        <PageHeader
-                          title={here.page.id === "overview" && here.product ? here.product.name : here.page.label}
-                        />
-                      )}
-                      <Locked feature={gate} />
-                    </section>
-                  ) : page === "secrets" ? (
-                    route[1] ? (
-                      <Project db={db} acl={acl} id={route[1]} tab={proj ? tab : undefined} env={route[3]} />
-                    ) : (
-                      <AllSecrets db={db} acl={acl} />
-                    )
-                  ) : page === "access" ? (
-                    tab === "agents" ? (
-                      <Agents key={route[2] ?? ""} db={db} />
-                    ) : tab === "platforms" ? (
-                      <AgentPlatforms say={say} />
-                    ) : tab === "activity" ? (
-                      <Activity
-                        session={route[2] === "session" ? route[3] : undefined}
-                        blocked={route[2] === "blocked"}
-                      />
-                    ) : tab === "sessions" ? (
-                      route[2] ? (
-                        <SessionPage key={route[2]} id={decodePart(route[2])} db={db} />
-                      ) : (
-                        <Sessions db={db} />
-                      )
-                    ) : tab === "grants" ? (
-                      <Grants key={route[2] ?? ""} db={db} />
-                    ) : tab === "settings" ? (
-                      <GatewaySettings db={db} owner={viewer.role === "Owner"} />
-                    ) : (
-                      // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
-                      <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
-                    )
-                  ) : HubPage ? (
-                    <HubPage sub={route[1]} say={say} />
-                  ) : page === "upgrade" && offersUpgrade() ? (
-                    <Upgrade
-                      name={ws.name}
-                      plan={planOf[at]!}
-                      setPlan={(p) => {
-                        setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
-                        say(`${ws.name} is now on ${p}`);
-                      }}
-                      say={say}
-                    />
-                  ) : page === "billing" ? (
-                    <Billing
-                      ws={at}
-                      name={ws.name}
-                      plan={planOf[at]!}
-                      setPlan={(p) => {
-                        setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
-                        say(`${ws.name} is now on ${p}`);
-                      }}
-                    />
-                  ) : page === "projects" && route[1] && route[1] !== "new" ? (
-                    !settingsOf ? (
-                      <EmptyState
-                        kind="no-access"
-                        title={`There is no project named ${route[1]}, or you do not manage it`}
-                        action={
-                          <Button asChild variant="outline">
-                            <a href="#/projects">Back to projects</a>
-                          </Button>
-                        }
-                      />
-                    ) : (
-                      <ProjectSettings p={settingsOf} db={db} />
-                    )
-                  ) : page === "projects" ? (
-                    <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
-                  ) : page === "environments" ? (
-                    <Environments env={route[1]} tab={route[2]} secrets={db.secrets} setSecrets={db.setSecrets} />
-                  ) : page === "settings" ? (
-                    <Settings
-                      key={ws.name}
-                      // The tab the nav opened, so the content matches the highlighted tab (no Holds on a personal workspace).
-                      tab={here?.page.id === "settings" ? here.section.id : "general"}
-                      ws={ws}
-                      say={say}
-                      canManage={isAdmin}
-                      canLoosen={viewer.role === "Owner"}
-                      holds={holds}
-                      setHolds={changeHolds}
-                    />
-                  ) : page === "integrations" ? (
-                    seed.live.on ? (
-                      <LiveIntegrations />
-                    ) : (
-                      <Integrations say={say} />
-                    )
-                  ) : page === "sharing" ? (
-                    <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
-                  ) : page === "sm" && route[1] === "activity" ? (
-                    <section>
-                      <Head
-                        title="Activity"
-                        sub="Changes to secrets and who may read them, across the projects you can open. Agent activity is in the Agent Gateway."
-                      />
-                      <ActivityLog area="secrets" scope={visible.map((p) => p.id)} />
-                    </section>
-                  ) : page === "sm" ? (
-                    <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
-                  ) : page === "activity" && isAdmin ? (
-                    <WorkspaceActivity />
-                  ) : page === "members" && route[1] === "user" ? (
-                    <UserPage
-                      key={route[2] ?? ""}
-                      email={userRouteEmail(route[2] ?? "")}
-                      pm={acl.pm}
-                      agents={db.agents}
-                      sessions={db.sessions}
-                      canManage={isAdmin}
-                      viewerEmail={viewer.email}
-                    />
-                  ) : page === "members" ? (
-                    <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
-                  ) : page === "account" ? (
-                    <Account appearance={appearance} setAppearance={setAppearance} say={say} />
-                  ) : page === "app" ? (
-                    <Soon id={route[1]} tab={product ? tab : undefined} sub={route[3]} say={say} />
-                  ) : page === "switch" ? (
-                    <SignInTo
-                      at={Number(route[1])}
-                      from={ws.name}
-                      signIn={(i) => {
-                        setAt(i);
-                        location.hash = "#/home";
-                      }}
-                    />
-                  ) : page === "welcome" ? (
-                    wsLimit ? (
+                <DetailTrail.Provider value={setTrail}>
+                  <UnderTabs.Provider
+                    value={here && tabs.length > 0 && !detail ? [here.page.label, here.section.label] : null}
+                  >
+                    {loaded.whole !== whole ? (
+                      <Loader />
+                    ) : gate &&
+                      (lacks(planOf[at]!, gate) ||
+                        !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
                       <section>
-                        <Head title="Create a workspace" />
-                        <WorkspaceLimit limit={wsLimit!} />
+                        {/* A page with no tabs draws its own title, so its locked notice needs one here. */}
+                        {here && tabs.length === 0 && (
+                          <PageHeader
+                            title={here.page.id === "overview" && here.product ? here.product.name : here.page.label}
+                          />
+                        )}
+                        <Locked feature={gate} />
                       </section>
-                    ) : (
-                      <Welcome
-                        create={(w) =>
-                          write(
-                            // A person has one personal workspace; what they can add is an organization.
-                            (r) => (w.org ? r.createOrg(w.name) : r.unsupported("Creating another personal workspace")),
-                            () => {
-                              seed.workspaces.push(w);
-                              setPlanOf((x) => [...x, "Free"]);
-                              setAt(seed.workspaces.length - 1);
-                            },
-                            warn,
-                          )
-                        }
+                    ) : page === "secrets" ? (
+                      route[1] ? (
+                        <Project db={db} acl={acl} id={route[1]} tab={proj ? tab : undefined} env={route[3]} />
+                      ) : (
+                        <AllSecrets db={db} acl={acl} />
+                      )
+                    ) : page === "access" ? (
+                      tab === "agents" ? (
+                        <Agents key={route[2] ?? ""} db={db} />
+                      ) : tab === "platforms" ? (
+                        <AgentPlatforms say={say} />
+                      ) : tab === "activity" ? (
+                        <Activity
+                          session={route[2] === "session" ? route[3] : undefined}
+                          blocked={route[2] === "blocked"}
+                        />
+                      ) : tab === "sessions" ? (
+                        route[2] ? (
+                          <SessionPage key={route[2]} id={decodePart(route[2])} db={db} />
+                        ) : (
+                          <Sessions db={db} />
+                        )
+                      ) : tab === "grants" ? (
+                        <Grants key={route[2] ?? ""} db={db} />
+                      ) : tab === "settings" ? (
+                        <GatewaySettings db={db} owner={viewer.role === "Owner"} />
+                      ) : (
+                        // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
+                        <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
+                      )
+                    ) : HubPage ? (
+                      <HubPage sub={route[1]} say={say} />
+                    ) : page === "upgrade" && offersUpgrade() ? (
+                      <Upgrade
+                        name={ws.name}
+                        plan={planOf[at]!}
+                        setPlan={(p) => {
+                          setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
+                          say(`${ws.name} is now on ${p}`);
+                        }}
+                        say={say}
                       />
-                    )
-                  ) : route[0] && !["home", "activity", "upgrade"].includes(route[0]) ? (
-                    // Activity (admins only) and Upgrade (only where upgrades are offered) exist; a viewer who cannot
-                    // open them lands on Home, as before, rather than being told the page does not exist.
-                    <NotFound />
-                  ) : (
-                    <Hub db={db} org={ws.org} name={ws.name} />
-                  )}
-                </UnderTabs.Provider>
+                    ) : page === "billing" ? (
+                      <Billing
+                        ws={at}
+                        name={ws.name}
+                        plan={planOf[at]!}
+                        setPlan={(p) => {
+                          setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
+                          say(`${ws.name} is now on ${p}`);
+                        }}
+                      />
+                    ) : page === "projects" && route[1] && route[1] !== "new" ? (
+                      !settingsOf ? (
+                        <EmptyState
+                          kind="no-access"
+                          title={`There is no project named ${route[1]}, or you do not manage it`}
+                          action={
+                            <Button asChild variant="outline">
+                              <a href="#/projects">Back to projects</a>
+                            </Button>
+                          }
+                        />
+                      ) : (
+                        <ProjectSettings p={settingsOf} db={db} />
+                      )
+                    ) : page === "projects" ? (
+                      <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
+                    ) : page === "environments" ? (
+                      <Environments env={route[1]} tab={route[2]} secrets={db.secrets} setSecrets={db.setSecrets} />
+                    ) : page === "settings" ? (
+                      <Settings
+                        key={ws.name}
+                        // The tab the nav opened, so the content matches the highlighted tab (no Holds on a personal workspace).
+                        tab={here?.page.id === "settings" ? here.section.id : "general"}
+                        ws={ws}
+                        say={say}
+                        canManage={isAdmin}
+                        canLoosen={viewer.role === "Owner"}
+                        holds={holds}
+                        setHolds={changeHolds}
+                      />
+                    ) : page === "integrations" ? (
+                      seed.live.on ? (
+                        <LiveIntegrations />
+                      ) : (
+                        <Integrations say={say} />
+                      )
+                    ) : page === "sharing" ? (
+                      <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
+                    ) : page === "sm" && route[1] === "activity" ? (
+                      <section>
+                        <Head
+                          title="Activity"
+                          sub="Changes to secrets and who may read them, across the projects you can open. Agent activity is in the Agent Gateway."
+                        />
+                        <ActivityLog area="secrets" scope={visible.map((p) => p.id)} />
+                      </section>
+                    ) : page === "sm" ? (
+                      <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
+                    ) : page === "activity" && isAdmin ? (
+                      <WorkspaceActivity />
+                    ) : page === "members" && route[1] === "user" ? (
+                      <UserPage
+                        key={route[2] ?? ""}
+                        email={userRouteEmail(route[2] ?? "")}
+                        pm={acl.pm}
+                        agents={db.agents}
+                        sessions={db.sessions}
+                        canManage={isAdmin}
+                        viewerEmail={viewer.email}
+                      />
+                    ) : page === "members" ? (
+                      <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
+                    ) : page === "account" ? (
+                      <Account appearance={appearance} setAppearance={setAppearance} say={say} />
+                    ) : page === "app" ? (
+                      <Soon id={route[1]} tab={product ? tab : undefined} sub={route[3]} say={say} />
+                    ) : page === "switch" ? (
+                      <SignInTo
+                        at={Number(route[1])}
+                        from={ws.name}
+                        signIn={(i) => {
+                          setAt(i);
+                          location.hash = "#/home";
+                        }}
+                      />
+                    ) : page === "welcome" ? (
+                      wsLimit ? (
+                        <section>
+                          <Head title="Create a workspace" />
+                          <WorkspaceLimit limit={wsLimit!} />
+                        </section>
+                      ) : (
+                        <Welcome
+                          create={(w) =>
+                            write(
+                              // A person has one personal workspace; what they can add is an organization.
+                              (r) =>
+                                w.org ? r.createOrg(w.name) : r.unsupported("Creating another personal workspace"),
+                              () => {
+                                seed.workspaces.push(w);
+                                setPlanOf((x) => [...x, "Free"]);
+                                setAt(seed.workspaces.length - 1);
+                              },
+                              warn,
+                            )
+                          }
+                        />
+                      )
+                    ) : route[0] && !["home", "activity", "upgrade"].includes(route[0]) ? (
+                      // Activity (admins only) and Upgrade (only where upgrades are offered) exist; a viewer who cannot
+                      // open them lands on Home, as before, rather than being told the page does not exist.
+                      <NotFound />
+                    ) : (
+                      <Hub db={db} org={ws.org} name={ws.name} />
+                    )}
+                  </UnderTabs.Provider>
+                </DetailTrail.Provider>
               </main>
             </TabBusy>
           </div>

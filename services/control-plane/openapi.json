@@ -32,6 +32,34 @@
         ],
         "type": "object"
       },
+      "AccessChange": {
+        "description": "One agent's answer on one tool that the change would move.",
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/McpToolDecision"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "agent_name": {
+            "type": "string"
+          },
+          "before": {
+            "$ref": "#/components/schemas/McpToolDecision"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "agent_name",
+          "tool",
+          "before",
+          "after"
+        ],
+        "type": "object"
+      },
       "AccessCheck": {
         "properties": {
           "reachable": {
@@ -195,6 +223,82 @@
           "stops",
           "reason"
         ],
+        "type": "object"
+      },
+      "AccessPreview": {
+        "properties": {
+          "agents_changed": {
+            "description": "How many agents would gain or lose anything.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "agents_checked": {
+            "description": "How many agents were checked.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "changes": {
+            "description": "The answers that would move, agents by name then tools by name; at most 500.",
+            "items": {
+              "$ref": "#/components/schemas/AccessChange"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "The workspace has more agents, or more changes, than were checked or listed.",
+            "type": "boolean"
+          },
+          "unchanged_by": {
+            "description": "Exceptions that, after the change, decide nothing differently from what agents would get without them: the\ndefaults or a broader exception already give the same. Worth a look, never removed by themselves. `null` when\nthe server has too many rules, tools and agents to work it out in one answer.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "changes",
+          "agents_changed",
+          "agents_checked",
+          "truncated",
+          "unchanged_by"
+        ],
+        "type": "object"
+      },
+      "AccessPreviewRequest": {
+        "additionalProperties": false,
+        "description": "A change to try before saving it: new defaults, an exception to add, an exception to remove, or any mix. Leave all\nout to see only which exceptions change nothing today.",
+        "properties": {
+          "add_rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NewMcpRuleBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpDefaultAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remove_rule_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "ActiveGrant": {
@@ -3760,6 +3864,34 @@
         ],
         "type": "object"
       },
+      "McpDefaultAccess": {
+        "additionalProperties": false,
+        "description": "A server's defaults: what user agents and service agents get on a tool no exception covers. `Defaults::default()`\nhides everything: no access until an admin opens it.",
+        "properties": {
+          "service_agents": {
+            "$ref": "#/components/schemas/McpTierDefaults",
+            "description": "Agents that run for the workspace with no person behind them."
+          },
+          "user_agents": {
+            "$ref": "#/components/schemas/McpTierDefaults",
+            "description": "Agents a person connected (Claude Code, Cursor and the like)."
+          }
+        },
+        "required": [
+          "user_agents",
+          "service_agents"
+        ],
+        "type": "object"
+      },
+      "McpDefaultEffect": {
+        "description": "What a server's default gives a tool no exception covers.",
+        "enum": [
+          "allow",
+          "approve",
+          "hide"
+        ],
+        "type": "string"
+      },
       "McpLayer": {
         "description": "Which MCP server a tool or client belongs to.",
         "enum": [
@@ -4067,6 +4199,10 @@
               "null"
             ]
           },
+          "guardrail": {
+            "description": "A deny that wins over every other rule. A deny that is not one is an exception like any other: a more specific\nallow carves tools out of it.",
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },
@@ -4118,6 +4254,7 @@
           "risk_max",
           "tool_names",
           "effect",
+          "guardrail",
           "expires_at",
           "reason",
           "created_by",
@@ -4179,6 +4316,10 @@
           "credential_hidden": {
             "description": "The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is\nneither an owner, an admin nor one of the server's stewards, so they only see what the server offers.",
             "type": "boolean"
+          },
+          "default_access": {
+            "$ref": "#/components/schemas/McpDefaultAccess",
+            "description": "What agents get on a tool no exception covers, by kind of agent and tool risk. Exceptions (the server's rules)\nare absolute: changing a default never changes what an exception gives."
           },
           "display_name": {
             "type": "string"
@@ -4267,6 +4408,7 @@
           "require_secret_grant",
           "enabled",
           "project_grant_max",
+          "default_access",
           "steward_group_id",
           "icon",
           "status",
@@ -4397,6 +4539,17 @@
               }
             ]
           },
+          "default_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpDefaultAccess",
+                "description": "Owners, admins and the server's stewards change it. Exceptions keep their answer."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "display_name": {
             "type": [
               "string",
@@ -4477,6 +4630,27 @@
           "oauth"
         ],
         "type": "string"
+      },
+      "McpTierDefaults": {
+        "additionalProperties": false,
+        "description": "A default for each reviewed risk. A tool nobody reviewed is always hidden by default.",
+        "properties": {
+          "destructive": {
+            "$ref": "#/components/schemas/McpDefaultEffect"
+          },
+          "read": {
+            "$ref": "#/components/schemas/McpDefaultEffect"
+          },
+          "write": {
+            "$ref": "#/components/schemas/McpDefaultEffect"
+          }
+        },
+        "required": [
+          "read",
+          "write",
+          "destructive"
+        ],
+        "type": "object"
       },
       "McpTool": {
         "properties": {
@@ -5671,6 +5845,13 @@
               "null"
             ]
           },
+          "guardrail": {
+            "description": "For a `deny` only, and `true` when left out: the deny wins over every other rule. `false` makes it an exception\nlike any other, so a more specific allow can carve a tool out of it; only owners, admins and the server's\nstewards write such a deny.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "reason": {
             "type": [
               "string",
@@ -5731,6 +5912,17 @@
           },
           "credential": {
             "$ref": "#/components/schemas/ServerCredential"
+          },
+          "default_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpDefaultAccess",
+                "description": "Defaults to hiding every tool until someone opens it. `approve` is part of the Enterprise plan."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "display_name": {
             "type": "string"
@@ -10294,7 +10486,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why a tool is hidden: `server_off`, `no_rule` or `denied`.",
+            "description": "Why: `default` when the server's default access decided an allowed or approved tool; for a hidden tool,\n`server_off`, `no_rule` (no exception covers it and the default hides it) or `denied`.",
             "type": [
               "string",
               "null"
@@ -19611,6 +19803,126 @@
           }
         ],
         "summary": "Change an MCP server",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-servers/{server_id}/access-preview": {
+      "post": {
+        "operationId": "preview_mcp_access",
+        "parameters": [
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Preview what a change to a server's access would do",
         "tags": [
           "mcp"
         ]

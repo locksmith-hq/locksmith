@@ -33,6 +33,7 @@ import {
   type McpServerPatch,
   type McpToolRisk,
   type NewMcpRule,
+  type McpAccessPreviewRequest,
   type NewMcpServer,
   type NewGatewayBinding,
   type Notification,
@@ -644,6 +645,9 @@ export const remote = {
   },
   checkMcpAccess(serverId: string, agentId: string) {
     return api!.checkMcpAccess(serverId, agentId);
+  },
+  previewMcpAccess(serverId: string, body: McpAccessPreviewRequest) {
+    return api!.previewMcpAccess(serverId, body);
   },
   /** One agent on every server: what it sees there, and what each tool would get now. */
   getAgentMcpAccess(agentId: string) {

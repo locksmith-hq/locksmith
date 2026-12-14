@@ -1568,6 +1568,180 @@ async fn decisions_count_a_name_once_and_leave_unchanged_tools_unwritten() {
     assert!(refreshed);
 }
 
+#[tokio::test]
+async fn defaults_decide_what_no_exception_covers_and_a_preview_shows_a_change_before_it_is_saved()
+{
+    let w = world().await;
+    let x = workspace(&w, "defaults").await;
+    let bob = member(&w, x.id, "bob", "member").await;
+    let bobs = agent(&w, x.id, "bobs", Some(bob)).await;
+    let ci = agent(&w, x.id, "ci", None).await;
+    let server = connect(&w, x.id, open_server("defaults")).await;
+    let tools = json!([
+        seen("read_x", 'a'),
+        seen("write_y", 'b'),
+        seen("new_z", 'c')
+    ]);
+    decisions(&w, x.id, server, bobs, tools.clone()).await;
+    review(&w, x.id, server, "read_x", "read").await;
+    review(&w, x.id, server, "write_y", "write").await;
+    let path = format!("{SERVERS}/{server}");
+    let shut = as_in(&w, "olga", x.id)
+        .get(&path)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(
+        shut["default_access"],
+        json!({ "user_agents": { "read": "hide", "write": "hide", "destructive": "hide" },
+                "service_agents": { "read": "hide", "write": "hide", "destructive": "hide" } })
+    );
+
+    // Before saving, the preview shows what opening reads for people's agents would do: bobs gains read_x.
+    let open = json!({ "user_agents": { "read": "allow", "write": "hide", "destructive": "hide" },
+                       "service_agents": { "read": "hide", "write": "hide", "destructive": "hide" } });
+    let preview = as_in(&w, "olga", x.id)
+        .post(
+            &format!("{path}/access-preview"),
+            json!({ "default_access": open }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(preview["agents_changed"], 1);
+    assert_eq!(
+        preview["changes"],
+        json!([{ "agent_id": bobs, "agent_name": "bobs", "tool": "read_x", "before": "hide", "after": "allow" }])
+    );
+    // A member neither previews nor changes the defaults.
+    as_in(&w, "bob", x.id)
+        .post(&format!("{path}/access-preview"), json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    as_in(&w, "bob", x.id)
+        .patch(&path, json!({ "default_access": open }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    let saved = as_in(&w, "olga", x.id)
+        .patch(&path, json!({ "default_access": open }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(saved["default_access"], open);
+    let got = decisions(&w, x.id, server, bobs, tools.clone()).await;
+    assert_eq!(got["reachable"], true);
+    assert_eq!(
+        by_tool(&got),
+        BTreeMap::from([
+            (
+                "read_x".to_owned(),
+                ("allow".to_owned(), Some("default".to_owned()))
+            ),
+            ("write_y".to_owned(), hidden("no_rule")),
+            // Nobody reviewed it: no default opens it.
+            ("new_z".to_owned(), hidden("no_rule")),
+        ])
+    );
+    // Service agents follow their own defaults.
+    let svc = decisions(&w, x.id, server, ci, tools.clone()).await;
+    assert_eq!(svc["reachable"], false);
+
+    // An exception keeps its answer whatever the defaults say: a deny on read_x for bob's agents.
+    let deny = rule(
+        &w,
+        x.id,
+        server,
+        json!({ "subject_kind": "user", "subject_id": bob, "tools": "named", "tool_names": ["read_x"],
+                "effect": "deny" }),
+    )
+    .await;
+    let rules = as_in(&w, "olga", x.id)
+        .get(&rules_uri(server))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(rules["items"][0]["guardrail"], true);
+    for defaults in [
+        open.clone(),
+        json!({ "user_agents": { "read": "hide", "write": "hide", "destructive": "hide" },
+                                            "service_agents": { "read": "hide", "write": "hide", "destructive": "hide" } }),
+    ] {
+        as_in(&w, "olga", x.id)
+            .patch(&path, json!({ "default_access": defaults }))
+            .await
+            .expect(StatusCode::OK);
+        let got = decisions(&w, x.id, server, bobs, tools.clone()).await;
+        assert_eq!(by_tool(&got)["read_x"], hidden("denied"));
+    }
+
+    // An allow for everyone on read_x changes nothing while the defaults already allow it.
+    as_in(&w, "olga", x.id)
+        .patch(&path, json!({ "default_access": open }))
+        .await
+        .expect(StatusCode::OK);
+    let same = rule(
+        &w,
+        x.id,
+        server,
+        json!({ "subject_kind": "user_agents", "tools": "named", "tool_names": ["read_x"], "effect": "allow" }),
+    )
+    .await;
+    let preview = as_in(&w, "olga", x.id)
+        .post(&format!("{path}/access-preview"), json!({}))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(preview["changes"], json!([]));
+    assert_eq!(preview["unchanged_by"], json!([same]));
+    let _ = deny;
+
+    // Only owners, admins and stewards write a deny that a more specific allow can override, and only a deny is a
+    // guardrail at all.
+    let carve =
+        json!({ "subject_kind": "everyone", "tools": "all", "effect": "deny", "guardrail": false });
+    let r = add_rule(
+        &w,
+        "bob",
+        x.id,
+        server,
+        json!({ "subject_kind": "agent", "subject_id": bobs, "tools": "all",
+                                                     "effect": "deny", "guardrail": false }),
+    )
+    .await;
+    problem(&r, StatusCode::FORBIDDEN, "policy-denied");
+    let r = add_rule(
+        &w,
+        "olga",
+        x.id,
+        server,
+        json!({ "subject_kind": "everyone", "tools": "all",
+                                                       "effect": "allow", "guardrail": true }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    rule(&w, x.id, server, carve).await;
+    // A more specific allow carves write_y out of that broad deny for the ci agent. The preview shows it first.
+    let allow_ci = json!({ "subject_kind": "agent", "subject_id": ci, "tools": "named", "tool_names": ["write_y"],
+                           "effect": "allow" });
+    let preview = as_in(&w, "olga", x.id)
+        .post(
+            &format!("{path}/access-preview"),
+            json!({ "add_rule": allow_ci }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(
+        preview["changes"],
+        json!([{ "agent_id": ci, "agent_name": "ci", "tool": "write_y", "before": "hide", "after": "allow" }])
+    );
+    rule(&w, x.id, server, allow_ci).await;
+    let svc = decisions(&w, x.id, server, ci, tools).await;
+    assert_eq!(by_tool(&svc)["write_y"], d("allow"));
+    assert_eq!(by_tool(&svc)["read_x"], hidden("denied"));
+}
+
 async fn tool_row(c: &mut sqlx_postgres::PgConnection, server: Uuid) -> sqlx_postgres::PgRow {
     sql::query(
         "SELECT risk, xmin::text AS version FROM mcp_server_tools WHERE name = 't' AND server_id = $1",

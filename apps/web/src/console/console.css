@@ -125,6 +125,10 @@ a.brand { text-decoration: none; border-radius: 8px; }
 .crumbbar { display: flex; align-items: center; gap: 2px; min-width: 0; flex-wrap: wrap; }
 .crumbbar > i { margin: 0 4px; font-style: normal; color: var(--input); }
 .crumbbar > span { padding: 0 8px; font-weight: 600; white-space: nowrap; }
+.crumbbar > span[aria-current="page"] { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; }
+.crumbbar > a.crumb-link { padding: 0 8px; font-weight: 500; color: var(--muted-foreground); white-space: nowrap; text-decoration: none; border-radius: 6px; }
+.crumbbar > a.crumb-link:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
+.crumbbar > a.crumb-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .crumbbar .org { width: auto; height: 34px; gap: 8px; padding: 0 6px 0 4px; border-color: transparent; background: none; box-shadow: none; font-size: 14px; white-space: nowrap; }
 .crumbbar .org:hover, .crumbbar .ws[open] > .org { background: var(--accent); border-color: var(--border); }
 .crumbbar .org small { display: none; }

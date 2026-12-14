@@ -20,6 +20,7 @@ import {
   changedSinceReview,
   toolsLabel,
   SAMPLE_CATALOG,
+  SUGGESTED_DEFAULTS,
   endOfLocalDay,
   localDay,
 } from "./mcp-servers-data";
@@ -38,6 +39,7 @@ const rule = (p: Partial<McpRule>): McpRule => ({
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",
   ...p,
+  guardrail: p.guardrail ?? p.effect === "deny",
 });
 
 test("rules group by subject, most specific first, deny first within a subject", () => {
@@ -107,6 +109,7 @@ test("a catalog server sends its key and no URL; a custom one needs an https URL
       template: "Bearer {secret}",
     },
     project_grant_max: "read",
+    default_access: SUGGESTED_DEFAULTS,
   });
   const custom = { ...formFromCatalog(null), displayName: "Docs", slug: "docs", url: "http://x.example/mcp" };
   expect(formProblems(custom)).toMatchObject({ url: expect.any(String), secret: expect.any(String) });
@@ -186,7 +189,7 @@ test("in the sample check a changed tool that a rule allows is held", () => {
   expect(by["run_workflow"]).toBe("allow");
 });
 
-test("the sample check: deny wins, risk skips unreviewed tools, an agent's own rule beats everyone's", () => {
+test("the sample check: a guardrail wins, the defaults cover what no exception does, an agent's own rule beats everyone's", () => {
   const st = sampleState();
   const server = st.servers[0]!;
   const tools = st.tools[server.id]!;
@@ -203,7 +206,7 @@ test("the sample check: deny wins, risk skips unreviewed tools, an agent's own r
   ];
   const by = (c: ReturnType<typeof sampleCheck>) => Object.fromEntries(c.tools.map((t) => [t.name, t]));
   const other = by(sampleCheck(server, tools, rules, "someone"));
-  expect(other["get_issue"]).toMatchObject({ decision: "allow", rule_id: "rule-1" });
+  expect(other["get_issue"]).toMatchObject({ decision: "allow", rule_id: null, reason: "default" });
   expect(other["delete_repository"]).toMatchObject({ decision: "hide", reason: "denied" });
   expect(other["run_workflow"]).toMatchObject({ decision: "hide", reason: "no_rule" });
   expect(by(sampleCheck(server, tools, rules, "bot"))["get_issue"]).toMatchObject({

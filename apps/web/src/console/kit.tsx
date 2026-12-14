@@ -1,7 +1,7 @@
 // The console's page helpers. Its shared parts (page head, empty state, switch, breadcrumb, icons, marks) are
 // thin adapters over the design system, so the console's pages keep their own short call shapes while
 // everything on screen is a kit component. Sample data comes from ./data.
-import { Children, Fragment, createContext, useContext, useSyncExternalStore } from "react";
+import { Children, Fragment, createContext, useContext, useLayoutEffect, useSyncExternalStore } from "react";
 import { Loader } from "@locksmith-hq/ui/loader";
 import type { ComponentType, ReactNode } from "react";
 import { cn } from "cn";
@@ -225,22 +225,45 @@ export function createStore<T>(initial: T) {
   return Object.assign(() => [useSyncExternalStore(subscribe, () => state), set] as const, { set, get: () => state });
 }
 
-/** Trail above a detail page: `<Crumbs trail={[["Certificates", "#/app/certs/certificates"], ["api.acme.example"]]} />`. */
-export const Crumbs = ({ trail }: { trail: [label: string, href?: string][] }) => (
-  <Breadcrumb className="mb-3.5">
-    <BreadcrumbList>
-      {/* The separator is an item of the list of its own, beside the items (an <li> never holds another). */}
-      {trail.map(([label, href], i) => (
-        <Fragment key={label}>
-          {i > 0 && <BreadcrumbSeparator />}
-          <BreadcrumbItem>
-            {href ? <BreadcrumbLink href={href}>{label}</BreadcrumbLink> : <BreadcrumbPage>{label}</BreadcrumbPage>}
-          </BreadcrumbItem>
-        </Fragment>
-      ))}
-    </BreadcrumbList>
-  </Breadcrumb>
-);
+/** A detail page's trail: the list it came from (with its address), then the item, as `[label, href?]`. */
+export type Trail = [label: string, href?: string][];
+
+/**
+ * Set by the Console: a detail page's trail goes into the top bar's breadcrumb, one layer below the page, and the
+ * page's tabs give way to the detail's own (one tab area per page, never tabs under tabs: AGENTS.md, UI rules).
+ */
+export const DetailTrail = createContext<((t: Trail | null) => void) | null>(null);
+
+/**
+ * Trail of a detail page: `<Crumbs trail={[["Certificates", "#/app/certs/certificates"], ["api.acme.example"]]} />`.
+ * Inside the console it adds a layer to the top bar's breadcrumb and draws nothing here; on its own (a test, a page
+ * outside the shell) it draws the trail in place.
+ */
+export const Crumbs = ({ trail }: { trail: Trail }) => {
+  const shell = useContext(DetailTrail);
+  const key = JSON.stringify(trail);
+  useLayoutEffect(() => {
+    if (!shell) return;
+    shell(JSON.parse(key) as Trail);
+    return () => shell(null);
+  }, [shell, key]);
+  if (shell) return null;
+  return (
+    <Breadcrumb className="mb-3.5">
+      <BreadcrumbList>
+        {/* The separator is an item of the list of its own, beside the items (an <li> never holds another). */}
+        {trail.map(([label, href], i) => (
+          <Fragment key={`${i}:${label}`}>
+            {i > 0 && <BreadcrumbSeparator />}
+            <BreadcrumbItem>
+              {href ? <BreadcrumbLink href={href}>{label}</BreadcrumbLink> : <BreadcrumbPage>{label}</BreadcrumbPage>}
+            </BreadcrumbItem>
+          </Fragment>
+        ))}
+      </BreadcrumbList>
+    </Breadcrumb>
+  );
+};
 
 /** True while the console waits on a tab of the page already open. Set by the Console. */
 export const TabBusy = createContext(false);

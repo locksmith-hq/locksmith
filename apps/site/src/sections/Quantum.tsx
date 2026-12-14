@@ -1,7 +1,7 @@
-import { useEffect, useRef } from "react";
-import { useInView, useReducedMotion } from "motion/react";
+import { useRef } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { QUANTUM } from "../content";
+import { ease, fade, useScene, type Frame, type Vec } from "../scene";
 
 // The orb: a shell of points on a turning sphere, lit from the upper left, and
 // three orbits around it, each carrying a post-quantum (brand) and a classical (violet) particle: two locks on every
@@ -16,23 +16,6 @@ const POINTS = Array.from({ length: SHELL }, (_, i) => {
 // Each orbit's plane: tilted back, then turned about the view axis by 0, 60 and 120 degrees.
 const ORBITS = [0, 60, 120].map((deg, i) => ({ turn: (deg * Math.PI) / 180, speed: 0.55 + i * 0.12, phase: i * 1.7 }));
 
-// A theme colour at an opacity, for canvas gradients. The tokens are hex; anything else is used as it is.
-const fade = (hex: string, a: number) => {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex);
-  if (!m) return hex;
-  const n = parseInt(m[1]!, 16);
-  return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
-};
-
-// How light a hex colour is, 0 to 1.
-const luma = (hex: string) => {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex);
-  if (!m) return 0;
-  const n = parseInt(m[1]!, 16);
-  return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
-};
-
-type Vec = readonly [number, number, number];
 // Turn a point by a yaw and a pitch: the orb leaning toward the pointer.
 const lean = ([x, y, z]: Vec, yaw: number, pitch: number): Vec => {
   const x1 = x * Math.cos(yaw) - z * Math.sin(yaw);
@@ -53,55 +36,30 @@ const onOrbit = (k: number, t: number, turn: number): Vec => {
   return [x * Math.cos(turn) - y * Math.sin(turn), x * Math.sin(turn) + y * Math.cos(turn), z];
 };
 
-function Orb({ run }: { run: boolean }) {
+function Orb() {
   const ref = useRef<HTMLCanvasElement>(null);
-  const time = useRef(0);
-  useEffect(() => {
-    const canvas = ref.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
-    let frame = 0;
-    let last = performance.now();
-    // Where the pointer is over the orb (-1 to 1 each way), and how close the lean and the speed are to it.
-    const aim = { x: 0, y: 0, over: false };
-    const lean0 = { x: 0, y: 0, speed: 1 };
-    const follow = (e: PointerEvent) => {
-      const b = canvas.getBoundingClientRect();
-      const x = ((e.clientX - b.left) / b.width) * 2 - 1;
-      const y = ((e.clientY - b.top) / b.height) * 2 - 1;
-      aim.over = Math.abs(x) <= 1 && Math.abs(y) <= 1;
-      aim.x = Math.max(-1, Math.min(1, x));
-      aim.y = Math.max(-1, Math.min(1, y));
-    };
-    const leave = () => {
-      aim.over = false;
-      aim.x = 0;
-      aim.y = 0;
-    };
-    const draw = () => {
-      const css = getComputedStyle(canvas);
-      const brand = css.getPropertyValue("--brand").trim() || "#3fd9c8";
-      const violet = css.getPropertyValue("--agent").trim() || "#8b7cf6";
-      const ink = css.getPropertyValue("--foreground").trim() || "#fff";
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const size = canvas.clientWidth;
-      if (canvas.width !== Math.round(size * dpr)) {
-        canvas.width = Math.round(size * dpr);
-        canvas.height = Math.round(size * dpr);
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, size, size);
+  // How far the orb leans toward the pointer (-1 to 1 each way), how fast it turns, and its own clock.
+  const state = useRef({ x: 0, y: 0, speed: 1, t: 0 });
+  useScene(ref, ({ ctx, w: size, dt, pointer, colors }: Frame) => {
+    const { brand, violet, ink, bg, dark } = colors;
+    const s0 = state.current;
+    const aim = (v: number) => (pointer.active ? Math.max(-1, Math.min(1, (v / size) * 2 - 1)) : 0);
+    s0.x = ease(s0.x, aim(pointer.x), dt);
+    s0.y = ease(s0.y, aim(pointer.y), dt);
+    // It turns faster while the pointer is over it.
+    s0.speed = ease(s0.speed, pointer.over ? 3 : 1, dt);
+    s0.t += dt * s0.speed;
+    {
       const c = size / 2;
       const R = size * 0.27;
-      const t = time.current;
+      const t = s0.t;
       // The orb leans toward the pointer: the side it points at comes forward.
-      const tilt = (v: Vec) => lean(v, -lean0.x * 0.45, lean0.y * 0.35);
+      const tilt = (v: Vec) => lean(v, -s0.x * 0.45, s0.y * 0.35);
       // Perspective: nearer is larger and further from the centre.
       const at = (v: Vec) => {
         const f = 1 / (1 - v[2] * 0.16);
         return [c + v[0] * R * f, c + v[1] * R * f, f] as const;
       };
-      const bg = css.getPropertyValue("--background").trim() || "#1b1a18";
 
       // The halo the orb sits in.
       const halo = ctx.createRadialGradient(c, c, R * 0.6, c, c, R * 1.9);
@@ -200,7 +158,6 @@ function Orb({ run }: { run: boolean }) {
             R * 1.25,
           );
           // On a dark page the shadow is the page's own dark; on a light page it is the ink, kept faint.
-          const dark = luma(bg) < 0.5;
           const night = dark ? bg : ink;
           shade.addColorStop(0, fade(night, 0));
           shade.addColorStop(0.55, fade(night, dark ? 0.1 : 0.04));
@@ -222,37 +179,8 @@ function Orb({ run }: { run: boolean }) {
         }
         m.paint();
       }
-      ctx.globalAlpha = 1;
-    };
-    const tick = (now: number) => {
-      const dt = Math.min(now - last, 64) / 1000;
-      last = now;
-      // Ease toward the pointer, and turn faster while it is over the orb.
-      const k = 1 - Math.exp(-dt * 4);
-      lean0.x += (aim.x - lean0.x) * k;
-      lean0.y += (aim.y - lean0.y) * k;
-      lean0.speed += ((aim.over ? 3 : 1) - lean0.speed) * k;
-      time.current += dt * lean0.speed;
-      draw();
-      frame = requestAnimationFrame(tick);
-    };
-    if (run) {
-      frame = requestAnimationFrame((now) => ((last = now), tick(now)));
-      window.addEventListener("pointermove", follow, { passive: true });
-      document.documentElement.addEventListener("pointerleave", leave);
-    } else draw();
-    const resize = new ResizeObserver(() => draw());
-    resize.observe(canvas);
-    const theme = new MutationObserver(() => draw());
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("pointermove", follow);
-      document.documentElement.removeEventListener("pointerleave", leave);
-      resize.disconnect();
-      theme.disconnect();
-    };
-  }, [run]);
+    }
+  });
   return (
     <div className="pq-orb">
       <canvas ref={ref} role="img" aria-label="A turning sphere of points, with three orbits" />
@@ -262,9 +190,6 @@ function Orb({ run }: { run: boolean }) {
 
 // Post-quantum: the promise on the left with three short reasons, the turning orb on the right.
 export function Quantum() {
-  const stage = useRef<HTMLDivElement>(null);
-  const seen = useInView(stage, { amount: 0.2 });
-  const still = useReducedMotion();
   return (
     <section id="quantum" className="ground-surface pq" aria-labelledby="quantum-h">
       <div className="wrap cols pq-cols">
@@ -295,8 +220,8 @@ export function Quantum() {
             ))}
           </p>
         </div>
-        <div className="main pq-stage" ref={stage} data-paused={!seen || undefined}>
-          <Orb run={seen && !still} />
+        <div className="main pq-stage">
+          <Orb />
         </div>
       </div>
     </section>

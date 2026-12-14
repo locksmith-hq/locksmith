@@ -843,6 +843,11 @@
   .notes strong { font-size: 18px; line-height: 26px; font-weight: 500; }
   .notes span { color: var(--ink-soft); text-wrap: pretty; }
   @media (max-width: 639px) { .sheet th .note-pin { display: none; } }
+  /* The canvas pictures: the cipher field under "Who can read your secrets" and the ledger chain over the close.
+     Both fade out at their sides into the page. */
+  :is(.cipher, .ledger-band) { display: block; width: 100%; mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent); }
+  .cipher { height: clamp(170px, 20vw, 290px); margin-block: -8px 16px; }
+  .ledger-band { height: clamp(150px, 15vw, 220px); }
   @media (min-width: 1024px) { .annotated { grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; } }
 
   /* Readers: defense in depth as one band of three chevrons, from before a leak to after. */

@@ -131,7 +131,7 @@ export function ColorsPage() {
   return (
     <div className="colors">
       <section>
-        <h3>States</h3>
+        <h2>States</h2>
         <p>
           One set for every control, so hover, pressed, selected and disabled look the same everywhere. As Tailwind
           classes: bg-state-hover, bg-state-active, bg-state-selected, bg-state-disabled,
@@ -148,7 +148,9 @@ export function ColorsPage() {
               {name}
             </span>
           ))}
-          <span className="off">Disabled</span>
+          <span className="off" role="button" aria-disabled="true">
+            Disabled
+          </span>
           <span style={{ outline: "2px solid var(--state-focus)", outlineOffset: 2 }}>Focus</span>
         </div>
         <div className="state-row live">
@@ -168,7 +170,7 @@ export function ColorsPage() {
       </section>
       {COLORS.map(([name, about, tokens]) => (
         <section key={name}>
-          <h3>{name}</h3>
+          <h2>{name}</h2>
           <p>{about}</p>
           <div className="swatches">
             {tokens.map((t) => (

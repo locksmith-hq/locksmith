@@ -14,11 +14,12 @@
    source must not carry a utility for a property its rule here sets: that utility would win too. See
    "Adding or updating a shadcn component" in the README. */
 
-/* dark: follows <html data-theme>, or the system setting when no theme is forced (the same rule as tokens.css). */
+/* dark: follows <html data-theme>, or the system setting when no theme is forced (the same rule as tokens.css).
+   A data-theme on an element inside the page wins for its subtree. */
 @custom-variant dark {
-  &:where([data-theme="dark"], [data-theme="dark"] *) { @slot; }
+  &:where([data-theme="dark"], [data-theme="dark"] *):not(:where([data-theme="dark"] [data-theme="light"], [data-theme="dark"] [data-theme="light"] *)) { @slot; }
   @media (prefers-color-scheme: dark) {
-    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) { @slot; }
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *):not(:where([data-theme="light"], [data-theme="light"] *)) { @slot; }
   }
 }
 
@@ -79,6 +80,9 @@
   * { @apply border-border outline-ring/50; }
   body { @apply bg-background text-foreground font-sans; font-size: var(--font-size-md); line-height: 20px; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
   code, kbd, pre, samp { font-family: var(--font-mono); font-variant-ligatures: none; }
+  /* The parts the browser draws carry the palette too. */
+  ::selection { background: color-mix(in oklab, var(--brand) 28%, transparent); color: var(--foreground); }
+  html { scrollbar-color: var(--scroll, var(--input)) transparent; accent-color: var(--brand); caret-color: var(--brand); }
 }
 
 /* ---------- The Locksmith look, by shadcn slot ---------- */
@@ -107,18 +111,37 @@
 .group\/button[data-size^="icon"] { aspect-ratio: 1; padding-left: 0; padding-right: 0; }
 .group\/button:disabled { padding-bottom: 0; }
 /* After the variants, so a disabled control loses its own colour. */
-:is(.group\/button, [data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], [data-slot="toggle"], [data-slot="toggle-group-item"]):is(:disabled, [data-disabled], [aria-disabled="true"]) { opacity: 1; border-color: var(--state-disabled-border); background: var(--state-disabled-background); color: var(--state-disabled-foreground); box-shadow: none; cursor: not-allowed; }
+:is(.group\/button:not([aria-busy="true"]), [data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], [data-slot="toggle"], [data-slot="toggle-group-item"], [data-slot="checkbox"], [data-slot="radio-group-item"], .ls-date-well):is(:disabled, [data-disabled], [aria-disabled="true"]), :is([data-slot="input-group"], .ls-combo-well):has(:disabled) { opacity: 1; border-color: var(--state-disabled-border); background: var(--state-disabled-background); color: var(--state-disabled-foreground); box-shadow: none; cursor: not-allowed; }
 .group\/button:is([data-variant="ghost"], [data-variant="link"]):disabled { border-color: transparent; background: transparent; }
+/* Busy: a button whose work is running keeps its colour and shows a progress cursor. */
+.group\/button[aria-busy="true"] { cursor: progress; }
+/* A label next to a control that is off dims with it. */
+:is([data-slot="label"], [data-slot="field-label"]):has(:disabled, [data-disabled]), [data-slot="field"]:has(> :disabled, > [data-disabled]) > :is([data-slot="label"], [data-slot="field-label"]) { color: var(--state-disabled-foreground); cursor: not-allowed; }
+.group\/button[data-variant="secondary"] { --lip: var(--border); background: var(--secondary); border-color: var(--border); }
 
 /* Input and textarea: recessed wells. */
-:is([data-slot="input"], [data-slot="textarea"]) { height: 38px; padding: 0 12px; border: 1px solid var(--input); border-radius: var(--radius-lg); background: var(--background); color: var(--foreground); font: var(--font-size-md) var(--font-sans); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.12); caret-color: var(--brand); transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out); }
+:is([data-slot="input"], [data-slot="textarea"]) { height: 38px; padding: 0 12px; border: 1px solid var(--input); border-radius: var(--radius-lg); background: var(--background); color: var(--foreground); font: var(--font-size-md) var(--font-sans); box-shadow: var(--shadow-inset); caret-color: var(--brand); transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out); }
 [data-slot="textarea"] { height: auto; min-height: 76px; padding: 8px 12px; line-height: 20px; }
 :is([data-slot="input"], [data-slot="textarea"])::placeholder { color: var(--muted-foreground); }
 :is([data-slot="input"], [data-slot="textarea"]):focus-visible { outline: 2px solid var(--brand); outline-offset: 0; border-color: transparent; background: var(--card); box-shadow: 0 0 0 5px var(--brand-weak); }
 :is([data-slot="input"], [data-slot="textarea"])[aria-invalid="true"] { border-color: var(--destructive-text); background: var(--destructive-weak); }
+/* Invalid and focused: the ring takes the error colour, not the brand. */
+:is([data-slot="input"], [data-slot="textarea"])[aria-invalid="true"]:focus-visible { outline-color: var(--destructive-text); box-shadow: 0 0 0 5px var(--destructive-weak); }
+/* Read only: a flat well, not cut in, so it does not invite typing. */
+:is([data-slot="input"], [data-slot="textarea"]):read-only:not(:disabled) { background: var(--secondary); box-shadow: none; }
+/* Invalid on the choice controls: the same red edge and tint as an invalid well. */
+:is([data-slot="select-trigger"], [data-slot="checkbox"], [data-slot="radio-group-item"])[aria-invalid="true"] { border-color: var(--destructive-text); background: var(--destructive-weak); }
+[data-slot="switch"][aria-invalid="true"] { outline: 2px solid var(--destructive-text); outline-offset: 2px; }
+/* One keyboard ring for the pressable controls that are not wells. */
+:is([data-slot="switch"], [data-slot="toggle"]):focus-visible { outline: 2px solid var(--state-focus); outline-offset: 2px; }
+[data-slot="toggle-group-item"]:focus-visible { outline: 2px solid var(--state-focus); outline-offset: -2px; }
+/* The edge of an empty box or an off switch is drawn at 3:1, so you can see there is a control. */
+:is([data-slot="checkbox"], [data-slot="radio-group-item"]):not([data-state="checked"], [data-state="indeterminate"], [aria-invalid="true"]) { border-color: var(--control-border); }
+[data-slot="select-trigger"][data-size="sm"] { height: 32px; min-height: 32px; font-size: var(--font-size-sm); }
+:is([data-slot="select-trigger"], .ls-date-well):hover:not(:disabled, [data-disabled]) { border-color: var(--muted-foreground); }
 /* InputOTP: one recessed well per digit, the active one lit like a focused input. */
 [data-slot="input-otp-group"] { gap: 8px; }
-[data-slot="input-otp-slot"] { width: 44px; height: 52px; border: 1px solid var(--input); border-radius: var(--radius-lg); background: var(--background); color: var(--foreground); font: 500 var(--font-size-xl) var(--font-mono); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.12); transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
+[data-slot="input-otp-slot"] { width: 44px; height: 52px; border: 1px solid var(--input); border-radius: var(--radius-lg); background: var(--background); color: var(--foreground); font: 500 var(--font-size-xl) var(--font-mono); box-shadow: var(--shadow-inset); transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
 [data-slot="input-otp-slot"][data-filled] { background: var(--card); }
 [data-slot="input-otp-slot"][data-active="true"] { border-color: var(--brand); background: var(--card); box-shadow: 0 0 0 4px var(--brand-weak); }
 :has(> * > [data-slot="input-otp"][aria-invalid="true"], > [data-slot="input-otp"][aria-invalid="true"]) [data-slot="input-otp-slot"], [data-slot="input-otp-slot"][aria-invalid="true"] { border-color: var(--destructive-text); background: var(--destructive-weak); }
@@ -135,6 +158,11 @@
 [data-slot="badge"] { --hole: 7px; height: 20px; gap: 5px; padding: 0 8px 0 15px; border: 0; border-radius: 0 3px 3px 0; background: var(--track); color: var(--chip-text); font-size: var(--font-size-xs); font-weight: 600; clip-path: polygon(5px 0, 100% 0, 100% 100%, 5px 100%, 0 calc(100% - 5px), 0 5px); -webkit-mask: radial-gradient(circle at var(--hole) 50%, transparent 0 2.4px, #000 2.9px); mask: radial-gradient(circle at var(--hole) 50%, transparent 0 2.4px, #000 2.9px); }
 [data-slot="badge"][data-variant="default"] { background: var(--brand-weak); color: var(--brand-text); }
 [data-slot="badge"][data-variant="destructive"] { background: var(--destructive-weak); color: var(--destructive-text); }
+[data-slot="badge"][data-variant="outline"] { background: transparent; box-shadow: inset 0 0 0 1px var(--input); }
+[data-slot="badge"][data-variant="ghost"] { background: transparent; }
+[data-slot="badge"][data-variant="link"] { padding: 0; background: none; color: var(--brand-text); clip-path: none; -webkit-mask: none; mask: none; }
+/* The clip and the punched hole would cut a focus ring off: a focused badge (a link through asChild) drops them. */
+[data-slot="badge"]:focus-visible { outline: 2px solid var(--state-focus); outline-offset: 2px; clip-path: none; -webkit-mask: none; mask: none; border-radius: 3px; }
 
 /* Tabs: a line of names; the selected one carries the brand bar and its key tooth. */
 [data-slot="tabs-list"] { height: auto; gap: 4px; padding: 0; border-radius: 0; border-bottom: 1px solid var(--input); background: transparent; }
@@ -157,15 +185,17 @@
 [data-slot="table-row"] { border-color: var(--border); transition: background-color var(--duration-fast) var(--ease-out); }
 [data-slot="table-body"] [data-slot="table-row"]:hover { background: var(--state-hover); }
 [data-slot="table-row"][data-state="selected"] { background: var(--state-selected); }
+/* A selected row keeps its tint under the pointer, a step darker. */
+[data-slot="table-body"] [data-slot="table-row"][data-state="selected"]:hover { background: color-mix(in oklab, var(--state-selected), var(--foreground) 5%); }
 
 /* Dialog: a plate that lands with a small overshoot, over a dimmed page; its footer is a strip. */
-[data-slot="dialog-overlay"] { background: rgba(20, 18, 15, 0.46); backdrop-filter: none; }
+[data-slot="dialog-overlay"] { background: var(--scrim); backdrop-filter: none; }
 [data-slot="dialog-content"] { gap: 6px; width: min(440px, calc(100% - 32px)); max-width: none; padding: 20px; border: 1px solid var(--input); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-md); }
 [data-slot="dialog-content"][data-size="wide"] { width: min(640px, calc(100% - 32px)); }
 [data-slot="dialog-title"] { font-size: var(--font-size-lg); line-height: 22px; font-weight: 600; }
 [data-slot="dialog-description"] { font-size: var(--font-size-md); color: var(--muted-foreground); }
 [data-slot="dialog-footer"] { flex-direction: row; justify-content: flex-end; gap: 8px; margin: 14px -20px -20px; padding: 12px 20px; border-top: 1px solid var(--border); border-radius: 0 0 6px 6px; background: var(--secondary); }
-[data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"] { background: rgba(20, 18, 15, 0.46); backdrop-filter: none; }
+[data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"] { background: var(--scrim); backdrop-filter: none; }
 [data-slot="alert-dialog-content"], [data-slot="confirm-dialog"] { gap: 12px; width: min(440px, calc(100% - 32px)); max-width: none; padding: 20px; border: 1px solid var(--input); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-md); }
 [data-slot="alert-dialog-header"] { gap: 6px; text-align: left; place-items: start; }
 [data-slot="alert-dialog-title"], [data-slot="sheet-title"] { font-size: var(--font-size-lg); line-height: 22px; font-weight: 600; }
@@ -174,14 +204,14 @@
 [data-slot="sheet-content"] { border-color: var(--input); background: var(--card); box-shadow: var(--shadow-md); }
 
 /* Select, native select and input group: the same recessed well as Input. */
-:is([data-slot="select-trigger"], [data-slot="input-group"], [data-slot="combobox-chips"]) { min-height: 38px; border: 1px solid var(--input); border-radius: var(--radius-lg); background: var(--background); color: var(--foreground); font: var(--font-size-md) var(--font-sans); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.12); }
+:is([data-slot="select-trigger"], [data-slot="input-group"], [data-slot="combobox-chips"]) { min-height: 38px; border: 1px solid var(--input); border-radius: var(--radius-lg); background: var(--background); color: var(--foreground); font: var(--font-size-md) var(--font-sans); box-shadow: var(--shadow-inset); }
 [data-slot="select-trigger"] { height: 38px; padding: 0 12px; }
 [data-slot="select-trigger"]:focus-visible, [data-slot="input-group"]:has(:focus-visible), [data-slot="combobox-chips"]:has(:focus-visible) { outline: 2px solid var(--brand); outline-offset: 0; border-color: transparent; background: var(--card); box-shadow: 0 0 0 5px var(--brand-weak); }
 [data-slot="input-group"]:has([data-slot="input-group-control"][aria-invalid="true"]) { border-color: var(--destructive-text); background: var(--destructive-weak); }
 [data-slot="input-group"] [data-slot="input-group-control"] { height: 36px; padding: 0.25rem 0.625rem; border: 0; font-size: var(--font-size-md); line-height: 20px; background: transparent; box-shadow: none; outline: 0; }
 
 /* Checkbox and radio: small wells; a set one fills with the brand. */
-:is([data-slot="checkbox"], [data-slot="radio-group-item"]) { width: 18px; height: 18px; border: 1px solid var(--input); border-radius: var(--radius-md); background: var(--background); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.12); }
+:is([data-slot="checkbox"], [data-slot="radio-group-item"]) { width: 18px; height: 18px; border: 1px solid var(--input); border-radius: var(--radius-md); background: var(--background); box-shadow: var(--shadow-inset); }
 [data-slot="radio-group-item"] { border-radius: 50%; }
 [data-slot="checkbox"]:is([data-state="checked"], [data-state="indeterminate"]) { background: var(--brand); border-color: var(--brand); color: var(--brand-foreground); box-shadow: none; }
 [data-slot="radio-group-item"][data-state="checked"] { background: var(--brand); border-color: var(--brand); color: var(--brand-foreground); box-shadow: none; }
@@ -232,15 +262,15 @@
 :is(button, a)[data-slot="item"][data-variant="outline"]:hover { border-color: var(--ring); box-shadow: var(--shadow-sm); }
 [data-slot="item-title"] { font-weight: 600; }
 
-/* Card and alert: flat plates. An alert carries a lamp-coloured edge. */
+/* Card and alert: flat plates. An alert takes its tone in its border, its tint and its icon. */
 [data-slot="card"] { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); box-shadow: none; }
 [data-slot="card"][data-variant="panel"] { border-radius: 14px; box-shadow: var(--shadow-sm); }
 [data-slot="card"][data-variant="panel"] h2 { margin: 0; font-size: var(--font-size-lg); line-height: 22px; font-weight: 600; }
 [data-slot="card"][data-variant="panel"] p { margin: 2px 0 0; }
 [data-slot="card-title"] { font-size: var(--font-size-lg); line-height: 22px; font-weight: 600; }
-[data-slot="alert"] { border: 1px solid var(--border); border-left: 3px solid var(--brand); border-radius: var(--radius-xl); background: var(--card); }
-[data-slot="alert"][data-variant="destructive"] { border-color: var(--destructive-border); border-left-color: var(--destructive); background: var(--destructive-weak); color: var(--destructive-text); }
-[data-slot="alert"][data-variant="warning"] { border-color: var(--warning-border); border-left-color: var(--warning); background: var(--warning-weak); color: var(--warning-text); }
+[data-slot="alert"] { border: 1px solid var(--brand-border); border-radius: var(--radius-xl); background: var(--card); }
+[data-slot="alert"][data-variant="destructive"] { border-color: var(--destructive-border); background: var(--destructive-weak); color: var(--destructive-text); }
+[data-slot="alert"][data-variant="warning"] { border-color: var(--warning-border); background: var(--warning-weak); color: var(--warning-text); }
 [data-slot="alert-title"] { font-weight: 600; }
 
 /* Kbd: a keycap, the smallest raised thing. */
@@ -313,7 +343,7 @@
 /* Code block: a well. With a `language`, Shiki colours the code through these variables: teal for the
    language's own words, violet for what is called, amber for values, green for text. */
 [data-slot="code-block"] { --code-foreground: var(--foreground); --code-token-keyword: var(--brand-text); --code-token-function: var(--agent-text); --code-token-constant: var(--warning-text); --code-token-string: var(--live-text); --code-token-string-expression: var(--live-text); --code-token-parameter: var(--foreground); --code-token-comment: var(--muted-foreground); --code-token-punctuation: var(--muted-foreground); --code-token-link: var(--brand-text); }
-[data-slot="code-block"] { border: 1px solid var(--input); border-radius: var(--radius-xl); background: var(--background); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.12); font-family: var(--font-mono); }
+[data-slot="code-block"] { border: 1px solid var(--input); border-radius: var(--radius-xl); background: var(--well, var(--background)); box-shadow: var(--shadow-inset); font-family: var(--font-mono); }
 
 /* Calendar: the chosen day stands up in the brand; a range between two days is a run of brand-weak. */
 [data-slot="calendar"] .group\/button { height: auto; padding: 0; border-color: transparent; background: transparent; box-shadow: none; font: 500 var(--font-size-sm) var(--font-mono); }
@@ -333,7 +363,7 @@
 /* sonner ships its own unlayered stylesheet with stronger selectors, so these stay unlayered and marked
    important. They style the inside of a toast, which a caller's className does not reach. */
 /* Toasts (sonner): a plate that floats. Each kind has a tone: its icon sits on a tinted lamp, the plate's
-   border and left edge take the tone. `richColors` on the Toaster tints the whole plate. A toast outside the
+   border takes the tone. `richColors` on the Toaster tints the whole plate. A toast outside the
    five kinds takes a tone from a class: `toast("...", { className: "toast-agent", icon: <Bot /> })`. */
 [data-sonner-toast] { --tone: var(--muted-foreground); --tone-weak: var(--muted); gap: 12px !important; padding: 14px 16px !important; border: 1px solid var(--input) !important; border-radius: 6px !important; background: var(--card) !important; color: var(--foreground) !important; box-shadow: var(--shadow-md) !important; font-family: var(--font-sans) !important; }
 [data-sonner-toast]:is([data-type="success"], .toast-success) { --tone: var(--live-text); --tone-weak: var(--live-weak); }
@@ -341,7 +371,7 @@
 [data-sonner-toast]:is([data-type="warning"], .toast-warning) { --tone: var(--warning-text); --tone-weak: var(--warning-weak); }
 [data-sonner-toast]:is([data-type="error"], .toast-danger) { --tone: var(--destructive-text); --tone-weak: var(--destructive-weak); }
 [data-sonner-toast].toast-agent { --tone: var(--agent-text); --tone-weak: var(--agent-weak); }
-[data-sonner-toast]:is([data-type="success"], [data-type="info"], [data-type="loading"], [data-type="warning"], [data-type="error"], .toast-success, .toast-brand, .toast-warning, .toast-danger, .toast-agent) { border-color: color-mix(in oklab, var(--tone) 40%, var(--input)) !important; box-shadow: inset 3px 0 0 var(--tone), var(--shadow-md) !important; }
+[data-sonner-toast]:is([data-type="success"], [data-type="info"], [data-type="loading"], [data-type="warning"], [data-type="error"], .toast-success, .toast-brand, .toast-warning, .toast-danger, .toast-agent) { border-color: color-mix(in oklab, var(--tone) 40%, var(--input)) !important; border-color: color-mix(in oklab, var(--tone) 55%, var(--input)) !important; box-shadow: var(--shadow-md) !important; }
 [data-sonner-toast][data-rich-colors="true"]:is([data-type="success"], [data-type="info"], [data-type="warning"], [data-type="error"]) { background: linear-gradient(var(--tone-weak), var(--tone-weak)), var(--card) !important; }
 /* The lamp sits the same distance from the top, the bottom and the left edge (after the 3px tone bar). */
 [data-sonner-toast]:has([data-icon]) { padding-left: 17px !important; }

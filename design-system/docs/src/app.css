@@ -8,8 +8,8 @@
 .demo main { padding: 40px 40px 80px; max-width: 1080px; }
 
 .demo-intro { max-width: 60ch; margin-bottom: 28px; }
-.demo-intro h1 { margin: 0; font-size: 34px; line-height: 40px; font-weight: 700; letter-spacing: -0.025em; }
-.demo-intro p { margin: 10px 0 0; font-size: 16px; line-height: 24px; color: var(--muted-foreground); }
+.demo-intro h1 { margin: 0; text-wrap: balance; font-size: 34px; line-height: 40px; font-weight: 700; letter-spacing: -0.025em; }
+.demo-intro p { margin: 10px 0 0; text-wrap: pretty; font-size: 16px; line-height: 24px; color: var(--muted-foreground); }
 
 /* The scene: one screen of the product, on the page background like a window into the app. */
 .scene { padding: 24px 24px 28px; border: 1px solid var(--input); border-radius: 8px; background: var(--background); }
@@ -22,7 +22,7 @@
 .demo-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .demo-row:has(> [data-slot="field"]) { align-items: flex-start; }
 .demo-col { display: flex; flex-direction: column; gap: 16px; }
-@media (max-width: 720px) { .demo { grid-template-columns: 1fr; } .demo-nav { display: none; } .demo main { padding: 20px 16px 48px; } .scene { padding: 16px; } }
+@media (max-width: 720px) { .demo { grid-template-columns: minmax(0, 1fr); } .demo main { min-width: 0; } .demo > .demo-nav { display: none; } .demo-topbar { display: flex; } .demo main { padding: 20px 16px 48px; } .scene { padding: 16px; } .stage-body { padding: 24px 16px; } }
 .loader-box { width: 180px; border: 1px dashed var(--input); border-radius: 6px; }
 .loader-box .ls-loader { padding: 24px 0; }
 .motion { display: grid; grid-template-columns: max-content 200px minmax(0, 1fr); gap: 10px 16px; align-items: center; font-size: 13px; }
@@ -51,7 +51,13 @@
 
 /* One component per page: what it is, then the live specimen on a stage. */
 .page .demo-intro { margin-bottom: 24px; }
-.stage { padding: 32px 28px; border: 1px solid var(--input); border-radius: 8px; background: var(--background); }
+.stage { border: 1px solid var(--input); border-radius: 8px; background: var(--background); color: var(--foreground); color-scheme: inherit; }
+.stage[data-theme="light"] { color-scheme: light; }
+.stage[data-theme="dark"] { color-scheme: dark; }
+.stage-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.stage-body { padding: 32px 28px; overflow-x: auto; }
+/* A frozen state is a picture: clicks would change the state under it. */
+.stage-body[data-force] { pointer-events: none; }
 .pager { display: flex; justify-content: space-between; gap: 16px; margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--border); }
 .pager a { display: flex; flex-direction: column; gap: 2px; color: var(--foreground); font-weight: 600; text-decoration: none; }
 .pager a:hover { color: var(--brand-text); }
@@ -67,8 +73,9 @@
 
 /* API: how to install a component, and its props. */
 .api { display: flex; flex-direction: column; gap: 12px; margin-top: 32px; }
-.api h2 { margin: 12px 0 0; font-size: 16px; line-height: 24px; font-weight: 600; }
-.api p { margin: 0; max-width: 60ch; }
+.api h2 { margin: 20px 0 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.api h2:first-child { margin-top: 0; }
+.api p { margin: 0; max-width: 65ch; text-wrap: pretty; }
 
 /* Site chrome on shadcn parts. */
 .demo-theme { width: 100%; }
@@ -85,7 +92,7 @@
 
 /* Gallery: every demo in a grid, for reviewing the look. */
 .demo main:has(.gallery) { max-width: none; }
-.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(370px, 1fr)); gap: 12px; }
+.gallery { align-items: start; display: grid; grid-template-columns: repeat(auto-fill, minmax(370px, 1fr)); gap: 12px; }
 .gallery section { min-width: 0; padding: 14px 16px 18px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .gallery h2 { margin: 0 0 12px; font: 600 11px var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-foreground); }
 .demo:has(.gallery) { grid-template-columns: minmax(0, 1fr); }
@@ -100,7 +107,7 @@
 
 /* Colour and icon pages. */
 .colors { display: grid; gap: 28px; width: 100%; }
-.colors h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.colors h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .colors p { max-width: 70ch; margin: 4px 0 12px; font-size: 13px; line-height: 19px; color: var(--muted-foreground); }
 .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
 .swatch { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 2px 10px; align-items: center; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); text-align: left; cursor: copy; }
@@ -118,7 +125,7 @@
 .icons-grid button:hover { border-color: var(--border); background: var(--state-hover); }
 .icons-grid button:active { background: var(--state-active); }
 .icons-grid svg { width: 20px; height: 20px; }
-.icons-grid span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 10px var(--font-mono); color: var(--muted-foreground); }
+.icons-grid span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--font-size-2xs) var(--font-mono); color: var(--muted-foreground); }
 
 /* Chart demos: panels in a two-column grid, as on a dashboard. */
 .chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; width: 100%; }
@@ -132,3 +139,34 @@
 /* The Locksmith-only fields fill their container; in a demo row each keeps a reading width. */
 .demo-row > [data-slot="field"] { width: 260px; }
 .demo-row > [data-slot="field"]:has(.ls-range) { width: 340px; }
+
+.gallery section:has(.colors, .icons, .chart-grid, .type-spec) { grid-column: 1 / -1; }
+.demo:has(.gallery) .demo-intro { margin-bottom: 16px; }
+
+/* Variants table: the prop column only as wide as its names. */
+.api [data-slot="table-head"]:first-child, .api [data-slot="table-cell"]:first-child { width: 1%; white-space: nowrap; padding-right: 32px; }
+
+/* The breadcrumb's category is text, not a link: it reads quieter than the links around it. */
+.page > [data-slot="breadcrumb"] [data-slot="breadcrumb-item"]:not(:has(a, [aria-current])) { color: var(--muted-foreground); }
+
+/* Focus on the site's own links. */
+.demo-group a:focus-visible, .index a:focus-visible, .demo-brand:focus-visible { outline: 2px solid var(--state-focus); outline-offset: -2px; }
+.pager a:focus-visible { outline: 2px solid var(--state-focus); outline-offset: 4px; border-radius: 4px; }
+
+/* Narrow screens: a top bar with the brand and a menu that opens the same navigation in a side panel. */
+.demo-topbar { display: none; position: sticky; top: 0; z-index: 10; align-items: center; justify-content: space-between; padding: 10px 16px; background: var(--sidebar); border-bottom: 1px solid var(--border); }
+.demo-topbar .demo-brand { margin: 0; padding: 0; }
+[data-slot="sheet-content"] .demo-nav { position: static; height: auto; padding: 16px 12px 24px; border: 0; background: none; overflow: visible; }
+@media (max-width: 720px) { .demo-topbar { display: flex; } }
+
+/* A states grid: the label column, then the component in that state. */
+.demo-variants.demo-states { grid-template-columns: max-content minmax(0, 1fr); }
+@media (max-width: 720px) { .demo-variants.demo-states { grid-template-columns: minmax(0, 1fr); gap: 6px 0; } .demo-variants.demo-states > div > span { margin-top: 10px; } }
+
+/* An overlay demo that opens on arrival keeps room below its trigger for the open panel. */
+.demo-overlay { min-height: 220px; }
+.demo-overlay-short { min-height: 64px; padding-top: 40px; }
+.gallery .demo-overlay { min-height: 0; padding-top: 0; }
+.demo-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; width: 100%; }
+/* Props tables keep a reading width and scroll sideways on a phone rather than wrap a word per line. */
+.api-props [data-slot="table"] { min-width: 600px; }

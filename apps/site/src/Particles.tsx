@@ -237,9 +237,9 @@ export function Particles({ open, anchor }: { open: boolean; anchor: RefObject<H
       // On a light page a point is pale while it floats, so the scatter stays quiet behind the words, and grows
       // strong as it reaches its place in the mark; the bolts take the darker brand text colour for contrast.
       const near = colors.dark ? 1 : Math.max(0, 1 - Math.hypot(d.x - d.t.x, d.y - d.t.y) / 8);
-      ctx.globalAlpha = colors.dark ? 0.72 + 0.28 * shimmer : 0.24 + 0.66 * near + 0.1 * near * shimmer;
+      ctx.globalAlpha = colors.dark ? 0.72 + 0.28 * shimmer : 0.42 + 0.48 * near + 0.1 * near * shimmer;
       ctx.fillStyle = d.t.bolt ? (colors.dark ? colors.brand : colors.accent) : colors.ink;
-      const z = size * (0.65 + 0.35 * near);
+      const z = size * (0.8 + 0.2 * near);
       ctx.fillRect(offX + d.x * unit - z / 2, offY + d.y * unit - z / 2, z, z);
     }
   });
@@ -254,7 +254,7 @@ export function HeroDust() {
     for (const d of DUST) {
       const fx = across(d.fx, w, 0.5) + 0.01 * Math.sin(t * 0.2 + d.seed); // it drifts up, not across
       const fy = (d.fy - t * d.speed * 0.6 + 1) % 1;
-      ctx.globalAlpha = 0.32 + 0.16 * Math.sin(t * 1.3 + d.seed);
+      ctx.globalAlpha = (colors.dark ? 0.32 : 0.42) + 0.16 * Math.sin(t * 1.3 + d.seed);
       ctx.fillRect(fx * w, fy * h + Math.sin(t * 0.7 + d.seed) * 6, d.size, d.size);
     }
   });

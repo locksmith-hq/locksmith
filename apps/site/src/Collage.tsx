@@ -40,24 +40,24 @@ export function Collage({ unlocked = false }: { unlocked?: boolean }) {
 
   return (
     <div className="collage ly-collage" ref={root}>
-      <div className="collage-vault" aria-hidden="true">
+      <div className="collage-vault">
         {/* The plate the mark sits on. */}
-        <svg className="collage-face" viewBox="-300 -300 600 600">
+        <svg className="collage-face" viewBox="-300 -300 600 600" aria-hidden="true">
           <circle r="298" />
         </svg>
         <Mark size={320} open={unlocked} animated={run && !unlocked} className="collage-mark" />
+        {loops ? (
+          <Button
+            variant="outline"
+            size="icon-sm"
+            className="panel-pause collage-pause"
+            aria-label={paused ? "Play the animation" : "Pause the animation"}
+            onClick={() => setPaused(!paused)}
+          >
+            {paused ? <Play /> : <Pause />}
+          </Button>
+        ) : null}
       </div>
-      {loops ? (
-        <Button
-          variant="outline"
-          size="icon-sm"
-          className="panel-pause collage-pause"
-          aria-label={paused ? "Play the animation" : "Pause the animation"}
-          onClick={() => setPaused(!paused)}
-        >
-          {paused ? <Play /> : <Pause />}
-        </Button>
-      ) : null}
       {CALLS.map((c, i) => (
         <div key={c.scope} className="collage-set" data-on={i === at || undefined} inert={i !== at}>
           <div className="piece piece-term" data-ui>

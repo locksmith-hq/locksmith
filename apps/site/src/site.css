@@ -47,7 +47,7 @@
   .head h1 { font-size: 36px; line-height: 1.08; font-weight: 500; letter-spacing: -0.025em; text-wrap: balance; }
   @media (min-width: 1024px) { .head h1 { font-size: 64px; line-height: 1.04; } }
   .hero-agents { display: grid; gap: 20px; justify-items: start; }
-  .rust { display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; color: var(--ink-soft); }
+  .rust { display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; color: var(--ink-soft); text-wrap: pretty; }
   .rust strong { font-weight: 600; color: var(--foreground); }
   .rust img { flex: none; width: 42px; height: 28px; transform-origin: 50% 80%; }
   @media (prefers-reduced-motion: no-preference) {
@@ -134,7 +134,8 @@
   /* A panel that holds a picture of the product, and the control that rests it */
   .panel { position: relative; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
   .panel-pause { position: absolute; right: 12px; bottom: 12px; border-radius: var(--radius-full); }
-  .collage-pause { top: 0; bottom: auto; right: 0; }
+  /* The dial's pause stands on the dial's own corner. */
+  .collage-pause { right: 4%; bottom: 4%; }
   /* Registration corners, as on a drawing: the top left and the bottom right of every product picture. */
   .panel::before, .panel::after, .app-corners::before, .app-corners::after { content: ""; position: absolute; z-index: 1; width: 14px; height: 14px; border: 0 solid var(--brand); pointer-events: none; }
   .panel::before, .app-corners::before { left: -1px; top: -1px; border-width: 2px 0 0 2px; border-top-left-radius: 8px; }

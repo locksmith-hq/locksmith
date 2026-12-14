@@ -73,7 +73,8 @@ export function Home({ page }: { page: PageMeta }) {
       <div className="doc-home-sections">
         {SECTIONS.map((s) => {
           const Icon = ICONS[s.id as keyof typeof ICONS] ?? Cloud;
-          const routes = s.groups.flatMap((g) => g.items.map((i) => i.route)).slice(0, 5);
+          const all = s.groups.flatMap((g) => g.items.map((i) => i.route));
+          const routes = all.slice(0, 5);
           return (
             <section key={s.id} className="doc-home-section" aria-labelledby={`home-${s.id}`}>
               <h3 id={`home-${s.id}`}>
@@ -87,6 +88,13 @@ export function Home({ page }: { page: PageMeta }) {
                     <a href={href(r)}>{pageAt(r)?.nav ?? r}</a>
                   </li>
                 ))}
+                {all.length > routes.length ? (
+                  <li>
+                    <a href={href(all[routes.length]!)} className="doc-home-more">
+                      {all.length - routes.length} more in {s.title}
+                    </a>
+                  </li>
+                ) : null}
               </ul>
             </section>
           );

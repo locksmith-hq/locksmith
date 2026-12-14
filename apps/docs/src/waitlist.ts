@@ -27,6 +27,8 @@ export async function join(email: string, trap: string, url: string, send: typeo
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: address, source: "docs" }),
+      // A hung request ends as "failed" instead of spinning.
+      signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) {
       const body = (await res.json().catch(() => ({}))) as { confirm?: unknown };

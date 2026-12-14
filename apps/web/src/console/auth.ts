@@ -108,6 +108,9 @@ interface AuthConfig {
   navigate?: (url: string) => void;
   /** The API's fetch; injectable for tests. */
   fetch?: typeof fetch;
+  /** Waits between tries and reads the clock; injectable for tests. */
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 }
 
 /** The providers named in a comma-separated setting, in its order; undefined when it names none. */
@@ -128,6 +131,15 @@ export function safeReturnTo(v: unknown): string {
 const isAdmissionLink = (returnTo: string) => /#\/(setup|invite)\/[\w-]+$/.test(returnTo);
 
 const NOT_INVITED = "urn:locksmith:problem:not-invited";
+
+/**
+ * How long recording a sign-in keeps trying while the API's database is starting. An on-demand database (Aurora that
+ * pauses when idle) takes about 15 to 30 s to resume, and until then the API answers 503 (it could not reach the
+ * database). At least a minute, so a slow wake still signs the person in.
+ */
+export const WAKE_WAIT_MS = 90_000;
+/** What the sign-in page says when the API did not start in time. */
+export const NOT_STARTED = "Locksmith is taking longer than usual to start. Sign in again in a minute.";
 
 /** What the sign-in page says when the API refuses a sign-in. */
 async function rejectedNotice(r: Response): Promise<string> {
@@ -253,12 +265,30 @@ export function createAuth(cfg: AuthConfig): AuthService {
   mgr.events.addSilentRenewError(() => expire("Your session expired. Sign in again."));
 
   const call = cfg.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const sleep = cfg.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const now = cfg.now ?? (() => Date.now());
   const api = (path: string, token: string) =>
     call(`${cfg.apiBase ?? ""}${path}`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
       cache: "no-store",
     });
+
+  /**
+   * Records the sign-in (`POST /v1/auth/sign-in`), asking again while the API answers 503 for up to `WAKE_WAIT_MS`.
+   * Undefined when it still answered 503 then. Only a 503 is asked again: it means the database was not reached, so
+   * nothing was recorded. After a 502, a 504 or a dropped connection the API may have recorded the sign-in already,
+   * and the audit ledger keeps every event, so those are not repeated.
+   */
+  const recordSignIn = async (token: string): Promise<Response | undefined> => {
+    const until = now() + WAKE_WAIT_MS;
+    for (let tries = 1; ; tries++) {
+      const r = await api("/v1/auth/sign-in", token);
+      if (r.status !== 503) return r;
+      if (now() >= until) return undefined;
+      await sleep(Math.min(1000 * tries, 5000));
+    }
+  };
 
   /** To the issuer, through `idp` when given (a company connection), else through the provider's own hint. */
   const go = async (provider: Resume, loginHint?: string, idp?: string) => {
@@ -311,12 +341,13 @@ export function createAuth(cfg: AuthConfig): AuthService {
         // Records auth.sign_in and creates the user and personal org on first sign-in. Back from a setup or invite
         // link, the link is what lets a new user in (an invite-only install refuses them before it), so the console
         // records the sign-in after it has used the link.
-        const r = reused || isAdmissionLink(returnTo) ? undefined : await api("/v1/auth/sign-in", u.access_token);
-        if (r && !r.ok) {
+        const skip = reused || isAdmissionLink(returnTo);
+        const r = skip ? undefined : await recordSignIn(u.access_token);
+        if (!skip && (!r || !r.ok)) {
           forget();
           user = null;
           await mgr.removeUser();
-          set({ status: "signed-out", notice: await rejectedNotice(r) });
+          set({ status: "signed-out", notice: r ? await rejectedNotice(r) : NOT_STARTED });
           return;
         }
         store(sessionStorage, RESUMING_KEY, null);

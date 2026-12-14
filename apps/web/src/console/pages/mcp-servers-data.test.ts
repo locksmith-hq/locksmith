@@ -55,7 +55,7 @@ test("rules group by subject, most specific first, deny first within a subject",
 
 test("a rule reads in plain words", () => {
   expect(ruleLabel(rule({ effect: "approve" }))).toBe("Needs approval: all tools");
-  expect(toolsLabel(rule({ tools: "risk", risk_max: "write" }))).toBe("Reviewed tools up to write");
+  expect(toolsLabel(rule({ tools: "risk", risk_max: "write" }))).toBe("Queries and changes");
   expect(toolsLabel(rule({ tools: "named", tool_names: ["a", "b", "c", "d"] }))).toBe("a, b and 2 more");
   expect(subjectLabel(rule({ subject_kind: "agent", subject_id: "id1" }), (_, id) => `name-${id}`)).toBe(
     "Agent name-id1",

@@ -73,6 +73,7 @@ import {
   GRANT_MAX_ABOUT,
   HIDE_ALL,
   PLAN_FEATURE,
+  KIND_CHOICES,
   RISKS,
   SAMPLE_CATALOG,
   SUBJECTS,
@@ -1013,7 +1014,11 @@ function ToolsTab({
     call((r) => r.reviewMcpTool(server.id, t.name, risk)).then(
       (next) => {
         setTools((l) => l.map((x) => (x.name === t.name ? next : x)));
-        say(`${t.name} is now ${riskLabel(risk).toLowerCase()}`);
+        say(
+          risk === "unreviewed"
+            ? `${t.name} is back to not reviewed`
+            : `${t.name} is now a ${riskLabel(risk).toLowerCase()} tool`,
+        );
       },
       (e: Error) => warn(e.message),
     );
@@ -1302,7 +1307,7 @@ function RuleModal({
               f.subjectKind === "project" &&
               !admin && (
                 <FieldDescription>
-                  For your project's agents, up to {grantMaxLabel(server.project_grant_max).toLowerCase()}.
+                  For your project's agents, at most: {grantMaxLabel(server.project_grant_max).toLowerCase()}.
                 </FieldDescription>
               )
             )}
@@ -1323,24 +1328,27 @@ function RuleModal({
                   onValueChange={(v) => v && set({ tools: v as ToolsKind })}
                   aria-label="Which tools"
                 >
-                  <ToggleGroupItem value="risk">Up to a risk</ToggleGroupItem>
-                  <ToggleGroupItem value="named">Named tools</ToggleGroupItem>
+                  <ToggleGroupItem value="risk">By kind</ToggleGroupItem>
+                  <ToggleGroupItem value="named">Specific tools</ToggleGroupItem>
                   <ToggleGroupItem value="all">All tools</ToggleGroupItem>
                 </ToggleGroup>
                 {f.tools === "risk" && (
                   <Field>
                     <Dropdown
-                      aria-label="Highest risk"
+                      aria-label="Kind of tools"
                       value={f.riskMax}
                       onChange={(v) => set({ riskMax: v as RuleRisk })}
                     >
-                      {RISKS.filter((r) => r.id !== "unreviewed").map((r) => (
+                      {KIND_CHOICES.map((r) => (
                         <Option key={r.id} value={r.id}>
-                          {`Up to ${r.label.toLowerCase()}`}
+                          {r.label}
                         </Option>
                       ))}
                     </Dropdown>
-                    <FieldDescription>Tools nobody reviewed are never covered by risk.</FieldDescription>
+                    <FieldDescription>
+                      A tool's kind starts from the server's own read-only and destructive hints, and a reviewer
+                      confirms it. Tools nobody reviewed are never covered.
+                    </FieldDescription>
                   </Field>
                 )}
                 {f.tools === "named" &&
@@ -1568,7 +1576,7 @@ function DefaultsGrid({ value, onChange }: { value: McpDefaultAccess; onChange?:
           <TableRow>
             <TableHead>Agents</TableHead>
             {REVIEWED_RISKS.map((r) => (
-              <TableHead key={r.id}>{r.label} tools</TableHead>
+              <TableHead key={r.id}>{r.label}</TableHead>
             ))}
           </TableRow>
         </TableHeader>
@@ -1583,7 +1591,7 @@ function DefaultsGrid({ value, onChange }: { value: McpDefaultAccess; onChange?:
                 <TableCell key={r.id}>
                   {onChange ? (
                     <Dropdown
-                      aria-label={`${k.label}, ${r.label.toLowerCase()} tools`}
+                      aria-label={`${k.label}, ${r.label.toLowerCase()}`}
                       value={value[k.id][r.id]}
                       onChange={(e) =>
                         onChange({ ...value, [k.id]: { ...value[k.id], [r.id]: e as McpDefaultEffect } })

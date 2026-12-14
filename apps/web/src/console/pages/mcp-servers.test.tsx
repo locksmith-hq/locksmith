@@ -305,7 +305,7 @@ test("the access tab shows the default access and the exceptions in one table", 
   const row = within(table).getAllByRole("row")[1]!;
   expect(within(row).getByText("Every agent")).toBeTruthy();
   expect(within(row).getByText("Allow")).toBeTruthy();
-  expect(within(row).getByText(/Reviewed tools up to read/)).toBeTruthy();
+  expect(within(row).getByText(/Queries only/)).toBeTruthy();
   expect(within(row).getByText(/Reading is fine/)).toBeTruthy();
   expect(screen.queryByRole("tablist")).toBeNull();
 });
@@ -315,7 +315,7 @@ test("changing the defaults opens a centered form that previews who gains and lo
   fireEvent.click(await screen.findByRole("button", { name: "Change defaults" }));
   const form = await screen.findByRole("form", { name: "Default access" });
   expect(within(form).getByRole("button", { name: "Save defaults" })).toBeDisabled();
-  fireEvent.keyDown(within(form).getByRole("combobox", { name: "Users' agents, read tools" }), { key: "ArrowDown" });
+  fireEvent.keyDown(within(form).getByRole("combobox", { name: "Users' agents, queries" }), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: "Allowed" }));
   await waitFor(() =>
     expect(fake.previewMcpAccess).toHaveBeenCalledWith(
@@ -361,7 +361,7 @@ test("check access shows each tool's decision and the rule that decided", async 
   expect(fake.checkMcpAccess).toHaveBeenCalledWith("s1", expect.stringMatching(/^id-/));
   const rows = within(table).getAllByRole("row").slice(1);
   expect(within(rows[0]!).getByText("Allowed")).toBeTruthy();
-  expect(within(rows[0]!).getByText(/Allow: reviewed tools up to read, for every agent/)).toBeTruthy();
+  expect(within(rows[0]!).getByText(/Allow: queries only, for every agent/)).toBeTruthy();
   expect(within(rows[1]!).getByText("Hidden")).toBeTruthy();
   expect(within(rows[1]!).getByText("No exception covers it, and the default hides it.")).toBeTruthy();
 });

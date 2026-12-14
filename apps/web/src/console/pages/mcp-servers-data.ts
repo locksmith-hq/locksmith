@@ -33,17 +33,24 @@ export const problemOf = (e: unknown): string | undefined =>
 
 export const RISKS: { id: McpToolRisk; label: string; about: string }[] = [
   { id: "unreviewed", label: "Not reviewed", about: "No rule that goes by risk covers it." },
-  { id: "read", label: "Read", about: "Only reads." },
-  { id: "write", label: "Write", about: "Creates or changes things." },
-  { id: "destructive", label: "Destructive", about: "Deletes, or cannot be undone." },
+  { id: "read", label: "Query", about: "Only looks things up." },
+  { id: "write", label: "Change", about: "Creates or changes things." },
+  { id: "destructive", label: "Delete", about: "Deletes things, or can't be undone." },
 ];
 export const riskLabel = (r: McpToolRisk) => RISKS.find((x) => x.id === r)?.label ?? r;
 
+/** The kinds a rule can cover, in plain words: MCP's own hints tell queries from changes, and a reviewer confirms. */
+export const KIND_CHOICES: { id: Exclude<McpToolRisk, "unreviewed">; label: string }[] = [
+  { id: "read", label: "Queries only" },
+  { id: "write", label: "Queries and changes" },
+  { id: "destructive", label: "Everything, including deletes" },
+];
+
 export const GRANT_MAX: { id: McpGrantMax; label: string }[] = [
   { id: "none", label: "Nothing" },
-  { id: "read", label: "Read tools" },
-  { id: "write", label: "Read and write tools" },
-  { id: "destructive", label: "Every reviewed tool" },
+  { id: "read", label: "Queries only" },
+  { id: "write", label: "Queries and changes" },
+  { id: "destructive", label: "Everything, including deletes" },
 ];
 export const grantMaxLabel = (g: McpGrantMax) => GRANT_MAX.find((x) => x.id === g)?.label ?? g;
 export const GRANT_MAX_ABOUT =
@@ -81,9 +88,9 @@ export const CALLER_KINDS: { id: CallerKind; label: string; about: string }[] = 
   },
 ];
 export const REVIEWED_RISKS: { id: ReviewedRisk; label: string }[] = [
-  { id: "read", label: "Read" },
-  { id: "write", label: "Write" },
-  { id: "destructive", label: "Destructive" },
+  { id: "read", label: "Queries" },
+  { id: "write", label: "Changes" },
+  { id: "destructive", label: "Deletes" },
 ];
 
 /** Nothing open: how a server starts when nobody chose defaults. */
@@ -165,7 +172,7 @@ export function subjectLabel(
 /** Which tools a rule covers, in words. */
 export function toolsLabel(r: Pick<McpRule, "tools" | "risk_max" | "tool_names">): string {
   if (r.tools === "all") return "All tools";
-  if (r.tools === "risk") return `Reviewed tools up to ${riskLabel(r.risk_max ?? "read").toLowerCase()}`;
+  if (r.tools === "risk") return KIND_CHOICES.find((k) => k.id === (r.risk_max ?? "read"))?.label ?? "Queries only";
   const n = r.tool_names.length;
   if (n <= 3) return r.tool_names.join(", ");
   return `${r.tool_names.slice(0, 2).join(", ")} and ${n - 2} more`;

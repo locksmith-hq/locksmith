@@ -14,7 +14,7 @@ export const ACTION = "Join the waiting list";
 export const HERO = {
   title: "Secret management, built for AI agents",
   // The count is the agent plugins in integrations/.
-  lead: "One console for every secret, from one developer to a whole organization. Decide what each agent can reach, see what it did, and stop it in one step.",
+  lead: "Secrets and agent governance in one console, from one developer to a whole organization. Decide what each agent can reach, see what it did, and stop it in one step.",
   note: "We email you when Locksmith Cloud opens. Nothing else, and you can unsubscribe any time.",
   /** AGENTS.md: anything that touches plaintext secrets, keys or proxies is Rust, secrets in zeroizing types. */
   rust: {
@@ -194,10 +194,10 @@ export const WAYS = {
  */
 export const MCP = {
   title: "One MCP server, every agent scoped",
-  lead: "Every agent connects to the same Locksmith MCP server. What it may reach is set once, in Locksmith, and every tool call is checked against it.",
+  lead: "Every agent connects to the same Smith MCP server. What it may reach is set once, in Locksmith, and every tool call is checked against it.",
   /** Over the steps of the picture: what is asked, and the switch that lets it. */
   /** Under the vault in the picture: the one server every agent connects to. */
-  hub: "Locksmith MCP",
+  hub: "Smith MCP",
   asks: "The agent asks for",
   policy: "Emily's policy allows it",
   /** Names the list of tools in the picture for a screen reader. */

@@ -60,7 +60,7 @@ ls-mcp-server = { path = "../../crates/ls-mcp-server" }
 rmcp = { version = "=3.12.0", default-features = false, features = ["server", "client", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
 # M1 task 3.3: short-lived credentials are random tokens (OS RNG) kept only as SHA-256 hashes.
 # Same versions the workspace already uses (ls-crypto, ls-envelope, ls-audit).
-getrandom = "0.2"
+getrandom = "0.4"
 sha2 = "0.10"
 tower = { version = "0.5", features = ["util"] }
 

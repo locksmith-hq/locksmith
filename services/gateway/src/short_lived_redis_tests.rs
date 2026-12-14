@@ -465,7 +465,7 @@ async fn valkey_with_a_wrong_password_or_untrusted_certificate_fails_closed() {
 }
 
 #[tokio::test]
-async fn a_dropped_connection_is_replaced() {
+async fn valkey_replaces_a_dropped_connection() {
     let v = Valkey::start().await;
     let (one, _) = v.instances();
     let raw = v.backend();

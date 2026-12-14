@@ -8,13 +8,13 @@ The look every Locksmith email shares, built on [react-email](https://react.emai
 | `src/brand.ts` | `Layout` (logo, card, footer); text: `Eyebrow`, `Title`, `Paragraph`, `Heading`, `linkStyle`, `MoreLink`; structure: `Stats` (number tiles), `Callout` (a toned box), `SectionHeader` (title, count, hairline), `List` (dot, tag, title link, second line), `Details` (label and value rows), `Badge`; `Action` (the primary button); the colour tokens; `LOGO_IMAGES` |
 | `src/notification.ts` | `NotificationEmail`: the email of one console notification, composed from the parts above |
 | `src/template.ts` | Renders `NotificationEmail` once per tone with placeholders, for the Rust API to fill in: `npm run templates -w @locksmith/emails` writes `services/control-plane/src/notify/email_template.json` and `email_samples.json` (real renders the API's tests compare against). `src/template.test.ts` fails when either file is out of date |
-| `src/logo.ts` | The logo: the app icon on its light square (`apps/web/public/icon-192.png`), shown 40 pixels square with no header bar around it, generated: `npm run logo -w @locksmith/emails` |
+| `src/logo.ts` | The logo: the landing page's wordmark with its mark (`<Wordmark mark="left" />`, light theme) on its own white cover, 3x, generated: `npm run logo -w @locksmith/emails` draws it with Chromium |
 
 How it behaves in a mail client:
 
 - Inline styles carry the light theme. A `prefers-color-scheme: dark` block repaints the clients that honour it
   (Apple Mail, iOS Mail, Outlook for Mac). Gmail and Outlook for Windows show light or invert it themselves.
-- The logo is the app icon on its own light square, with no header bar. The square is part of the picture, and no
+- The logo is the full wordmark on its own white cover, with no header bar. The cover is part of the picture, and no
   client recolours a picture, so it reads the same in light and dark. In dark mode the button turns white to match.
 - The logo is sent with the email as inline images (`cid:`), so it needs no hosting and no "show images" click.
   Whoever sends the HTML must attach `LOGO_IMAGES` (the API's mailers do; the generated template carries them).

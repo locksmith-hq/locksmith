@@ -6,8 +6,9 @@
 // Email clients take inline styles, which are the light theme. Dark mode is a <style> block for the clients that
 // honour prefers-color-scheme (Apple Mail, iOS, Outlook for Mac); the others show light, or invert it themselves.
 // The logo is sent inline with the email (cid: images), so it shows with no hosting and no remote-image prompt.
-// The logo is the app icon on its own light square (its white square cover), with no header bar around it. The square
-// is part of the picture, and no client recolours a picture, so the logo reads the same in light and dark everywhere.
+// The logo is the full wordmark with its mark, as on the landing page, on its own white cover, with no header bar
+// around it. The cover is part of the picture, and no client recolours a picture, so the logo reads the same in light
+// and dark everywhere.
 import { Body, Button, Container, Head, Html, Img, Preview, Section, Text } from "@react-email/components";
 import { createElement as h, type CSSProperties, type ReactNode } from "react";
 import { ICON_SIZE, shieldPng } from "./icon.js";
@@ -98,11 +99,11 @@ const WEAK: Record<Tone, Key> = {
 };
 const TONES = Object.keys(TONE) as Tone[];
 
-/** The button in dark mode: white, like the logo's square. */
+/** The button in dark mode: white, like the logo's cover. */
 export const ACTION_DARK = "#ffffff";
 
 // Light is inline; this block repaints for dark. `!important` beats the inline styles. The logo needs no rule: its
-// light square is part of the picture. In dark the button turns white, to match the logo's square.
+// white cover is part of the picture. In dark the button turns white, to match the logo's cover.
 const DARK_CSS = `
 :root { color-scheme: light dark; supported-color-schemes: light dark; }
 @media (prefers-color-scheme: dark) {
@@ -167,7 +168,7 @@ export function Layout({ preview, tag, footer, children }: LayoutProps) {
         h(
           Section,
           { style: { padding: "0 0 12px" } },
-          // Only the icon on its light square: no bar, so nothing around it can be recoloured.
+          // Only the wordmark on its white cover: no bar, so nothing around it can be recoloured.
           h(Img, {
             src: "cid:locksmith-logo",
             width: LOGO.width,

@@ -124,6 +124,8 @@
     #why .tiers { margin-block: auto; }
   }
   .more { margin-top: 32px; }
+  /* A two-line title: the claim, then its stake on a quieter line. */
+  .head h2 .stake { display: block; color: var(--ink-soft); }
   .head p { max-width: 62ch; margin-top: 12px; font-size: 18px; line-height: 28px; color: var(--ink-soft); text-wrap: pretty; }
   @media (min-width: 1024px) {
     h2 { line-height: 1.08; }

@@ -58,7 +58,9 @@ export function Why() {
     <section id="why" className="ground-surface" aria-labelledby="why-h">
       <div className="wrap">
         <div className="head">
-          <h2 id="why-h">{WHY.title}</h2>
+          <h2 id="why-h">
+            {WHY.title} <span className="stake">{WHY.stake}</span>
+          </h2>
           <p>{WHY.lead}</p>
         </div>
         <ul className="tiers">

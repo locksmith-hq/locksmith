@@ -64,7 +64,9 @@ pub async fn agent_people(
 /// person is no longer a member of its workspace: the same rule as [`person_left`] and the
 /// gateway's `blocked_agents`. List routes leave such agents, their sessions and their clients out,
 /// so a removed member's agents leave other members' lists and the live-session counts. A service
-/// agent (no person) never matches.
+/// agent (no person) never matches. Removing a member now deletes their agents
+/// ([`delete_person_agents`], migration 0096 for older ones); this stays as the guard for any path
+/// that ends a membership without it.
 macro_rules! agent_person_left {
     () => {
         "EXISTS (SELECT 1 FROM (SELECT coalesce( \
@@ -96,6 +98,49 @@ pub async fn person_left(c: &mut PgConnection, agent_id: Uuid) -> Result<bool, s
     .bind(agent_id)
     .fetch_one(c)
     .await
+}
+
+/// Delete every agent `person` connected in workspace `org_id`, when their membership there ends
+/// (owner decision 2026-12-14: removing a member deletes their agents). Called right after the
+/// membership row goes: by a removal or a person leaving (`DELETE /v1/orgs/current/members/{id}`)
+/// and by a directory deactivating them (SCIM, in a paid build). Everything that hangs off an
+/// agent (sessions, grants, profile, OAuth codes, tokens' sessions) goes with it by
+/// `ON DELETE CASCADE`, and the delete triggers keep a copy of each row in `deleted_rows` until
+/// the purge. Each agent gets an `agent.deleted` event that names the member. Service agents the
+/// person registered belong to the workspace and stay. Returns how many agents were deleted.
+pub async fn delete_person_agents(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    person: Uuid,
+    actor: ls_audit::Actor,
+) -> Result<usize, ApiError> {
+    let agents: Vec<(Uuid, i64)> = sql::query_as(
+        "SELECT a.id, (SELECT count(*) FROM agent_grants g WHERE g.agent_id = a.id) \
+           FROM agents a \
+           LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
+          WHERE a.org_id = $1 AND coalesce(p.connected_by, (SELECT o.created_by \
+             FROM agent_oauth_codes o WHERE o.agent_id = a.id \
+             ORDER BY o.created_at LIMIT 1)) = $2 \
+          ORDER BY a.created_at, a.id",
+    )
+    .bind(org_id)
+    .bind(person)
+    .fetch_all(&mut *c)
+    .await?;
+    if agents.is_empty() {
+        return Ok(0);
+    }
+    let ids: Vec<Uuid> = agents.iter().map(|(id, _)| *id).collect();
+    sql::query("DELETE FROM agents WHERE org_id = $1 AND id = ANY($2)")
+        .bind(org_id)
+        .bind(&ids)
+        .execute(&mut *c)
+        .await?;
+    for (agent_id, grants) in &agents {
+        let event = crate::audit::member_agent_deleted(actor, *agent_id, *grants, person);
+        crate::audit::append(c, org_id, &event).await?;
+    }
+    Ok(agents.len())
 }
 
 /// When the person's agents are blocked in the bound workspace (`memberships.agents_blocked_until`):

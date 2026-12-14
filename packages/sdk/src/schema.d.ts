@@ -2302,7 +2302,10 @@ export interface paths {
         get: operations["get_member"];
         put?: never;
         post?: never;
-        /** Remove a member, or leave */
+        /**
+         * Remove a member, or leave
+         * @description Also deletes the agents the person connected in this workspace, with their sessions and grants. Service agents they registered stay with the workspace.
+         */
         delete: operations["remove_member"];
         options?: never;
         head?: never;

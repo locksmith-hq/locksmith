@@ -23,6 +23,7 @@ use super::agents::no_store;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{DeleteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{PageParams, Paged, all, one, resolve, utc};
+use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, OrgRole};
@@ -576,13 +577,14 @@ pub async fn set_role(
 }
 
 /// `DELETE /v1/orgs/current/members/{user_id}`: remove a member, or leave when the target is the
-/// caller.
+/// caller. The agents the person connected in this workspace are deleted with the membership.
 #[utoipa::path(
     delete,
     path = "/v1/orgs/current/members/{user_id}",
     operation_id = "remove_member",
     tag = "members",
     summary = "Remove a member, or leave",
+    description = "Also deletes the agents the person connected in this workspace, with their sessions and grants. Service agents they registered stay with the workspace.",
     params(("user_id" = String, Path, description = "The member's user public id")),
     responses(
         (status = 204, description = "Removed"),
@@ -598,6 +600,7 @@ pub async fn remove(
     let me = org.user.ok_or_else(ApiError::unauthenticated)?;
     let target = resolve(&state, org, PublicKind::User, &target).await?;
     let org_id = org.org_id;
+    let actor = org.actor();
     state
         .db()
         .with_org(org, move |c| {
@@ -640,6 +643,9 @@ pub async fn remove(
                     audit::member_removed(me, org_id, target)
                 };
                 audit::append(c, org_id, &event).await?;
+                // Their agents end with the membership (owner decision 2026-12-14): deleted, not
+                // only hidden, so adding the person again does not bring them back.
+                agent_rights::delete_person_agents(c, org_id, target, actor).await?;
                 Ok(())
             })
         })

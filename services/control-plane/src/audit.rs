@@ -214,6 +214,24 @@ pub fn agent_deleted(actor: Actor, agent_id: Uuid, grants_revoked: i64) -> Event
     )
 }
 
+/// `agent.deleted` for a person's agent deleted because the person's membership ended: also names
+/// the member (`member_id`).
+pub fn member_agent_deleted(
+    actor: Actor,
+    agent_id: Uuid,
+    grants_revoked: i64,
+    member: Uuid,
+) -> Event {
+    admin(
+        kind::AGENT_DELETED,
+        actor,
+        Target::Agent(agent_id),
+        Attrs::new()
+            .int(attr::GRANTS_REVOKED, grants_revoked)
+            .id(attr::MEMBER_ID, member),
+    )
+}
+
 /// `session.revoked` for one session: the agent, and the session's id (never its token id).
 pub fn session_revoked(actor: Actor, agent_id: Uuid, session_id: Uuid) -> Event {
     admin(

@@ -226,7 +226,7 @@ test("Administration > Settings: one tab each for General, Authentication, Singl
     "#/settings/holds",
   ]);
   expect(where("settings")).toEqual(["Administration", "Settings", "General"]);
-  expect(where("settings/sso")).toEqual(["Administration", "Settings", "Single sign-on"]);
+  expect(where("settings/sso")).toEqual(["Administration", "Settings", "Single sign-on (SSO)"]);
   expect(where("settings/nope")).toEqual(["Administration", "Settings", "General"]);
   // A personal workspace has no holds of its own.
   expect(tabs("workspace", "Settings", { holds: false })).not.toContain("#/settings/holds");

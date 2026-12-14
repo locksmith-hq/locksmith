@@ -454,7 +454,7 @@ test("the Settings tab shows the steward page only in a build that has it", asyn
 
 test("the requests page is the paid inbox when a build has it, and says it is not here otherwise", async () => {
   const { unmount } = render(<McpRequests say={vi.fn()} />);
-  expect(screen.getByText(/This build has no requests inbox/)).toBeTruthy();
+  expect(screen.getByText(/Requests are not part of this build/)).toBeTruthy();
   unmount();
   const done = registered("mcp/requests", (p) => <p>Paid inbox {String(p.sub ?? "")}</p>);
   try {
@@ -464,7 +464,7 @@ test("the requests page is the paid inbox when a build has it, and says it is no
       </PlanContext.Provider>,
     );
     expect(screen.getByText("Paid inbox mrq_1")).toBeTruthy();
-    expect(screen.queryByText(/This build has no requests inbox/)).toBeNull();
+    expect(screen.queryByText(/Requests are not part of this build/)).toBeNull();
   } finally {
     done();
   }

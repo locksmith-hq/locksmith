@@ -11,21 +11,13 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { FileUpload } from "@locksmith-hq/ui/file-upload";
 import { ProgressRow } from "@locksmith-hq/ui/progress";
-import {
-  Sheet,
-  SheetBody,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@locksmith-hq/ui/sheet";
 import { Switch } from "@locksmith-hq/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { toast } from "sonner";
 import { MAX_IMPORT_BYTES, type Entry, type Row, parseSecrets, planImport } from "./importSecretsParse";
 import { send } from "./live";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
 /** One secret the import wrote. `id` is undefined on sample data. */
 interface Imported {
@@ -149,136 +141,133 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
   }, {});
   const skipped = (counts.exists ?? 0) + (counts.empty ?? 0) + (counts.duplicate ?? 0);
 
+  if (!open) return null;
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && close()}>
-      <SheetContent className="data-[side=right]:sm:max-w-xl">
-        <div className="flex h-full min-h-0 flex-col" aria-busy={progress ? true : undefined}>
-          <SheetHeader>
-            <SheetTitle>Import secrets</SheetTitle>
-            <SheetDescription>
-              Into {env}. Values are read and encrypted in this browser; Locksmith's servers only receive ciphertext.
-            </SheetDescription>
-            <DocsLink topic="secrets" />
-          </SheetHeader>
-          <SheetBody className="grid content-start gap-5 pb-2">
-            {!rows ? (
-              <>
-                <Field>
-                  <FieldLabel htmlFor="import-text">Paste</FieldLabel>
-                  <Textarea
-                    id="import-text"
-                    ref={text}
-                    rows={10}
-                    spellCheck={false}
-                    autoComplete="off"
-                    className="font-mono text-xs"
-                    placeholder={"DATABASE_URL=postgres://…\nAPI_KEY=…"}
-                  />
-                  <FieldDescription>.env lines, a JSON object or YAML.</FieldDescription>
-                </Field>
-                <FileUpload
-                  label="Or choose a file"
-                  hint=".env, .json, .yaml"
-                  accept=".env,.json,.yaml,.yml,.txt,text/plain,application/json"
-                  maxSize={MAX_IMPORT_BYTES}
-                  onFiles={fromFile}
-                />
-                {error && (
-                  <Alert variant="destructive">
-                    <AlertTitle>Nothing imported yet</AlertTitle>
-                    <AlertDescription>{error}</AlertDescription>
-                  </Alert>
-                )}
-              </>
-            ) : (
-              <>
-                <p className="m-0 text-sm">
-                  {todo.length} to import{skipped ? `, ${skipped} skipped` : ""}.
-                </p>
-                {(counts.exists ?? 0) + (counts.replace ?? 0) > 0 && (
-                  <label className="flex items-center gap-3 text-sm">
-                    <Switch data-plain="" checked={replace} onCheckedChange={setReplace} disabled={!!progress} />
-                    Replace secrets that already exist (adds a new version)
-                  </label>
-                )}
-                {notes.length > 0 && (
-                  <Alert>
-                    <AlertTitle>Check before you import</AlertTitle>
-                    <AlertDescription>
-                      <ul className="m-0 grid gap-1 pl-4">
-                        {notes.slice(0, 20).map((n) => (
-                          <li key={n}>{n}</li>
-                        ))}
-                      </ul>
-                    </AlertDescription>
-                  </Alert>
-                )}
-                {problems.length > 0 && (
-                  <Alert>
-                    <AlertTitle>Some lines were skipped</AlertTitle>
-                    <AlertDescription>
-                      <ul className="m-0 grid gap-1 pl-4">
-                        {problems.slice(0, 20).map((p) => (
-                          <li key={p}>{p}</li>
-                        ))}
-                      </ul>
-                    </AlertDescription>
-                  </Alert>
-                )}
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Name</TableHead>
-                      <TableHead>Result</TableHead>
+    <Modal wide onClose={close}>
+      <ModalHeader>
+        <ModalTitle>Import secrets</ModalTitle>
+        <ModalDescription>
+          Into {env}. Values are read and encrypted in this browser; Locksmith's servers only receive ciphertext.
+        </ModalDescription>
+        <DocsLink topic="secrets" />
+      </ModalHeader>
+      <ModalBody className="grid content-start gap-5 pb-2">
+        {!rows ? (
+          <>
+            <Field>
+              <FieldLabel htmlFor="import-text">Paste</FieldLabel>
+              <Textarea
+                id="import-text"
+                ref={text}
+                rows={10}
+                spellCheck={false}
+                autoComplete="off"
+                className="font-mono text-xs"
+                placeholder={"DATABASE_URL=postgres://…\nAPI_KEY=…"}
+              />
+              <FieldDescription>.env lines, a JSON object or YAML.</FieldDescription>
+            </Field>
+            <FileUpload
+              label="Or choose a file"
+              hint=".env, .json, .yaml"
+              accept=".env,.json,.yaml,.yml,.txt,text/plain,application/json"
+              maxSize={MAX_IMPORT_BYTES}
+              onFiles={fromFile}
+            />
+            {error && (
+              <Alert variant="destructive">
+                <AlertTitle>Nothing imported yet</AlertTitle>
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="m-0 text-sm">
+              {todo.length} to import{skipped ? `, ${skipped} skipped` : ""}.
+            </p>
+            {(counts.exists ?? 0) + (counts.replace ?? 0) > 0 && (
+              <label className="flex items-center gap-3 text-sm">
+                <Switch data-plain="" checked={replace} onCheckedChange={setReplace} disabled={!!progress} />
+                Replace secrets that already exist (adds a new version)
+              </label>
+            )}
+            {notes.length > 0 && (
+              <Alert>
+                <AlertTitle>Check before you import</AlertTitle>
+                <AlertDescription>
+                  <ul className="m-0 grid gap-1 pl-4">
+                    {notes.slice(0, 20).map((n) => (
+                      <li key={n}>{n}</li>
+                    ))}
+                  </ul>
+                </AlertDescription>
+              </Alert>
+            )}
+            {problems.length > 0 && (
+              <Alert>
+                <AlertTitle>Some lines were skipped</AlertTitle>
+                <AlertDescription>
+                  <ul className="m-0 grid gap-1 pl-4">
+                    {problems.slice(0, 20).map((p) => (
+                      <li key={p}>{p}</li>
+                    ))}
+                  </ul>
+                </AlertDescription>
+              </Alert>
+            )}
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Result</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((r) => {
+                  const o = outcome(r);
+                  return (
+                    <TableRow key={r.entry}>
+                      <TableCell>
+                        <span className="font-mono text-xs">{r.name || "(no name)"}</span>
+                        {r.renamedFrom && (
+                          <span className="block text-xs text-muted-foreground">from {r.renamedFrom}</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={o === "new" || o === "replace" ? "default" : "outline"}>{LABEL[o]}</Badge>
+                      </TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.map((r) => {
-                      const o = outcome(r);
-                      return (
-                        <TableRow key={r.entry}>
-                          <TableCell>
-                            <span className="font-mono text-xs">{r.name || "(no name)"}</span>
-                            {r.renamedFrom && (
-                              <span className="block text-xs text-muted-foreground">from {r.renamedFrom}</span>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={o === "new" || o === "replace" ? "default" : "outline"}>{LABEL[o]}</Badge>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-                {progress && (
-                  <ProgressRow
-                    label="Encrypting and saving"
-                    value={(progress.done / progress.total) * 100}
-                    detail={`${progress.done} of ${progress.total}`}
-                  />
-                )}
-              </>
+                  );
+                })}
+              </TableBody>
+            </Table>
+            {progress && (
+              <ProgressRow
+                label="Encrypting and saving"
+                value={(progress.done / progress.total) * 100}
+                detail={`${progress.done} of ${progress.total}`}
+              />
             )}
-          </SheetBody>
-          <SheetFooter>
-            {!rows ? (
-              <Button type="button" onClick={() => review(text.current?.value ?? "")}>
-                Review
-              </Button>
-            ) : (
-              <>
-                <Button type="button" onClick={() => void run()} disabled={!todo.length || !!progress}>
-                  Import {todo.length} {todo.length === 1 ? "secret" : "secrets"}
-                </Button>
-                <Button type="button" variant="outline" onClick={reset} disabled={!!progress}>
-                  Start over
-                </Button>
-              </>
-            )}
-          </SheetFooter>
-        </div>
-      </SheetContent>
-    </Sheet>
+          </>
+        )}
+      </ModalBody>
+      <ModalFooter>
+        {!rows ? (
+          <Button type="button" onClick={() => review(text.current?.value ?? "")}>
+            Review
+          </Button>
+        ) : (
+          <>
+            <Button type="button" onClick={() => void run()} disabled={!todo.length || !!progress}>
+              Import {todo.length} {todo.length === 1 ? "secret" : "secrets"}
+            </Button>
+            <Button type="button" variant="outline" onClick={reset} disabled={!!progress}>
+              Start over
+            </Button>
+          </>
+        )}
+      </ModalFooter>
+    </Modal>
   );
 }

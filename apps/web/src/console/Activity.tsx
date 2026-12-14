@@ -412,9 +412,9 @@ const Log = ({ events }: { events: Event[] }) => (
         <li
           key={e.seq}
           data-kind={kind}
-          className="grid min-h-[34px] grid-cols-[92px_8px_190px_minmax(0,1fr)_minmax(0,190px)] items-center gap-x-3 border-t border-border px-2.5 text-[13px] last:border-b hover:bg-accent max-[1100px]:grid-cols-[92px_8px_170px_minmax(0,1fr)_minmax(0,150px)] max-[860px]:grid-cols-[92px_8px_minmax(0,1fr)] max-[860px]:py-1.5"
+          className="grid min-h-[34px] grid-cols-[112px_8px_190px_minmax(0,1fr)_minmax(0,190px)] items-center gap-x-3 border-t border-border px-2.5 text-[13px] last:border-b hover:bg-accent max-[1100px]:grid-cols-[112px_8px_170px_minmax(0,1fr)_minmax(0,150px)] max-[860px]:grid-cols-[112px_8px_minmax(0,1fr)] max-[860px]:py-1.5"
         >
-          <time className="mono text-muted-foreground" dateTime={isoUtc(e.at)} title={isoUtc(e.at)}>
+          <time className="mono whitespace-nowrap text-muted-foreground" dateTime={isoUtc(e.at)} title={isoUtc(e.at)}>
             {when(e.at)}
           </time>
           <span className={k.mk} aria-hidden="true" />
@@ -451,7 +451,7 @@ const EMPTY: Record<AuditCategory | "all", [title: string, body: string]> = {
   ],
   workspace: [
     "No workspace activity yet",
-    "Sign-ins, users and invites, groups and roles, and workspace settings show here as they happen.",
+    "The next sign-in, invite or settings change is recorded here, with who did it and when.",
   ],
   all: ["No activity yet", "Everything that happens in this workspace shows here as it happens."],
 };

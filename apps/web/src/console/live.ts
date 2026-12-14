@@ -335,7 +335,11 @@ export function refName(ref: string): string {
 }
 
 /** An event's target, or the refs `aboutOf` put there, by the names the console shows ("dana@acme.example on pay"). */
-export const targetName = (target: string): string => target.split(" ").filter(Boolean).map(refName).join(" on ");
+export const targetName = (target: string): string => {
+  const parts = target.split(" ").filter(Boolean);
+  // Free text (sample data, "a → b") is shown as is; only a run of refs reads as "<member> on <place>".
+  return parts.every((p) => p.includes(":")) ? parts.map(refName).join(" on ") : target;
+};
 
 const iso = (ts: number | null) => (ts === null ? null : new Date(ts * 1000).toISOString());
 

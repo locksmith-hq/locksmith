@@ -137,7 +137,7 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
                   <TableCell className="font-mono text-muted-foreground">{i + 1}</TableCell>
                   <TableCell>
                     <span className="flex items-center gap-2">
-                      <a className="ls-link font-mono" href={href(e.name)}>
+                      <a className="ls-link min-w-0 wrap-anywhere font-mono" href={href(e.name)}>
                         {e.name}
                       </a>
                       {e.production && <Badge className="tag-prod">Production</Badge>}
@@ -151,7 +151,7 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
                       actions={[
                         { label: "View details", run: () => (location.hash = href(e.name)) },
                         {
-                          label: e.production ? "Unmark as production" : "Mark as production",
+                          label: e.production ? "Remove production tag" : "Tag as production",
                           run: () =>
                             save(
                               envs.map((x) => (x === e ? { ...x, production: !x.production } : x)),
@@ -172,7 +172,7 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
           </TableBody>
         </Table>
       </div>
-      <p className="mt-3 text-muted-foreground small">
+      <p className="mt-3 text-pretty text-muted-foreground small">
         Changing this list does not change projects that already exist. To change one project's environments, open its
         settings.
       </p>

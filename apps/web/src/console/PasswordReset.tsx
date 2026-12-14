@@ -13,7 +13,7 @@ import { Field, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { Spinner } from "@locksmith-hq/ui/spinner";
-import { Wordmark } from "@locksmith-hq/ui/wordmark";
+import { Mark } from "@locksmith-hq/ui/mark";
 import type { Client } from "@locksmith/control-plane-client";
 
 /** The shortest password the API accepts; the sign-in service's own rules apply on top. */
@@ -28,14 +28,15 @@ export function passwordProblem(password: string, again: string): string | undef
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+// The same card as the sign-in and email-code pages: these open from the sign-in page and lead back to it.
 function Page({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
   return (
-    <main className="grid min-h-svh place-items-center bg-background p-6">
-      <Card variant="panel" className="w-full max-w-md gap-4 p-6">
-        <Wordmark className="h-6 w-auto self-start" />
-        <div className="grid gap-1">
-          <h1 className="m-0 text-lg font-semibold">{title}</h1>
-          <p className="m-0 text-[13px] text-muted-foreground">{sub}</p>
+    <main className="relative grid min-h-svh place-items-center bg-[radial-gradient(60%_50%_at_50%_0%,color-mix(in_oklab,var(--brand)_14%,transparent),transparent_70%)] p-6">
+      <Card className="animate-in fade-in-0 duration-300 motion-reduce:animate-none w-full max-w-[400px] gap-4 rounded-[18px] px-7 pt-9 pb-6 shadow-md">
+        <div className="grid justify-items-center gap-2 text-center">
+          <Mark size={56} />
+          <h1 className="m-0 mt-1 text-xl font-semibold">{title}</h1>
+          <p className="m-0 text-[15px] leading-[22px] text-muted-foreground">{sub}</p>
         </div>
         {children}
       </Card>
@@ -65,11 +66,11 @@ export function ForgotPasswordPage({ client }: { client?: Client }) {
   if (state.at === "sent")
     return (
       <Page title="Check your email" sub={`If ${email.trim()} has an account here, a reset link is on its way.`}>
-        <p className="m-0 text-[13px] text-muted-foreground">
+        <p className="m-0 text-center text-[13px] text-muted-foreground">
           The link works once, for an hour. Nothing arrived? Check your spam folder, or ask a workspace owner or admin
           for a reset link.
         </p>
-        <Button asChild variant="outline" className="self-start">
+        <Button asChild variant="outline" size="lg" className="w-full">
           <a href={signInHref()}>Back to sign in</a>
         </Button>
       </Page>
@@ -96,15 +97,13 @@ export function ForgotPasswordPage({ client }: { client?: Client }) {
             <AlertDescription>{state.text}</AlertDescription>
           </Alert>
         )}
-        <div className="flex items-center gap-3">
-          <Button type="submit" disabled={state.at === "sending" || !email.trim()}>
-            {state.at === "sending" && <Spinner />}
-            Send reset link
-          </Button>
-          <a href={signInHref()} className="text-sm">
-            Back to sign in
-          </a>
-        </div>
+        <Button type="submit" size="lg" className="w-full" disabled={state.at === "sending" || !email.trim()}>
+          {state.at === "sending" && <Spinner />}
+          Send reset link
+        </Button>
+        <Button asChild variant="ghost" size="sm" className="justify-self-center">
+          <a href={signInHref()}>Back to sign in</a>
+        </Button>
       </form>
     </Page>
   );
@@ -140,7 +139,7 @@ export function ResetPasswordPage({ client, token }: { client?: Client; token: s
   if (state.at === "done")
     return (
       <Page title="Password changed" sub="You were signed out everywhere. Sign in again with your new password.">
-        <Button asChild className="self-start">
+        <Button asChild size="lg" className="w-full">
           <a href={signInHref()}>Sign in</a>
         </Button>
       </Page>
@@ -169,7 +168,7 @@ export function ResetPasswordPage({ client, token }: { client?: Client; token: s
             <AlertDescription>{state.text}</AlertDescription>
           </Alert>
         )}
-        <Button type="submit" className="self-start" disabled={state.at === "saving"}>
+        <Button type="submit" size="lg" className="w-full" disabled={state.at === "saving"}>
           {state.at === "saving" && <Spinner />}
           Change password
         </Button>

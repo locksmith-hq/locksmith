@@ -251,7 +251,12 @@ export function McpMine(_: PageProps) {
       </Head>
       <Problem message={failed} />
       {!data && !failed && <Loader />}
-      {map && <AccessGrid map={map} label="Your agents by MCP servers" />}
+      {map && (
+        <>
+          <h2 className="mb-2 text-[15px] font-semibold">Your agents</h2>
+          <AccessGrid map={map} label="Your agents by MCP servers" />
+        </>
+      )}
       {map && <Truncated map={map} />}
       {rules && map && (
         <>
@@ -283,7 +288,7 @@ export function ProjectMcp({ project }: PageProps) {
   return (
     <section>
       <Head
-        title="MCP"
+        title="MCP tools"
         sub={`The MCP tools ${name}'s agents reach, and the rules that name ${name}. A rule for a project covers every agent working in it.`}
       />
       <Problem message={failed} />
@@ -293,8 +298,8 @@ export function ProjectMcp({ project }: PageProps) {
           <h2 className="mb-2 text-[15px] font-semibold">Rules for {name}</h2>
           {rules.length === 0 ? (
             <p className="text-muted-foreground small">
-              No rule names {name}. Add one on a server's rules tab; it can go no further than the server lets projects
-              go.
+              No rule names {name}. Add one on a server's Access rules tab; it can go no further than the server lets
+              projects go.
             </p>
           ) : (
             <RuleList rules={rules} servers={map.servers} label={`Rules for ${name}`} />

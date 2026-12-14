@@ -33,7 +33,7 @@ import {
   toneOf,
   type Action,
 } from "./session-actions";
-import { KIND, personOf } from "./Sessions";
+import { KIND, capital, personOf } from "./Sessions";
 
 export interface SessionPageDb {
   sessions: Session[];
@@ -236,7 +236,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
   add("Calls", s.calls !== undefined ? s.calls.toLocaleString() : null);
   add(
     isLiveSession ? "Token expires" : "Ended",
-    isLiveSession ? when(s.expires) : `${s.state} ${when(s.endedAt ?? s.expires)}`,
+    isLiveSession ? when(s.expires) : `${capital(s.state)} ${when(s.endedAt ?? s.expires)}`,
   );
   add("Address", s.ip && <span className="mono">{s.ip}</span>);
   add("User-Agent", s.userAgent && <span className="mono wrap-anywhere">{s.userAgent}</span>);

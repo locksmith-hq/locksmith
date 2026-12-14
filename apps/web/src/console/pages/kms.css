@@ -56,3 +56,8 @@
 /* What cannot be taken back lightly: turning a key off, deleting it, removing a client. */
 .kms-danger { border-color: var(--destructive-border); }
 .kms-danger h2 { color: var(--destructive-text); }
+/* On a phone the grid's rows become cards (console.css): each operation is a line, its box beside its name. */
+@media (max-width: 640px) {
+  .kms-stack .matrix :is(th, td), .kms-stack .matrix :is(th, td).c { width: auto; border-top: 0; text-align: left; }
+  .kms-stack .matrix td.c { display: flex; align-items: center; gap: 8px; }
+}

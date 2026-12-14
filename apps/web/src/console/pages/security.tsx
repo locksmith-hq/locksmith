@@ -9,6 +9,7 @@ import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
 import { Dropdown, Option } from "../../Dropdown";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Fragment, useState } from "react";
 import { Empty, Head, Icon, Switch, ago, plural, type Pages, type PageProps } from "../kit";
@@ -200,16 +201,28 @@ function Sources({ say }: PageProps) {
           <Icon name="search" />
           Scan all sources
         </Button>
-        <Button type="button" onClick={() => setAdding(true)} disabled={adding || free.length === 0}>
+        <Button
+          type="button"
+          aria-haspopup="dialog"
+          title={free.length === 0 ? "Every repository from your GitHub connection is already a source." : undefined}
+          onClick={() => setAdding(true)}
+          disabled={free.length === 0}
+        >
           <Icon name="plus" />
           Add a source
         </Button>
       </Head>
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={() => setAdding(false)} label="Add a source">
           <form className="contents" onSubmit={add} aria-label="Add a source">
-            <h2>Add a source</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
+            <ModalHeader>
+              <ModalTitle>Add a source</ModalTitle>
+              <ModalDescription>
+                Repositories come from your GitHub connection in Integrations. Locksmith reads them and never changes
+                them.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
                 Repository
                 <Dropdown name="repo" autoFocus>
@@ -225,17 +238,15 @@ function Sources({ say }: PageProps) {
                   <Option value="ci">Its build logs</Option>
                 </Dropdown>
               </Label>
+            </ModalBody>
+            <ModalFooter>
               <Button type="submit">Add source</Button>
-              <Button variant="ghost" className="sc-start" type="button" onClick={() => setAdding(false)}>
+              <Button variant="outline" type="button" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
-            </div>
-            <p className="hint">
-              Repositories come from your GitHub connection in Integrations. Locksmith reads them and never changes
-              them.
-            </p>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
       <p className="sc-note">
         <Icon name="shield" />
@@ -271,7 +282,7 @@ function Sources({ say }: PageProps) {
                         <p>{reason ?? `Last scan ${ago(s.last)}`}</p>
                       </div>
                       <span className="sec-meta">
-                        <span className="cnt" style={n ? { color: "var(--danger-text)", fontWeight: 600 } : undefined}>
+                        <span className="cnt" data-open={n > 0}>
                           {n} open
                         </span>
                         <label className="small sc-sw">
@@ -404,7 +415,7 @@ function Rules({ say }: PageProps) {
           spellCheck={false}
           autoComplete="off"
         />
-        <Button variant="outline" size="sm" type="submit" disabled={!path.trim()}>
+        <Button variant="outline" type="submit" disabled={!path.trim()}>
           Ignore path
         </Button>
       </form>
@@ -425,12 +436,10 @@ function Rules({ say }: PageProps) {
                 <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
                   <Icon name="doc" />
                 </span>
-                <span>
-                  <span className="mono">{p}</span>{" "}
-                  <span className="text-muted-foreground small">
-                    {n === 0 ? "No findings in these files" : `${plural(n, "finding")} in these files`}
-                  </span>
-                </span>
+                <div>
+                  <span className="strong mono">{p}</span>
+                  <p>{n === 0 ? "No findings in these files" : `${plural(n, "finding")} in these files`}</p>
+                </div>
                 {/* Undoes itself by adding the path again, so it needs no confirmation and is not shown in red. */}
                 <RowActions
                   name={p}

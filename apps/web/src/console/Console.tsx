@@ -45,7 +45,17 @@ import { Dropdown, Option } from "../Dropdown";
 import { localZone, setTimeZonePref, timeTitle, useTimeZonePref } from "./time";
 import { usePaging } from "./pages/kms-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Fragment, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
@@ -537,7 +547,7 @@ function Account({
         <p className="text-muted-foreground">How you prove it's you when you sign in, in every workspace.</p>
         <div style={{ marginTop: 16 }}>
           <SettingRow
-            title="Two-factor authentication"
+            title="Two-factor authentication (2FA)"
             about="After you sign in, enter a 6-digit code sent to your email. A workspace can also require it for everyone."
           >
             <Switch
@@ -934,12 +944,13 @@ export function Console() {
   const here = current(nav, route);
   // A page no project scopes, so the project switcher would change nothing there: Administration (but a project's own
   // settings), Integrations, the gateway's Policies, and the products that do not read the scope (Certificates, Access
-  // Broker, Security).
+  // Broker, Security), and creating or switching a workspace.
   const workspaceWide =
     (here?.product?.id === "workspace" && here.page !== nav.projectSettings) ||
     here?.section.id === "integrations" ||
     (here?.product?.id === "access" && here.page.id === "settings") ||
-    ["certs", "broker", "scan"].includes(here?.product?.id ?? "");
+    ["certs", "broker", "scan"].includes(here?.product?.id ?? "") ||
+    ["welcome", "switch"].includes(route[0] ?? "");
   // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
   const toTab = pageRedirect(nav, route);
   useEffect(() => {
@@ -1389,7 +1400,12 @@ export function Console() {
               </div>
             </header>
             <TabBusy value={loaded.where !== where}>
-              <main className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-10" aria-busy={loaded.where !== where}>
+              <main
+                className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-[calc(40px+var(--onb-h,0px))]"
+                aria-busy={loaded.where !== where}
+                // The page can scroll past Locksmith Setup's panel or pill, so it never hides the last row for good.
+                style={{ "--onb-h": `${onbHeight}px` } as CSSProperties}
+              >
                 {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
                 {paid.Banner && (
                   <paid.Banner
@@ -2835,7 +2851,8 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
       warn,
     );
   return (
-    <section>
+    // As wide as the workspace's Settings page: a name field the width of the screen reads as a paragraph.
+    <section className="max-w-[860px]">
       <Head
         title="Project Settings"
         sub={`The name, picture, description and environments of ${p.id}, and deleting it.`}

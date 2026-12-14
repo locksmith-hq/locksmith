@@ -37,6 +37,7 @@ import { KeyRound, ShieldCheck, Sparkles } from "lucide-react";
 import { KIND_ICONS, KindIcon, type KindIconComponent } from "@locksmith-hq/ui/kind-icon";
 import { useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { write } from "../live";
 import { viewerIsAdmin } from "./mcp-servers";
 import { Empty, Head, Icon, NOW, ago, type PageProps, type Pages, warn } from "../kit";
@@ -436,358 +437,349 @@ function BindingPanel({
   const authed = f.kind === "http" || f.kind === "mcp";
 
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        <form className="flex h-full min-h-0 flex-col" onSubmit={submit} aria-label={title} noValidate>
-          <SheetHeader>
-            <SheetTitle>{title}</SheetTitle>
-            <SheetDescription>
-              Tell the gateway where a secret may go and how to sign in with it. Agents never see the value.
-            </SheetDescription>
-          </SheetHeader>
-          <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-            <Field data-invalid={!!err("secret") || undefined}>
-              <FieldLabel id="binding-secret">Secret</FieldLabel>
-              <SecretPicker
-                chosen={secret}
-                offered={offered}
-                onPick={pick}
-                onClear={() => {
-                  set({ secretId: "" });
-                  setGuess(null);
-                }}
-                autoFocus
-              />
-              {err("secret") ? (
-                <FieldError>{err("secret")}</FieldError>
+    <Modal onClose={onClose} wide>
+      <form className="contents" onSubmit={submit} aria-label={title} noValidate>
+        <ModalHeader>
+          <ModalTitle>{title}</ModalTitle>
+          <ModalDescription>
+            Tell the gateway where a secret may go and how to sign in with it. Agents never see the value.
+          </ModalDescription>
+        </ModalHeader>
+        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+          <Field data-invalid={!!err("secret") || undefined}>
+            <FieldLabel id="binding-secret">Secret</FieldLabel>
+            <SecretPicker
+              chosen={secret}
+              offered={offered}
+              onPick={pick}
+              onClear={() => {
+                set({ secretId: "" });
+                setGuess(null);
+              }}
+              autoFocus
+            />
+            {err("secret") ? (
+              <FieldError>{err("secret")}</FieldError>
+            ) : (
+              !secret && (
+                <FieldDescription>Pick the secret first. We fill in the rest when we can tell.</FieldDescription>
+              )
+            )}
+            {guess && secret && !editing && (
+              <FieldDescription className="flex items-center gap-1.5">
+                <Sparkles className="size-3.5 text-primary" />
+                Filled in from {guess.from}. Change anything below.
+              </FieldDescription>
+            )}
+          </Field>
+
+          {(secret || editing) && (
+            <>
+              {editing || at ? (
+                <Field>
+                  <FieldLabel>Connects to</FieldLabel>
+                  <KindRow kind={f.kind} where={at?.label} />
+                </Field>
               ) : (
-                !secret && (
-                  <FieldDescription>Pick the secret first. We fill in the rest when we can tell.</FieldDescription>
-                )
-              )}
-              {guess && secret && !editing && (
-                <FieldDescription className="flex items-center gap-1.5">
-                  <Sparkles className="size-3.5 text-primary" />
-                  Filled in from {guess.from}. Change anything below.
-                </FieldDescription>
-              )}
-            </Field>
-
-            {(secret || editing) && (
-              <>
-                {editing || at ? (
-                  <Field>
-                    <FieldLabel>Connects to</FieldLabel>
-                    <KindRow kind={f.kind} where={at?.label} />
-                  </Field>
-                ) : (
-                  <FieldSet>
-                    <FieldLegend variant="label">Connects to</FieldLegend>
-                    <Cards
-                      name="kind"
-                      value={f.kind}
-                      onChange={(kind) => set({ kind })}
-                      options={ORDER.map((id) => ({
-                        id,
-                        title: kindLabel(id),
-                        about: KIND_ABOUT[id],
-                        icon: KIND_ICON[id],
-                      }))}
-                    />
-                    <FieldDescription>
-                      An MCP server? Connect it under <a href="#/access/mcp-servers">Smith MCP</a>, where you choose
-                      which agents may use which tools.
-                    </FieldDescription>
-                  </FieldSet>
-                )}
-
-                {f.kind === "http" && !at && (
-                  <Field data-invalid={!!err("origin") || undefined}>
-                    <FieldLabel htmlFor="binding-origin">Address</FieldLabel>
-                    <InputGroup>
-                      <InputGroupAddon>
-                        <InputGroupText>https://</InputGroupText>
-                      </InputGroupAddon>
-                      <InputGroupInput
-                        id="binding-origin"
-                        className="mono"
-                        placeholder="api.example.com"
-                        spellCheck={false}
-                        autoComplete="off"
-                        aria-invalid={!!err("origin") || undefined}
-                        value={f.origin.replace(/^https:\/\//i, "")}
-                        onChange={(e) => setOrigin(e.target.value)}
-                      />
-                    </InputGroup>
-                    {err("origin") ? (
-                      <FieldError>{err("origin")}</FieldError>
-                    ) : (
-                      <FieldDescription>The API host. Every path on it is covered.</FieldDescription>
-                    )}
-                  </Field>
-                )}
-                {f.kind === "mcp" && !at && (
-                  <TextField
-                    id="binding-url"
-                    label="Server URL"
-                    placeholder="https://mcp.example.com/mcp"
-                    value={f.url}
-                    error={err("origin")}
-                    onChange={(url) => set({ url })}
+                <FieldSet>
+                  <FieldLegend variant="label">Connects to</FieldLegend>
+                  <Cards
+                    name="kind"
+                    value={f.kind}
+                    onChange={(kind) => set({ kind })}
+                    options={ORDER.map((id) => ({
+                      id,
+                      title: kindLabel(id),
+                      about: KIND_ABOUT[id],
+                      icon: KIND_ICON[id],
+                    }))}
                   />
-                )}
-                {f.kind === "git" && (
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    {!at && (
-                      <TextField
-                        id="binding-host"
-                        label="Host"
-                        placeholder="github.com"
-                        value={f.host}
-                        error={err("host")}
-                        onChange={(host) => set({ host })}
-                      />
-                    )}
-                    <TextField
-                      id="binding-repos"
-                      label="Repositories"
-                      placeholder="owner or owner/repo"
-                      value={f.repoPrefix}
-                      error={err("repos")}
-                      onChange={(repoPrefix) => set({ repoPrefix })}
-                    />
-                  </div>
-                )}
-                {f.kind === "aws" && (
-                  <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
-                    <TextField
-                      id="binding-role"
-                      label="Role ARN"
-                      placeholder="arn:aws:iam::123456789012:role/deploy"
-                      value={f.roleArn}
-                      error={err("role")}
-                      onChange={(roleArn) => set({ roleArn })}
-                    />
-                    <TextField
-                      id="binding-region"
-                      label="Region"
-                      value={f.region}
-                      error={err("region")}
-                      onChange={(region) => set({ region })}
-                    />
-                  </div>
-                )}
+                  <FieldDescription>
+                    An MCP server? Connect it under <a href="#/access/mcp-servers">Smith MCP</a>, where you choose which
+                    agents may use which tools.
+                  </FieldDescription>
+                </FieldSet>
+              )}
 
-                {authed && (
-                  <FieldSet>
-                    <FieldLegend variant="label">How it signs in</FieldLegend>
-                    <Cards
-                      name="auth"
-                      value={f.auth}
-                      onChange={(auth) => setF((x) => withAuth(x, auth))}
-                      options={AUTH.filter((a) => f.kind === "http" || HEADER_AUTH.includes(a.id)).map((a) => ({
-                        id: a.id,
-                        title: a.label,
-                        about: a.about,
-                        soon: !a.ready,
-                      }))}
+              {f.kind === "http" && !at && (
+                <Field data-invalid={!!err("origin") || undefined}>
+                  <FieldLabel htmlFor="binding-origin">Address</FieldLabel>
+                  <InputGroup>
+                    <InputGroupAddon>
+                      <InputGroupText>https://</InputGroupText>
+                    </InputGroupAddon>
+                    <InputGroupInput
+                      id="binding-origin"
+                      className="mono"
+                      placeholder="api.example.com"
+                      spellCheck={false}
+                      autoComplete="off"
+                      aria-invalid={!!err("origin") || undefined}
+                      value={f.origin.replace(/^https:\/\//i, "")}
+                      onChange={(e) => setOrigin(e.target.value)}
                     />
-                    {f.auth === "header" && (
+                  </InputGroup>
+                  {err("origin") ? (
+                    <FieldError>{err("origin")}</FieldError>
+                  ) : (
+                    <FieldDescription>The API host. Every path on it is covered.</FieldDescription>
+                  )}
+                </Field>
+              )}
+              {f.kind === "mcp" && !at && (
+                <TextField
+                  id="binding-url"
+                  label="Server URL"
+                  placeholder="https://mcp.example.com/mcp"
+                  value={f.url}
+                  error={err("origin")}
+                  onChange={(url) => set({ url })}
+                />
+              )}
+              {f.kind === "git" && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {!at && (
+                    <TextField
+                      id="binding-host"
+                      label="Host"
+                      placeholder="github.com"
+                      value={f.host}
+                      error={err("host")}
+                      onChange={(host) => set({ host })}
+                    />
+                  )}
+                  <TextField
+                    id="binding-repos"
+                    label="Repositories"
+                    placeholder="owner or owner/repo"
+                    value={f.repoPrefix}
+                    error={err("repos")}
+                    onChange={(repoPrefix) => set({ repoPrefix })}
+                  />
+                </div>
+              )}
+              {f.kind === "aws" && (
+                <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
+                  <TextField
+                    id="binding-role"
+                    label="Role ARN"
+                    placeholder="arn:aws:iam::123456789012:role/deploy"
+                    value={f.roleArn}
+                    error={err("role")}
+                    onChange={(roleArn) => set({ roleArn })}
+                  />
+                  <TextField
+                    id="binding-region"
+                    label="Region"
+                    value={f.region}
+                    error={err("region")}
+                    onChange={(region) => set({ region })}
+                  />
+                </div>
+              )}
+
+              {authed && (
+                <FieldSet>
+                  <FieldLegend variant="label">How it signs in</FieldLegend>
+                  <Cards
+                    name="auth"
+                    value={f.auth}
+                    onChange={(auth) => setF((x) => withAuth(x, auth))}
+                    options={AUTH.filter((a) => f.kind === "http" || HEADER_AUTH.includes(a.id)).map((a) => ({
+                      id: a.id,
+                      title: a.label,
+                      about: a.about,
+                      soon: !a.ready,
+                    }))}
+                  />
+                  {f.auth === "header" && (
+                    <TextField
+                      id="binding-header"
+                      label="Header name"
+                      placeholder="X-API-Key"
+                      value={f.header}
+                      error={err("header")}
+                      hint="Check the API's docs: often X-API-Key, Api-Key or PRIVATE-TOKEN."
+                      onChange={(header) => set({ header })}
+                    />
+                  )}
+                  {f.auth === "custom" && (
+                    <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
                       <TextField
                         id="binding-header"
-                        label="Header name"
-                        placeholder="X-API-Key"
+                        label="Header"
                         value={f.header}
                         error={err("header")}
-                        hint="Check the API's docs: often X-API-Key, Api-Key or PRIVATE-TOKEN."
                         onChange={(header) => set({ header })}
                       />
-                    )}
-                    {f.auth === "custom" && (
-                      <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
-                        <TextField
-                          id="binding-header"
-                          label="Header"
-                          value={f.header}
-                          error={err("header")}
-                          onChange={(header) => set({ header })}
-                        />
-                        <TextField
-                          id="binding-template"
-                          label="Value"
-                          value={f.template}
-                          error={err("template")}
-                          hint="{secret} is where the key goes."
-                          onChange={(template) => set({ template })}
-                        />
-                      </div>
-                    )}
-                    {f.auth === "basic" && (
+                      <TextField
+                        id="binding-template"
+                        label="Value"
+                        value={f.template}
+                        error={err("template")}
+                        hint="{secret} is where the key goes."
+                        onChange={(template) => set({ template })}
+                      />
+                    </div>
+                  )}
+                  {f.auth === "basic" && (
+                    <PartField
+                      id="binding-username"
+                      label="Username"
+                      from={f.userFrom}
+                      froms={[
+                        ["value", "Type it"],
+                        ["secret", "From a secret"],
+                        ["split", "In the key (user:password)"],
+                      ]}
+                      onFrom={(userFrom) => set({ userFrom })}
+                      value={f.username}
+                      onValue={(username) => set({ username })}
+                      placeholder="bot@acme.com"
+                      secretId={f.userSecretId}
+                      onSecret={(userSecretId) => set({ userSecretId })}
+                      secrets={secs.filter((x) => x.id !== f.secretId)}
+                      error={err("username")}
+                      hint={
+                        f.userFrom === "split"
+                          ? `${secret?.name ?? "The key"} holds user:password; the gateway splits it at the first colon.`
+                          : f.userFrom === "secret"
+                            ? "Agents need a grant on this secret too."
+                            : "Not a secret: shown here and in the binding."
+                      }
+                    />
+                  )}
+                  {f.auth === "query" && (
+                    <TextField
+                      id="binding-param"
+                      label="Parameter name"
+                      placeholder="api_key"
+                      value={f.param}
+                      error={err("param")}
+                      hint="Check the API's docs: often api_key, key, token or access_token."
+                      onChange={(param) => set({ param })}
+                    />
+                  )}
+                  {f.auth === "oauth" && (
+                    <>
+                      <TextField
+                        id="binding-token-url"
+                        label="Token URL"
+                        placeholder="https://auth.example.com/oauth/token"
+                        value={f.tokenUrl}
+                        error={err("tokenUrl")}
+                        hint={`Where the gateway trades the client id and ${secret?.name ?? "the client secret"} for a token.`}
+                        onChange={(tokenUrl) => set({ tokenUrl })}
+                      />
                       <PartField
-                        id="binding-username"
-                        label="Username"
-                        from={f.userFrom}
+                        id="binding-client-id"
+                        label="Client id"
+                        from={f.clientFrom}
                         froms={[
                           ["value", "Type it"],
                           ["secret", "From a secret"],
-                          ["split", "In the key (user:password)"],
                         ]}
-                        onFrom={(userFrom) => set({ userFrom })}
-                        value={f.username}
-                        onValue={(username) => set({ username })}
-                        placeholder="bot@acme.com"
-                        secretId={f.userSecretId}
-                        onSecret={(userSecretId) => set({ userSecretId })}
+                        onFrom={(clientFrom) => set({ clientFrom: clientFrom as Fields["clientFrom"] })}
+                        value={f.clientId}
+                        onValue={(clientId) => set({ clientId })}
+                        placeholder="abc123"
+                        secretId={f.clientSecretId}
+                        onSecret={(clientSecretId) => set({ clientSecretId })}
                         secrets={secs.filter((x) => x.id !== f.secretId)}
-                        error={err("username")}
-                        hint={
-                          f.userFrom === "split"
-                            ? `${secret?.name ?? "The key"} holds user:password; the gateway splits it at the first colon.`
-                            : f.userFrom === "secret"
-                              ? "Agents need a grant on this secret too."
-                              : "Not a secret: shown here and in the binding."
-                        }
+                        error={err("client")}
+                        hint={f.clientFrom === "secret" ? "Agents need a grant on this secret too." : undefined}
                       />
-                    )}
-                    {f.auth === "query" && (
                       <TextField
-                        id="binding-param"
-                        label="Parameter name"
-                        placeholder="api_key"
-                        value={f.param}
-                        error={err("param")}
-                        hint="Check the API's docs: often api_key, key, token or access_token."
-                        onChange={(param) => set({ param })}
+                        id="binding-scope"
+                        label="Scope (optional)"
+                        placeholder="read write"
+                        value={f.scope}
+                        mono={false}
+                        onChange={(scope) => set({ scope })}
                       />
-                    )}
-                    {f.auth === "oauth" && (
-                      <>
-                        <TextField
-                          id="binding-token-url"
-                          label="Token URL"
-                          placeholder="https://auth.example.com/oauth/token"
-                          value={f.tokenUrl}
-                          error={err("tokenUrl")}
-                          hint={`Where the gateway trades the client id and ${secret?.name ?? "the client secret"} for a token.`}
-                          onChange={(tokenUrl) => set({ tokenUrl })}
-                        />
-                        <PartField
-                          id="binding-client-id"
-                          label="Client id"
-                          from={f.clientFrom}
-                          froms={[
-                            ["value", "Type it"],
-                            ["secret", "From a secret"],
-                          ]}
-                          onFrom={(clientFrom) => set({ clientFrom: clientFrom as Fields["clientFrom"] })}
-                          value={f.clientId}
-                          onValue={(clientId) => set({ clientId })}
-                          placeholder="abc123"
-                          secretId={f.clientSecretId}
-                          onSecret={(clientSecretId) => set({ clientSecretId })}
-                          secrets={secs.filter((x) => x.id !== f.secretId)}
-                          error={err("client")}
-                          hint={f.clientFrom === "secret" ? "Agents need a grant on this secret too." : undefined}
-                        />
-                        <TextField
-                          id="binding-scope"
-                          label="Scope (optional)"
-                          placeholder="read write"
-                          value={f.scope}
-                          mono={false}
-                          onChange={(scope) => set({ scope })}
-                        />
-                      </>
-                    )}
-                  </FieldSet>
-                )}
+                    </>
+                  )}
+                </FieldSet>
+              )}
 
-                {f.kind === "mcp" && (
-                  <Field>
-                    <FieldLabel htmlFor="binding-decision">Tools without a rule</FieldLabel>
-                    <Dropdown
-                      id="binding-decision"
-                      value={f.decision}
-                      onChange={(v) => set({ decision: v as Fields["decision"] })}
-                    >
-                      <Option value="hide">Hidden</Option>
-                      <Option value="allow">Allowed</Option>
-                      <Option value="deny">Listed, calls refused</Option>
-                      <Option value="hold">Need approval</Option>
-                    </Dropdown>
-                  </Field>
-                )}
-                {f.kind === "git" && (
-                  <Field>
-                    <FieldLabel id="binding-git-access">Agents can</FieldLabel>
-                    <ToggleGroup
-                      type="single"
-                      value={f.push ? "push" : "fetch"}
-                      onValueChange={(v) => v && set({ push: v === "push" })}
-                      aria-labelledby="binding-git-access"
-                      className="w-full"
-                    >
-                      <ToggleGroupItem value="fetch" className="flex-1">
-                        Clone and fetch
-                      </ToggleGroupItem>
-                      <ToggleGroupItem value="push" className="flex-1">
-                        Also push
-                      </ToggleGroupItem>
-                    </ToggleGroup>
-                  </Field>
-                )}
-                {f.kind === "aws" && (
-                  <Field orientation="horizontal">
-                    <FieldContent>
-                      <FieldLabel htmlFor="binding-vend">Hand credentials to the agent</FieldLabel>
-                      <FieldDescription>
-                        Off: the gateway signs each call. On: the agent gets credentials that expire within the hour.
-                      </FieldDescription>
-                    </FieldContent>
-                    <Switch
-                      data-plain=""
-                      id="binding-vend"
-                      checked={f.vend}
-                      onCheckedChange={(vend) => set({ vend })}
-                    />
-                  </Field>
-                )}
+              {f.kind === "mcp" && (
+                <Field>
+                  <FieldLabel htmlFor="binding-decision">Tools without a rule</FieldLabel>
+                  <Dropdown
+                    id="binding-decision"
+                    value={f.decision}
+                    onChange={(v) => set({ decision: v as Fields["decision"] })}
+                  >
+                    <Option value="hide">Hidden</Option>
+                    <Option value="allow">Allowed</Option>
+                    <Option value="deny">Listed, calls refused</Option>
+                    <Option value="hold">Need approval</Option>
+                  </Dropdown>
+                </Field>
+              )}
+              {f.kind === "git" && (
+                <Field>
+                  <FieldLabel id="binding-git-access">Agents can</FieldLabel>
+                  <ToggleGroup
+                    type="single"
+                    value={f.push ? "push" : "fetch"}
+                    onValueChange={(v) => v && set({ push: v === "push" })}
+                    aria-labelledby="binding-git-access"
+                    className="w-full"
+                  >
+                    <ToggleGroupItem value="fetch" className="flex-1">
+                      Clone and fetch
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="push" className="flex-1">
+                      Also push
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                </Field>
+              )}
+              {f.kind === "aws" && (
+                <Field orientation="horizontal">
+                  <FieldContent>
+                    <FieldLabel htmlFor="binding-vend">Hand credentials to the agent</FieldLabel>
+                    <FieldDescription>
+                      Off: the gateway signs each call. On: the agent gets credentials that expire within the hour.
+                    </FieldDescription>
+                  </FieldContent>
+                  <Switch data-plain="" id="binding-vend" checked={f.vend} onCheckedChange={(vend) => set({ vend })} />
+                </Field>
+              )}
 
-                <TextField
-                  id="binding-name"
-                  label="Name"
-                  value={f.name}
-                  error={err("name")}
-                  placeholder="stripe"
-                  hint={
-                    editing
-                      ? "Shown in lists and the audit log."
-                      : "Filled in for you. Shown in lists and the audit log."
-                  }
-                  onChange={(name) => {
-                    setNamed(true);
-                    set({ name });
-                  }}
-                />
+              <TextField
+                id="binding-name"
+                label="Name"
+                value={f.name}
+                error={err("name")}
+                placeholder="stripe"
+                hint={
+                  editing ? "Shown in lists and the audit log." : "Filled in for you. Shown in lists and the audit log."
+                }
+                onChange={(name) => {
+                  setNamed(true);
+                  set({ name });
+                }}
+              />
 
-                <Summary f={f} secret={secret?.name ?? "the secret"} nameOf={nameOf} />
-              </>
-            )}
-            {tried && Object.keys(errs).length > 0 && (
-              <Alert variant="destructive">
-                <AlertDescription>Fix the fields marked above, then save again.</AlertDescription>
-              </Alert>
-            )}
-          </SheetBody>
-          <SheetFooter className="flex-row border-t">
-            <Button type="submit">{editing ? "Save changes" : at ? "Add secret" : "Add binding"}</Button>
-            <Button variant="outline" type="button" onClick={onClose}>
-              Cancel
-            </Button>
-          </SheetFooter>
-        </form>
-      </SheetContent>
-    </Sheet>
+              <Summary f={f} secret={secret?.name ?? "the secret"} nameOf={nameOf} />
+            </>
+          )}
+          {tried && Object.keys(errs).length > 0 && (
+            <Alert variant="destructive">
+              <AlertDescription>Fix the fields marked above, then save again.</AlertDescription>
+            </Alert>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button type="submit">{editing ? "Save changes" : at ? "Add secret" : "Add binding"}</Button>
+          <Button variant="outline" type="button" onClick={onClose}>
+            Cancel
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 
@@ -1159,7 +1151,9 @@ function Bindings({ say }: PageProps) {
                       </span>
                     </TableCell>
                     <TableCell className="text-muted-foreground small">
-                      {signIns.length === 1 ? signIns[0] : `${signIns.length} ways`}
+                      <span className="whitespace-nowrap">
+                        {signIns.length === 1 ? signIns[0] : `${signIns.length} ways`}
+                      </span>
                     </TableCell>
                     <TableCell className="text-muted-foreground small">
                       <span className="whitespace-nowrap" title={agents.join(", ") || undefined}>

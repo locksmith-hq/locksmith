@@ -14,7 +14,8 @@
 .group-h .n { margin-left: 6px; color: var(--muted-foreground); font-weight: 500; }
 .list .sec-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; }
 .sec-meta { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; justify-content: flex-end; color: var(--muted-foreground); font-size: 13px; }
-.sec-meta .cnt { min-width: 70px; text-align: right; }
+.sec-meta .cnt { min-width: 70px; text-align: right; font-variant-numeric: tabular-nums; }
+.sec-meta .cnt[data-open="true"] { color: var(--destructive-text); font-weight: 600; }
 @media (max-width: 860px) {
   .list .sec-row { grid-template-columns: 32px minmax(0, 1fr); }
   .sec-meta { grid-column: 1 / -1; justify-content: flex-start; }
@@ -22,10 +23,10 @@
 
 /* Finding view and layout helpers. */
 .sc-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--popover); color: var(--foreground); font-weight: 500; }
-.sc-start { justify-self: start; }
 .sc-sw { display: inline-flex; align-items: center; gap: 8px; }
 .list .sc-prow { grid-template-columns: 32px minmax(0, 1fr) auto; }
 .sc-pathform { margin-bottom: 10px; }
+.sc-pathform input { width: 320px; max-width: 100%; }
 .sc-search input { width: 240px; max-width: 100%; }
 .sc-cols { align-items: start; }
 .sc-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
@@ -39,5 +40,6 @@
   .list .sc-prow { grid-template-columns: 32px minmax(0, 1fr); }
   .sc-prow .sec-meta { grid-column: 1 / -1; justify-content: flex-start; }
   .sc-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .sc-search input { width: 100%; }
+  .sc-search, .sc-search input { width: 100%; }
+  .sc-pathform input { flex: 1 1 200px; width: auto; }
 }

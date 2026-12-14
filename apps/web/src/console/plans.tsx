@@ -79,7 +79,7 @@ export const FEATURES = {
   sso: {
     plan: "Team",
     key: "saml_sso",
-    title: "Single sign-on",
+    title: "Single sign-on (SSO)",
     about: "Users sign in through your identity provider, with OpenID Connect (OIDC).",
   },
   mcpRequests: {

@@ -57,11 +57,10 @@ export function RelayPath({
   const seen = useInView(root, { amount: 0.4 });
   const still = useReducedMotion();
   const [n, setN] = useState(0);
-  // A loop that moves on its own needs a way to stop it (WCAG 2.2.2): the button, a pointer on it, or focus in it.
+  // A loop that moves on its own needs a way to stop it (WCAG 2.2.2): the Pause button.
   const [stopped, setStopped] = useState(false);
-  const [held, setHeld] = useState(false);
   const t = useLabels();
-  const run = seen && !paused && !still && !stopped && !held;
+  const run = seen && !paused && !still && !stopped;
   const i = still ? 2 : n;
   const step = STEPS[i]!;
   useEffect(() => {
@@ -72,16 +71,7 @@ export function RelayPath({
   const y = step.lane ? 132 : 100;
   const open = i === 1 || i === 2;
   return (
-    <figure
-      data-slot="relay-path"
-      className={cn("ls-relay-path", className)}
-      ref={root}
-      onPointerEnter={() => setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
-      onBlur={() => setHeld(false)}
-      {...props}
-    >
+    <figure data-slot="relay-path" className={cn("ls-relay-path", className)} ref={root} {...props}>
       <svg
         viewBox="0 0 800 232"
         role="img"

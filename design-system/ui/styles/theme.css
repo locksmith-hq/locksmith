@@ -138,7 +138,7 @@
 /* The edge of an empty box or an off switch is drawn at 3:1, so you can see there is a control. */
 :is([data-slot="checkbox"], [data-slot="radio-group-item"]):not([data-state="checked"], [data-state="indeterminate"], [aria-invalid="true"]) { border-color: var(--control-border); }
 [data-slot="select-trigger"][data-size="sm"] { height: 32px; min-height: 32px; font-size: var(--font-size-sm); }
-:is([data-slot="select-trigger"], .ls-date-well):hover:not(:disabled, [data-disabled]) { border-color: var(--muted-foreground); }
+:is([data-slot="select-trigger"], .ls-date-well):hover:not(:disabled, [data-disabled], [aria-invalid="true"], :focus-visible, [aria-expanded="true"], [data-state="open"]) { border-color: var(--muted-foreground); }
 /* InputOTP: one recessed well per digit, the active one lit like a focused input. */
 [data-slot="input-otp-group"] { gap: 8px; }
 [data-slot="input-otp-slot"] { width: 44px; height: 52px; border: 1px solid var(--input); border-radius: var(--radius-lg); background: var(--background); color: var(--foreground); font: 500 var(--font-size-xl) var(--font-mono); box-shadow: var(--shadow-inset); transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
@@ -371,10 +371,10 @@
 [data-sonner-toast]:is([data-type="warning"], .toast-warning) { --tone: var(--warning-text); --tone-weak: var(--warning-weak); }
 [data-sonner-toast]:is([data-type="error"], .toast-danger) { --tone: var(--destructive-text); --tone-weak: var(--destructive-weak); }
 [data-sonner-toast].toast-agent { --tone: var(--agent-text); --tone-weak: var(--agent-weak); }
-[data-sonner-toast]:is([data-type="success"], [data-type="info"], [data-type="loading"], [data-type="warning"], [data-type="error"], .toast-success, .toast-brand, .toast-warning, .toast-danger, .toast-agent) { border-color: color-mix(in oklab, var(--tone) 40%, var(--input)) !important; border-color: color-mix(in oklab, var(--tone) 55%, var(--input)) !important; box-shadow: var(--shadow-md) !important; }
+[data-sonner-toast]:is([data-type="success"], [data-type="info"], [data-type="loading"], [data-type="warning"], [data-type="error"], .toast-success, .toast-brand, .toast-warning, .toast-danger, .toast-agent) { border-color: color-mix(in oklab, var(--tone) 55%, var(--input)) !important; box-shadow: var(--shadow-md) !important; }
 [data-sonner-toast][data-rich-colors="true"]:is([data-type="success"], [data-type="info"], [data-type="warning"], [data-type="error"]) { background: linear-gradient(var(--tone-weak), var(--tone-weak)), var(--card) !important; }
-/* The lamp sits the same distance from the top, the bottom and the left edge (after the 3px tone bar). */
-[data-sonner-toast]:has([data-icon]) { padding-left: 17px !important; }
+/* The lamp sits the same distance from the top, the bottom and the left edge. */
+[data-sonner-toast]:has([data-icon]) { padding-left: 14px !important; }
 [data-sonner-toast] [data-icon] { flex: none; align-self: center; display: flex !important; justify-content: center !important; align-items: center !important; width: 32px !important; height: 32px !important; margin: 0 !important; border-radius: var(--radius-xl); background: var(--tone-weak); color: var(--tone); }
 [data-sonner-toast] [data-icon] svg { width: 16px; height: 16px; margin: 0 !important; }
 [data-sonner-toast] [data-content] { align-self: center; min-height: 32px; display: flex; flex-direction: column; justify-content: center; }

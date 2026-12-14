@@ -66,21 +66,42 @@
   .fan { position: relative; display: grid; grid-template-columns: 24% 32% 44%; align-items: center; justify-items: center; min-height: 100%; padding-block: 16px; }
   .fan > svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-linecap: round; }
   .fan-rail { stroke: var(--input); stroke-width: 1.5; }
+  .fan-end { fill: var(--input); stroke: none; }
+  .fan [data-on] .fan-end { fill: var(--brand); }
+  .fan [data-no] .fan-end { fill: var(--destructive-border, var(--destructive)); }
   .fan-pulse { stroke: var(--muted-foreground); stroke-width: 2; stroke-dasharray: 7 93; stroke-dashoffset: 100; opacity: 0; }
   .fan-pulse[data-agent] { stroke: var(--agent); }
   .fan [data-on] .fan-rail { stroke: var(--brand-border, var(--brand)); }
   .fan [data-on] .fan-pulse { stroke: var(--brand); stroke-width: 2.5; }
   .fan [data-no] .fan-rail { stroke: var(--destructive-border, var(--destructive)); stroke-dasharray: 2 6; }
   .fan-agent, .fan-vault { position: relative; display: grid; place-items: center; border: 1.5px solid var(--input); background: var(--card); }
-  .fan-agent { gap: 8px; padding: 10px; border-color: color-mix(in oklab, var(--agent) 55%, var(--input)); border-radius: var(--radius-lg); }
-  .fan-vault { width: 68px; height: 68px; border: 2px solid var(--brand); border-radius: 50%; transition: background-color var(--duration-slow, 0.4s) var(--ease-out); }
+  .fan-agent { gap: 12px; padding: 14px; border-color: color-mix(in oklab, var(--agent) 55%, var(--input)); border-radius: var(--radius-lg); }
+  .fan-agent svg, .fan-agent img { width: 26px; height: 26px; }
+  .fan-vault { width: 96px; height: 96px; border: 2px solid var(--brand); border-radius: 50%; transition: background-color var(--duration-slow, 0.4s) var(--ease-out); }
+  /* The stream: calls as small round beads, flowing along the agent's line and the picked tool's line. */
+  .fan-stream { stroke: var(--brand); stroke-width: 3; stroke-dasharray: 0 12; }
+  .fan-stream[data-agent] { stroke: var(--agent); }
+  /* Without Smith MCP: the vault steps out and the lines glide back to the agent, which holds every key. */
+  .mcp-picture { position: relative; display: grid; }
+  .mcp-mode { position: absolute; z-index: 2; top: 16px; left: 16px; }
+  .fan :is(.fan-rail, .fan-pulse, .fan-stream) { transition: d 0.6s var(--ease-out), stroke 0.3s, opacity 0.3s; }
+  .fan-vault { transition: opacity 0.35s var(--ease-out), scale 0.35s var(--ease-out), background-color 0.4s; }
+  .fan[data-bare] .fan-vault { opacity: 0; scale: 0.7; }
+  .fan[data-bare] .fan-in { opacity: 0; }
+  .fan[data-bare] .fan-rail { stroke: color-mix(in oklab, var(--destructive) 40%, var(--input)); }
+  .fan[data-bare] .fan-stream { stroke: var(--destructive); }
+  .fan[data-bare] .fan-agent { border-color: var(--destructive-border, var(--destructive)); }
+  .fan-keys { position: absolute; top: calc(100% + 10px); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap; color: var(--destructive-text, var(--destructive)); opacity: 0; transition: opacity 0.3s; }
+  .fan-keys svg { width: 14px; height: 14px; }
+  .fan[data-bare] .fan-keys { opacity: 1; }
+  .mcp-nopolicy { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--destructive-text, var(--destructive)); }
+  .mcp-nopolicy svg { width: 16px; height: 16px; }
   /* The name hangs under the vault, so the vault stays on the line. */
-  .fan-vault strong { position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; font-size: 13px; line-height: 18px; font-weight: 600; white-space: nowrap; color: var(--foreground); }
+  .fan-vault strong { position: absolute; top: calc(100% + 24px); left: 50%; translate: -50% 0; font-size: 13px; line-height: 18px; font-weight: 600; white-space: nowrap; color: var(--foreground); }
   .fan-vault[data-open] { background: color-mix(in oklab, var(--brand) 14%, var(--card)); }
-  .fan .panel-pause { right: auto; left: 12px; }
   .fan-tools { position: relative; justify-self: stretch; padding-left: 6px; }
-  .fan-tools button { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding-right: 12px; font-size: 14px; line-height: 20px; color: var(--ink-soft); cursor: pointer; transition: color var(--duration-fast) var(--ease-out); }
-  .fan-tools img { box-sizing: content-box; flex: none; width: 20px; height: 20px; padding: 5px; border: 1.5px solid var(--input); border-radius: var(--radius-md); background: #f1eee8; object-fit: contain; transition: border-color var(--duration-fast) var(--ease-out), translate var(--duration-fast) var(--ease-out); }
+  .fan-tools button { display: flex; align-items: center; gap: 12px; width: 100%; height: 54px; padding-right: 12px; font-size: 15px; line-height: 20px; color: var(--ink-soft); cursor: pointer; transition: color var(--duration-fast) var(--ease-out); }
+  .fan-tools img { box-sizing: content-box; flex: none; width: 24px; height: 24px; padding: 7px; border: 1.5px solid var(--input); border-radius: var(--radius-md); background: #f1eee8; object-fit: contain; transition: border-color var(--duration-fast) var(--ease-out), translate var(--duration-fast) var(--ease-out); }
   .fan-tools button:hover, .fan-tools button[aria-pressed="true"] { color: var(--foreground); }
   .fan-tools button:hover img { translate: 2px 0; }
   .fan-tools button[aria-pressed="true"] { font-weight: 600; }
@@ -144,15 +165,6 @@
 
   /* A panel that holds a picture of the product, and the control that rests it */
   .panel { position: relative; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
-  .panel-pause { position: absolute; right: 12px; bottom: 12px; border-radius: var(--radius-full); }
-  /* The dial's pause stands on the dial's own corner. */
-  .collage-pause { right: 4%; bottom: 4%; }
-  /* Below 1024px the dial bleeds off the clipped hero, so its pause stays on the visible top edge. */
-  @media (max-width: 1023px) { .collage-pause { top: 0; bottom: auto; right: 0; } }
-  /* Registration corners, as on a drawing: the top left and the bottom right of every product picture. */
-  .panel::before, .panel::after, .app-corners::before, .app-corners::after { content: ""; position: absolute; z-index: 1; width: 14px; height: 14px; border: 0 solid var(--brand); pointer-events: none; }
-  .panel::before, .app-corners::before { left: -1px; top: -1px; border-width: 2px 0 0 2px; border-top-left-radius: 8px; }
-  .panel::after, .app-corners::after { right: -1px; bottom: -1px; border-width: 0 2px 2px 0; border-bottom-right-radius: 8px; }
 
   /* A short list of points: a name and one sentence each */
   .points { display: grid; gap: 28px; }
@@ -187,6 +199,9 @@
 
   /* Hero */
   .hero { padding-bottom: 24px; overflow-x: clip; }
+  /* Dust drifts across the whole hero, under its words and its mark. */
+  .hero { position: relative; isolation: isolate; }
+  .hero-dust { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
   .hero-grid { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 24px; min-height: calc(100svh - var(--padt) - 24px); }
   .hero-words { display: grid; justify-items: start; gap: 16px; }
   .hero h1 { font-size: 36px; line-height: 1.06; font-weight: 500; letter-spacing: -0.025em; }
@@ -249,9 +264,8 @@
   .collage { position: relative; display: grid; justify-items: center; align-content: center; gap: 20px; min-width: 0; }
   .collage-vault { position: relative; display: grid; place-items: center; width: min(100%, 420px); aspect-ratio: 1; color: var(--foreground); }
   .collage-vault::before { content: ""; position: absolute; inset: -18%; z-index: -1; border-radius: 50%; background: radial-gradient(closest-side, var(--brand-weak), transparent); }
-  .collage-face { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-  .collage-face circle { fill: color-mix(in oklab, var(--sidebar) 70%, transparent); stroke: var(--border); }
-  .collage-mark { position: relative; width: 84%; height: 84%; }
+  /* The points cover the whole hero, under its words; the mark itself forms in the vault's box. */
+  .vault-dots { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
   .collage-set { position: relative; }
   .typed { display: inline-block; overflow: hidden; vertical-align: bottom; white-space: nowrap; }
   /* A set off stage is hidden outright, not only clear, so its words are never read through the dial. */
@@ -289,10 +303,22 @@
   .leak-term-head span:first-child { color: var(--foreground); font-weight: 500; }
   .leak-term pre { margin: 0; padding: 20px; overflow-x: auto; font: inherit; color: var(--ink-soft); }
   .leak-line { display: block; min-height: 1lh; white-space: pre; }
-  /* Each line wipes in from the left as the terminals run; a replay hides them again at once. */
+  /* A live shell: lines wait unseen (keeping their room), commands type behind a block cursor with noise ahead
+     of it, output decodes out of noise, and a key line glitches once as it lands. */
+  .leak-line[data-wait] { visibility: hidden; }
+  .leak-noise { color: var(--destructive-text); opacity: 0.75; }
+  .leak-side[data-safe] .leak-noise { color: var(--live-text); }
+  .leak-cursor { display: inline-block; width: 0.6em; height: 1.15em; margin-left: 1px; vertical-align: -0.22em; background: var(--foreground); }
   @media (prefers-reduced-motion: no-preference) {
-    .leak-line { clip-path: inset(0 100% 0 0); opacity: 0; translate: -6px 0; }
-    .leak-line[data-on] { clip-path: inset(0 -2em 0 0); opacity: 1; translate: 0 0; transition: clip-path 0.5s var(--ease-out), opacity 0.3s var(--ease-out), translate 0.5s var(--ease-out); }
+    .leak-term pre [data-key][data-landed] { animation: leak-glitch 0.5s steps(1) 1; }
+  }
+  @keyframes leak-glitch {
+    0% { clip-path: inset(15% -12px 55% -12px); translate: -4px 0; text-shadow: 2px 0 var(--destructive-text), -2px 0 var(--brand-text); }
+    20% { clip-path: inset(60% -12px 8% -12px); translate: 4px 0; }
+    40% { clip-path: inset(0 -12px 70% -12px); translate: -2px 0; text-shadow: -2px 0 var(--destructive-text), 2px 0 var(--brand-text); }
+    60% { clip-path: inset(35% -12px 30% -12px); translate: 3px 0; }
+    80% { clip-path: inset(0 -12px); translate: -1px 0; text-shadow: 1px 0 var(--destructive-text), -1px 0 var(--brand-text); }
+    100% { clip-path: none; translate: 0 0; text-shadow: none; }
   }
   /* The count: one large figure, red where the key leaked and green where it did not. */
   .leak-count { display: inline-flex; align-items: baseline; gap: 10px; padding-top: 6px; font: 500 40px/1 var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; color: var(--destructive-text); }
@@ -391,17 +417,55 @@
   /* The stage: the relay as large as the screen leaves room for, the facts along its foot. */
   .ways-stage { display: grid; gap: 20px; padding: 20px; }
   .ways-stage .ways-path { max-width: none; margin-inline: auto; }
-  .ways-stage figcaption { display: none; }
+  /* The call through the gate: the agent and the service as cards, Locksmith's mark between them as the gate,
+     and the calls as pills on two rails that slip into the keyhole and out of it. The two sides are tinted, and
+     the gate's disc carries the same split so it sits in the picture without an edge. */
+  .flow { --tint: linear-gradient(90deg, color-mix(in oklab, var(--agent) 7%, var(--card)) 50%, color-mix(in oklab, var(--brand) 8%, var(--card)) 50%); position: relative; width: 100%; height: 280px; margin: 0; border-radius: 10px; background: var(--tint); overflow: hidden; }
+  .flow::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px dashed color-mix(in oklab, var(--brand) 55%, transparent); }
+  .flow-zone { position: absolute; top: 14px; left: 16px; font: 600 10px/1 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--agent-text); }
+  .flow-zone.flow-keyed { left: auto; right: 16px; color: var(--brand-text); }
+  .flow-rail { position: absolute; left: 13%; right: 13%; top: calc(50% - 18px); border-top: 1px dashed color-mix(in oklab, var(--foreground) 22%, transparent); }
+  .flow-rail.flow-back { top: calc(50% + 18px); }
+  .flow-pill { position: absolute; top: calc(50% - 18px); left: 13%; translate: 0 0; display: flex; gap: 10px; padding: 4px 12px 4px 22px; border: 1px solid; border-radius: 999px; font: 500 12px/18px var(--font-mono); white-space: nowrap; opacity: 0; transform: translate(-50%, -50%); }
+  .flow-pill[data-back] { top: calc(50% + 18px); }
+  .flow-pill::before { content: ""; position: absolute; left: 10px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: currentColor; }
+  .flow-pill b { font-weight: 500; }
+  .flow-more { opacity: 0.8; }
+  .flow-pill[data-tone="agent"] { color: var(--agent-text); border-color: color-mix(in oklab, var(--agent) 70%, transparent); background: color-mix(in oklab, var(--agent) 16%, var(--background)); }
+  .flow-pill[data-tone="key"] { color: var(--brand-text); border-color: color-mix(in oklab, var(--brand) 70%, transparent); background: color-mix(in oklab, var(--brand) 14%, var(--background)); }
+  .flow-pill[data-tone="plain"] { color: var(--foreground); border-color: color-mix(in oklab, var(--foreground) 45%, transparent); background: var(--background); }
+  .flow-node { position: absolute; z-index: 2; top: 50%; left: 13%; translate: -50% -50%; display: grid; justify-items: center; align-content: center; gap: 8px; width: 116px; height: 96px; border: 1px solid var(--input); border-radius: 12px; background: var(--card); box-shadow: inset 0 -2px 0 var(--input); font: 600 13px/1.2 var(--font-sans); text-align: center; color: var(--foreground); }
+  .flow-node svg { width: 30px; height: 30px; color: var(--muted-foreground); }
+  .flow-agent { border-color: color-mix(in oklab, var(--agent) 55%, var(--input)); }
+  .flow-agent svg { color: var(--agent-text); }
+  .flow-service { left: 87%; }
+  .flow-hit { position: absolute; inset: -7px; border: 1.5px solid var(--brand); border-radius: 17px; opacity: 0; pointer-events: none; }
+  .flow-agent .flow-hit { border-color: var(--agent); }
+  .flow-gate { --g: 136px; position: absolute; z-index: 2; top: 50%; left: 50%; width: var(--g); height: var(--g); translate: -50% -50%; border-radius: 50%; background: var(--tint); }
+  .flow-mark { position: relative; width: 100%; height: 100%; }
+  .flow-halo { position: absolute; inset: -30%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in oklab, var(--brand) 30%, transparent), transparent); opacity: 0; }
+  .flow-name { position: absolute; top: calc(100% + 6px); left: 50%; translate: -50% 0; font: 600 12px/1 var(--font-sans); white-space: nowrap; color: var(--foreground); }
+  .flow-lit { opacity: 0; }
+  @media (max-width: 639px) {
+    .flow { height: 260px; }
+    .flow-node { left: 15%; width: 84px; height: 78px; font-size: 12px; }
+    .flow-node svg { width: 24px; height: 24px; }
+    .flow-service { left: 85%; }
+    .flow-rail { left: 15%; right: 15%; }
+    .flow-gate { --g: 92px; }
+    .flow-mark { width: 92px; height: 92px; }
+    .flow-more { display: none; }
+    .flow-zone { max-width: 40%; line-height: 1.3; }
+  }
   .ways-foot { display: flex; align-items: end; justify-content: space-between; gap: 16px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 14px; }
   @media (prefers-reduced-motion: no-preference) {
     .ways-stage .ways-path { animation: site-fade 0.5s var(--ease-out); }
   }
   @media (min-width: 1024px) {
     .ways-pick { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 24px; }
-    #ways > .wrap { display: flex; flex-direction: column; height: max(600px, 100svh - var(--padt) - var(--padb)); }
-    .ways-stage { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) auto; padding: 24px 28px 20px; }
-    .ways-stage .ways-path { display: flex; justify-content: center; height: 100%; min-height: 0; width: 100%; }
-    .ways-stage .ways-path svg { width: auto; max-width: 100%; height: 100%; }
+    #ways > .wrap { display: flex; flex-direction: column; min-height: max(600px, 100svh - var(--padt) - var(--padb)); }
+    .ways-stage { flex: 1; min-height: 0; grid-template-rows: minmax(320px, 1fr) auto; padding: 24px 28px 20px; }
+    .ways-stage .ways-path { height: 100%; }
   }
 
   /* Secrets and readers: the tables */
@@ -605,7 +669,22 @@
   .pq-words { display: grid; gap: 20px; position: relative; z-index: 1; }
   .pq-kicker { display: flex; flex-wrap: wrap; gap: 8px; }
   .pq-kicker code { padding: 3px 10px; border: 1px solid color-mix(in oklab, var(--brand) 50%, var(--border)); border-radius: var(--radius-full); background: color-mix(in oklab, var(--brand) 10%, transparent); color: var(--brand-text); font-size: 12px; line-height: 18px; letter-spacing: 0.04em; }
+  /* The page-level pause (motion.ts) stops every CSS animation too. */
+  :root[data-motion="paused"] :is(*, *::before, *::after) { animation-play-state: paused !important; }
+  .foot-legal { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+  .foot-legal button { color: inherit; }
+  /* A section title with an icon before it, in the brand colour (it sets its own colour, since the quantum
+     title's colour is clipped to its gradient). */
+  .icon-title { display: flex; align-items: center; gap: 0.3em; }
+  .icon-title > svg { flex: none; width: 0.85em; height: 0.85em; color: var(--brand-text); stroke-width: 2.25; }
   .pq h2 { font-size: 40px; line-height: 1.02; letter-spacing: -0.03em; }
+  /* The owner's choice: the title fades from the text colour into the brand and agent colours, and the light moves
+     slowly across it. */
+  .pq h2 { background: linear-gradient(100deg, var(--foreground) 30%, var(--brand-text) 60%, var(--agent-text) 85%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  @media (prefers-reduced-motion: no-preference) {
+    .pq h2 { background-size: 200% 100%; animation: pq-sheen 8s ease-in-out infinite alternate; }
+    @keyframes pq-sheen { from { background-position: 0% 0; } to { background-position: 100% 0; } }
+  }
   .pq-lead { max-width: 56ch; font-size: 18px; line-height: 28px; color: var(--ink-soft); text-wrap: pretty; }
   .pq-points { display: grid; gap: 14px; margin-top: 4px; }
   .pq-points > div { padding-top: 12px; border-top: 1px solid var(--border); }
@@ -616,39 +695,20 @@
   .pq-why a:hover { text-decoration: underline; text-underline-offset: 4px; }
   .pq-why a svg { width: 15px; height: 15px; }
   .pq-stage { display: grid; place-items: center; }
-  .pq-field { width: min(100%, 640px); height: auto; aspect-ratio: 1; overflow: visible; }
-  .pq-dots circle { fill: var(--brand-text); opacity: 0.35; }
-  .pq-orbit { fill: none; stroke: color-mix(in oklab, var(--brand) 40%, var(--border)); stroke-width: 1.2; stroke-dasharray: 2 7; stroke-linecap: round; }
-  /* Each particle rides its orbit (the ORBIT path in Quantum.tsx); at rest it stands at the orbit's start. */
-  .pq-electron { offset-path: path("M 80 300 A 220 84 0 1 1 520 300 A 220 84 0 1 1 80 300"); offset-rotate: 0deg; offset-distance: 25%; }
-  .pq-classical { offset-distance: 75%; }
-  .pq-quantum { fill: var(--brand); }
-  .pq-classical { fill: var(--agent); }
-  .pq-rings circle { fill: none; stroke: var(--brand); stroke-width: 1.5; opacity: 0; transform-origin: 300px 300px; }
-  .pq-plate { fill: var(--background); stroke: var(--brand); stroke-width: 2; }
-  .pq-vault { color: var(--foreground); }
+  /* The orb: a canvas square. */
+  .pq-orb { position: relative; width: min(100%, 640px); aspect-ratio: 1; }
+  .pq-orb canvas { display: block; width: 100%; height: 100%; }
   .pq-stage { position: relative; }
-  .pq-stage[data-paused] svg * { animation-play-state: paused !important; }
-  @media (prefers-reduced-motion: no-preference) {
-    .pq-electron { animation: pq-orbit var(--t) linear var(--at) infinite; }
-    @keyframes pq-orbit { from { offset-distance: 0%; } to { offset-distance: 100%; } }
-    .pq-dots circle { animation: pq-flicker 4.5s ease-in-out var(--d) infinite; }
-    .pq-rings circle { animation: pq-ring 4.5s var(--ease-out) infinite; }
-    .pq-rings circle:nth-child(2) { animation-delay: 1.5s; }
-    .pq-rings circle:nth-child(3) { animation-delay: 3s; }
-    @keyframes pq-flicker { 0%, 100% { opacity: 0.08; } 50% { opacity: 0.6; } }
-    @keyframes pq-ring { 0% { opacity: 0.6; scale: 1; } 100% { opacity: 0; scale: 3.4; } }
-  }
   .pq-badge { justify-self: start; border-radius: var(--radius-md); }
   .pq-badge strong { transition: color var(--duration-fast) var(--ease-out); }
   .pq-badge:hover strong { color: var(--brand-text); }
   .pq-mark { display: inline-grid; place-items: center; flex: none; width: 42px; height: 28px; border: 1px solid color-mix(in oklab, var(--brand) 55%, var(--border)); border-radius: var(--radius-md); background: color-mix(in oklab, var(--brand) 12%, transparent); color: var(--brand-text); }
   .pq-mark svg { width: 20px; height: 20px; }
-  @media (max-width: 1023px) { .pq-stage { order: -1; margin-block: -24px -8px; } .pq-field { width: min(100%, 420px); } }
+  @media (max-width: 1023px) { .pq-stage { order: -1; margin-block: -24px -8px; } .pq-orb { width: min(100%, 420px); } }
   @media (min-width: 1024px) {
     .pq h2 { font-size: 64px; }
     .pq-lead { font-size: 20px; line-height: 30px; }
-    .pq-field { margin-right: -40px; }
+    .pq-orb { margin-right: -40px; }
   }
 
   /* Open source: the build as one track across the page */
@@ -762,6 +822,15 @@
   @media (min-width: 1024px) and (max-width: 1279px) { .hero .waitlist[data-layout="row"] .waitlist-row { flex-direction: column; } }
   /* Where the half is narrow or the screen short the dial stands alone: its pieces need the room. */
   @media (min-width: 1024px) and (max-width: 1279px), (min-width: 1024px) and (max-height: 859px) { .collage-set { display: none; } }
+  /* On a phone the mark forms smaller, centred between the words and the email form, in the flow. */
+  @media (max-width: 639px) {
+    .hero-grid { grid-template-rows: none; min-height: 0; }
+    .hero-words { order: 0; }
+    .collage { order: 1; min-height: 0; }
+    .collage-vault { position: relative; left: auto; top: auto; translate: none; width: min(64vw, 240px); }
+    .hero-action { order: 2; }
+    .hero-agents { order: 3; }
+  }
   @media (max-width: 639px) {
     .hero-agents { gap: 14px; }
     /* A section on a phone is two screens at most: the cards and lists close up. */
@@ -774,7 +843,6 @@
     .tier-items { gap: 6px; }
     .more { margin-top: 20px; }
     .faq > div { padding-block: 12px; }
-    #open .points { gap: 18px; }
     .open-actions { margin-bottom: 24px; }
     .track-board { padding: 6px 20px; }
     .track li { gap: 4px; padding-block: 10px; }
@@ -791,6 +859,7 @@
   @keyframes site-turn { to { rotate: 360deg; } }
   @keyframes site-shut { from { translate: 0 -3px; } }
   @keyframes site-pulse { to { stroke-dashoffset: 0; } }
+  @keyframes fan-stream { to { stroke-dashoffset: -12; } }
   @keyframes site-ring { 0% { opacity: 0.7; scale: 1; } 70%, 100% { opacity: 0; scale: 2.5; } }
   @keyframes site-type { from { width: 0; } to { width: calc(var(--n) * 1ch); } }
   @media (prefers-reduced-motion: no-preference) {
@@ -810,7 +879,8 @@
     .deck-term .typed { animation: site-type 0.7s steps(var(--n)) both; }
     .fan-pulse { opacity: 0.5; animation: site-pulse 3.2s linear infinite; animation-delay: calc(var(--i, 0) * -0.53s); }
     .fan-pulse[data-agent], .fan [data-on] .fan-pulse { opacity: 1; animation-duration: 1.4s; }
-    .fan[data-paused] .fan-pulse { animation-play-state: paused; }
+    .fan-stream { animation: fan-stream 0.9s linear infinite; }
+    .fan[data-paused] :is(.fan-pulse, .fan-stream) { animation-play-state: paused; }
     button.sealed[data-tried] svg { animation: site-shut 0.25s var(--ease-out); }
     .collage-set[data-on] .typed { animation: site-type 0.9s steps(var(--n)) both; }
   }
@@ -845,4 +915,74 @@
   }
   /* On a tablet or phone the product emblem is smaller, so the first screen holds the words and the action. */
   @media (max-width: 1023px) { .emblem { width: min(100%, 360px, 100svh - 640px); } }
+
+  /* Platform: one stage that grows with the switch, the words on the left and the picture on the right. */
+  .scale { display: grid; gap: 24px; }
+  .scale-pick { justify-self: start; max-width: 100%; flex-wrap: wrap; height: auto; }
+  .scale-pick [data-slot="tabs-trigger"] { font-size: 15px; }
+  .scale-stage { display: grid; gap: 24px; align-items: center; }
+  .scale-stage[data-state="active"] { animation: scale-in 280ms var(--ease-out) both; }
+  .scale-text { max-width: 44ch; font-size: 20px; line-height: 30px; text-wrap: pretty; }
+  .scale-items { display: grid; gap: 12px; margin-top: 20px; }
+  .scale-items li { display: flex; align-items: center; gap: 10px; font-size: 16px; line-height: 24px; color: var(--ink-soft); }
+  .scale-items svg { flex: none; width: 18px; height: 18px; color: var(--brand-text); }
+  .scale-picture { padding: 24px; min-height: 240px; display: grid; align-content: center; background: var(--background); overflow: hidden; }
+  @keyframes scale-in { from { opacity: 0; transform: translateY(6px); } }
+  @media (prefers-reduced-motion: reduce) { .scale-stage[data-state="active"] { animation: none; } }
+  @media (min-width: 1024px) { .scale-stage { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 48px; } .scale-picture { min-height: 300px; padding: 32px; } }
+
+  /* Secrets: the notes beside the list, each pinned to the part of the list it explains. */
+  .annotated { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .note-pin { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 6px; vertical-align: middle; position: relative; top: -0.08em; border-radius: 999px; background: var(--brand-weak); color: var(--brand-text); }
+  .note-pin svg { width: 12px; height: 12px; }
+  .notes { display: grid; gap: 20px; align-content: center; }
+  .notes li { display: flex; align-items: flex-start; gap: 12px; }
+  .notes .note-pin { flex: none; width: 28px; height: 28px; margin: 0; }
+  .notes .note-pin svg { width: 15px; height: 15px; }
+  .notes p { display: grid; gap: 4px; }
+  .notes strong { font-size: 18px; line-height: 26px; font-weight: 500; }
+  .notes span { color: var(--ink-soft); text-wrap: pretty; }
+  @media (max-width: 639px) { .sheet th .note-pin { display: none; } }
+  /* The canvas pictures: the cipher field under "Who can read your secrets" and the ledger chain over the close.
+     Both fade out at their sides into the page. */
+  :is(.cipher, .ledger-band) { display: block; width: 100%; mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent); }
+  .cipher { height: clamp(170px, 20vw, 290px); margin-block: -8px 16px; }
+  .ledger-band { height: clamp(150px, 15vw, 220px); }
+  @media (min-width: 1024px) { .annotated { grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; } }
+
+  /* Readers: defense in depth as one band of three chevrons, from before a leak to after. */
+  .depth { display: grid; gap: 16px; margin-top: 40px; }
+  .depth li { display: grid; gap: 12px; align-content: start; }
+  .depth-band { display: grid; gap: 2px; padding: 14px 20px; border-radius: 6px; background: color-mix(in oklab, var(--brand) var(--tint, 10%), transparent); }
+  .depth li:nth-child(2) { --tint: 16%; }
+  .depth li:nth-child(3) { --tint: 24%; }
+  .depth-when { font-size: 13px; line-height: 18px; color: var(--ink-soft); }
+  .depth-band strong { font-size: 20px; line-height: 28px; font-weight: 500; }
+  .depth-text { max-width: 36ch; color: var(--ink-soft); text-wrap: pretty; }
+  @media (min-width: 768px) {
+    .depth { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
+    .depth li + li .depth-band { margin-left: -10px; }
+    .depth-band { padding: 16px 32px 16px 24px; border-radius: 0; clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%, 18px 50%); }
+    .depth li:first-child .depth-band { clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%); border-radius: 6px 0 0 6px; }
+    .depth li + li .depth-band { padding-left: 36px; }
+    .depth-text { padding-inline: 24px 16px; }
+  }
+
+  /* MCP: the title and lead on the left, the three rules the demo proves on the right. */
+  .mcp-top { display: grid; gap: 24px; margin-bottom: 32px; }
+  .mcp-top .head { margin-bottom: 0; }
+  .mcp-rules { display: grid; gap: 16px; }
+  .mcp-rules li { display: flex; align-items: flex-start; gap: 12px; }
+  .mcp-rules svg { flex: none; width: 20px; height: 20px; margin-top: 3px; color: var(--brand-text); }
+  .mcp-rules p { display: grid; gap: 2px; }
+  .mcp-rules strong { font-weight: 500; }
+  .mcp-rules span { color: var(--ink-soft); font-size: 15px; line-height: 22px; text-wrap: pretty; }
+  @media (min-width: 1024px) { .mcp-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: end; } }
+
+  /* Open: what is open as a ledger, the name in the left column and the terms in the right. */
+  .open-ledger { display: grid; margin-bottom: 28px; border-top: 1px solid var(--border); }
+  .open-ledger > div { display: grid; gap: 4px; padding-block: 16px; border-bottom: 1px solid var(--border); }
+  .open-ledger dt { font-size: 18px; line-height: 26px; font-weight: 500; }
+  .open-ledger dd { font-size: 16px; line-height: 24px; color: var(--ink-soft); text-wrap: pretty; }
+  @media (min-width: 768px) { .open-ledger > div { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 32px; align-items: baseline; } }
 }

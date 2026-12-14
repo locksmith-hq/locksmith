@@ -200,6 +200,12 @@ export const MCP = {
   /** Over the steps of the picture: what is asked, and the switch that lets it. */
   /** Under the vault in the picture: the one server every agent connects to. */
   hub: "Smith MCP",
+  /** The switch over the picture between Locksmith in the middle and the agent holding every key. */
+  modes: { with: "With Smith MCP", without: "Without" },
+  /** Under the agent when it holds every key itself. */
+  keys: "6 keys in its config",
+  /** In place of the policy switch when there is no Locksmith to check. */
+  nopolicy: "No policy to check",
   asks: "The agent asks for",
   policy: "Emily's policy allows it",
   /** Names the list of tools in the picture for a screen reader. */
@@ -252,9 +258,13 @@ export const READERS = {
   ],
   /** Every protection is named for what it really does. */
   labels: [
-    { name: "Prevention", text: "The secret never reaches the agent: relays, signing and injection." },
-    { name: "Containment", text: "A token that leaks is scoped and short-lived." },
-    { name: "Detection", text: "Redaction, honey tokens and the audit ledger show what happened." },
+    {
+      name: "Prevention",
+      when: "Before a leak",
+      text: "The secret never reaches the agent: relays, signing and injection.",
+    },
+    { name: "Containment", when: "If a token leaks", text: "A token that leaks is scoped and short-lived." },
+    { name: "Detection", when: "After", text: "Redaction, honey tokens and the audit ledger show what happened." },
   ],
 } as const;
 

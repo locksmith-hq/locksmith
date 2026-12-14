@@ -75,3 +75,22 @@ export function story(tool: Tool, allowed: boolean): { steps: [Step, Step, Step]
     answer: allowed ? `${tool.ok} · the key was added by Locksmith` : "refused: host not in the agent policy",
   };
 }
+
+/**
+ * The same call without Smith MCP: the agent holds the key itself and calls the tool directly, and nothing checks
+ * the call. Every tool's key sits in the agent's config.
+ */
+export function bare(tool: Tool): { steps: [Step, Step, Step]; call: string; answer: string } {
+  return {
+    steps: [
+      {
+        name: "The agent holds the key",
+        text: `It reads the ${tool.name} key from its own config, next to the other five.`,
+      },
+      { name: "Nothing checks the call", text: `It calls ${tool.host} itself. No policy sits between them.` },
+      { name: "The key can leak", text: "Anything the agent reads, logs or sends can carry the key with it." },
+    ],
+    call: `${tool.call}  (key: ${tool.grant} from the agent's .env)`,
+    answer: `${tool.ok} · the agent used the key itself`,
+  };
+}

@@ -1,4 +1,4 @@
-import { ArrowRight, Circle, CircleCheck, CircleDashed } from "lucide-react";
+import { ArrowRight, Circle, CircleCheck, CircleDashed, Hammer } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { OPEN, REPO } from "../content";
@@ -13,10 +13,13 @@ export function Open() {
     <section id="open" aria-labelledby="open-h">
       <div className="wrap">
         <div className="head">
-          <h2 id="open-h">{OPEN.title}</h2>
+          <h2 id="open-h" className="icon-title">
+            <Hammer aria-hidden="true" />
+            {OPEN.title}
+          </h2>
           <p>{OPEN.lead}</p>
         </div>
-        <dl className="points points-row">
+        <dl className="open-ledger">
           {OPEN.items.map((x) => (
             <div key={x.name}>
               <dt>{x.name}</dt>

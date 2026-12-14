@@ -1,3 +1,4 @@
+import { CircleHelp } from "lucide-react";
 import { AgentLogo } from "../Agents";
 import { AGENTS, QUESTIONS } from "../content";
 
@@ -8,7 +9,10 @@ export function Questions() {
     <section id="questions" className="ground-surface" aria-labelledby="questions-h">
       <div className="wrap questions">
         <div className="head">
-          <h2 id="questions-h">{QUESTIONS.title}</h2>
+          <h2 id="questions-h" className="icon-title">
+            <CircleHelp aria-hidden="true" />
+            {QUESTIONS.title}
+          </h2>
         </div>
         <dl className="faq">
           {QUESTIONS.items.map((x) => (

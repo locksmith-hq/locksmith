@@ -13,13 +13,15 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::people::World;
 use http_body_util::BodyExt as _;
-use ls_control_plane::auth::ServiceToken;
+use ls_control_plane::app::AppState;
+use ls_control_plane::auth::{OrgBinding, ServiceToken};
 use ls_control_plane::db::sql;
 use ls_control_plane::pki::{CaKeySource, CaSigner, PkiError, PkiFuture};
-use ls_pki::cert::{self, Certificate, IssuedBy};
+use ls_control_plane::problem::ApiError;
+use ls_pki::cert::{self, Certificate, IssuedBy, Profile, Template};
 use ls_pki::crl::Crl;
-use ls_pki::name::{AltNames, Subject};
-use ls_pki::wire::{self, Issuance, ProvisionRequest, ProvisionResponse};
+use ls_pki::name::{AltNames, DnsConstraints, Subject};
+use ls_pki::wire::{self, Issuance, ProvisionRequest, ProvisionResponse, RequestSpec};
 use ls_pki::{Algorithm, KeySeed, SigningKey};
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -130,6 +132,7 @@ impl CaSigner for FakeGateway {
 struct Setup {
     w: World,
     gw: Arc<FakeGateway>,
+    state: AppState,
     org: Uuid,
     other: Uuid,
 }
@@ -146,16 +149,30 @@ async fn new_org(w: &World, name: &str) -> Uuid {
 async fn setup(name: &str) -> Setup {
     let gw = Arc::new(FakeGateway::default());
     let signer: Arc<dyn CaSigner> = gw.clone();
-    let w = World::start_with(move |s| {
-        s.with_ca_keys(Arc::new(FakeCore))
-            .with_ca_signer(signer)
-            .with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
+    let kept: Arc<Mutex<Option<AppState>>> = Arc::default();
+    let w = World::start_with({
+        let kept = kept.clone();
+        move |s| {
+            let s = s
+                .with_ca_keys(Arc::new(FakeCore))
+                .with_ca_signer(signer)
+                .with_service_token(ServiceToken::new(SecretString::from(TOKEN)));
+            *kept.lock().unwrap() = Some(s.clone());
+            s
+        }
     })
     .await;
     gw.app.set(w.app.clone()).ok();
+    let state = kept.lock().unwrap().take().unwrap();
     let org = new_org(&w, name).await;
     let other = new_org(&w, &format!("{name}-other")).await;
-    Setup { w, gw, org, other }
+    Setup {
+        w,
+        gw,
+        state,
+        org,
+        other,
+    }
 }
 
 fn root_body(name: &str) -> Value {
@@ -820,4 +837,159 @@ async fn expiring_certificates_are_listed_soonest_first() {
         .map(|i| i["common_name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["b.internal", "c.internal"]);
+}
+
+/// An authority an outside root certifies is made only by the paid build, but a workspace keeps one it has after a
+/// downgrade, so the free build must still read it, refuse to issue from it while it is pending, and use it once it
+/// is active. Made here from the same building blocks the paid build uses.
+#[tokio::test]
+async fn a_pending_outside_root_authority_issues_nothing_until_it_is_activated() {
+    use ls_control_plane::api::pki;
+    let s = setup("pki-external").await;
+    let org = OrgBinding {
+        org_id: s.org,
+        role: None,
+        member: None,
+        user: None,
+    };
+    let ca_id = Uuid::now_v7();
+    let request = ProvisionRequest {
+        org_id: s.org,
+        ca_id,
+        algorithm: Algorithm::MlDsa65,
+        self_sign: None,
+        request: Some(RequestSpec {
+            subject: Subject::common_name("Acme Issuing (external)"),
+        }),
+    };
+    let key = pki::provision_key(&s.state, &request).await.unwrap();
+    let org_id = s.org;
+    s.state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                pki::insert_authority(
+                    c,
+                    None,
+                    org_id,
+                    ca_id,
+                    "Outside",
+                    None,
+                    Algorithm::MlDsa65,
+                    &key,
+                    None,
+                    &[],
+                    &DnsConstraints::default(),
+                    None,
+                    None,
+                )
+                .await
+            })
+        })
+        .await
+        .unwrap();
+
+    let dev = || s.w.anonymous().dev(s.org);
+    let listed = dev()
+        .get("/v1/pki/authorities")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let pending = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "Outside")
+        .unwrap()
+        .clone();
+    assert_eq!(pending["kind"], "external");
+    assert_eq!(pending["status"], "pending");
+    let id = pending["id"].as_str().unwrap().to_owned();
+    let request_pem = pending["request_pem"].as_str().unwrap().to_owned();
+
+    // Pending: no certificates and no revocation list.
+    let (_k, req) = csr(Algorithm::MlDsa65, "w.acme.test", &["w.acme.test"]);
+    dev()
+        .post(
+            &format!("/v1/pki/authorities/{id}/certificates"),
+            json!({ "csr": req.clone() }),
+        )
+        .await
+        .expect(StatusCode::CONFLICT);
+    dev()
+        .get(&format!("/v1/pki/authorities/{id}/crl"))
+        .await
+        .expect(StatusCode::CONFLICT);
+
+    // The outside root signs the request; the authority takes the certificate and its chain, once.
+    let (outside, _) = SigningKey::generate(Algorithm::MlDsa87).unwrap();
+    let now = SystemTime::now();
+    let day = std::time::Duration::from_secs(86_400);
+    let root = cert::issue(
+        &Template {
+            profile: Profile::Root,
+            subject: Subject::common_name("Outside Root").to_name().unwrap(),
+            public_key: outside.spki().unwrap(),
+            alt_names: AltNames::default(),
+            not_before: now,
+            not_after: now + day * 3650,
+            path_len: None,
+            name_constraints: DnsConstraints::default(),
+            crl_url: None,
+        },
+        IssuedBy::Itself(&outside),
+    )
+    .unwrap();
+    let parsed = ls_pki::csr::Csr::parse(request_pem.as_bytes()).unwrap();
+    let theirs = cert::issue(
+        &Template {
+            profile: Profile::Intermediate,
+            subject: parsed.subject.clone(),
+            public_key: parsed.public_key.clone(),
+            alt_names: AltNames::default(),
+            not_before: now,
+            not_after: now + day * 365,
+            path_len: Some(0),
+            name_constraints: DnsConstraints::default(),
+            crl_url: None,
+        },
+        IssuedBy::Authority {
+            chain: std::slice::from_ref(&root),
+            signer: &outside,
+        },
+    )
+    .unwrap();
+    let activate = |cert: Certificate, chain: Vec<u8>| {
+        s.state.db().with_org(org, move |c| {
+            Box::pin(async move {
+                sql::query("UPDATE certificate_authorities SET chain = $2 WHERE id = $1")
+                    .bind(ca_id)
+                    .bind(vec![chain])
+                    .execute(&mut *c)
+                    .await?;
+                pki::activate(c, ca_id, &cert).await
+            })
+        })
+    };
+    let first: Result<(), ApiError> = activate(theirs.clone(), root.der().to_vec()).await;
+    first.unwrap();
+    let again: Result<(), ApiError> = activate(theirs.clone(), root.der().to_vec()).await;
+    assert!(
+        again.is_err(),
+        "an active authority takes no second certificate"
+    );
+
+    // Active: it issues, with a chain up to the outside root.
+    let issued = dev()
+        .post(
+            &format!("/v1/pki/authorities/{id}/certificates"),
+            json!({ "csr": req }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    let chain = chain_of(issued["chain_pem"].as_str().unwrap());
+    assert_eq!(chain.len(), 3);
+    assert_eq!(chain[2].fingerprint_sha256(), root.fingerprint_sha256());
+    cert::verify_chain(&chain, SystemTime::now()).unwrap();
 }

@@ -22,6 +22,15 @@
       html { background: #f4f4f2; color-scheme: light; }
       html[data-theme="dark"] { background: #1b1a18; color-scheme: dark; }
     </style>
+    <noscript>
+      <style>
+        /* Without JS: every code tab shows under its own label, and controls that need JS are hidden. */
+        .doc-code-tabs [data-slot="tabs-content"][data-state="inactive"] { display: block !important; }
+        .doc-code-tabs [data-slot="tabs-content"]::before { content: attr(data-label); display: block; margin: 16px 0 6px; font-weight: 600; }
+        .doc-code-tabs [data-slot="tabs-list"], .doc-search-button, .doc-version, .doc-appearance, [aria-label="Open navigation"], [data-slot="code-block-copy-button"] { display: none !important; }
+        @media (max-width: 1023px) { .doc-sidebar { display: block; padding: 16px 0; border-bottom: 1px solid var(--border); } }
+      </style>
+    </noscript>
   </head>
   <body>
     <div id="root" data-route="<!--route-->"><!--app--></div>

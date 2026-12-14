@@ -5,8 +5,6 @@ import {
   AppWindow,
   ArrowRight,
   Braces,
-  Pause,
-  Play,
   LayoutDashboard,
   Plug,
   Puzzle,
@@ -70,8 +68,7 @@ function Emblem({ id }: { id: Id }) {
   const root = useRef<HTMLDivElement>(null);
   const seen = useInView(root, { amount: 0.3 });
   const still = useReducedMotion();
-  const [paused, setPaused] = useState(false);
-  const run = seen && !still && !paused;
+  const run = seen && !still;
   return (
     <div className="emblem-wrap" ref={root}>
       <div className="emblem" aria-hidden="true" data-paused={!run || undefined}>
@@ -95,17 +92,6 @@ function Emblem({ id }: { id: Id }) {
           <Icon />
         </span>
       </div>
-      {still ? null : (
-        <Button
-          variant="outline"
-          size="icon-sm"
-          className="panel-pause"
-          aria-label={paused ? "Play the animation" : "Pause the animation"}
-          onClick={() => setPaused(!paused)}
-        >
-          {paused ? <Play /> : <Pause />}
-        </Button>
-      )}
     </div>
   );
 }

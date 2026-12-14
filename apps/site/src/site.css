@@ -77,7 +77,6 @@
   /* The name hangs under the vault, so the vault stays on the line. */
   .fan-vault strong { position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; font-size: 13px; line-height: 18px; font-weight: 600; white-space: nowrap; color: var(--foreground); }
   .fan-vault[data-open] { background: color-mix(in oklab, var(--brand) 14%, var(--card)); }
-  .fan .panel-pause { right: auto; left: 12px; }
   .fan-tools { position: relative; justify-self: stretch; padding-left: 6px; }
   .fan-tools button { display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding-right: 12px; font-size: 14px; line-height: 20px; color: var(--ink-soft); cursor: pointer; transition: color var(--duration-fast) var(--ease-out); }
   .fan-tools img { box-sizing: content-box; flex: none; width: 20px; height: 20px; padding: 5px; border: 1.5px solid var(--input); border-radius: var(--radius-md); background: #f1eee8; object-fit: contain; transition: border-color var(--duration-fast) var(--ease-out), translate var(--duration-fast) var(--ease-out); }
@@ -144,11 +143,6 @@
 
   /* A panel that holds a picture of the product, and the control that rests it */
   .panel { position: relative; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
-  .panel-pause { position: absolute; right: 12px; bottom: 12px; border-radius: var(--radius-full); }
-  /* The dial's pause stands on the dial's own corner. */
-  .collage-pause { right: 4%; bottom: 4%; }
-  /* Below 1024px the dial bleeds off the clipped hero, so its pause stays on the visible top edge. */
-  @media (max-width: 1023px) { .collage-pause { top: 0; bottom: auto; right: 0; } }
 
   /* A short list of points: a name and one sentence each */
   .points { display: grid; gap: 28px; }
@@ -612,10 +606,9 @@
   .pq-why a:hover { text-decoration: underline; text-underline-offset: 4px; }
   .pq-why a svg { width: 15px; height: 15px; }
   .pq-stage { display: grid; place-items: center; }
-  /* The orb: a canvas square; the mark is drawn inside it, at the core. */
+  /* The orb: a canvas square. */
   .pq-orb { position: relative; width: min(100%, 640px); aspect-ratio: 1; }
   .pq-orb canvas { display: block; width: 100%; height: 100%; }
-  .pq-core { position: absolute; width: 0; height: 0; overflow: hidden; visibility: hidden; }
   .pq-stage { position: relative; }
   .pq-badge { justify-self: start; border-radius: var(--radius-md); }
   .pq-badge strong { transition: color var(--duration-fast) var(--ease-out); }
@@ -840,7 +833,7 @@
 
   /* Secrets: the notes beside the list, each pinned to the part of the list it explains. */
   .annotated { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .note-pin { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 6px; vertical-align: -5px; border-radius: 999px; background: var(--brand-weak); color: var(--brand-text); }
+  .note-pin { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 6px; vertical-align: middle; position: relative; top: -0.08em; border-radius: 999px; background: var(--brand-weak); color: var(--brand-text); }
   .note-pin svg { width: 12px; height: 12px; }
   .notes { display: grid; gap: 20px; align-content: center; }
   .notes li { display: flex; align-items: flex-start; gap: 12px; }

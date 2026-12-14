@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useInView, useReducedMotion } from "motion/react";
-import { ArrowUpRight, Pause, Play } from "lucide-react";
-import { Button } from "@locksmith-hq/ui/button";
-import { Mark } from "@locksmith-hq/ui/mark";
+import { ArrowUpRight } from "lucide-react";
 import { QUANTUM } from "../content";
 
-// The orb: a shell of points on a turning sphere, lit from the upper left, with the Locksmith mark glowing at its core and
+// The orb: a shell of points on a turning sphere, lit from the upper left, and
 // three orbits around it, each carrying a post-quantum (brand) and a classical (violet) particle: two locks on every
 // key. Drawn on a canvas in true 3D, so the far side of the shell and of each orbit passes behind the sphere.
 const SHELL = 720;
@@ -35,6 +33,12 @@ const luma = (hex: string) => {
 };
 
 type Vec = readonly [number, number, number];
+// Turn a point by a yaw and a pitch: the orb leaning toward the pointer.
+const lean = ([x, y, z]: Vec, yaw: number, pitch: number): Vec => {
+  const x1 = x * Math.cos(yaw) - z * Math.sin(yaw);
+  const z1 = x * Math.sin(yaw) + z * Math.cos(yaw);
+  return [x1, y * Math.cos(pitch) + z1 * Math.sin(pitch), -y * Math.sin(pitch) + z1 * Math.cos(pitch)];
+};
 const spin = ([x, y, z]: Vec, a: number, tilt: number): Vec => {
   const x1 = x * Math.cos(a) + z * Math.sin(a);
   const z1 = -x * Math.sin(a) + z * Math.cos(a);
@@ -51,7 +55,6 @@ const onOrbit = (k: number, t: number, turn: number): Vec => {
 
 function Orb({ run }: { run: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const source = useRef<HTMLSpanElement>(null);
   const time = useRef(0);
   useEffect(() => {
     const canvas = ref.current;
@@ -59,20 +62,21 @@ function Orb({ run }: { run: boolean }) {
     if (!canvas || !ctx) return;
     let frame = 0;
     let last = performance.now();
-    // The kit's mark, copied from the page into an image with the theme's colours, to draw at the sphere's core.
-    let core: { key: string; img: HTMLImageElement } | null = null;
-    const mark = (brand: string, ink: string) => {
-      const key = brand + ink;
-      if (core?.key === key) return core.img;
-      const svg = source.current?.querySelector("svg")?.cloneNode(true) as SVGSVGElement | undefined;
-      if (!svg) return null;
-      svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-      svg.querySelectorAll(".ls-vm-bolt").forEach((b) => b.setAttribute("stroke", brand));
-      const img = new Image();
-      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.outerHTML.replaceAll("currentColor", ink))}`;
-      img.onload = () => draw();
-      core = { key, img };
-      return img;
+    // Where the pointer is over the orb (-1 to 1 each way), and how close the lean and the speed are to it.
+    const aim = { x: 0, y: 0, over: false };
+    const lean0 = { x: 0, y: 0, speed: 1 };
+    const follow = (e: PointerEvent) => {
+      const b = canvas.getBoundingClientRect();
+      const x = ((e.clientX - b.left) / b.width) * 2 - 1;
+      const y = ((e.clientY - b.top) / b.height) * 2 - 1;
+      aim.over = Math.abs(x) <= 1 && Math.abs(y) <= 1;
+      aim.x = Math.max(-1, Math.min(1, x));
+      aim.y = Math.max(-1, Math.min(1, y));
+    };
+    const leave = () => {
+      aim.over = false;
+      aim.x = 0;
+      aim.y = 0;
     };
     const draw = () => {
       const css = getComputedStyle(canvas);
@@ -90,6 +94,8 @@ function Orb({ run }: { run: boolean }) {
       const c = size / 2;
       const R = size * 0.27;
       const t = time.current;
+      // The orb leans toward the pointer: the side it points at comes forward.
+      const tilt = (v: Vec) => lean(v, -lean0.x * 0.45, lean0.y * 0.35);
       // Perspective: nearer is larger and further from the centre.
       const at = (v: Vec) => {
         const f = 1 / (1 - v[2] * 0.16);
@@ -109,7 +115,7 @@ function Orb({ run }: { run: boolean }) {
       // The light comes from the upper left and a little in front.
       const L: Vec = [-0.5, -0.6, 0.62];
       for (const p of POINTS) {
-        const v = spin(p, t * 0.18, 0.38);
+        const v = tilt(spin(p, t * 0.18, 0.38));
         const lit = Math.max(0, v[0] * L[0] + v[1] * L[1] + v[2] * L[2]);
         const [x, y, f] = at(v);
         const front = v[2] > 0;
@@ -127,8 +133,8 @@ function Orb({ run }: { run: boolean }) {
       for (const o of ORBITS) {
         // The orbit as short strokes, brighter and thicker on the near side.
         for (let k = 0; k < 160; k++) {
-          const a = onOrbit(1.62, (k / 160) * Math.PI * 2, o.turn);
-          const b = onOrbit(1.62, ((k + 0.6) / 160) * Math.PI * 2, o.turn);
+          const a = tilt(onOrbit(1.62, (k / 160) * Math.PI * 2, o.turn));
+          const b = tilt(onOrbit(1.62, ((k + 0.6) / 160) * Math.PI * 2, o.turn));
           const [x1, y1, f] = at(a);
           const [x2, y2] = at(b);
           const near = (a[2] / 1.62 + 1) / 2;
@@ -146,7 +152,7 @@ function Orb({ run }: { run: boolean }) {
           });
         }
         [brand, violet].forEach((color, n) => {
-          const v = onOrbit(1.62, t * o.speed + o.phase + n * Math.PI, o.turn);
+          const v = tilt(onOrbit(1.62, t * o.speed + o.phase + n * Math.PI, o.turn));
           const [x, y, f] = at(v);
           marks.push({
             z: v[2],
@@ -201,15 +207,6 @@ function Orb({ run }: { run: boolean }) {
           shade.addColorStop(1, fade(night, dark ? 0.85 : 0.28));
           ctx.fillStyle = shade;
           ctx.fill();
-          // The mark glows at the core, inside the glass: the near side of the shell passes in front of it.
-          const img = mark(brand, ink);
-          if (img?.complete && img.naturalWidth) {
-            const w = R * 0.66;
-            ctx.shadowColor = brand;
-            ctx.shadowBlur = 28;
-            ctx.drawImage(img, c - w / 2, c - w / 2, w, w);
-            ctx.shadowBlur = 0;
-          }
         }
         if (m === spec) {
           // A soft highlight where the light meets the near side.
@@ -228,37 +225,43 @@ function Orb({ run }: { run: boolean }) {
       ctx.globalAlpha = 1;
     };
     const tick = (now: number) => {
-      time.current += Math.min(now - last, 64) / 1000;
+      const dt = Math.min(now - last, 64) / 1000;
       last = now;
+      // Ease toward the pointer, and turn faster while it is over the orb.
+      const k = 1 - Math.exp(-dt * 4);
+      lean0.x += (aim.x - lean0.x) * k;
+      lean0.y += (aim.y - lean0.y) * k;
+      lean0.speed += ((aim.over ? 3 : 1) - lean0.speed) * k;
+      time.current += dt * lean0.speed;
       draw();
       frame = requestAnimationFrame(tick);
     };
-    if (run) frame = requestAnimationFrame((now) => ((last = now), tick(now)));
-    else draw();
+    if (run) {
+      frame = requestAnimationFrame((now) => ((last = now), tick(now)));
+      window.addEventListener("pointermove", follow, { passive: true });
+      document.documentElement.addEventListener("pointerleave", leave);
+    } else draw();
     const resize = new ResizeObserver(() => draw());
     resize.observe(canvas);
     const theme = new MutationObserver(() => draw());
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => {
       cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", follow);
+      document.documentElement.removeEventListener("pointerleave", leave);
       resize.disconnect();
       theme.disconnect();
     };
   }, [run]);
   return (
     <div className="pq-orb">
-      <canvas ref={ref} role="img" aria-label="The Locksmith mark at the core of a turning sphere, with three orbits" />
-      {/* The source of the mark drawn at the orb's core; not shown itself. */}
-      <span className="pq-core" ref={source} aria-hidden="true">
-        <Mark size={120} />
-      </span>
+      <canvas ref={ref} role="img" aria-label="A turning sphere of points, with three orbits" />
     </div>
   );
 }
 
-// Post-quantum: the promise on the left with three short reasons, the mark in its orbits on the right.
+// Post-quantum: the promise on the left with three short reasons, the turning orb on the right.
 export function Quantum() {
-  const [paused, setPaused] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const seen = useInView(stage, { amount: 0.2 });
   const still = useReducedMotion();
@@ -292,19 +295,8 @@ export function Quantum() {
             ))}
           </p>
         </div>
-        <div className="main pq-stage" ref={stage} data-paused={paused || !seen || undefined}>
-          <Orb run={!paused && seen && !still} />
-          {still ? null : (
-            <Button
-              variant="outline"
-              size="icon-sm"
-              className="panel-pause"
-              aria-label={paused ? "Play the animation" : "Pause the animation"}
-              onClick={() => setPaused(!paused)}
-            >
-              {paused ? <Play /> : <Pause />}
-            </Button>
-          )}
+        <div className="main pq-stage" ref={stage} data-paused={!seen || undefined}>
+          <Orb run={seen && !still} />
         </div>
       </div>
     </section>

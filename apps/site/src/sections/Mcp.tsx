@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useInView, useReducedMotion } from "motion/react";
+import { useInView } from "motion/react";
 import type { CSSProperties } from "react";
-import { Ban, Bot, KeyRound, Pause, Play, ShieldCheck, ShieldX } from "lucide-react";
-import { Button } from "@locksmith-hq/ui/button";
+import { Ban, Bot, KeyRound, ShieldCheck, ShieldX } from "lucide-react";
 import { Label } from "@locksmith-hq/ui/label";
 import { Mark } from "@locksmith-hq/ui/mark";
 import { Switch } from "@locksmith-hq/ui/switch";
@@ -19,9 +18,7 @@ const ROW = 44;
 function Fan(props: { pick: Tool; shut: readonly string[]; onPick: (t: Tool) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const [[w, h], setBox] = useState([520, TOOLS.length * ROW + 32]);
-  const [paused, setPaused] = useState(false);
   const seen = useInView(root, { amount: 0.2 });
-  const still = useReducedMotion();
   useEffect(() => {
     const el = root.current!;
     const seen = new ResizeObserver(() => setBox([el.clientWidth, el.clientHeight]));
@@ -37,7 +34,7 @@ function Fan(props: { pick: Tool; shut: readonly string[]; onPick: (t: Tool) => 
     mid = (v1 + t) / 2;
   const open = !props.shut.includes(props.pick.id);
   return (
-    <div className="fan" ref={root} data-paused={paused || !seen || undefined}>
+    <div className="fan" ref={root} data-paused={!seen || undefined}>
       <svg viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
         <path className="fan-rail" d={`M${a} ${cy}H${v0}`} />
         <path className="fan-pulse" data-agent d={`M${a} ${cy}H${v0}`} pathLength={100} />
@@ -77,17 +74,6 @@ function Fan(props: { pick: Tool; shut: readonly string[]; onPick: (t: Tool) => 
           </li>
         ))}
       </ul>
-      {still ? null : (
-        <Button
-          variant="outline"
-          size="icon-sm"
-          className="panel-pause"
-          aria-label={paused ? "Play the animation" : "Pause the animation"}
-          onClick={() => setPaused(!paused)}
-        >
-          {paused ? <Play /> : <Pause />}
-        </Button>
-      )}
     </div>
   );
 }

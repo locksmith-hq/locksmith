@@ -131,3 +131,112 @@ async fn deleting_a_secret_lists_its_uses_first_and_tells_owners_and_admins() {
         .body;
     assert_eq!(fixed["status"], "active", "{fixed}");
 }
+
+/// Every kind of use is found by its own match, and what has expired or been revoked is left out.
+#[tokio::test]
+async fn usages_find_every_kind_and_skip_what_no_longer_works() {
+    let check = Arc::new(FakeCheck::default());
+    let w = world_checked(check).await;
+    let x = workspace(&w, "every-use").await;
+    let [s1, _, _] = x.secrets;
+    member(&w, x.id, "adam", "admin").await;
+    let path = path_of(&w, s1).await;
+    {
+        let mut c = w.pg.admin().await;
+        let (org, project, env): (Uuid, Uuid, Uuid) =
+            sql::query_as("SELECT org_id, project_id, environment_id FROM secrets WHERE id = $1")
+                .bind(s1)
+                .fetch_one(&mut c)
+                .await
+                .unwrap();
+        let user: Uuid =
+            sql::query_scalar("SELECT user_id FROM memberships WHERE org_id = $1 LIMIT 1")
+                .bind(org)
+                .fetch_one(&mut c)
+                .await
+                .unwrap();
+        let mut run = async |q: &str| {
+            sql::query(sqlx_core::sql_str::AssertSqlSafe(q.to_owned()))
+                .bind(org)
+                .bind(project)
+                .bind(env)
+                .bind(s1)
+                .bind(user)
+                .execute(&mut c)
+                .await
+                .unwrap_or_else(|e| panic!("{q}: {e}"));
+        };
+        run(
+            "INSERT INTO gateway_binding_defs (org_id, kind, name, spec) \
+             SELECT $1, 'http', 'deploy-bot', jsonb_build_object('secret_id', $4::text) \
+             WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL AND $5::uuid IS NOT NULL",
+        )
+        .await;
+        run("INSERT INTO integration_connections (org_id, project_id, name, provider, auth_method, credentials) \
+             SELECT $1, $2, 'Vercel', 'vercel', 'token', jsonb_build_object('token', jsonb_build_object('secret_id', $4::text)) \
+             WHERE $3::uuid IS NOT NULL AND $5::uuid IS NOT NULL")
+            .await;
+        for (name, expires) in [
+            ("live-agent", "NULL"),
+            ("old-agent", "now() - interval '1 day'"),
+        ] {
+            run(&format!(
+                "WITH a AS (INSERT INTO agents (org_id, name, enrollment_hash) \
+                   SELECT $1, '{name}', '$argon2id$x' WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL \
+                   AND $5::uuid IS NOT NULL RETURNING id) \
+                 INSERT INTO agent_grants (org_id, agent_id, secret_id, expires_at) SELECT $1, id, $4, {expires} FROM a"
+            ))
+            .await;
+        }
+        run("INSERT INTO access_grants (org_id, project_id, environment_id, secret_id, user_id, expires_at) \
+             SELECT $1, $2, $3, $4, user_id, now() - interval '1 day' FROM memberships \
+             WHERE org_id = $1 AND user_id <> $5 LIMIT 1")
+            .await;
+        run(
+            "INSERT INTO access_grants (org_id, project_id, environment_id, secret_id, user_id) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .await;
+        for (label, revoked) in [("For the auditor", "NULL"), ("Revoked link", "now()")] {
+            run(&format!(
+                "INSERT INTO secret_shares (org_id, project_id, environment_id, secret_id, bind_id, lookup_hash, label, \
+                   version, link_public_key, ciphertext, max_views, expires_at, revoked_at) \
+                 SELECT $1, $2, $3, $4, $4, sha256(convert_to('{label}', 'UTF8')), '{label}', 1, \
+                   decode(repeat('00', 1216), 'hex'), decode(repeat('00', 48), 'hex'), 1, \
+                   now() + interval '1 day', {revoked} WHERE $5::uuid IS NOT NULL"
+            ))
+            .await;
+        }
+    }
+    let seen = as_in(&w, "adam", x.id)
+        .get(&format!("{path}/usages"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let got: Vec<(String, String, bool)> = seen["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["kind"].as_str().unwrap().to_owned(),
+                i["name"].as_str().unwrap().to_owned(),
+                i["breaks"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    let want = [
+        ("binding", "deploy-bot", true),
+        ("integration", "Vercel", true),
+        ("agent_grant", "live-agent", false),
+        ("access_grant", "A user", false),
+        ("share", "For the auditor", false),
+    ];
+    assert_eq!(got.len(), want.len(), "{seen}");
+    for (k, n, b) in want {
+        assert!(
+            got.contains(&(k.to_owned(), n.to_owned(), b)),
+            "missing {k} {n}: {seen}"
+        );
+    }
+}

@@ -136,6 +136,8 @@
   .panel-pause { position: absolute; right: 12px; bottom: 12px; border-radius: var(--radius-full); }
   /* The dial's pause stands on the dial's own corner. */
   .collage-pause { right: 4%; bottom: 4%; }
+  /* Below 1024px the dial bleeds off the clipped hero, so its pause stays on the visible top edge. */
+  @media (max-width: 1023px) { .collage-pause { top: 0; bottom: auto; right: 0; } }
   /* Registration corners, as on a drawing: the top left and the bottom right of every product picture. */
   .panel::before, .panel::after, .app-corners::before, .app-corners::after { content: ""; position: absolute; z-index: 1; width: 14px; height: 14px; border: 0 solid var(--brand); pointer-events: none; }
   .panel::before, .app-corners::before { left: -1px; top: -1px; border-width: 2px 0 0 2px; border-top-left-radius: 8px; }

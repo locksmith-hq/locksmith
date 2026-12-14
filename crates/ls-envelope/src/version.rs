@@ -26,7 +26,7 @@ impl DataKey {
     fn generate() -> Result<Self, EnvelopeError> {
         let key = SecretKey32::random().map_err(|_| EnvelopeError::Seal)?;
         let mut id = [0u8; 16];
-        getrandom::getrandom(&mut id).map_err(|_| EnvelopeError::Seal)?;
+        getrandom::fill(&mut id).map_err(|_| EnvelopeError::Seal)?;
         Ok(Self { id: KeyId(id), key })
     }
 
@@ -124,7 +124,7 @@ mod kat {
         let header = Header::v1(dek.id).encode();
         let ct = aes_gcm::Aes256Gcm::new(dek.expose().into())
             .encrypt(
-                aes_gcm::Nonce::from_slice(&nonce),
+                &nonce.into(),
                 Payload {
                     msg: plaintext,
                     aad: header::aad(&header, binding).as_bytes(),

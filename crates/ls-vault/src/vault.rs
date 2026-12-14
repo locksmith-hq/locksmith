@@ -127,7 +127,7 @@ fn now() -> i64 {
 
 fn rand<const N: usize>() -> Result<[u8; N]> {
     let mut b = [0u8; N];
-    getrandom::getrandom(&mut b).map_err(|_| CryptoError::Rng)?;
+    getrandom::fill(&mut b).map_err(|_| CryptoError::Rng)?;
     Ok(b)
 }
 

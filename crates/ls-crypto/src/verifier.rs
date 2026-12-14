@@ -6,7 +6,7 @@
 //! Argon2id option (m=19 MiB, t=2, p=1) rather than the vault's passphrase floor
 //! ([`crate::kdf::KdfParams::MINIMUM`]): an unauthenticated exchange endpoint runs it per call.
 
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::{PasswordHash, PasswordHasher, PasswordVerifier};
 
 use crate::CryptoError;
 use crate::kdf::{ARGON2_ALG, ARGON2_VERSION, KdfParams};
@@ -28,9 +28,8 @@ fn hasher(params: KdfParams) -> Result<argon2::Argon2<'static>, CryptoError> {
 /// string. The string holds no part of the secret.
 pub fn hash_bearer_secret(secret: &[u8]) -> Result<String, CryptoError> {
     let salt = crate::random_bytes::<16>()?;
-    let salt = SaltString::encode_b64(&salt).map_err(|e| CryptoError::Params(e.to_string()))?;
     let hash = hasher(BEARER_PARAMS)?
-        .hash_password(secret, &salt)
+        .hash_password_with_salt(secret, &salt)
         .map_err(|e| CryptoError::Params(e.to_string()))?;
     Ok(hash.to_string())
 }
@@ -85,13 +84,13 @@ mod tests {
         assert!(!verify_bearer_secret(b"x", ""));
         assert!(!verify_bearer_secret(b"x", "not a phc string"));
         // The same secret hashed with argon2i, and with argon2id below the cost floor.
-        let salt = SaltString::encode_b64(&[7u8; 16]).unwrap();
+        let salt = [7u8; 16];
         let argon2i = argon2::Argon2::new(
             argon2::Algorithm::Argon2i,
             ARGON2_VERSION,
             argon2::Params::new(BEARER_PARAMS.m_kib, 2, 1, None).unwrap(),
         )
-        .hash_password(b"x", &salt)
+        .hash_password_with_salt(b"x", &salt)
         .unwrap()
         .to_string();
         assert!(!verify_bearer_secret(b"x", &argon2i));
@@ -101,7 +100,7 @@ mod tests {
             p: 1,
         })
         .unwrap()
-        .hash_password(b"x", &salt)
+        .hash_password_with_salt(b"x", &salt)
         .unwrap()
         .to_string();
         assert!(!verify_bearer_secret(b"x", &weak));

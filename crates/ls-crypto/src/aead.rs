@@ -1,8 +1,8 @@
 //! AES-256-GCM with random 96-bit nonces and canonical, length-prefixed associated data.
 
 use crate::{CryptoError, SecretBytes, SecretKey32};
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
 
 pub const SCHEMA: &[u8] = b"v6";
 
@@ -66,7 +66,7 @@ pub fn seal(key: &SecretKey32, plaintext: &[u8], aad: &Aad) -> Result<Sealed, Cr
     let nonce = crate::random_bytes::<12>()?;
     let ct = Aes256Gcm::new(key.expose().into())
         .encrypt(
-            Nonce::from_slice(&nonce),
+            &nonce.into(),
             Payload {
                 msg: plaintext,
                 aad: aad.as_bytes(),
@@ -79,7 +79,7 @@ pub fn seal(key: &SecretKey32, plaintext: &[u8], aad: &Aad) -> Result<Sealed, Cr
 pub fn open(key: &SecretKey32, sealed: &Sealed, aad: &Aad) -> Result<SecretBytes, CryptoError> {
     Aes256Gcm::new(key.expose().into())
         .decrypt(
-            Nonce::from_slice(&sealed.nonce),
+            &sealed.nonce.into(),
             Payload {
                 msg: &sealed.ct,
                 aad: aad.as_bytes(),

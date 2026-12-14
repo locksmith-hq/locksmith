@@ -48,7 +48,7 @@ impl KeyWrapper for FakeKms {
             .encode()
             .to_vec();
         let mut rest = vec![0u8; 60];
-        getrandom::getrandom(&mut rest).unwrap();
+        getrandom::fill(&mut rest).unwrap();
         blob.extend_from_slice(&rest);
         self.0.lock().unwrap().insert(blob.clone(), *dek.expose());
         WrappedDek::from_bytes(blob)

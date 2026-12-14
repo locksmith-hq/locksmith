@@ -38,13 +38,24 @@ type Dot = {
 };
 // Dust: free points drifting across the whole hero, behind the words and the mark, never part of the mark.
 const DUST = Array.from({ length: 420 }, () => ({
-  // Most of the dust is on the right, where the mark forms.
-  fx: Math.pow(Math.random(), 0.5),
+  // Uniform here; `across` places it (mostly on the right, or around the middle on a phone).
+  fx: Math.random(),
   fy: Math.random(),
   speed: 0.004 + Math.random() * 0.01,
   seed: Math.random() * Math.PI * 2,
   size: 1 + Math.random() * 1.4,
 }));
+
+// A phone stacks the hero, so the mark sits in the middle: the points gather round it there instead of on the right.
+const PHONE = 640;
+/** Where a uniform `u` lands across the hero: leaning right by `lean` on a wide screen, around the middle on a phone. */
+const across = (u: number, w: number, lean: number) => (w < PHONE ? around(u, 0.5) : Math.pow(u, lean));
+/** A uniform `u` pulled toward `c`, most points near it and a few out to either edge. */
+const around = (u: number, c: number) => {
+  const s = 2 * u - 1;
+  const k = Math.sign(s) * Math.pow(Math.abs(s), 1.8);
+  return c + k * (k < 0 ? c : 1 - c);
+};
 
 function sample(open: boolean): Target[] {
   const N = 240;
@@ -116,7 +127,7 @@ export function Particles({ open, anchor }: { open: boolean; anchor: RefObject<H
             vy: 0,
             t,
             seed: Math.random() * Math.PI * 2,
-            fx: Math.pow(Math.random(), 0.25), // the scatter covers the whole hero but leans right, toward the mark
+            fx: Math.random(), // uniform; placed toward the mark when drawn
             fy: Math.random(),
             fresh: true,
           };
@@ -175,6 +186,10 @@ export function Particles({ open, anchor }: { open: boolean; anchor: RefObject<H
     const offY = vr.top - cr.top + (vr.width * (1 - MARK)) / 2;
     const toX = (fx: number) => (fx * w - offX) / unit;
     const toY = (fy: number) => (fy * h - offY) / unit;
+    // The scatter covers the whole hero but leans toward the mark: to the right, or on a phone round its middle,
+    // with some above and below it.
+    const cy = (vr.top - cr.top + vr.height / 2) / h;
+    const phone = w < PHONE;
     const px = (pointer.x - offX) / unit;
     const py = (pointer.y - offY) / unit;
 
@@ -186,8 +201,8 @@ export function Particles({ open, anchor }: { open: boolean; anchor: RefObject<H
     const size = Math.max(1.2, STEP * unit * 0.62);
     for (const d of dots.current) {
       // In the burst every dot flies to its own place anywhere in the picture.
-      const sx = toX(d.fx + 0.04 * Math.sin(t * 0.35 + d.seed));
-      const sy = toY(d.fy + 0.04 * Math.cos(t * 0.3 + d.seed * 1.7));
+      const sx = toX(across(d.fx, w, 0.25) + 0.04 * Math.sin(t * 0.35 + d.seed));
+      const sy = toY((phone ? around(d.fy, cy) : d.fy) + 0.04 * Math.cos(t * 0.3 + d.seed * 1.7));
       if (d.fresh) {
         d.fresh = false;
         d.x = sx;
@@ -231,7 +246,7 @@ export function HeroDust() {
   useScene(ref, ({ ctx, w, h, t, colors }) => {
     ctx.fillStyle = colors.ink;
     for (const d of DUST) {
-      const fx = d.fx + 0.01 * Math.sin(t * 0.2 + d.seed); // it drifts up, not across, so it stays on the right
+      const fx = across(d.fx, w, 0.5) + 0.01 * Math.sin(t * 0.2 + d.seed); // it drifts up, not across
       const fy = (d.fy - t * d.speed * 0.6 + 1) % 1;
       ctx.globalAlpha = 0.32 + 0.16 * Math.sin(t * 1.3 + d.seed);
       ctx.fillRect(fx * w, fy * h + Math.sin(t * 0.7 + d.seed) * 6, d.size, d.size);

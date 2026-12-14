@@ -1,8 +1,9 @@
 //! Certificates: a workspace's own certificate authorities, post-quantum by default.
 //!
 //! - An authority is a root (it signs itself), an intermediate (a root or another intermediate of the workspace
-//!   signs it) or, on a paid plan, an authority an outside root certifies (the routes live in the paid build; the
-//!   mechanics are here: [`make_external`], [`activate_external`]). Every key is ML-DSA-65 unless asked otherwise:
+//!   signs it) or, on a paid plan, an authority an outside root certifies. That one is not in this build: the paid
+//!   build makes it from the building blocks below ([`provision_key`], [`insert_authority`], [`activate`],
+//!   [`read_authority`]), which roots and intermediates use too. Every key is ML-DSA-65 unless asked otherwise:
 //!   ML-DSA-44 or ML-DSA-87, composite ML-DSA-65 + ECDSA P-256 for a migration, or plain ECDSA P-256 for clients
 //!   that cannot read post-quantum signatures yet.
 //! - Keys never reach this API ([`crate::pki`]): the core makes them and signs roots; the gateway signs everything
@@ -29,8 +30,7 @@ use ls_pki::crl::Reason;
 use ls_pki::csr::Csr;
 use ls_pki::name::{AltNames, DnsConstraints, Subject};
 use ls_pki::wire::{
-    self, CertificateSpec, CrlSpec, Issuance, IssuingCa, ProvisionRequest, RequestSpec,
-    RevokedSpec, RootSpec,
+    self, CertificateSpec, CrlSpec, Issuance, IssuingCa, ProvisionRequest, RevokedSpec, RootSpec,
 };
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
@@ -49,7 +49,8 @@ use crate::problem::{ApiError, Kind};
 use crate::public_id::Kind as Pid;
 
 /// The uuid of the row a public id names, in the caller's workspace (`404` otherwise).
-async fn resolve(
+/// An authority's or certificate's public id, as this workspace's internal id.
+pub async fn resolve(
     state: &AppState,
     org: OrgBinding,
     kind: Pid,
@@ -77,7 +78,7 @@ const ISSUANCE_WINDOW_SECS: f64 = 60.0;
 const BACKDATE_SECS: i64 = 60;
 const MAX_NAME_CHARS: usize = 100;
 /// The most intermediates an authority may allow below it (the table's own limit).
-const MAX_PATH_LEN: u8 = 10;
+pub const MAX_PATH_LEN: u8 = 10;
 const MAX_LIST: i64 = 500;
 
 /// A certificate authority. Its key is never here; its certificate is public.
@@ -155,7 +156,8 @@ pub struct NewSubject {
 }
 
 impl NewSubject {
-    fn subject(&self) -> Subject {
+    /// The subject these fields name, the common name trimmed.
+    pub fn subject(&self) -> Subject {
         Subject {
             common_name: self.common_name.trim().to_owned(),
             organization: self.organization.clone(),
@@ -337,7 +339,8 @@ fn require_manager(org: &OrgBinding) -> Result<(), ApiError> {
     }
 }
 
-fn invalid(e: ls_pki::Error) -> ApiError {
+/// A certificate library refusal, as a validation error.
+pub fn invalid(e: ls_pki::Error) -> ApiError {
     match e {
         ls_pki::Error::Invalid(why) => ApiError::validation(why),
         ls_pki::Error::NotPermitted(why) => ApiError::validation(format!("not permitted: {why}")),
@@ -345,7 +348,8 @@ fn invalid(e: ls_pki::Error) -> ApiError {
     }
 }
 
-fn unavailable(e: PkiError) -> ApiError {
+/// The core or the gateway failed: logged, and answered as unavailable.
+pub fn unavailable(e: PkiError) -> ApiError {
     tracing::warn!(reason = e.reason(), "certificate authority service failed");
     ApiError::new(
         Kind::Unavailable,
@@ -371,7 +375,24 @@ fn ca_signer(state: &AppState) -> Result<std::sync::Arc<dyn clients::CaSigner>, 
     })
 }
 
-fn algorithm(input: Option<&str>) -> Result<Algorithm, ApiError> {
+/// Ask the core for an authority's key (and its self-signed certificate or certificate request, as `request` says),
+/// and check its answer.
+pub async fn provision_key(
+    state: &AppState,
+    request: &ProvisionRequest,
+) -> Result<clients::NewCaKey, ApiError> {
+    let answer = ca_keys(state)?
+        .provision(request.clone())
+        .await
+        .map_err(|e| match e {
+            PkiError::Refused => ApiError::validation("the core refused this authority's details"),
+            e => unavailable(e),
+        })?;
+    clients::checked(request, answer).map_err(unavailable)
+}
+
+/// The algorithm asked for, ML-DSA-65 when none is.
+pub fn algorithm(input: Option<&str>) -> Result<Algorithm, ApiError> {
     match input {
         None => Ok(Algorithm::default()),
         Some(a) => Algorithm::from_key(a.trim()).ok_or_else(|| {
@@ -382,7 +403,8 @@ fn algorithm(input: Option<&str>) -> Result<Algorithm, ApiError> {
     }
 }
 
-fn check_name(name: &str) -> Result<String, ApiError> {
+/// An authority's name: 1 to 100 characters, no control characters, trimmed.
+pub fn check_name(name: &str) -> Result<String, ApiError> {
     let name = name.trim();
     if name.is_empty()
         || name.chars().count() > MAX_NAME_CHARS
@@ -467,7 +489,8 @@ fn authority_of(r: &PgRow) -> Result<Authority, ApiError> {
     })
 }
 
-async fn read_authority(c: &mut PgConnection, id: Uuid) -> Result<Authority, ApiError> {
+/// One authority of the workspace the connection is bound to.
+pub async fn read_authority(c: &mut PgConnection, id: Uuid) -> Result<Authority, ApiError> {
     let row = sql::query(concat!(
         "SELECT ",
         ca_cols!(),
@@ -644,7 +667,8 @@ pub async fn create_authority(
     if input.path_len.is_some_and(|n| n > MAX_PATH_LEN) {
         return Err(ApiError::validation("`path_len` must be between 0 and 10"));
     }
-    let keys = ca_keys(&state)?;
+    // Fail before any work when there is no core to make the key.
+    ca_keys(&state)?;
     let now = OffsetDateTime::now_utc()
         .replace_nanosecond(0)
         .unwrap_or_else(|_| OffsetDateTime::now_utc());
@@ -709,11 +733,7 @@ pub async fn create_authority(
         {
             return Err(ApiError::validation("a root lives at most 25 years"));
         }
-        let answer = keys.provision(request.clone()).await.map_err(|e| match e {
-            PkiError::Refused => ApiError::validation("the core refused this authority's details"),
-            e => unavailable(e),
-        })?;
-        let key = clients::checked(&request, answer).map_err(unavailable)?;
+        let key = provision_key(&state, &request).await?;
         let cert = key
             .certificate
             .clone()
@@ -783,11 +803,7 @@ pub async fn create_authority(
         self_sign: None,
         request: None,
     };
-    let answer = keys.provision(request.clone()).await.map_err(|e| match e {
-        PkiError::Refused => ApiError::validation("the core refused this authority's details"),
-        e => unavailable(e),
-    })?;
-    let key = clients::checked(&request, answer).map_err(unavailable)?;
+    let key = provision_key(&state, &request).await?;
     use der::Decode as _;
     let spki = spki::SubjectPublicKeyInfoOwned::from_der(&key.public_key)
         .map_err(|_| unavailable(PkiError::Malformed))?;
@@ -877,7 +893,9 @@ pub async fn create_authority(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn insert_authority(
+/// Store a new authority with the key the core made. With no certificate it is `pending`; a key that came with a
+/// certificate request is marked as one an outside root certifies.
+pub async fn insert_authority(
     c: &mut PgConnection,
     user: Option<Uuid>,
     org_id: Uuid,
@@ -944,7 +962,11 @@ async fn insert_authority(
 }
 
 /// A pending authority takes its certificate and becomes active.
-async fn activate(c: &mut PgConnection, ca_id: Uuid, cert: &Certificate) -> Result<(), ApiError> {
+pub async fn activate(
+    c: &mut PgConnection,
+    ca_id: Uuid,
+    cert: &Certificate,
+) -> Result<(), ApiError> {
     let (nb, na) = cert.validity();
     let n = sql::query(
         "UPDATE certificate_authorities SET certificate = $2, subject = $3, not_before = $4, not_after = $5, \
@@ -1124,180 +1146,6 @@ pub async fn authority_chain(
         .await?;
     let pem: String = s.chain.iter().map(Certificate::to_pem).collect();
     Ok(pem_response("application/pem-certificate-chain", pem))
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Authorities an outside root certifies: the paid build's routes call these after its plan check.
-
-/// Make an authority an outside root will certify: the core makes its key and signs a certificate request with it.
-/// It stays `pending` until [`activate_external`] gives it the certificate the outside root signed.
-pub async fn make_external(
-    state: &AppState,
-    org: OrgBinding,
-    name: &str,
-    algorithm_key: Option<&str>,
-    subject: &NewSubject,
-) -> Result<Authority, ApiError> {
-    require_manager(&org)?;
-    let name = check_name(name)?;
-    let alg = algorithm(algorithm_key)?;
-    let subject = subject.subject();
-    subject.to_name().map_err(invalid)?;
-    let keys = ca_keys(state)?;
-    let org_id = org.org_id;
-    let actor = org.actor();
-    let user = org.user;
-    let ca_id = Uuid::now_v7();
-    let request = ProvisionRequest {
-        org_id,
-        ca_id,
-        algorithm: alg,
-        self_sign: None,
-        request: Some(RequestSpec {
-            subject: subject.clone(),
-        }),
-    };
-    let answer = keys.provision(request.clone()).await.map_err(|e| match e {
-        PkiError::Refused => ApiError::validation("the core refused this authority's details"),
-        e => unavailable(e),
-    })?;
-    let key = clients::checked(&request, answer).map_err(unavailable)?;
-    let shown = subject
-        .to_name()
-        .map(|n| ls_pki::name::display(&n))
-        .unwrap_or_default();
-    state
-        .db()
-        .with_org(org, move |c| {
-            Box::pin(async move {
-                insert_authority(
-                    c,
-                    user,
-                    org_id,
-                    ca_id,
-                    &name,
-                    None,
-                    alg,
-                    &key,
-                    None,
-                    &[],
-                    &DnsConstraints::default(),
-                    None,
-                    None,
-                )
-                .await?;
-                sql::query("UPDATE certificate_authorities SET subject = $2 WHERE id = $1")
-                    .bind(ca_id)
-                    .bind(shown)
-                    .execute(&mut *c)
-                    .await?;
-                let facts = AuthorityFacts {
-                    org_id,
-                    ca_id,
-                    parent_id: None,
-                    algorithm: alg,
-                };
-                audit::append(c, org_id, &audit::authority_created(actor, &facts)).await?;
-                read_authority(c, ca_id).await
-            })
-        })
-        .await
-}
-
-/// Give a pending external authority the certificate its outside root signed, and the chain above it (PEM, the
-/// issuer first). The certificate must be for this authority's key, be an authority's, and verify up the chain.
-pub async fn activate_external(
-    state: &AppState,
-    org: OrgBinding,
-    ca_ref: &str,
-    certificate_pem: &str,
-    chain_pem: &str,
-) -> Result<Authority, ApiError> {
-    require_manager(&org)?;
-    let ca_id = resolve(state, org, Pid::CertificateAuthority, ca_ref).await?;
-    let cert = Certificate::from_pem(certificate_pem)
-        .map_err(|_| ApiError::validation("`certificate` is not a PEM certificate"))?;
-    let above = ls_pki::pem::split_blocks(chain_pem)
-        .iter()
-        .map(|p| Certificate::from_pem(p))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| {
-            ApiError::validation("`chain` holds something that is not a PEM certificate")
-        })?;
-    if above.is_empty() || above.len() > 8 {
-        return Err(ApiError::validation(
-            "`chain` must hold the outside root and any authorities between (1 to 8)",
-        ));
-    }
-    if !cert.is_ca() {
-        return Err(ApiError::validation(
-            "the certificate is not an authority's (basic constraints CA:TRUE)",
-        ));
-    }
-    let mut full = vec![cert.clone()];
-    full.extend(above.iter().cloned());
-    ls_pki::cert::verify_chain(&full, SystemTime::now())
-        .map_err(|e| ApiError::validation(format!("the chain does not verify: {e}")))?;
-    let org_id = org.org_id;
-    let actor = org.actor();
-    state
-        .db()
-        .with_org(org, move |c| {
-            Box::pin(async move {
-                let row = sql::query(
-                    "SELECT public_key, algorithm, external, status FROM certificate_authorities WHERE id = $1 FOR UPDATE",
-                )
-                .bind(ca_id)
-                .fetch_optional(&mut *c)
-                .await?
-                .ok_or_else(ApiError::not_found)?;
-                let external: bool = row.try_get("external")?;
-                let status: String = row.try_get("status")?;
-                if !external || status != "pending" {
-                    return Err(ApiError::conflict("this authority is not waiting for a certificate"));
-                }
-                let public: Vec<u8> = row.try_get("public_key")?;
-                use der::Encode as _;
-                let theirs = cert.subject_public_key_info().to_der().map_err(|_| ApiError::validation("bad key"))?;
-                if public != theirs {
-                    return Err(ApiError::validation("the certificate is not for this authority's key"));
-                }
-                let chain: Vec<Vec<u8>> = above.iter().map(|c| c.der().to_vec()).collect();
-                let constraints = cert
-                    .name_constraints()
-                    .ok()
-                    .flatten()
-                    .and_then(|nc| DnsConstraints::from_extension(&nc).ok())
-                    .unwrap_or_default();
-                let path_len = cert.basic_constraints().ok().flatten().and_then(|b| b.path_len_constraint).map(i32::from);
-                if path_len.is_some_and(|n| n > i32::from(MAX_PATH_LEN)) {
-                    return Err(ApiError::validation(
-                        "the certificate allows more than 10 intermediates below it; Locksmith keeps to 10",
-                    ));
-                }
-                sql::query(
-                    "UPDATE certificate_authorities SET chain = $2, path_len = $3, name_constraints = $4::text::jsonb \
-                     WHERE id = $1",
-                )
-                .bind(ca_id)
-                .bind(&chain)
-                .bind(path_len)
-                .bind(serde_json::to_string(&constraints).unwrap_or_else(|_| "{}".into()))
-                .execute(&mut *c)
-                .await?;
-                activate(c, ca_id, &cert).await?;
-                let alg: String = row.try_get("algorithm")?;
-                let facts = AuthorityFacts {
-                    org_id,
-                    ca_id,
-                    parent_id: None,
-                    algorithm: Algorithm::from_key(&alg).unwrap_or_default(),
-                };
-                audit::append(c, org_id, &audit::authority_activated(actor, &facts)).await?;
-                read_authority(c, ca_id).await
-            })
-        })
-        .await
 }
 
 // ---------------------------------------------------------------------------------------------------------------

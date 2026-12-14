@@ -744,9 +744,10 @@ async fn exchange(t: &Team, client_id: &str, code: &str, verifier: &str) -> comm
 }
 
 /// A person's agents end with their membership: once removed from the workspace (by an owner, or
-/// by their company's directory), the gateway refuses every agent they connected, none of them
-/// gets a new token, and a code they approved before leaving is refused, even with grants still on
-/// record. A service agent they registered keeps working.
+/// by their company's directory), every agent they connected is deleted (owner decision
+/// 2026-12-14), the gateway keeps refusing them as removed while a token minted before can still
+/// verify, none of them gets a new token, and a code they approved before leaving is refused. A
+/// service agent they registered keeps working. Adding them back does not bring the agents back.
 #[tokio::test]
 async fn removing_a_member_ends_the_agents_they_connected() {
     let t = Team::new().await;
@@ -792,12 +793,18 @@ async fn removing_a_member_ends_the_agents_they_connected() {
     assert_eq!(r.body["error"], "invalid_grant");
     assert!(!t.blocked_agents().await.contains(&service));
 
-    // Back as a member, his agents work again (a block of its own stays an owner's call).
+    // Back as a member, his old agents stay gone: no token for them, and he connects again.
     t.w.plant(t.org, t.bob, "member").await;
-    assert!(t.blocked_agents().await.is_empty());
-    assert!(t.removed_agents().await.is_empty());
-    refresh_once().await.expect(StatusCode::OK);
-    exchange(&t, &later_client, &later_code, &later_verifier)
+    assert_eq!(t.removed_agents().await, his);
+    let r = refresh_once().await.expect(StatusCode::BAD_REQUEST);
+    assert_eq!(r.body["error"], "invalid_grant");
+    let r = exchange(&t, &later_client, &later_code, &later_verifier)
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    assert_eq!(r.body["error"], "invalid_grant");
+    let (client_id, code, verifier, fresh) = approve(&t, "bob").await;
+    exchange(&t, &client_id, &code, &verifier)
         .await
         .expect(StatusCode::OK);
+    assert!(!t.blocked_agents().await.contains(&fresh));
 }

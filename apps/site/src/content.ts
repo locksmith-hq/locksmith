@@ -56,7 +56,7 @@ export const AGENTS = [
  */
 export const WHY = {
   title: "Agents hold more of your keys every day",
-  lead: "People trust agents with work that needs secrets: pushing code, calling APIs, touching production. Today nothing shows what an agent did with a key, or proves it never read it.",
+  lead: "Your data is what your business runs on, and you need to know it is safe. As agents take on more of the work, they need one place that governs them: each agent gets exactly the access its task needs, and the key stays in Locksmith, not on the agent's machine and not on the laptop of the person who started it.",
   reasons: [
     {
       name: "No proof an agent left the key alone",

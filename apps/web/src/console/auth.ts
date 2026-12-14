@@ -108,11 +108,6 @@ interface AuthConfig {
   navigate?: (url: string) => void;
   /** The API's fetch; injectable for tests. */
   fetch?: typeof fetch;
-  /**
-   * Called once when recording the sign-in has to wait for the API to start (an on-demand database resuming), so
-   * the page can say why it takes a while.
-   */
-  onWaiting?: () => void;
   /** Waits between tries and reads the clock; injectable for tests. */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -291,7 +286,6 @@ export function createAuth(cfg: AuthConfig): AuthService {
       const r = await api("/v1/auth/sign-in", token);
       if (r.status !== 503) return r;
       if (now() >= until) return undefined;
-      if (tries === 1) cfg.onWaiting?.();
       await sleep(Math.min(1000 * tries, 5000));
     }
   };

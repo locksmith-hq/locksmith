@@ -85,13 +85,6 @@ async function open(): Promise<boolean> {
     apiBase: base,
     providers: parseProviders(setting("VITE_OIDC_PROVIDERS")),
     singleSignOn: hasSingleSignOn,
-    // An on-demand database may be waking up: say why the sign-in takes a while.
-    onWaiting: () =>
-      root.render(
-        <Loader fill label="Signing in">
-          Starting Locksmith. This can take up to a minute.
-        </Loader>,
-      ),
   });
   // An invite link's page names the address it is for and hands it to the issuer's page (no sign-in needed to ask).
   const inviteToken = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];

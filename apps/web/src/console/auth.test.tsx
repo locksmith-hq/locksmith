@@ -114,7 +114,6 @@ test("a rejected sign-in call leaves the user signed out", async () => {
 function waking(answers: (Response | Error)[]) {
   let clock = 0;
   const waits: number[] = [];
-  const onWaiting = vi.fn();
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === "/v1/auth/sign-in" && init?.method === "POST") {
       const a = (answers.length > 1 ? answers.shift() : answers[0])!;
@@ -134,23 +133,21 @@ function waking(answers: (Response | Error)[]) {
     clientId: "locksmith-web",
     redirectUri: "http://localhost:3000/",
     navigate: (u) => nav.push(u),
-    onWaiting,
     now: () => clock,
     sleep: async (ms) => {
       waits.push(ms);
       clock += ms;
     },
   });
-  return { auth, waits, onWaiting, elapsed: () => clock };
+  return { auth, waits, elapsed: () => clock };
 }
 
 test("a sign-in waits while the API's database wakes, then signs in", async () => {
   const starting = new Response(null, { status: 503 });
-  const { auth, onWaiting, elapsed } = waking([starting, starting, starting, new Response(null, { status: 204 })]);
+  const { auth, elapsed } = waking([starting, starting, starting, new Response(null, { status: 204 })]);
   await roundTrip(auth, "email");
   await auth.start();
   expect(auth.getState().status).toBe("signed-in");
-  expect(onWaiting).toHaveBeenCalledTimes(1);
   expect(signIns()).toBe(4);
   expect(elapsed()).toBeLessThan(WAKE_WAIT_MS);
 });
@@ -170,21 +167,19 @@ test("an answer that may have recorded the sign-in already is not asked again", 
   // A 502 or 504 from the CDN, or a 500, may come after the API wrote auth.sign_in: a second try would record it twice.
   for (const status of [500, 502, 504]) {
     fetchMock.mockClear();
-    const { auth, onWaiting } = waking([new Response(null, { status })]);
+    const { auth } = waking([new Response(null, { status })]);
     await roundTrip(auth, "email");
     await auth.start();
     expect(auth.getState()).toEqual({ status: "signed-out", notice: "Sign-in was rejected. Try again." });
-    expect(onWaiting).not.toHaveBeenCalled();
     expect(signIns()).toBe(1);
   }
 });
 
 test("a dropped connection is not asked again", async () => {
-  const { auth, onWaiting } = waking([new TypeError("network")]);
+  const { auth } = waking([new TypeError("network")]);
   await roundTrip(auth, "email");
   await auth.start();
   expect(auth.getState()).toEqual({ status: "signed-out", notice: "Sign-in failed. Try again." });
-  expect(onWaiting).not.toHaveBeenCalled();
   expect(signIns()).toBe(1);
 });
 

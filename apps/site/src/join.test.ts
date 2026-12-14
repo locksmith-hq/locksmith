@@ -6,8 +6,8 @@ const answer = (status: number, body = "{}") =>
 
 describe("validEmail", () => {
   it("accepts an address and refuses the rest", () => {
-    expect(validEmail("dana@example.com")).toBe(true);
-    for (const bad of ["", "dana", "dana@", "dana@example", "da na@example.com", `${"a".repeat(250)}@example.com`])
+    expect(validEmail("emily@example.com")).toBe(true);
+    for (const bad of ["", "emily", "emily@", "emily@example", "emi ly@example.com", `${"a".repeat(250)}@example.com`])
       expect(validEmail(bad)).toBe(false);
   });
 });
@@ -15,34 +15,34 @@ describe("validEmail", () => {
 describe("join", () => {
   it("posts the trimmed email and reports joined", async () => {
     const send = answer(201);
-    expect(await join("  dana@example.com ", "", "https://list.example/join", send)).toBe("joined");
+    expect(await join("  emily@example.com ", "", "https://list.example/join", send)).toBe("joined");
     expect(send).toHaveBeenCalledWith(
       "https://list.example/join",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ email: "dana@example.com", source: "site" }) }),
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ email: "emily@example.com", source: "site" }) }),
     );
   });
 
   it("reports check when a confirmation email is on its way", async () => {
     const send = answer(200, JSON.stringify({ ok: true, confirm: true }));
-    expect(await join("dana@example.com", "", "https://list.example/join", send)).toBe("check");
-    expect(await join("dana@example.com", "", "https://list.example/join", answer(200, "not json"))).toBe("joined");
+    expect(await join("emily@example.com", "", "https://list.example/join", send)).toBe("check");
+    expect(await join("emily@example.com", "", "https://list.example/join", answer(200, "not json"))).toBe("joined");
   });
 
   it("sends nothing for a bad address, a filled trap or a missing endpoint", async () => {
     const send = answer(201);
     expect(await join("nope", "", "https://list.example/join", send)).toBe("invalid");
-    expect(await join("dana@example.com", "bot", "https://list.example/join", send)).toBe("joined");
-    expect(await join("dana@example.com", "", "", send)).toBe("closed");
+    expect(await join("emily@example.com", "bot", "https://list.example/join", send)).toBe("joined");
+    expect(await join("emily@example.com", "", "", send)).toBe("closed");
     expect(send).not.toHaveBeenCalled();
   });
 
   it("names what went wrong", async () => {
-    expect(await join("dana@example.com", "", "https://list.example/join", answer(400))).toBe("invalid");
-    expect(await join("dana@example.com", "", "https://list.example/join", answer(429))).toBe("busy");
-    expect(await join("dana@example.com", "", "https://list.example/join", answer(500))).toBe("failed");
+    expect(await join("emily@example.com", "", "https://list.example/join", answer(400))).toBe("invalid");
+    expect(await join("emily@example.com", "", "https://list.example/join", answer(429))).toBe("busy");
+    expect(await join("emily@example.com", "", "https://list.example/join", answer(500))).toBe("failed");
     const down = vi.fn(async () => {
       throw new Error("offline");
     }) as unknown as typeof fetch;
-    expect(await join("dana@example.com", "", "https://list.example/join", down)).toBe("failed");
+    expect(await join("emily@example.com", "", "https://list.example/join", down)).toBe("failed");
   });
 });

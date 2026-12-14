@@ -1,6 +1,8 @@
 /* Locksmith design tokens, light and dark, as CSS variables. Load this before components.css.
-   Theme: <html data-theme="light|dark"> forces one; without it, prefers-color-scheme decides. */
-:root {
+   Theme: <html data-theme="light|dark"> forces one; without it, prefers-color-scheme decides.
+   Any element can take data-theme too (a dark panel on a light page): every token is declared again on it,
+   so the ones built from others (var(), color-mix) resolve against that element's theme. */
+:root, [data-theme] {
   --background: #f4f4f2;
   --sidebar: #fbfbf9;
   --card: #ffffff;
@@ -57,7 +59,15 @@
   --sidebar-ring: #007a73;
   /* State colours: one set for every control. They are built from the theme's own colours, so they follow
      light and dark without a second definition. */
-  --state-hover: var(--accent);
+  /* Hover is a step you can see on any screen: about 1.15:1 against the card in both themes. */
+  --shadow-inset: inset 0 2px 2px -1px rgba(30,25,15,0.12);
+  /* The recess a code block sits in; in light it is the page itself. */
+  --well: var(--background);
+  /* The page dimmed under a dialog or a side panel. */
+  --scrim: rgba(20,18,15,0.46);
+  /* The edge of an empty checkbox or radio and an off switch: 3:1 against the page, as a control needs. */
+  --control-border: #8a857b;
+  --state-hover: color-mix(in oklab, var(--foreground) 6.5%, transparent);
   --state-active: color-mix(in oklab, var(--foreground) 10%, transparent);
   --state-selected: var(--brand-weak);
   --state-disabled-background: var(--muted);
@@ -113,7 +123,7 @@
   --font-mono: "Azeret Mono", ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: light;
 }
-:root[data-theme="dark"] {
+:root[data-theme="dark"], [data-theme="dark"] {
   --background: #1b1a18;
   --sidebar: #1f1e1b;
   --card: #242320;
@@ -159,7 +169,6 @@
   --av3-t: #9fdcb9;
   --scroll: rgba(255,244,228,0.16);
   --card-foreground: #f1eee8;
-  --popover: #242320;
   --popover-foreground: #f1eee8;
   --secondary-foreground: #f1eee8;
   --accent-foreground: #f1eee8;
@@ -170,6 +179,13 @@
   --shadow-xs: 0 1px 1px rgba(0,0,0,0.25);
   --shadow-sm: 0 1px 2px rgba(0,0,0,0.25), 0 6px 16px -8px rgba(0,0,0,0.4);
   --shadow-md: 0 1px 2px rgba(0,0,0,0.3), 0 16px 36px -18px rgba(0,0,0,0.6);
+  /* A well is cut below the card: darker than the page, with a shadow you can see on dark. */
+  --well: #161513;
+  --scrim: rgba(0,0,0,0.62);
+  --control-border: rgba(255,244,228,0.4);
+  /* Menus and popovers stand a step above the card they open over. */
+  --popover: #2c2b28;
+  --shadow-inset: inset 0 2px 3px -1px rgba(0,0,0,0.45);
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -219,7 +235,6 @@
     --av3-t: #9fdcb9;
     --scroll: rgba(255,244,228,0.16);
     --card-foreground: #f1eee8;
-    --popover: #242320;
     --popover-foreground: #f1eee8;
     --secondary-foreground: #f1eee8;
     --accent-foreground: #f1eee8;
@@ -230,6 +245,11 @@
     --shadow-xs: 0 1px 1px rgba(0,0,0,0.25);
     --shadow-sm: 0 1px 2px rgba(0,0,0,0.25), 0 6px 16px -8px rgba(0,0,0,0.4);
     --shadow-md: 0 1px 2px rgba(0,0,0,0.3), 0 16px 36px -18px rgba(0,0,0,0.6);
+    --well: #161513;
+    --scrim: rgba(0,0,0,0.62);
+    --control-border: rgba(255,244,228,0.4);
+    --popover: #2c2b28;
+    --shadow-inset: inset 0 2px 3px -1px rgba(0,0,0,0.45);
     color-scheme: dark;
   }
 }

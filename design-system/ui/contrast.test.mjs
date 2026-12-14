@@ -11,8 +11,8 @@ const block = (open) => {
     [...css.slice(at, css.indexOf("}", at)).matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]),
   );
 };
-const light = block(":root {");
-const dark = { ...light, ...block(':root[data-theme="dark"] {') };
+const light = block(":root, [data-theme] {");
+const dark = { ...light, ...block(':root[data-theme="dark"], [data-theme="dark"] {') };
 
 // "#rrggbb" or "rgba(r,g,b,a)" as [r, g, b, a].
 const rgba = (v) => {

@@ -55,7 +55,7 @@ export function Tour({ steps, open, onClose, wait = 4000, className }: TourProps
       tooltipComponent={(p: TooltipRenderProps) => <TourCard {...p} className={className} />}
       options={{
         skipBeacon: true,
-        overlayColor: "color-mix(in oklab, var(--background) 72%, transparent)",
+        overlayColor: "var(--scrim)",
         spotlightRadius: 10,
         spotlightPadding: 6,
         offset: 12,

@@ -1,5 +1,5 @@
 // One live demo per page, keyed by package folder. Each is the smallest honest use of the component.
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Bot,
@@ -207,7 +207,35 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@locksmith-hq/ui/toolti
 import { Tumblers } from "@locksmith-hq/ui/tumblers";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 
+// On its own page an overlay demo opens on arrival, so the panel is seen without a click. The gallery turns
+// this off, or every panel on it would open at once over the others.
+export const OpenOnArrival = createContext(true);
+const stay = (e: Event) => e.preventDefault(); // opening on arrival must not take focus from the page
+
+// A frame the open dialog or side panel is mounted in, so the page shows it without taking over the screen.
+function InFrame({ children }: { children: (frame: HTMLElement | undefined, open: boolean) => ReactNode }) {
+  const open = useContext(OpenOnArrival);
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  if (!open) return children(undefined, false);
+  return (
+    <div className="demo-frame" ref={setEl}>
+      {el ? children(el, true) : null}
+    </div>
+  );
+}
+
 const Row = (p: { children: ReactNode }) => <div className="demo-row">{p.children}</div>;
+// A labelled grid: one row per variant, size or state, so a page shows the component in every look it has.
+const Grid = (p: { rows: [string, ReactNode][] }) => (
+  <div className="demo-variants demo-states">
+    {p.rows.map(([label, node]) => (
+      <div key={label} style={{ display: "contents" }}>
+        <span>{label}</span>
+        <div className="demo-row">{node}</div>
+      </div>
+    ))}
+  </div>
+);
 const Col = (p: { children: ReactNode }) => <div className="demo-col">{p.children}</div>;
 const Muted = (p: { children: ReactNode }) => <span className="text-muted-foreground">{p.children}</span>;
 
@@ -764,26 +792,68 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   ],
   button: [
     "Raised: it stands up on a lip and sinks when pressed. One primary per view; destructive for what cannot be undone.",
-    <Row>
-      <Button>Grant access</Button>
-      <Button variant="outline">
-        <KeyRound /> Rotate now
-      </Button>
-      <Button variant="destructive">
-        <Trash2 /> Revoke
-      </Button>
-      <Button variant="ghost">Cancel</Button>
-      <Button variant="link">View the grant</Button>
-      <Button size="sm" variant="outline">
-        <Plus /> Add
-      </Button>
-      <Button size="icon" variant="outline" aria-label="Rotate">
-        <KeyRound />
-      </Button>
-      <Button disabled>
-        <Spinner /> Sealing
-      </Button>
-    </Row>,
+    <Grid
+      rows={[
+        [
+          "Variants",
+          <>
+            <Button>Grant access</Button>
+            <Button variant="outline">
+              <KeyRound /> Rotate now
+            </Button>
+            <Button variant="secondary">Export</Button>
+            <Button variant="destructive">
+              <Trash2 /> Revoke
+            </Button>
+            <Button variant="ghost">Cancel</Button>
+            <Button variant="link">View the grant</Button>
+          </>,
+        ],
+        [
+          "Sizes",
+          <>
+            <Button size="xs" variant="outline">
+              Extra small
+            </Button>
+            <Button size="sm" variant="outline">
+              <Plus /> Small
+            </Button>
+            <Button variant="outline">Default</Button>
+            <Button size="lg" variant="outline">
+              Large
+            </Button>
+          </>,
+        ],
+        [
+          "Icon only",
+          <>
+            {(["icon-xs", "icon-sm", "icon", "icon-lg"] as const).map((s) => (
+              <Button key={s} size={s} variant="outline" aria-label={`Rotate (${s})`}>
+                <KeyRound />
+              </Button>
+            ))}
+          </>,
+        ],
+        [
+          "Disabled",
+          <>
+            <Button disabled>Grant access</Button>
+            <Button variant="outline" disabled>
+              Rotate now
+            </Button>
+            <Button variant="destructive" disabled>
+              Revoke
+            </Button>
+          </>,
+        ],
+        [
+          "Busy",
+          <Button aria-busy disabled>
+            <Spinner aria-hidden /> Sealing
+          </Button>,
+        ],
+      ]}
+    />,
   ],
   "kebab-button": [
     "The three-dot button for more actions. Vertical at the end of a row or card, horizontal in a toolbar. It is a Button, so it works as a menu trigger.",
@@ -838,11 +908,18 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   ],
   input: [
     "A recessed well: what you fill is cut in.",
-    <Row>
-      <Input className="w-64" placeholder="api.example.com" />
-      <Input className="w-64 font-mono" aria-label="Key name" defaultValue="STRIPE_SECRET_KEY" />
-      <Input className="w-64" disabled placeholder="Disabled" />
-    </Row>,
+    <Grid
+      rows={[
+        ["Empty", <Input className="w-64" aria-label="Host" placeholder="api.example.com" />],
+        ["Filled", <Input className="w-64 font-mono" aria-label="Key name" defaultValue="STRIPE_SECRET_KEY" />],
+        ["Invalid", <Input className="w-64 font-mono" aria-label="Scope" aria-invalid defaultValue="charges:rea" />],
+        [
+          "Read only",
+          <Input className="w-64 font-mono" aria-label="Key id" readOnly defaultValue="sec_01JD8Q9X4M7T" />,
+        ],
+        ["Disabled", <Input className="w-64" aria-label="Region" disabled placeholder="Set by your plan" />],
+      ]}
+    />,
   ],
   "input-otp": [
     "One well per digit for a sign-in code. Typing moves along by itself, and a pasted code fills every box.",
@@ -867,6 +944,13 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
           ))}
         </InputOTPGroup>
       </InputOTP>
+      <InputOTP maxLength={6} aria-label="Old code" disabled value="482">
+        <InputOTPGroup>
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <InputOTPSlot key={i} index={i} />
+          ))}
+        </InputOTPGroup>
+      </InputOTP>
     </Row>,
   ],
   "input-group": [
@@ -882,11 +966,25 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
         <InputGroupInput defaultValue="30" aria-label="Rotate every" />
         <InputGroupAddon align="inline-end">days</InputGroupAddon>
       </InputGroup>
+      <InputGroup className="w-48">
+        <InputGroupInput defaultValue="0" aria-label="Keep for" aria-invalid />
+        <InputGroupAddon align="inline-end">days</InputGroupAddon>
+      </InputGroup>
+      <InputGroup className="w-48">
+        <InputGroupInput defaultValue="90" aria-label="Retention" disabled />
+        <InputGroupAddon align="inline-end">days</InputGroupAddon>
+      </InputGroup>
     </Row>,
   ],
   textarea: [
     "A taller well, for notes and pasted keys.",
-    <Textarea className="max-w-md" placeholder="Why does this agent need access?" />,
+    <Grid
+      rows={[
+        ["Empty", <Textarea className="w-96" aria-label="Reason" placeholder="Why does this agent need access?" />],
+        ["Invalid", <Textarea className="w-96" aria-label="Reason (required)" aria-invalid defaultValue="" />],
+        ["Disabled", <Textarea className="w-96" aria-label="Note" disabled defaultValue="Written by the owner." />],
+      ]}
+    />,
   ],
   label: [
     "The name of a control. Clicking it focuses the control.",
@@ -935,16 +1033,33 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   ],
   select: [
     "A list of choices that opens under its well.",
-    <Select defaultValue="90">
-      <SelectTrigger className="w-56" aria-label="Rotate every">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="30">Every 30 days</SelectItem>
-        <SelectItem value="90">Every 90 days</SelectItem>
-        <SelectItem value="never">Never</SelectItem>
-      </SelectContent>
-    </Select>,
+    <Grid
+      rows={(
+        [
+          ["Default", {}],
+          ["Small", { size: "sm" }],
+          ["Invalid", { "aria-invalid": true }],
+          ["Disabled", { disabled: true }],
+        ] as const
+      ).map(([label, p]) => [
+        label,
+        <Select defaultValue="90" disabled={"disabled" in p}>
+          <SelectTrigger
+            className="w-56"
+            aria-label={`Rotate every (${label.toLowerCase()})`}
+            size={"size" in p ? p.size : undefined}
+            aria-invalid={"aria-invalid" in p || undefined}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="30">Every 30 days</SelectItem>
+            <SelectItem value="90">Every 90 days</SelectItem>
+            <SelectItem value="never">Never</SelectItem>
+          </SelectContent>
+        </Select>,
+      ])}
+    />,
   ],
   combobox: [
     "A select you can type in. The list narrows as you type; arrows and Enter pick.",
@@ -972,7 +1087,16 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
         <Checkbox /> Allow agents to request new scopes
       </Label>
       <Label>
+        <Checkbox checked="indeterminate" /> Some projects (2 of 5)
+      </Label>
+      <Label>
+        <Checkbox aria-invalid /> Accept the data processing terms
+      </Label>
+      <Label>
         <Checkbox disabled /> Managed by your organisation
+      </Label>
+      <Label>
+        <Checkbox disabled defaultChecked /> Audit log (always on)
       </Label>
     </Col>,
   ],
@@ -984,6 +1108,9 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
           <RadioGroupItem value={v} /> {v === "never" ? "Never" : `${v} days`}
         </Label>
       ))}
+      <Label>
+        <RadioGroupItem value="7" disabled /> 7 days (on a paid plan)
+      </Label>
     </RadioGroup>,
   ],
   switch: [
@@ -1000,6 +1127,12 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
       </Label>
       <Label>
         <Switch data-plain /> Show archived projects
+      </Label>
+      <Label>
+        <Switch defaultChecked disabled /> Audit log (always on)
+      </Label>
+      <Label>
+        <Switch disabled /> Single sign-on (SSO) (set by your organization)
       </Label>
     </Col>,
   ],
@@ -1026,11 +1159,29 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   ],
   "toggle-group": [
     "A row of tumbler pins: exactly one stands up.",
-    <ToggleGroup type="single" defaultValue="all" aria-label="Show">
-      <ToggleGroupItem value="all">All</ToggleGroupItem>
-      <ToggleGroupItem value="agents">Used by agents</ToggleGroupItem>
-      <ToggleGroupItem value="due">Rotation due</ToggleGroupItem>
-    </ToggleGroup>,
+    <Grid
+      rows={[
+        [
+          "Default",
+          <ToggleGroup type="single" defaultValue="all" aria-label="Show">
+            <ToggleGroupItem value="all">All</ToggleGroupItem>
+            <ToggleGroupItem value="agents">Used by agents</ToggleGroupItem>
+            <ToggleGroupItem value="due">Rotation due</ToggleGroupItem>
+            <ToggleGroupItem value="paid" disabled>
+              Archived
+            </ToggleGroupItem>
+          </ToggleGroup>,
+        ],
+        [
+          "Outline, small",
+          <ToggleGroup type="single" variant="outline" size="sm" defaultValue="day" aria-label="Range">
+            <ToggleGroupItem value="day">Day</ToggleGroupItem>
+            <ToggleGroupItem value="week">Week</ToggleGroupItem>
+            <ToggleGroupItem value="month">Month</ToggleGroupItem>
+          </ToggleGroup>,
+        ],
+      ]}
+    />,
   ],
   "date-picker": [
     "Dates here are lifetimes: when a grant expires, when a key rotates. The calendar draws that life as a run of days from today, and says how long it is.",
@@ -1086,8 +1237,8 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {AGENTS.slice(0, 3).map((a) => (
-          <TableRow key={a.id}>
+        {AGENTS.slice(0, 3).map((a, k) => (
+          <TableRow key={a.id} data-state={k === 1 ? "selected" : undefined}>
             <TableCell className="font-medium">{a.agent}</TableCell>
             <TableCell>
               <ScopeChip>charges:read</ScopeChip>
@@ -1135,7 +1286,7 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   ],
   stat: [
     "One count as an instrument readout: a lamp, the number in mono, and optionally how it moved and its recent history. Amber or red when it needs someone.",
-    <Row>
+    <div className="demo-stats">
       <Stat label="Secrets" value="48" note="in 6 projects" />
       <Stat
         label="Relays today"
@@ -1147,7 +1298,7 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
       <Stat label="Median relay" value="38" unit="ms" trend={{ value: "4ms", direction: "down", good: true }} />
       <Stat label="Rotation due" value="5" tone="warning" note="within 7 days" spark={[1, 1, 2, 2, 3, 3, 4, 5]} />
       <Stat label="Refused today" value="2" tone="danger" trend={{ value: "2", direction: "up", good: false }} />
-    </Row>,
+    </div>,
   ],
   meter: [
     "Usage against a limit, in ten notches. Amber from 80%, red at the limit.",
@@ -1273,14 +1424,26 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   ],
   secret: [
     "A value that stays sealed until you unlock it. Its length is never shown.",
-    <Secret value="example-secret-value-51NqT8xKf2" />,
+    <Grid
+      rows={[
+        ["Sealed", <Secret value="example-secret-value-51NqT8xKf2" />],
+        [
+          "Unlocked",
+          <Secret
+            defaultRevealed
+            value="example-secret-value-51NqT8xKf2-and-a-long-tail-that-wraps-instead-of-hiding-its-end"
+          />,
+        ],
+      ]}
+    />,
   ],
   badge: [
     "A key tag on a user or an action. Violet means an agent did it. Use it for a label that is a fact, not a state: for a state use Pill, for a permission ScopeChip, for a value someone picked Chip.",
     <Row>
-      <Badge>charges:read</Badge>
+      <Badge>Production</Badge>
       <Badge variant="secondary">Owner</Badge>
-      <Badge variant="destructive">Revoked</Badge>
+      <Badge variant="outline">Imported</Badge>
+      <Badge variant="destructive">Cannot be undone</Badge>
       <Badge data-by="agent">by agent</Badge>
     </Row>,
   ],
@@ -1331,9 +1494,9 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   "live-dot": [
     "Connected, with a slow pulse.",
     <Row>
-      <LiveDot label="Connected" />
+      <LiveDot />
       <span>Daemon connected</span>
-      <LiveDot pulse={false} label="Connected" />
+      <LiveDot pulse={false} />
       <Muted>no pulse</Muted>
     </Row>,
   ],
@@ -1387,7 +1550,9 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     "Five pins rising to the shear line: a wait that is about access, such as a grant being checked or a vault unlocking. Any other wait uses Loader or Spinner.",
     <Row>
       <Tumblers label="Signing in" />
-      <Muted>Signing in</Muted>
+      <span className="text-muted-foreground" aria-hidden>
+        Signing in
+      </span>
     </Row>,
   ],
   progress: [
@@ -1567,29 +1732,33 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   ],
   dialog: [
     "A plate over a dimmed page, for a short form or a detail. Escape closes it.",
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="outline">Add a secret</Button>
-      </DialogTrigger>
-      <DialogContent showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle>Add a secret</DialogTitle>
-          <DialogDescription>It is sealed as soon as you save.</DialogDescription>
-        </DialogHeader>
-        <Field>
-          <FieldLabel htmlFor="d-key">Key</FieldLabel>
-          <Input id="d-key" className="font-mono" placeholder="STRIPE_SECRET_KEY" />
-        </Field>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="ghost">Cancel</Button>
-          </DialogClose>
-          <DialogClose asChild>
-            <Button>Save</Button>
-          </DialogClose>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>,
+    <InFrame>
+      {(frame, open) => (
+        <Dialog defaultOpen={open} modal={!open}>
+          <DialogTrigger asChild>
+            <Button variant="outline">Add a secret</Button>
+          </DialogTrigger>
+          <DialogContent container={frame} onOpenAutoFocus={open ? stay : undefined}>
+            <DialogHeader>
+              <DialogTitle>Add a secret</DialogTitle>
+              <DialogDescription>It is sealed as soon as you save.</DialogDescription>
+            </DialogHeader>
+            <Field>
+              <FieldLabel htmlFor="d-key">Key</FieldLabel>
+              <Input id="d-key" className="font-mono" placeholder="STRIPE_SECRET_KEY" />
+            </Field>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button variant="ghost">Cancel</Button>
+              </DialogClose>
+              <DialogClose asChild>
+                <Button>Save</Button>
+              </DialogClose>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </InFrame>,
   ],
   "alert-dialog": [
     "Asks before an action that is hard to undo. It cannot be dismissed by clicking outside.",
@@ -1622,72 +1791,42 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   tour: ["A guided walk through a page: one spotlit element at a time, with a short note.", <TourDemo />],
   sheet: [
     "Detail beside the list, without leaving it.",
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button variant="outline">Open deploy-bot</Button>
-      </SheetTrigger>
-      <SheetContent>
-        <SheetHeader>
-          <SheetTitle>deploy-bot</SheetTitle>
-          <SheetDescription>Signed in 2 minutes ago from production.</SheetDescription>
-        </SheetHeader>
-        <SheetBody>
-          <Facts
-            items={[
-              { label: "Grants", value: "3" },
-              { label: "Calls today", value: "1,204" },
-              { label: "Last address", value: "https://deploy.acme.example/hooks/production/very-long-path" },
-            ]}
-          />
-        </SheetBody>
-        <SheetFooter>
-          <SheetClose asChild>
-            <Button variant="outline">Close</Button>
-          </SheetClose>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>,
+    <InFrame>
+      {(frame, open) => (
+        <Sheet defaultOpen={open} modal={!open}>
+          <SheetTrigger asChild>
+            <Button variant="outline">Open deploy-bot</Button>
+          </SheetTrigger>
+          <SheetContent container={frame} onOpenAutoFocus={open ? stay : undefined}>
+            <SheetHeader>
+              <SheetTitle>deploy-bot</SheetTitle>
+              <SheetDescription>Signed in 2 minutes ago from production.</SheetDescription>
+            </SheetHeader>
+            <SheetBody>
+              <Facts
+                items={[
+                  { label: "Grants", value: "3" },
+                  { label: "Calls today", value: "1,204" },
+                  { label: "Last address", value: "https://deploy.acme.example/hooks/production/very-long-path" },
+                ]}
+              />
+            </SheetBody>
+            <SheetFooter>
+              <SheetClose asChild>
+                <Button variant="outline">Close</Button>
+              </SheetClose>
+            </SheetFooter>
+          </SheetContent>
+        </Sheet>
+      )}
+    </InFrame>,
   ],
   popover: [
     "A floating plate on a button, for content that is more than a list of actions. It flips to stay on screen.",
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button variant="outline">
-          Rotation <ChevronsUpDown />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="flex w-72 flex-col gap-3">
-        <b>Rotate every 30 days</b>
-        <Muted>Next rotation in 12 days. Agents keep working while the value changes.</Muted>
-        <Label>
-          <Switch defaultChecked /> Rotate automatically
-        </Label>
-      </PopoverContent>
-    </Popover>,
+    <PopoverDemo />,
   ],
-  "dropdown-menu": [
-    "More actions on one thing, with icons and shortcuts. Arrow keys move through it.",
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline">
-          Actions <ChevronsUpDown />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-52">
-        <DropdownMenuLabel>STRIPE_SECRET_KEY</DropdownMenuLabel>
-        <DropdownMenuItem>
-          <KeyRound /> Rotate now <DropdownMenuShortcut>R</DropdownMenuShortcut>
-        </DropdownMenuItem>
-        <DropdownMenuItem>
-          <Copy /> Copy id <DropdownMenuShortcut>C</DropdownMenuShortcut>
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive">
-          <Trash2 /> Delete
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>,
-  ],
+  "dropdown-menu": ["More actions on one thing, with icons and shortcuts. Arrow keys move through it.", <MenuDemo />],
+  tooltip: ["Names an icon or explains a control. Hover, focus, and Escape to hide.", <TooltipDemo />],
   command: [
     "Every page and action behind one search. Arrows move, Enter runs. Put it in a CommandDialog for a ⌘K palette.",
     <Command className="max-w-md border">
@@ -1715,17 +1854,6 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
         </CommandGroup>
       </CommandList>
     </Command>,
-  ],
-  tooltip: [
-    "Names an icon or explains a control. Hover, focus, and Escape to hide.",
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button size="icon" variant="outline" aria-label="Rotate">
-          <KeyRound />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>Rotate this key now</TooltipContent>
-    </Tooltip>,
   ],
   sidebar: [
     "The pages of the console. The current page is a raised plate. Folded, the sidebar is a rail of icons: each one names itself in a tooltip, and a product lists its pages in a flyout beside the rail, on hover or keyboard focus. ⌘B (Ctrl+B) folds and unfolds it.",
@@ -2118,3 +2246,69 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
 };
 
 export { code };
+
+function PopoverDemo() {
+  const open = useContext(OpenOnArrival);
+  return (
+    <div className="demo-overlay">
+      <Popover defaultOpen={open} modal={false}>
+        <PopoverTrigger asChild>
+          <Button variant="outline">
+            Rotation <ChevronsUpDown />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="flex w-72 flex-col gap-3" aria-label="Rotation" onOpenAutoFocus={stay}>
+          <b>Rotate every 30 days</b>
+          <Muted>Next rotation in 12 days. Agents keep working while the value changes.</Muted>
+          <Label>
+            <Switch defaultChecked /> Rotate automatically
+          </Label>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}
+
+function MenuDemo() {
+  const open = useContext(OpenOnArrival);
+  return (
+    <div className="demo-overlay">
+      <DropdownMenu defaultOpen={open} modal={false}>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline">
+            Actions <ChevronsUpDown />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-52" onCloseAutoFocus={stay}>
+          <DropdownMenuLabel>STRIPE_SECRET_KEY</DropdownMenuLabel>
+          <DropdownMenuItem>
+            <KeyRound /> Rotate now <DropdownMenuShortcut>R</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem>
+            <Copy /> Copy id <DropdownMenuShortcut>C</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive">
+            <Trash2 /> Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+function TooltipDemo() {
+  const open = useContext(OpenOnArrival);
+  return (
+    <div className="demo-overlay demo-overlay-short">
+      <Tooltip defaultOpen={open}>
+        <TooltipTrigger asChild>
+          <Button size="icon" variant="outline" aria-label="Rotate">
+            <KeyRound />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Rotate this key now</TooltipContent>
+      </Tooltip>
+    </div>
+  );
+}

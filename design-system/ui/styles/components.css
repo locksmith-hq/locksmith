@@ -154,7 +154,9 @@
    The glyph sits high in its line, so it is pushed down to the middle. */
 .ls-copyid > .ls-sealed { flex: none; overflow: visible; padding-top: 5px; font: 500 var(--font-size-md)/1 var(--font-mono); letter-spacing: 0.22em; color: var(--muted-foreground); user-select: none; }
 .ls-secret button[aria-pressed="true"] { color: var(--brand-text); }
-.ls-secret > span:first-child:not(.ls-sealed) { animation: ls-unseal var(--duration-slow) var(--ease-out); }
+/* A revealed value wraps rather than hides its end behind an ellipsis. */
+.ls-secret:has(> span:first-child:not(.ls-sealed)) { height: auto; min-height: 30px; padding-block: 4px; }
+.ls-secret > span:first-child:not(.ls-sealed) { white-space: normal; overflow-wrap: anywhere; animation: ls-unseal var(--duration-slow) var(--ease-out); }
 
 /* Facts and setting rows */
 .ls-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 24px; margin: 0; font-size: var(--font-size-sm); }
@@ -178,7 +180,7 @@
 
 /* Session card: one agent session in a list, as on the landing page. Selected: a brand-tinted well. */
 .ls-session-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; width: 100%; padding: 12px 14px; border: 1px solid transparent; border-radius: var(--radius-xl); background: transparent; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--duration-fast, 120ms) var(--ease-out, ease), border-color var(--duration-fast, 120ms) var(--ease-out, ease); }
-.ls-session-card:hover { background: var(--accent); }
+.ls-session-card:hover { background: var(--state-hover); }
 .ls-session-card:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 35%, transparent); }
 .ls-session-card[aria-pressed="true"] { background: var(--state-selected); border-color: var(--brand-border); }
 .ls-session-main { display: grid; gap: 4px; min-width: 0; }
@@ -201,7 +203,7 @@
 .ls-step-list > li { counter-increment: ls-step; position: relative; padding: 0 0 20px 40px; }
 .ls-step-list > li::before { content: counter(ls-step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--brand); color: var(--brand-foreground); font-size: var(--font-size-sm); font-weight: 700; }
 .ls-step-list > li:not(:last-child)::after { content: ""; position: absolute; left: 12.5px; top: 30px; bottom: 4px; width: 1px; background: var(--border); }
-.ls-step-list > li > h3 { margin: 2px 0 4px; font-size: var(--font-size-md); font-weight: 600; }
+.ls-step-list > li > :is(h2, h3, h4) { margin: 2px 0 4px; font-size: var(--font-size-md); font-weight: 600; }
 .ls-step-list > li > p { margin: 0 0 10px; color: var(--muted-foreground); font-size: var(--font-size-sm); }
 
 /* Meter: a ten-notch gauge. */
@@ -217,7 +219,7 @@
 /* ---------- Loaders: one family, all taken from the lock. Dial = a page or panel; spinner = one line; tumblers =
    waiting on access; progress = work with a length. ---------- */
 
-.ls-tumblers { --pin: color-mix(in oklab, var(--muted-foreground) 55%, transparent); display: inline-flex; align-items: flex-start; gap: 3px; height: 16px; padding-top: 2px; border-top: 1px solid var(--pin); vertical-align: middle; }
+.ls-tumblers { --pin: color-mix(in oklab, var(--muted-foreground) 75%, transparent); display: inline-flex; align-items: flex-start; gap: 3px; height: 16px; padding-top: 2px; border-top: 1px solid var(--pin); vertical-align: middle; }
 .ls-tumblers i { width: 3px; height: 8px; border-radius: 1px; background: var(--pin); transform: translateY(6px); animation: ls-pin 1500ms var(--ease-in-out) infinite; }
 
 /* ---------- Forms: textarea, number stepper, date, chip, combobox, form ---------- */
@@ -231,10 +233,14 @@
 .ls-docs-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ls-chip button { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted-foreground); cursor: pointer; }
 .ls-chip button:hover { background: var(--state-hover); color: var(--foreground); }
+/* An 18px cross with a 24px reach, and a ring when the keyboard is on it. */
+.ls-chip button { position: relative; }
+.ls-chip button::after { content: ""; position: absolute; inset: -3px; }
+.ls-chip button:focus-visible { outline: 2px solid var(--state-focus); outline-offset: -2px; }
 
 /* Combobox: a well you type in, with its list on a floating plate. */
 .ls-combo-box { position: relative; width: 100%; }
-.ls-combo-well { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 38px; padding: 4px 30px 4px 5px; border: 1px solid var(--input); border-radius: var(--radius-lg); background-color: var(--background); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.12); cursor: text;
+.ls-combo-well { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 38px; padding: 4px 30px 4px 5px; border: 1px solid var(--input); border-radius: var(--radius-lg); background-color: var(--background); box-shadow: var(--shadow-inset); cursor: text;
   background-image: linear-gradient(45deg, transparent 50%, var(--muted-foreground) 50%), linear-gradient(135deg, var(--muted-foreground) 50%, transparent 50%); background-position: calc(100% - 16px) 16px, calc(100% - 11px) 16px; background-size: 5px 5px; background-repeat: no-repeat; transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out); }
 .ls-combo-well:focus-within { outline: 2px solid var(--brand); border-color: transparent; background-color: var(--card); box-shadow: 0 0 0 5px var(--brand-weak); }
 .ls-combo-well input, .ls-combo-well input:focus-visible { font: var(--font-size-md) var(--font-sans); color: var(--foreground); caret-color: var(--brand); flex: 1; width: 0; min-width: 32px; height: 28px; padding: 0 6px; border: 0; outline: 0; background: none; box-shadow: none; }
@@ -256,11 +262,12 @@
 .ls-type-display { margin: 0; font: 700 var(--font-size-3xl)/40px var(--font-sans); letter-spacing: -0.025em; }
 .ls-type-title { margin: 0; font: 700 var(--font-size-2xl)/32px var(--font-sans); letter-spacing: -0.02em; }
 .ls-type-body { margin: 0; font: 400 var(--font-size-md)/20px var(--font-sans); max-width: 66ch; }
+.ls-type-mono { margin: 0; font: 500 var(--font-size-xs)/16px var(--font-mono); font-variant-ligatures: none; }
 .ls-type-code-title { margin: 0; font: 600 var(--font-size-xl)/28px var(--font-mono); font-variant-ligatures: none; letter-spacing: -0.01em; }
 
 /* ---------- Date picker: dates here are lifetimes, so the calendar draws the life of the thing: a run of days
    from today (which carries the key tooth) to the chosen day (which stands up like a button). ---------- */
-.ls-date-well { display: flex; align-items: center; gap: 8px; width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--input); border-radius: var(--radius-lg); background: var(--background); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.12); font: var(--font-size-md) var(--font-sans); color: var(--foreground); text-align: left; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out); }
+.ls-date-well { display: flex; align-items: center; gap: 8px; width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--input); border-radius: var(--radius-lg); background: var(--background); box-shadow: var(--shadow-inset); font: var(--font-size-md) var(--font-sans); color: var(--foreground); text-align: left; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out); }
 .ls-date-well svg { color: var(--muted-foreground); }
 .ls-date-well:focus-visible, .ls-date-well[aria-expanded="true"] { outline: 2px solid var(--brand); outline-offset: 0; border-color: transparent; background: var(--card); box-shadow: 0 0 0 5px var(--brand-weak); }
 .ls-date-life { margin-left: auto; font: 500 var(--font-size-xs) var(--font-mono); color: var(--brand-text); white-space: nowrap; }
@@ -293,7 +300,7 @@
 .ls-steps li { flex: 1; display: flex; align-items: center; gap: 8px; font-size: var(--font-size-sm); font-weight: 500; color: var(--muted-foreground); white-space: nowrap; }
 .ls-steps li:last-child { flex: none; }
 .ls-steps li:not(:last-child)::after { content: ""; flex: 1; min-width: 16px; height: 2px; margin: 0 12px 0 4px; background: var(--input); transition: background-color var(--duration-slow) var(--ease-out); }
-.ls-step-pin { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border: 1px solid var(--input); border-radius: var(--radius-md); background: var(--background); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.12); font: 500 var(--font-size-2xs) var(--font-mono); }
+.ls-step-pin { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border: 1px solid var(--input); border-radius: var(--radius-md); background: var(--background); box-shadow: var(--shadow-inset); font: 500 var(--font-size-2xs) var(--font-mono); }
 .ls-steps li[data-state="current"] { color: var(--foreground); font-weight: 600; }
 .ls-steps li[data-state="current"] .ls-step-pin { padding-bottom: 2px; background: var(--card); color: var(--foreground); box-shadow: inset 0 -2px 0 var(--brand); }
 .ls-steps li[data-state="done"] { color: var(--foreground); }
@@ -394,8 +401,8 @@
 
 [data-slot="table-head"] .ls-sort { display: inline-flex; align-items: center; gap: 4px; margin: -4px -6px; padding: 4px 6px; border: 0; border-radius: var(--radius-md); background: none; font: inherit; color: inherit; cursor: pointer; }
 [data-slot="table-head"] .ls-sort:hover { background: var(--state-hover); color: var(--foreground); }
-[data-slot="table-head"] .ls-sort svg { opacity: 0; transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out); }
-[data-slot="table-head"] .ls-sort:is(:hover, :focus-visible) svg { opacity: 0.5; }
+[data-slot="table-head"] .ls-sort svg { opacity: 0.35; transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out); }
+[data-slot="table-head"] .ls-sort:is(:hover, :focus-visible) svg { opacity: 0.7; }
 [data-slot="table-head"] .ls-sort[data-dir] { color: var(--foreground); }
 [data-slot="table-head"] .ls-sort[data-dir] svg { opacity: 1; color: var(--brand-text); }
 [data-slot="table-head"] .ls-sort[data-dir="asc"] svg { transform: rotate(180deg); }
@@ -434,10 +441,10 @@
 .ls-hold-label { position: relative; display: inline-flex; align-items: center; gap: 6px; }
 
 /* Slide to unlock: the Switch's bolt and keyhole on a long track, thrown by hand. */
-.ls-slide-to-unlock { position: relative; display: flex; align-items: center; width: 280px; max-width: 100%; height: 44px; padding: 4px; border-radius: var(--radius-2xl); background: var(--input); box-shadow: inset 0 2px 3px -1px rgba(30, 25, 15, 0.25); touch-action: none; user-select: none; -webkit-user-select: none; transition: background-color var(--duration-base) var(--ease-out); }
+.ls-slide-to-unlock { position: relative; display: flex; align-items: center; width: 280px; max-width: 100%; height: 44px; padding: 4px; border-radius: var(--radius-2xl); background: var(--input); box-shadow: var(--shadow-inset); touch-action: none; user-select: none; -webkit-user-select: none; transition: background-color var(--duration-base) var(--ease-out); }
 .ls-slide-to-unlock[data-done] { background: var(--brand); }
 .ls-slide-to-unlock[data-disabled] { opacity: 0.55; }
-.ls-slide-label { position: absolute; inset: 0; display: grid; place-items: center; padding-left: 40px; font: 500 var(--font-size-sm) var(--font-sans); color: var(--muted-foreground); pointer-events: none; }
+.ls-slide-label { position: absolute; inset: 0; display: grid; place-items: center; padding-left: 40px; font: 500 var(--font-size-sm) var(--font-sans); color: var(--chip-text); pointer-events: none; }
 .ls-slide-to-unlock[data-done] .ls-slide-label { padding-left: 0; padding-right: 40px; color: var(--brand-foreground); font-weight: 600; }
 .ls-slide-bolt { --keyhole: #8a857b; position: relative; flex: none; width: 52px; height: 36px; padding: 0; border: 0; border-radius: var(--radius-xl); background-color: #fff; box-shadow: inset 0 -2px 0 rgba(30, 25, 15, 0.16), 0 1px 1px rgba(30, 25, 15, 0.2); cursor: grab;
   background-image: radial-gradient(circle at 50% 40%, var(--keyhole) 0 3.4px, transparent 3.9px), linear-gradient(var(--keyhole), var(--keyhole));
@@ -457,7 +464,14 @@
 .ls-lease-timer[data-tone="expired"] { color: var(--muted-foreground); }
 
 /* Relay path: the product in one picture, for a landing page. Violet is the agent, teal is the key. */
-.ls-relay-path { margin: 0; width: 100%; max-width: 820px; }
+.ls-relay-path { margin: 0; width: 100%; max-width: 820px; container-type: inline-size; }
+/* Narrow, the 800-unit drawing shrinks by half: the zone captions go and the words that stay are drawn larger,
+   so they still read at about 10px. */
+@container (max-width: 560px) {
+  .ls-relay-zone { display: none; }
+  .ls-relay-node text { font-size: 20px; }
+  .ls-relay-packet text, .ls-relay-check text { font-size: 15px; }
+}
 .ls-relay-path svg { display: block; width: 100%; height: auto; overflow: visible; font-family: var(--font-sans); }
 .ls-relay-side { fill: color-mix(in oklab, var(--agent) 4%, transparent); stroke: none; }
 .ls-relay-side.ls-keyed { fill: color-mix(in oklab, var(--brand) 7%, transparent); }
@@ -488,6 +502,7 @@
 .ls-relay-key circle { fill: var(--brand); }
 .ls-relay-key svg { color: var(--brand-foreground); }
 .ls-relay-path figcaption { display: flex; align-items: center; gap: 12px; min-height: 24px; margin-top: 12px; font-size: var(--font-size-md); line-height: 20px; color: var(--foreground); }
+.ls-relay-path .ls-relay-toggle { margin-left: auto; flex: none; }
 .ls-relay-steps { display: inline-flex; gap: 4px; flex: none; }
 .ls-relay-steps i { width: 14px; height: 4px; border-radius: 2px; background: var(--input); transition: background-color var(--duration-base) var(--ease-out), width var(--duration-base) var(--ease-out); }
 .ls-relay-steps i[data-on] { width: 24px; background: var(--brand); }
@@ -514,7 +529,7 @@
    reads as working. Last in the file so it wins over the rules above. */
 /* Tour (src/tour): the card next to a spotlit element. */
 .ls-tour {
-  width: min(300px, calc(100vw - 32px)); padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px;
+  width: min(300px, calc(100vw - 32px)); padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-xl);
   background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-lg);
   animation: ls-tour-in var(--duration-slow, 240ms) var(--ease-out, ease-out) both;
 }

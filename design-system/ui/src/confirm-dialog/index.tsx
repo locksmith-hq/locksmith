@@ -69,7 +69,16 @@ export function ConfirmDialog(p: ConfirmDialogProps) {
   };
   return (
     <AlertDialog open={p.open} onOpenChange={(open) => !open && !busy && p.onClose()}>
-      <AlertDialogContent data-slot="confirm-dialog" aria-busy={busy || undefined}>
+      <AlertDialogContent
+        data-slot="confirm-dialog"
+        aria-busy={busy || undefined}
+        // with a word to type, the field gets focus, not Cancel
+        onOpenAutoFocus={(e) => {
+          if (!p.confirmText) return;
+          e.preventDefault();
+          document.getElementById(id)?.focus();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{p.title}</AlertDialogTitle>
           {p.children ? <AlertDialogDescription>{p.children}</AlertDialogDescription> : null}

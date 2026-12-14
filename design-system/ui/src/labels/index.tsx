@@ -6,6 +6,9 @@ import type { ReactNode } from "react";
 const EN = {
   copy: (what: string) => `Copy ${what}`,
   copied: "Copied",
+  copyFailed: "Copy failed",
+  pause: "Pause",
+  play: "Play",
   remove: (what: string) => `Remove ${what}`.trim(),
   cancel: "Cancel",
   clear: "Clear",

@@ -32,7 +32,7 @@ zeroize = "1.9.1"
 # SigV4 for the AWS KMS client (HMAC-SHA256, SHA-256); already the TLS provider in the workspace.
 ring = { version = "0.17", optional = true }
 # HPKE-wrapped DEK (t7 design decision 1): X-Wing (`alg_id` 4) or DHKEM(X25519) (`alg_id` 3, older
-# keys), HKDF-SHA256, AES-256-GCM. Its getrandom feature is off: randomness comes from getrandom 0.2.
+# keys), HKDF-SHA256, AES-256-GCM. Its getrandom feature is off: randomness comes from getrandom 0.4.
 hpke = { workspace = true }
 # Verify the hybrid seal-key signature (Ed25519 and ML-DSA-65, both must hold); verify only here.
 # ML-DSA is pure Rust so the same check runs in the browser build.

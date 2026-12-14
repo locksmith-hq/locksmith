@@ -110,6 +110,9 @@ pub enum HopError {
     /// The upstream answered with an error, an unexpected status (a redirect included) or
     /// something that is not the expected MCP message.
     Upstream,
+    /// The upstream answered with HTTP 499 or above: the server, or the proxy in front of it, is failing. A tool's
+    /// own error comes back with a working status and is [`HopError::Upstream`].
+    Unavailable,
     /// The upstream refused the credential, or wants one and none was sent (HTTP 401 or 403).
     Unauthorized,
     /// The upstream wants an OAuth sign-in: its 401 names protected-resource metadata (the MCP authorization spec,
@@ -137,6 +140,7 @@ impl HopError {
             Self::SecretUnavailable => "secret_unavailable",
             Self::SecretUnusable => "secret_unusable",
             Self::Upstream => "upstream_error",
+            Self::Unavailable => "upstream_unavailable",
             Self::Unauthorized => "upstream_unauthorized",
             Self::OauthRequired => "upstream_oauth_required",
             Self::Unsupported => "upstream_unsupported",
@@ -328,7 +332,8 @@ fn redact(redactor: &Redactor, answer: Answer) -> Result<Answer, HopError> {
 }
 
 /// Why `initialize` failed, as far as the gateway tells: an HTTP 401 or 403 is a credential problem, and a 401
-/// whose challenge names `resource_metadata` is a server that signs users in with OAuth. Anything else is
+/// whose challenge names `resource_metadata` is a server that signs users in with OAuth. A connection that failed,
+/// or an HTTP status of 499 or above, is a server that cannot be reached ([`transport`]). Anything else is
 /// [`HopError::Upstream`]. Only the status and the presence of that parameter are read, never the upstream's text.
 fn refused(e: &rmcp::service::ClientInitializeError) -> HopError {
     use rmcp::service::ClientInitializeError;
@@ -359,26 +364,66 @@ fn refused(e: &rmcp::service::ClientInitializeError) -> HopError {
         {
             HopError::Unauthorized
         }
-        _ => HopError::Upstream,
+        other => transport(other).unwrap_or(HopError::Upstream),
     }
+}
+
+/// A transport error that says the server cannot be reached: the connection failed or broke, it timed out, or the
+/// server answered HTTP 499 or above. `None` for the rest (a 4xx below 499, a message that is not MCP, a body too
+/// large), which the server answered.
+fn transport(
+    e: &rmcp::transport::streamable_http_client::StreamableHttpError<reqwest::Error>,
+) -> Option<HopError> {
+    use rmcp::transport::streamable_http_client::StreamableHttpError;
+    match e {
+        StreamableHttpError::HttpStatus(s) => (s.status >= 499).then_some(HopError::Unavailable),
+        StreamableHttpError::UnexpectedServerResponse(text) => status_of(text)
+            .filter(|s| *s >= 499)
+            .map(|_| HopError::Unavailable),
+        StreamableHttpError::Client(c) if c.is_timeout() => Some(HopError::Timeout),
+        StreamableHttpError::Client(c) if c.is_connect() || c.is_request() || c.is_body() => {
+            Some(HopError::Unreachable)
+        }
+        StreamableHttpError::Io(_) | StreamableHttpError::UnexpectedEndOfStream => {
+            Some(HopError::Unreachable)
+        }
+        _ => None,
+    }
+}
+
+/// The status of rmcp's `HTTP <status>: …` text, its first three digits only.
+fn status_of(text: &str) -> Option<u16> {
+    let digits = text.strip_prefix("HTTP ")?.get(..3)?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// Wait for the session to close (`DELETE`) after the answer.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Logs the kind of an rmcp error only, never its text (which can quote the upstream's answer).
+/// Logs the kind of an rmcp error only, never its text (which can quote the upstream's answer). A transport error
+/// that says the server cannot be reached is told apart ([`transport`]); everything else is [`HopError::Upstream`].
 fn failed(e: ServiceError) -> HopError {
-    let kind = match e {
-        ServiceError::McpError(_) => "mcp_error",
-        ServiceError::TransportSend(_) => "transport",
-        ServiceError::TransportClosed => "transport_closed",
-        ServiceError::UnexpectedResponse => "unexpected_response",
-        ServiceError::Timeout { .. } => "timeout",
-        ServiceError::Cancelled { .. } => "cancelled",
-        _ => "other",
+    use rmcp::transport::streamable_http_client::StreamableHttpError;
+    let (kind, error) = match &e {
+        ServiceError::McpError(_) => ("mcp_error", HopError::Upstream),
+        ServiceError::TransportSend(t) => (
+            "transport",
+            t.error
+                .downcast_ref::<StreamableHttpError<reqwest::Error>>()
+                .and_then(transport)
+                .unwrap_or(HopError::Upstream),
+        ),
+        ServiceError::TransportClosed => ("transport_closed", HopError::Unreachable),
+        ServiceError::UnexpectedResponse => ("unexpected_response", HopError::Upstream),
+        ServiceError::Timeout { .. } => ("timeout", HopError::Timeout),
+        ServiceError::Cancelled { .. } => ("cancelled", HopError::Upstream),
+        _ => ("other", HopError::Upstream),
     };
-    tracing::warn!(error = kind, "upstream request failed");
-    HopError::Upstream
+    tracing::warn!(error = kind, slug = error.slug(), "upstream request failed");
+    error
 }
 
 /// The gateway's side of the upstream exchange: advertises no client capability and refuses

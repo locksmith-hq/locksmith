@@ -39,6 +39,7 @@ const KIND_LABEL: Record<string, string> = {
   "mcp.server_removed": "MCP server removed",
   "mcp.server_checked": "MCP server connection checked",
   "mcp.server_needs_attention": "MCP server needs attention",
+  "mcp.server_reconnected": "MCP server connected again",
   "mcp.tool_reviewed": "MCP tool reviewed",
   "mcp.rule_added": "MCP access rule added",
   "mcp.rule_removed": "MCP access rule removed",

@@ -189,6 +189,7 @@ const REASONS: Record<string, string> = {
   upstream_unauthorized: "The server refused the credential.",
   upstream_oauth_required: "The server wants an OAuth sign-in, which the gateway does not support yet.",
   upstream_timeout: "The server took too long to answer.",
+  upstream_unavailable: "The server answered with an error status (HTTP 499 or above).",
 };
 
 /** Why a call was refused or failed, in words. */

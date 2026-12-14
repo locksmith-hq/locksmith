@@ -1,6 +1,7 @@
 // MCP servers (the gateway's access model): the upstream MCP servers the org connected, the risk a person gave each of
 // their tools, and the rules that say which agents may call which tools. Pure helpers and the sample data the console
 // shows without a control plane, so the shapes are tested without a page.
+import { localDateTime } from "../time";
 import type {
   McpProbe,
   McpRegistryServer,
@@ -769,6 +770,7 @@ export function sampleState(secretId: string | null = null): SampleState {
     status: "active",
     checked_at: T0,
     check_problem: null,
+    disconnected_at: null,
     credential_hidden: false,
     created_by: "tomer@acme.example",
     created_at: T0,
@@ -976,6 +978,9 @@ export interface ServerIssue {
   fixLabel: string;
 }
 
+/** "Disconnected since Dec 14, 2026, 9:05 AM.", in the viewer's time zone: agents with access kept failing to reach it. */
+export const disconnectedSince = (iso: string) => `Disconnected since ${localDateTime(iso)}.`;
+
 /** An API detail as a sentence: capital first letter, full stop. */
 const asSentence = (text: string) => {
   const t = text.trim();
@@ -989,7 +994,8 @@ const asSentence = (text: string) => {
  * server is Active again by itself once a fix lands (a new secret or a check that answers).
  */
 export function serverIssues(
-  s: Pick<McpServer, "status" | "enabled" | "auth" | "secret_id" | "credential_hidden" | "check_problem">,
+  s: Pick<McpServer, "status" | "enabled" | "auth" | "secret_id" | "credential_hidden" | "check_problem"> &
+    Partial<Pick<McpServer, "disconnected_at">>,
 ): ServerIssue[] {
   const out: ServerIssue[] = [];
   const lost = s.auth === "secret_header" && !s.credential_hidden && !s.secret_id;
@@ -1017,7 +1023,9 @@ export function serverIssues(
   if (s.enabled && s.status === "failing")
     out.push({
       id: "failing",
-      text: s.check_problem ? asSentence(s.check_problem) : "The last check didn't get an answer.",
+      text: `${s.disconnected_at ? `${disconnectedSince(s.disconnected_at)} ` : ""}${
+        s.check_problem ? asSentence(s.check_problem) : "The last check didn't get an answer."
+      }`,
       fix: "check",
       fixLabel: "Check again",
     });

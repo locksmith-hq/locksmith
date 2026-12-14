@@ -397,6 +397,77 @@ pub fn mcp_server_secret_deleted(
     }
 }
 
+/// `mcp.server_needs_attention`: agents with access kept failing to reach the server, so it is disconnected.
+pub fn mcp_server_disconnected(actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
+    Event {
+        kind: kind::MCP_SERVER_NEEDS_ATTENTION,
+        actor,
+        target: Some(Target::Org(org_id)),
+        outcome: outcome::OK,
+        attrs: Attrs::new().id(attr::SERVER_ID, server_id).text(
+            attr::REASON,
+            Text::parse("disconnected").expect("a fixed reason"),
+        ),
+    }
+}
+
+/// `mcp.server_reconnected`: a disconnected server works again.
+pub fn mcp_server_reconnected(actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
+    Event {
+        kind: kind::MCP_SERVER_RECONNECTED,
+        actor,
+        target: Some(Target::Org(org_id)),
+        outcome: outcome::OK,
+        attrs: Attrs::new().id(attr::SERVER_ID, server_id),
+    }
+}
+
+/// Writes `mcp.server_needs_attention` (reason `disconnected`) when the server went from connected to disconnected and
+/// `mcp.server_reconnected` when it came back, from its `disconnected_at` before and after a write. The caller holds
+/// the server's row lock and read `before` under it. A server that keeps dropping out is told about at most once every
+/// six hours (`disconnect_alerted_at`, migration 0095), and its reconnect only when that disconnect was told.
+pub async fn mcp_server_link_changed(
+    c: &mut PgConnection,
+    actor: Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    before: Option<OffsetDateTime>,
+    after: Option<OffsetDateTime>,
+) -> Result<(), sql::Error> {
+    let event = match (before, after) {
+        (None, Some(_)) => {
+            let told = sql::query(
+                "UPDATE mcp_servers SET disconnect_alerted_at = now() WHERE id = $1 \
+                 AND (disconnect_alerted_at IS NULL OR disconnect_alerted_at < now() - interval '6 hours')",
+            )
+            .bind(server_id)
+            .execute(&mut *c)
+            .await?;
+            if told.rows_affected() == 0 {
+                return Ok(());
+            }
+            mcp_server_disconnected(actor, org_id, server_id)
+        }
+        (Some(since), None) => {
+            let told: Option<bool> = sql::query_scalar(
+                "SELECT disconnect_alerted_at >= $2 FROM mcp_servers WHERE id = $1",
+            )
+            .bind(server_id)
+            .bind(since)
+            .fetch_optional(&mut *c)
+            .await?
+            .flatten();
+            if told != Some(true) {
+                return Ok(());
+            }
+            mcp_server_reconnected(actor, org_id, server_id)
+        }
+        _ => return Ok(()),
+    };
+    append(c, org_id, &event).await?;
+    Ok(())
+}
+
 /// `mcp.tool_reviewed`: who set which tool's risk.
 pub fn mcp_tool_reviewed(
     actor: Actor,

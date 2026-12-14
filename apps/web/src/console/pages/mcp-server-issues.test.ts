@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { localDateTime } from "../time";
 import { needsFix, serverIssues, STATUS_LABEL } from "./mcp-servers-data";
 
 const base = {
@@ -8,6 +9,7 @@ const base = {
   secret_id: "sec1",
   credential_hidden: false,
   check_problem: null,
+  disconnected_at: null,
 };
 
 test("the console shows four statuses that say what to do", () => {
@@ -43,4 +45,18 @@ test("more than one thing can be wrong at once", () => {
 
 test("a credential the viewer cannot see is not reported as deleted", () => {
   expect(serverIssues({ ...base, secret_id: null, credential_hidden: true })).toEqual([]);
+});
+
+test("a disconnected server says since when, in the viewer's time zone, before what the last check found", () => {
+  const [i] = serverIssues({
+    ...base,
+    status: "failing",
+    check_problem: "the server did not answer in time",
+    disconnected_at: "2026-12-14T07:05:00Z",
+  });
+  expect(i).toMatchObject({ id: "failing", fix: "check" });
+  expect(i?.text).toMatch(/^Disconnected since .+\. The server did not answer in time\.$/);
+  expect(i?.text).toContain(localDateTime("2026-12-14T07:05:00Z"));
+  // One failed check is not a disconnect yet: no time.
+  expect(serverIssues({ ...base, status: "failing" })[0]?.text).toBe("The last check didn't get an answer.");
 });

@@ -23,6 +23,7 @@ const server: McpServer = {
   status: "active",
   checked_at: "2026-12-01T00:00:00Z",
   check_problem: null,
+  disconnected_at: null,
   credential_hidden: false,
   default_access: {
     user_agents: { read: "hide", write: "hide", destructive: "hide" },

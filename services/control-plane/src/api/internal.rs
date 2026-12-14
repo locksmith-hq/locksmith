@@ -1219,6 +1219,8 @@ pub enum McpUpstreamReason {
     /// The upstream wants an OAuth sign-in, which the gateway does not drive.
     UpstreamOauthRequired,
     UpstreamTimeout,
+    /// The upstream, or the proxy in front of it, answered HTTP 499 or above.
+    UpstreamUnavailable,
     RedactionFailed,
     Internal,
 }
@@ -1242,6 +1244,7 @@ impl McpUpstreamReason {
             Self::UpstreamUnauthorized => Code::new("upstream_unauthorized"),
             Self::UpstreamOauthRequired => Code::new("upstream_oauth_required"),
             Self::UpstreamTimeout => Code::new("upstream_timeout"),
+            Self::UpstreamUnavailable => Code::new("upstream_unavailable"),
             Self::RedactionFailed => Code::new("redaction_failed"),
             Self::Internal => Code::new("internal"),
         }

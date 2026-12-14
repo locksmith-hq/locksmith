@@ -44,7 +44,10 @@ export function Modal({
 /** The part of a modal that scrolls: the form's fields. */
 export function ModalBody({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <div data-slot="modal-body" className={cn("-mx-5 min-h-0 overflow-y-auto px-5 pt-4 pb-1", className)}>
+    <div
+      data-slot="modal-body"
+      className={cn("-mx-5 min-h-0 overflow-x-hidden overflow-y-auto px-5 pt-4 pb-1", className)}
+    >
       {children}
     </div>
   );

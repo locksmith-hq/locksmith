@@ -1577,7 +1577,7 @@ function DefaultsGrid({ value, onChange }: { value: McpDefaultAccess; onChange?:
             <TableRow key={k.id}>
               <TableCell>
                 <div className="font-medium">{k.label}</div>
-                <div className="small text-muted-foreground">{k.about}</div>
+                {!onChange && <div className="small text-muted-foreground">{k.about}</div>}
               </TableCell>
               {REVIEWED_RISKS.map((r) => (
                 <TableCell key={r.id}>
@@ -1819,7 +1819,8 @@ function RulesTab({
                           Always
                         </Pill>
                       )}
-                      {idle.includes(r.id) && (
+                      {/* A guardrail that changes nothing today still guards against a later change to the defaults. */}
+                      {idle.includes(r.id) && !(r.effect === "deny" && r.guardrail) && (
                         <Pill title="Agents get the same without it: the defaults or a broader exception already give it">
                           Changes nothing
                         </Pill>

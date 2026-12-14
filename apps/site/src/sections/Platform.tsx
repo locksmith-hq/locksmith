@@ -7,9 +7,9 @@ import { PLATFORM } from "../content";
 
 // Made up for the pictures, like the other names in them.
 const MEMBERS = [
-  { name: "Dana Cohen", email: "dana@acme.example", role: "Owner" },
-  { name: "Omer Levi", email: "omer@acme.example", role: "Admin" },
-  { name: "Maya Katz", email: "maya@acme.example", role: "Member" },
+  { name: "Emily Carter", email: "emily@acme.example", role: "Owner" },
+  { name: "Jake Turner", email: "jake@acme.example", role: "Admin" },
+  { name: "Olivia Brooks", email: "olivia@acme.example", role: "Member" },
 ] as const;
 
 const initials = (name: string) =>
@@ -55,7 +55,7 @@ function Picture({ at }: { at: number }) {
         {
           title: "STRIPE_SECRET_KEY rotated to v5",
           when: "4 min ago",
-          children: "By Omer Levi, in payments-api / production",
+          children: "By Jake Turner, in payments-api / production",
         },
         {
           title: "GET /v1/charges relayed",
@@ -63,7 +63,12 @@ function Picture({ at }: { at: number }) {
           by: "agent",
           children: "Claude Code, with key stripe-live",
         },
-        { title: "Maya Katz joined as Member", when: "1 hour ago", tone: "live", children: "Invited by Dana Cohen" },
+        {
+          title: "Olivia Brooks joined as Member",
+          when: "1 hour ago",
+          tone: "live",
+          children: "Invited by Emily Carter",
+        },
       ]}
     />
   );

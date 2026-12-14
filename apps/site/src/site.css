@@ -47,7 +47,7 @@
   .head h1 { font-size: 36px; line-height: 1.08; font-weight: 500; letter-spacing: -0.025em; text-wrap: balance; }
   @media (min-width: 1024px) { .head h1 { font-size: 64px; line-height: 1.04; } }
   .hero-agents { display: grid; gap: 20px; justify-items: start; }
-  .rust { display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; color: var(--ink-soft); }
+  .rust { display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; color: var(--ink-soft); text-wrap: pretty; }
   .rust strong { font-weight: 600; color: var(--foreground); }
   .rust img { flex: none; width: 42px; height: 28px; transform-origin: 50% 80%; }
   @media (prefers-reduced-motion: no-preference) {
@@ -134,7 +134,10 @@
   /* A panel that holds a picture of the product, and the control that rests it */
   .panel { position: relative; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
   .panel-pause { position: absolute; right: 12px; bottom: 12px; border-radius: var(--radius-full); }
-  .collage-pause { top: 0; bottom: auto; right: 0; }
+  /* The dial's pause stands on the dial's own corner. */
+  .collage-pause { right: 4%; bottom: 4%; }
+  /* Below 1024px the dial bleeds off the clipped hero, so its pause stays on the visible top edge. */
+  @media (max-width: 1023px) { .collage-pause { top: 0; bottom: auto; right: 0; } }
   /* Registration corners, as on a drawing: the top left and the bottom right of every product picture. */
   .panel::before, .panel::after, .app-corners::before, .app-corners::after { content: ""; position: absolute; z-index: 1; width: 14px; height: 14px; border: 0 solid var(--brand); pointer-events: none; }
   .panel::before, .app-corners::before { left: -1px; top: -1px; border-width: 2px 0 0 2px; border-top-left-radius: 8px; }
@@ -708,7 +711,9 @@
   }
   .closing { min-height: 0; padding-block: 48px var(--padb); background: var(--primary); color: var(--primary-foreground); --ink-soft: color-mix(in oklab, var(--primary-foreground) 70%, transparent); }
   .closing > .wrap { display: grid; gap: 32px; }
-  /* On the dark page the footer is the light ground, so its teal is the light theme's (tokens.css :root). */
+  /* The footer inverts the page, so its teal is the other theme's: neon on the dark footer of the light page,
+     deep teal on the light footer of the dark page (values from tokens.css). */
+  .closing { --brand: #3fd9c8; --brand-text: #5fe0d1; --brand-hover: #6ae3d5; }
   :root[data-theme="dark"] .closing { --brand: #007a73; --brand-text: #006b65; --brand-hover: #00665f; }
   .foot, .foot-legal { font-size: 14px; line-height: 20px; color: var(--ink-soft); }
   .foot { display: flex; flex-wrap: wrap; align-items: start; gap: 32px 72px; }

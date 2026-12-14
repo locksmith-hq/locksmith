@@ -6,9 +6,9 @@ import { WHY } from "../content";
 
 // Made up for the picture, like the other names in them.
 const PEOPLE = [
-  { who: "Dana", agent: "Claude Code", where: "payments", scopes: ["http"] },
-  { who: "Omer", agent: "Cursor", where: "web", scopes: ["git"] },
-  { who: "Maya", agent: "Codex", where: "billing", scopes: ["db"] },
+  { who: "Emily", agent: "Claude Code", where: "payments", scopes: ["http"] },
+  { who: "Jake", agent: "Cursor", where: "web", scopes: ["git"] },
+  { who: "Olivia", agent: "Codex", where: "billing", scopes: ["db"] },
 ] as const;
 
 // One picture for each reason: an agent reading a key with nothing on record, people whose agents reach only

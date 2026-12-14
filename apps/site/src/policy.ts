@@ -65,11 +65,11 @@ export function story(tool: Tool, allowed: boolean): { steps: [Step, Step, Step]
       { name: "The agent asks", text: `It sends the ${tool.name} call to Locksmith. It holds no key.` },
       {
         name: "Locksmith checks the policy",
-        text: allowed ? `${tool.name} is in Dana's agent policy.` : `${tool.name} is not in Dana's agent policy.`,
+        text: allowed ? `${tool.name} is in Emily's agent policy.` : `${tool.name} is not in Emily's agent policy.`,
       },
       allowed
         ? { name: "The call goes out", text: "Locksmith adds the key and hands back only the answer." }
-        : { name: "The call is refused", text: "The agent can ask why. Only Dana can widen the policy." },
+        : { name: "The call is refused", text: "The agent can ask why. Only Emily can widen the policy." },
     ],
     call: `relay_request  ${tool.call}`,
     answer: allowed ? `${tool.ok} · the key was added by Locksmith` : "refused: host not in the agent policy",

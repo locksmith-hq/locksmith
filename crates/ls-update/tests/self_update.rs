@@ -59,7 +59,8 @@ const NEW_BIN: &[u8] = b"#!/bin/sh\necho 'smith 9.9.9'\n";
 const OLD_BIN: &[u8] = b"#!/bin/sh\necho 'smith 0.0.1'\n";
 
 fn fixture(name: &str, tamper_hash: bool, bad_sig: bool, truncate: bool) -> Fixture {
-    let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    let kp =
+        minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap();
     let hash = hex::encode(Sha256::digest(NEW_BIN));
     let manifest = format!(
         r#"{{"version":"9.9.9","targets":{{"test-target":{{"name":"smith-test","sha256":"{}"}}}}}}"#,

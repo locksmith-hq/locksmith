@@ -146,18 +146,12 @@ function waking(answers: (Response | Error)[]) {
 
 test("a sign-in waits while the API's database wakes, then signs in", async () => {
   const starting = new Response(null, { status: 503 });
-  const { auth, onWaiting, elapsed } = waking([
-    starting,
-    new Response(null, { status: 504 }),
-    new TypeError("network"),
-    new Response(null, { status: 502 }),
-    new Response(null, { status: 204 }),
-  ]);
+  const { auth, onWaiting, elapsed } = waking([starting, starting, starting, new Response(null, { status: 204 })]);
   await roundTrip(auth, "email");
   await auth.start();
   expect(auth.getState().status).toBe("signed-in");
   expect(onWaiting).toHaveBeenCalledTimes(1);
-  expect(signIns()).toBe(5);
+  expect(signIns()).toBe(4);
   expect(elapsed()).toBeLessThan(WAKE_WAIT_MS);
 });
 
@@ -172,11 +166,24 @@ test("a sign-in keeps waiting at least a minute before it says Locksmith did not
   expect(Math.max(...waits)).toBeLessThanOrEqual(5000);
 });
 
-test("a server error is not waited on", async () => {
-  const { auth, onWaiting } = waking([new Response(null, { status: 500 })]);
+test("an answer that may have recorded the sign-in already is not asked again", async () => {
+  // A 502 or 504 from the CDN, or a 500, may come after the API wrote auth.sign_in: a second try would record it twice.
+  for (const status of [500, 502, 504]) {
+    fetchMock.mockClear();
+    const { auth, onWaiting } = waking([new Response(null, { status })]);
+    await roundTrip(auth, "email");
+    await auth.start();
+    expect(auth.getState()).toEqual({ status: "signed-out", notice: "Sign-in was rejected. Try again." });
+    expect(onWaiting).not.toHaveBeenCalled();
+    expect(signIns()).toBe(1);
+  }
+});
+
+test("a dropped connection is not asked again", async () => {
+  const { auth, onWaiting } = waking([new TypeError("network")]);
   await roundTrip(auth, "email");
   await auth.start();
-  expect(auth.getState()).toEqual({ status: "signed-out", notice: "Sign-in was rejected. Try again." });
+  expect(auth.getState()).toEqual({ status: "signed-out", notice: "Sign-in failed. Try again." });
   expect(onWaiting).not.toHaveBeenCalled();
   expect(signIns()).toBe(1);
 });

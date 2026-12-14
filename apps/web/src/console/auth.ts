@@ -138,13 +138,11 @@ const isAdmissionLink = (returnTo: string) => /#\/(setup|invite)\/[\w-]+$/.test(
 const NOT_INVITED = "urn:locksmith:problem:not-invited";
 
 /**
- * How long recording a sign-in keeps trying while the API is starting. An on-demand database (Aurora that pauses
- * when idle) takes about 15 to 30 s to resume, and the API answers 503 until it has; a cold function behind the CDN
- * can also answer 502 or 504. At least a minute, so a slow wake still signs the person in.
+ * How long recording a sign-in keeps trying while the API's database is starting. An on-demand database (Aurora that
+ * pauses when idle) takes about 15 to 30 s to resume, and until then the API answers 503 (it could not reach the
+ * database). At least a minute, so a slow wake still signs the person in.
  */
 export const WAKE_WAIT_MS = 90_000;
-/** Answers that mean the API or its database is still starting, so asking again can succeed. */
-const STARTING = new Set([502, 503, 504]);
 /** What the sign-in page says when the API did not start in time. */
 export const NOT_STARTED = "Locksmith is taking longer than usual to start. Sign in again in a minute.";
 
@@ -282,15 +280,16 @@ export function createAuth(cfg: AuthConfig): AuthService {
     });
 
   /**
-   * Records the sign-in (`POST /v1/auth/sign-in`), asking again while the API is starting (no answer, 502, 503 or
-   * 504) for up to `WAKE_WAIT_MS`. Undefined when it never answered otherwise in that time. Recording a sign-in that
-   * failed is safe to repeat: a 503 means the database was not reached.
+   * Records the sign-in (`POST /v1/auth/sign-in`), asking again while the API answers 503 for up to `WAKE_WAIT_MS`.
+   * Undefined when it still answered 503 then. Only a 503 is asked again: it means the database was not reached, so
+   * nothing was recorded. After a 502, a 504 or a dropped connection the API may have recorded the sign-in already,
+   * and the audit ledger keeps every event, so those are not repeated.
    */
   const recordSignIn = async (token: string): Promise<Response | undefined> => {
     const until = now() + WAKE_WAIT_MS;
     for (let tries = 1; ; tries++) {
-      const r = await api("/v1/auth/sign-in", token).catch(() => undefined);
-      if (r && !STARTING.has(r.status)) return r;
+      const r = await api("/v1/auth/sign-in", token);
+      if (r.status !== 503) return r;
       if (now() >= until) return undefined;
       if (tries === 1) cfg.onWaiting?.();
       await sleep(Math.min(1000 * tries, 5000));

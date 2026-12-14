@@ -58,7 +58,7 @@ export const WHY = {
   title: "Agents do more of the work every day.",
   /** The title's second line, set quieter: the stake behind the first. */
   stake: "Your data has to stay safe.",
-  lead: "Locksmith gives each agent exactly the access its task needs, and the key never sits on the agent's machine or the laptop that started it.",
+  lead: "Locksmith gives each agent only the access you scope for it, and the key never sits on the agent's machine or the laptop that started it.",
   reasons: [
     {
       name: "No proof an agent left the key alone",

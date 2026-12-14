@@ -397,7 +397,7 @@ pub fn mcp_server_secret_deleted(
     }
 }
 
-/// `mcp.server_needs_attention`: an agent with access or a check could not reach the server, so it is disconnected.
+/// `mcp.server_needs_attention`: agents with access kept failing to reach the server, so it is disconnected.
 pub fn mcp_server_disconnected(actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
     Event {
         kind: kind::MCP_SERVER_NEEDS_ATTENTION,

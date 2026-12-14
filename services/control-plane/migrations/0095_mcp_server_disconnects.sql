@@ -1,13 +1,18 @@
--- An MCP server that stops answering is reported at once (owner decisions 2026-12-14): no scheduled checks. The
--- moment an agent that has access to a server cannot reach it, the gateway tells the control plane, the server is
--- disconnected and its owners and admins are told in the inbox and by email. Check now in the console, a saved
--- change and an agent's working tool list update it too, and the first answer that works ends the disconnect.
+-- An MCP server that agents keep failing to reach is told to its owners and admins in the inbox and by email (owner
+-- decisions 2026-12-14): no scheduled checks, and never for one error. The gateway counts the calls of agents with
+-- access that could not reach the server (the connection failed or timed out, or the server answered HTTP 499 or
+-- above) and the calls that worked, and reports them to the control plane, at most once every 30 seconds while the
+-- server fails and never while it works. The server is disconnected, and its owners and admins told, only when at
+-- least 3 calls failed over at least a minute, with no gap of 10 minutes between failures, and they were at least
+-- half the calls counted. A working call, a tool list, a working Check now or a saved change ends it. Check now and
+-- the daily re-check show their answer on the server but never disconnect it.
 --
--- `disconnected_at` is when a failed check or agent call disconnected a server that worked; it clears when a check,
--- a new credential or an agent's tool list works again. The trigger keeps it in step with `check_outcome` and
--- `checked_at`, whoever writes them, so no writer can leave it stale. A server whose secret is gone
--- (`secret_unavailable`) is not called disconnected: deleting the secret already told owners and admins (migration
--- 0094).
+-- `link_failures` and `link_calls` count the failed and all calls of the current run of failures, which began at
+-- `link_failing_since`; `link_failed_at` is its last failure. They reset when the server works again.
+--
+-- `disconnected_at` is when the server was found failing as above; it clears when a check, a new credential or an
+-- agent's call works again. The trigger clears it and the counts whenever the status becomes `ok` or unknown, whoever
+-- writes it, so no writer can leave them stale.
 --
 -- `disconnect_alerted_at` is when owners and admins were last told this server disconnected. A server that keeps
 -- dropping out is told about at most once every six hours (`audit::mcp_server_link_changed`), and its reconnect only
@@ -21,23 +26,24 @@ SET LOCAL ROLE locksmith_owner;
 
 ALTER TABLE mcp_servers
     ADD COLUMN disconnected_at timestamptz,
-    ADD COLUMN disconnect_alerted_at timestamptz;
+    ADD COLUMN disconnect_alerted_at timestamptz,
+    ADD COLUMN link_failures integer NOT NULL DEFAULT 0,
+    ADD COLUMN link_calls integer NOT NULL DEFAULT 0,
+    ADD COLUMN link_failing_since timestamptz,
+    ADD COLUMN link_failed_at timestamptz,
+    ADD CONSTRAINT mcp_servers_link_counts CHECK (link_failures >= 0 AND link_calls >= link_failures);
 
 CREATE FUNCTION mcp_server_link() RETURNS trigger
     LANGUAGE plpgsql SECURITY INVOKER
     SET search_path = public, pg_temp
     AS $$
 BEGIN
-    IF NEW.check_outcome IS NOT DISTINCT FROM OLD.check_outcome
-       AND NEW.checked_at IS NOT DISTINCT FROM OLD.checked_at THEN
-        RETURN NEW;
-    END IF;
     IF NEW.check_outcome = 'ok' OR NEW.check_outcome IS NULL THEN
         NEW.disconnected_at := NULL;
-    ELSIF NEW.checked_at IS NOT NULL AND (OLD.checked_at IS NULL OR NEW.checked_at > OLD.checked_at)
-          AND OLD.disconnected_at IS NULL AND NEW.check_outcome <> 'secret_unavailable' THEN
-        -- A newer failure (a timestamp moved back is a repair, not a check).
-        NEW.disconnected_at := now();
+        NEW.link_failures := 0;
+        NEW.link_calls := 0;
+        NEW.link_failing_since := NULL;
+        NEW.link_failed_at := NULL;
     END IF;
     RETURN NEW;
 END

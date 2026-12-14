@@ -66,13 +66,15 @@ counts as a check that worked. Owners, admins and the server's stewards can choo
 its status. Each check is in the audit log. While the workspace is on hold (agents paused, for example), the daily
 check waits and sends no credential.
 
-The moment an agent that has access to a server can't reach it, the server is **disconnected**: its page says since
-when, in your time zone, and what went wrong, and owners and admins are told in the inbox and by email. An agent
-can't reach a server when the server doesn't answer, takes too long, refuses the credential, asks for an OAuth
-sign-in, or has an address the gateway won't call. One tool's own error doesn't count, and neither does an agent the
-rules keep away from the server. A **Check now** that fails disconnects it the same way. When **Check now** or an
-agent's tool list gets an answer again, owners and admins are told it is connected again. A server that keeps
-dropping out sends at most one disconnect alert every six hours.
+When agents that have access to a server keep failing to reach it, the server is **disconnected**: its page says
+since when, in your time zone, and what went wrong, and owners and admins are told in the inbox and by email. A call
+fails to reach a server when the connection fails, the server takes too long, or it answers with HTTP status 499 or
+above. One error never alerts anyone: a server is disconnected only when at least 3 calls failed over at least a
+minute, with no more than 10 minutes between failures, and they were at least half of the calls in that time. A
+tool's own error, a refused credential, an OAuth sign-in and an agent the rules keep away from the server don't
+count. A **Check now** that fails shows why on the page but doesn't alert anyone. When an agent's call, its tool list
+or **Check now** works again, owners and admins are told it is connected again. A server that keeps dropping out
+sends at most one disconnect alert every six hours.
 
 ## Review each tool's risk
 

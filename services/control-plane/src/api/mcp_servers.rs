@@ -154,17 +154,17 @@ pub struct McpServer {
     pub icon: Option<String>,
     /// Whether the gateway can serve it now, from the last check and the server's settings.
     pub status: ServerStatus,
-    /// When the gateway last checked it (Connect, Check now, the daily re-check, an agent listing its tools, or an
-    /// agent that could not reach it).
+    /// When the gateway last checked it (Connect, Check now, the daily re-check, an agent listing its tools, or
+    /// agents' calls that worked again or kept failing).
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub checked_at: Option<OffsetDateTime>,
     /// What the last check found wrong, in words for the console; `null` when it worked or never ran.
     #[schema(required = true)]
     pub check_problem: Option<String>,
-    /// When the server became disconnected: the first failed check, or the first agent with access that could not
-    /// reach it, after it last worked. `null` while it works and when its secret is gone. Owners and admins are told
-    /// at that time.
+    /// When the server became disconnected: agents with access kept failing to reach it (at least 3 failed calls over
+    /// at least a minute, at least half the calls). `null` while it works; a failed Check now alone never sets it.
+    /// Owners and admins are told at that time.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub disconnected_at: Option<OffsetDateTime>,
@@ -993,6 +993,9 @@ pub(crate) fn check_failed(reason: &str) -> &'static str {
             "the gateway could not reach the server at that address: check the URL"
         }
         "upstream_timeout" => "the server took too long to answer: try again",
+        "upstream_unavailable" => {
+            "the server answered with an error status (HTTP 499 or above): it may be down, try again later"
+        }
         "upstream_error" => "the server answered with an error: check the URL and try again",
         "upstream_unsupported" => "that address does not answer as an MCP server",
         "upstream_unauthorized" => {
@@ -1149,7 +1152,7 @@ pub async fn check_saved(
             if !tools.is_empty() {
                 record_tools(c, org_id, server_id, tools).await?;
             }
-            // `disconnected_at` follows from the trigger of migration 0095.
+            // A working check ends a disconnect (the trigger of migration 0095); a failed one only shows its reason.
             let row = sql::query(concat!(
                 "UPDATE mcp_servers SET check_outcome = $2, checked_at = now() WHERE id = $1 RETURNING ",
                 server_columns!()
@@ -3132,28 +3135,26 @@ pub struct DecisionsAnswer {
     pub tools: Vec<ToolAnswer>,
 }
 
-/// Keeps what the gateway just learned about a server: `ok`, or the reason it could not be reached. At most once a
-/// minute for the same answer, and the row is locked only when it changes, so a busy server costs one read per
-/// report. The old `disconnected_at` comes from the locked row, so a disconnect written a moment ago by a check is
-/// seen, and owners and admins are told when the server disconnects or works again
-/// ([`audit::mcp_server_link_changed`]).
-async fn record_link(
+/// Keeps that the server works (`ok`): the gateway listed its tools, or an agent's call worked after failures. At most
+/// once a minute while nothing changes, and the row is locked only when it changes, so a busy server costs one read.
+/// The trigger of migration 0095 ends a disconnect and a run of failures; owners and admins are told when the server
+/// works again ([`audit::mcp_server_link_changed`]).
+async fn record_link_ok(
     c: &mut PgConnection,
     org_id: Uuid,
     server_id: Uuid,
-    outcome: &str,
 ) -> Result<(), ApiError> {
     let written: Option<(Option<OffsetDateTime>, Option<OffsetDateTime>)> = sql::query_as(
-        "UPDATE mcp_servers m SET check_outcome = $2, checked_at = now() \
+        "UPDATE mcp_servers m SET check_outcome = 'ok', checked_at = now() \
          FROM (SELECT id, disconnected_at FROM mcp_servers WHERE id = $1 \
-               AND (check_outcome IS DISTINCT FROM $2 OR checked_at IS NULL \
-                    OR checked_at < now() - interval '1 minute') \
+               AND (check_outcome IS DISTINCT FROM 'ok' OR checked_at IS NULL \
+                    OR checked_at < now() - interval '1 minute' \
+                    OR link_failures > 0 OR disconnected_at IS NOT NULL) \
                FOR UPDATE) old \
          WHERE m.id = old.id \
          RETURNING old.disconnected_at, m.disconnected_at",
     )
     .bind(server_id)
-    .bind(outcome)
     .fetch_optional(&mut *c)
     .await?;
     if let Some((before, after)) = written {
@@ -3164,6 +3165,74 @@ async fn record_link(
             server_id,
             before,
             after,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Fewest failed calls of a run before the server is disconnected.
+pub const LINK_FAILURES: i32 = 3;
+/// Shortest run of failures, first to last, before the server is disconnected (seconds).
+pub const LINK_SPAN_SECS: i32 = 60;
+/// A failure more than this long after the last one starts a new run (seconds).
+pub const LINK_GAP_SECS: i32 = 600;
+
+/// Adds the gateway's count of failed and working calls to the server's current run of failures, and disconnects the
+/// server when the run shows it cannot be reached: at least [`LINK_FAILURES`] failures over at least
+/// [`LINK_SPAN_SECS`], none more than [`LINK_GAP_SECS`] after the one before, and at least half the calls counted.
+/// One failure, a burst of seconds, and a server that answers most calls never disconnect it. Owners and admins are
+/// told when it disconnects ([`audit::mcp_server_link_changed`]).
+async fn record_link_failures(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    server_id: Uuid,
+    failures: i32,
+    calls: i32,
+    reason: &str,
+) -> Result<(), ApiError> {
+    // The SET expressions read the row as it was: a run that went quiet for longer than the gap starts again.
+    let counted = sql::query(
+        "UPDATE mcp_servers SET \
+           link_failures = CASE WHEN link_failed_at > now() - make_interval(secs => $4) \
+                           THEN LEAST(link_failures::bigint + $2, 1000000000) ELSE $2 END, \
+           link_calls = CASE WHEN link_failed_at > now() - make_interval(secs => $4) \
+                        THEN LEAST(link_calls::bigint + $3, 2000000000) ELSE $3 END, \
+           link_failing_since = CASE WHEN link_failed_at > now() - make_interval(secs => $4) \
+                                THEN link_failing_since ELSE now() END, \
+           link_failed_at = now() \
+         WHERE id = $1",
+    )
+    .bind(server_id)
+    .bind(failures)
+    .bind(calls)
+    .bind(f64::from(LINK_GAP_SECS))
+    .execute(&mut *c)
+    .await?;
+    if counted.rows_affected() == 0 {
+        return Ok(());
+    }
+    let disconnected: Option<OffsetDateTime> = sql::query_scalar(
+        "UPDATE mcp_servers SET check_outcome = $2, checked_at = now(), disconnected_at = now() \
+         WHERE id = $1 AND disconnected_at IS NULL AND link_failures >= $3 \
+           AND link_failing_since <= now() - make_interval(secs => $4) \
+           AND link_failures::bigint * 2 >= link_calls \
+         RETURNING disconnected_at",
+    )
+    .bind(server_id)
+    .bind(reason)
+    .bind(LINK_FAILURES)
+    .bind(f64::from(LINK_SPAN_SECS))
+    .fetch_optional(&mut *c)
+    .await?;
+    if let Some(at) = disconnected {
+        audit::mcp_server_link_changed(
+            c,
+            ls_audit::Actor::Service(ls_audit::service::GATEWAY),
+            org_id,
+            server_id,
+            None,
+            Some(at),
         )
         .await?;
     }
@@ -3223,7 +3292,7 @@ pub async fn decisions(
                 let tools = record_tools(c, org_id, server_id, input.tools).await?;
                 if listed {
                     // The server answered the gateway with its tools: it works.
-                    record_link(c, org_id, server_id, "ok").await?;
+                    record_link_ok(c, org_id, server_id).await?;
                 }
                 let answers = tools
                     .into_iter()
@@ -3255,21 +3324,17 @@ pub async fn decisions(
     Ok(Json(out))
 }
 
-/// Why an agent could not reach a server: the gateway's reasons that say the server is down or refuses the gateway,
-/// never one tool's error.
+/// Why an agent could not reach a server: the gateway's reasons that say the server cannot be reached, never one
+/// tool's error, a refused credential or a status below 499.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkFailure {
-    /// The host did not resolve, or the connection failed.
+    /// The host did not resolve, or the connection failed or broke.
     UpstreamUnreachable,
     /// The server took longer than the gateway waits.
     UpstreamTimeout,
-    /// The server refused the credential (HTTP 401 or 403).
-    UpstreamUnauthorized,
-    /// The server wants an OAuth sign-in, which the gateway does not drive.
-    UpstreamOauthRequired,
-    /// The server's address resolves to a private, loopback, link-local or metadata address.
-    DeniedAddress,
+    /// The server, or the proxy in front of it, answered HTTP 499 or above.
+    UpstreamUnavailable,
 }
 
 impl LinkFailure {
@@ -3277,47 +3342,78 @@ impl LinkFailure {
         match self {
             Self::UpstreamUnreachable => "upstream_unreachable",
             Self::UpstreamTimeout => "upstream_timeout",
-            Self::UpstreamUnauthorized => "upstream_unauthorized",
-            Self::UpstreamOauthRequired => "upstream_oauth_required",
-            Self::DeniedAddress => "denied_address",
+            Self::UpstreamUnavailable => "upstream_unavailable",
         }
     }
 }
 
+/// Most calls one report counts.
+const MAX_REPORTED_CALLS: u32 = 1_000_000;
+
+/// What the gateway counted of agents' calls to a server since its last report.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct LinkFailureReport {
-    /// The agent whose call or tool list failed.
+pub struct LinkReport {
+    /// The last agent whose call was counted.
     pub agent_id: Uuid,
-    pub reason: LinkFailure,
+    /// Calls that could not reach the server.
+    pub failures: u32,
+    /// Calls that worked.
+    pub successes: u32,
+    /// Why the last failed call failed; required when `failures` is above 0.
+    #[serde(default)]
+    pub reason: Option<LinkFailure>,
 }
 
-/// The gateway reports that an agent could not reach a server. When the agent has access to the server (its rules
-/// let it reach it), the server is disconnected now and owners and admins are told, at most once every six hours.
-/// An agent without access, a server that is off and a repeat within a minute change nothing.
+/// The gateway reports how agents' calls to a server went while it fails: the calls that could not reach it and the
+/// calls that worked, at most once every 30 seconds per gateway, and one last report with no failure when it works
+/// again. The control plane counts a run of failures and disconnects the server, telling owners and admins at most
+/// once every six hours, only when at least 3 calls failed over at least a minute, with no gap of 10 minutes, and
+/// they were at least half the calls. A report with no failure ends the run and a disconnect. A report for an agent
+/// without access to the server, or for a server that is off, changes nothing.
 #[utoipa::path(
     post,
-    path = "/internal/v1/gateway/mcp-servers/{server_id}/link-failures",
-    operation_id = "report_mcp_link_failure",
+    path = "/internal/v1/gateway/mcp-servers/{server_id}/link-reports",
+    operation_id = "report_mcp_link",
     tag = "internal",
-    summary = "Report that an agent could not reach a server (gateway only)",
+    summary = "Report how agents' calls to a server went (gateway only)",
     params(
         ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
         ("server_id" = Uuid, Path, description = "Server id"),
     ),
-    request_body = LinkFailureReport,
+    request_body = LinkReport,
     responses(
         (status = 204, description = "Recorded, or nothing to record"),
         InternalWriteErrors,
     ),
     security(("service_token" = []))
 )]
-pub async fn link_failure(
+pub async fn link_report(
     State(state): State<AppState>,
     org: ServiceOrgBinding,
     ApiPath(server_id): ApiPath<Uuid>,
-    ApiJson(input): ApiJson<LinkFailureReport>,
+    ApiJson(input): ApiJson<LinkReport>,
 ) -> Result<StatusCode, ApiError> {
+    let calls = input.failures.saturating_add(input.successes);
+    if calls == 0 || calls > MAX_REPORTED_CALLS {
+        return Err(ApiError::validation(format!(
+            "a report counts between 1 and {MAX_REPORTED_CALLS} calls"
+        )));
+    }
+    let reason = match (input.failures, input.reason) {
+        (0, None) => None,
+        (0, Some(_)) => {
+            return Err(ApiError::validation(
+                "`reason` is only for a report with failures",
+            ));
+        }
+        (_, None) => {
+            return Err(ApiError::validation(
+                "a report with failures needs its `reason`",
+            ));
+        }
+        (_, Some(r)) => Some(r),
+    };
     let org_id = org.org_id;
     state
         .db()
@@ -3340,7 +3436,16 @@ pub async fn link_failure(
                 ) {
                     return Ok(());
                 }
-                record_link(c, org_id, server_id, input.reason.slug()).await
+                match reason {
+                    None => record_link_ok(c, org_id, server_id).await,
+                    Some(reason) => {
+                        // Both fit: `calls` is at most MAX_REPORTED_CALLS.
+                        let failures = i32::try_from(input.failures).unwrap_or(i32::MAX);
+                        let calls = i32::try_from(calls).unwrap_or(i32::MAX);
+                        record_link_failures(c, org_id, server_id, failures, calls, reason.slug())
+                            .await
+                    }
+                }
             })
         })
         .await?;

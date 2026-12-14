@@ -3666,31 +3666,51 @@
         "type": "object"
       },
       "LinkFailure": {
-        "description": "Why an agent could not reach a server: the gateway's reasons that say the server is down or refuses the gateway,\nnever one tool's error.",
+        "description": "Why an agent could not reach a server: the gateway's reasons that say the server cannot be reached, never one\ntool's error, a refused credential or a status below 499.",
         "enum": [
           "upstream_unreachable",
           "upstream_timeout",
-          "upstream_unauthorized",
-          "upstream_oauth_required",
-          "denied_address"
+          "upstream_unavailable"
         ],
         "type": "string"
       },
-      "LinkFailureReport": {
+      "LinkReport": {
         "additionalProperties": false,
+        "description": "What the gateway counted of agents' calls to a server since its last report.",
         "properties": {
           "agent_id": {
-            "description": "The agent whose call or tool list failed.",
+            "description": "The last agent whose call was counted.",
             "format": "uuid",
             "type": "string"
           },
+          "failures": {
+            "description": "Calls that could not reach the server.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "reason": {
-            "$ref": "#/components/schemas/LinkFailure"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkFailure",
+                "description": "Why the last failed call failed; required when `failures` is above 0."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "successes": {
+            "description": "Calls that worked.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "agent_id",
-          "reason"
+          "failures",
+          "successes"
         ],
         "type": "object"
       },
@@ -4327,7 +4347,7 @@
             ]
           },
           "checked_at": {
-            "description": "When the gateway last checked it (Connect, Check now, the daily re-check, an agent listing its tools, or an\nagent that could not reach it).",
+            "description": "When the gateway last checked it (Connect, Check now, the daily re-check, an agent listing its tools, or\nagents' calls that worked again or kept failing).",
             "format": "date-time",
             "type": [
               "string",
@@ -4353,7 +4373,7 @@
             "description": "What agents get on a tool no exception covers, by kind of agent and tool risk. Exceptions (the server's rules)\nare absolute: changing a default never changes what an exception gives."
           },
           "disconnected_at": {
-            "description": "When the server became disconnected: the first failed check, or the first agent with access that could not\nreach it, after it last worked. `null` while it works and when its secret is gone. Owners and admins are told\nat that time.",
+            "description": "When the server became disconnected: agents with access kept failing to reach it (at least 3 failed calls over\nat least a minute, at least half the calls). `null` while it works; a failed Check now alone never sets it.\nOwners and admins are told at that time.",
             "format": "date-time",
             "type": [
               "string",
@@ -4913,6 +4933,7 @@
           "upstream_unauthorized",
           "upstream_oauth_required",
           "upstream_timeout",
+          "upstream_unavailable",
           "redaction_failed",
           "internal"
         ],
@@ -11851,9 +11872,9 @@
         ]
       }
     },
-    "/internal/v1/gateway/mcp-servers/{server_id}/link-failures": {
+    "/internal/v1/gateway/mcp-servers/{server_id}/link-reports": {
       "post": {
-        "operationId": "report_mcp_link_failure",
+        "operationId": "report_mcp_link",
         "parameters": [
           {
             "description": "The agent's org (the token's `org`)",
@@ -11880,7 +11901,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LinkFailureReport"
+                "$ref": "#/components/schemas/LinkReport"
               }
             }
           },
@@ -11966,7 +11987,7 @@
             "service_token": []
           }
         ],
-        "summary": "Report that an agent could not reach a server (gateway only)",
+        "summary": "Report how agents' calls to a server went (gateway only)",
         "tags": [
           "internal"
         ]

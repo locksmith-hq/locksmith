@@ -72,7 +72,7 @@ pub enum Kind {
     CertificateExpiring,
     /// An MCP server stopped working and someone must fix it (the ledger's `mcp.server_needs_attention`). Owners and
     /// admins are told. The payload names the server (`object_name`) and why (`reason`: `secret_deleted`, or
-    /// `disconnected` when an agent with access or a check could not reach it).
+    /// `disconnected` when agents with access kept failing to reach it).
     #[serde(rename = "mcp.server_needs_attention")]
     McpServerNeedsAttention,
     /// A disconnected MCP server answers again (the ledger's `mcp.server_reconnected`). Owners and admins are told in
@@ -491,7 +491,7 @@ pub fn describe(p: &Payload) -> Described {
                 "{} is disconnected",
                 p.object_name.as_deref().unwrap_or("An MCP server")
             ),
-            "The last two checks could not reach it or sign in, so agents get none of its tools. Its page says what the last check found; it is active again once a check gets an answer.".into(),
+            "Agents that have access kept failing to reach it for over a minute: no connection, no answer in time, or an error status. Its page says what failed; it is connected again once a call or Check now works.".into(),
             Level::Urgent,
             "Agent Gateway",
         ),

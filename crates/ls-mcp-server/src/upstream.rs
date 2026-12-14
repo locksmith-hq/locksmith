@@ -132,15 +132,15 @@ pub trait ToolPolicy: Send + Sync {
         })
     }
 
-    /// Tells the evaluator that `agent` of `org` could not reach `upstream`: the server is down or refuses the
-    /// gateway (`reason`, a fixed slug). An evaluator that keeps the upstream's status records it; the default does
-    /// nothing. Never fails: the agent's answer does not wait on it beyond a short time.
-    fn link_failed<'a>(
+    /// Tells the evaluator how an exchange of `agent` of `org` with `upstream` went: `Some(reason)` (a fixed slug)
+    /// when the server could not be reached, `None` when a call worked. An evaluator that keeps the upstream's status
+    /// counts them; the default does nothing. Never fails: the agent's answer does not wait on it beyond a short time.
+    fn link_outcome<'a>(
         &'a self,
         _org: &'a str,
         _agent: &'a str,
         _upstream: &'a str,
-        _reason: &'static str,
+        _failure: Option<&'static str>,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async {})
     }

@@ -329,7 +329,7 @@ pub mod kind {
     /// fixed slug) when it failed. Never the URL, header or template.
     pub const MCP_SERVER_CHECKED: Code = Code::new("mcp.server_checked");
     /// An MCP server stopped working for a reason someone must fix: `server_id` and `reason` (`secret_deleted`, with
-    /// `secret_id`, when the secret it signed in with was deleted; `disconnected` when an agent with access or a check could not reach it; the
+    /// `secret_id`, when the secret it signed in with was deleted; `disconnected` when agents with access kept failing to reach it; the
     /// server's page says what the last check found). Owners and admins are told.
     pub const MCP_SERVER_NEEDS_ATTENTION: Code = Code::new("mcp.server_needs_attention");
     /// A disconnected MCP server works again: `server_id`. Owners and admins are told in the inbox.

@@ -455,58 +455,69 @@ async fn a_changed_answer_replaces_the_cached_one_after_the_ttl() {
     );
 }
 
+fn sent_reports(requests: &[wiremock::Request], link: &str) -> Vec<Value> {
+    requests
+        .iter()
+        .filter(|r| r.url.path() == link)
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect()
+}
+
 #[tokio::test]
-async fn a_failed_link_is_reported_once_per_reason_and_only_for_an_org_server() {
+async fn a_failing_server_is_reported_at_once_then_by_period_and_a_working_one_costs_nothing() {
     let cp = MockServer::start().await;
-    let link = format!("/internal/v1/gateway/mcp-servers/{SERVER}/link-failures");
+    let link = format!("/internal/v1/gateway/mcp-servers/{SERVER}/link-reports");
     Mock::given(method("POST"))
         .and(path(link.clone()))
         .and(header(ORG_HEADER, ORG.to_string().as_str()))
         .respond_with(ResponseTemplate::new(204))
         .mount(&cp)
         .await;
-    let policy = policy_for(&cp, &[server("linear"), fixed("files")]);
+    let policy = policy_for(&cp, &[server("linear"), fixed("files")])
+        .with_link_every(Duration::from_millis(300));
     let (org, agent) = (ORG.to_string(), AGENT.to_string());
 
+    // Calls that work on a server with no failure send nothing.
+    policy.link_outcome(&org, &agent, "linear", None).await;
+    policy.link_outcome(&org, &agent, "linear", None).await;
+    // The first failure goes at once; the next calls are counted until the period ends.
     policy
-        .link_failed(&org, &agent, "linear", "upstream_unreachable")
-        .await;
-    // The same reason again soon is not sent; another reason is.
-    policy
-        .link_failed(&org, &agent, "linear", "upstream_unreachable")
+        .link_outcome(&org, &agent, "linear", Some("upstream_unreachable"))
         .await;
     policy
-        .link_failed(&org, &agent, "linear", "upstream_timeout")
+        .link_outcome(&org, &agent, "linear", Some("upstream_unavailable"))
         .await;
+    policy.link_outcome(&org, &agent, "linear", None).await;
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    policy
+        .link_outcome(&org, &agent, "linear", Some("upstream_timeout"))
+        .await;
+    // A period with no failure is the last report: the server works again.
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    policy.link_outcome(&org, &agent, "linear", None).await;
+    policy.link_outcome(&org, &agent, "linear", None).await;
     // A config-file upstream, another org and a bad agent send nothing.
     policy
-        .link_failed(&org, &agent, "files", "upstream_unreachable")
+        .link_outcome(&org, &agent, "files", Some("upstream_unreachable"))
         .await;
     policy
-        .link_failed(
+        .link_outcome(
             &Uuid::from_u128(9).to_string(),
             &agent,
             "linear",
-            "upstream_oauth_required",
+            Some("upstream_unreachable"),
         )
         .await;
     policy
-        .link_failed(&org, "not-an-agent", "linear", "upstream_unauthorized")
+        .link_outcome(&org, "not-an-agent", "linear", Some("upstream_unreachable"))
         .await;
 
-    let sent: Vec<Value> = cp
-        .received_requests()
-        .await
-        .unwrap()
-        .iter()
-        .filter(|r| r.url.path() == link)
-        .map(|r| serde_json::from_slice(&r.body).unwrap())
-        .collect();
     assert_eq!(
-        sent,
+        sent_reports(&cp.received_requests().await.unwrap(), &link),
         vec![
-            json!({ "agent_id": AGENT, "reason": "upstream_unreachable" }),
-            json!({ "agent_id": AGENT, "reason": "upstream_timeout" }),
+            json!({ "agent_id": AGENT, "failures": 1, "successes": 0, "reason": "upstream_unreachable" }),
+            json!({ "agent_id": AGENT, "failures": 2, "successes": 1, "reason": "upstream_timeout" }),
+            json!({ "agent_id": AGENT, "failures": 0, "successes": 1 }),
         ]
     );
 }
@@ -521,34 +532,35 @@ async fn a_control_plane_that_does_not_answer_holds_a_report_for_two_seconds_at_
     let policy = policy_for(&cp, &[server("linear")]);
     let started = std::time::Instant::now();
     policy
-        .link_failed(
+        .link_outcome(
             &ORG.to_string(),
             &AGENT.to_string(),
             "linear",
-            "upstream_unreachable",
+            Some("upstream_unreachable"),
         )
         .await;
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
 #[test]
-fn only_a_server_that_is_down_or_refuses_the_gateway_is_a_failed_link() {
+fn only_a_server_that_cannot_be_reached_is_a_failed_link() {
     use crate::mcp_upstream::hop::HopError;
     use crate::mcp_upstream::link_failure;
     for e in [
         HopError::Unreachable,
         HopError::Timeout,
-        HopError::Unauthorized,
-        HopError::OauthRequired,
-        HopError::DeniedAddress,
+        HopError::Unavailable,
     ] {
         assert_eq!(link_failure(e), Some(e.slug()));
     }
     for e in [
         HopError::Denied,
+        HopError::DeniedAddress,
         HopError::SecretUnavailable,
         HopError::SecretUnusable,
         HopError::Upstream,
+        HopError::Unauthorized,
+        HopError::OauthRequired,
         HopError::Unsupported,
         HopError::RedactionFailed,
         HopError::Internal,

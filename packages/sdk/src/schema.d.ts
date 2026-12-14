@@ -232,7 +232,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/internal/v1/gateway/mcp-servers/{server_id}/link-failures": {
+    "/internal/v1/gateway/mcp-servers/{server_id}/link-reports": {
         parameters: {
             query?: never;
             header?: never;
@@ -241,8 +241,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Report that an agent could not reach a server (gateway only) */
-        post: operations["report_mcp_link_failure"];
+        /** Report how agents' calls to a server went (gateway only) */
+        post: operations["report_mcp_link"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4535,18 +4535,29 @@ export interface components {
             workload_identities: number | null;
         };
         /**
-         * @description Why an agent could not reach a server: the gateway's reasons that say the server is down or refuses the gateway,
-         *     never one tool's error.
+         * @description Why an agent could not reach a server: the gateway's reasons that say the server cannot be reached, never one
+         *     tool's error, a refused credential or a status below 499.
          * @enum {string}
          */
-        LinkFailure: "upstream_unreachable" | "upstream_timeout" | "upstream_unauthorized" | "upstream_oauth_required" | "denied_address";
-        LinkFailureReport: {
+        LinkFailure: "upstream_unreachable" | "upstream_timeout" | "upstream_unavailable";
+        /** @description What the gateway counted of agents' calls to a server since its last report. */
+        LinkReport: {
             /**
              * Format: uuid
-             * @description The agent whose call or tool list failed.
+             * @description The last agent whose call was counted.
              */
             agent_id: string;
-            reason: components["schemas"]["LinkFailure"];
+            /**
+             * Format: int32
+             * @description Calls that could not reach the server.
+             */
+            failures: number;
+            reason?: components["schemas"]["LinkFailure"] | null;
+            /**
+             * Format: int32
+             * @description Calls that worked.
+             */
+            successes: number;
         };
         /** @description How the user signed in, for display. */
         LoginMethod: {
@@ -4758,8 +4769,8 @@ export interface components {
             check_problem: string | null;
             /**
              * Format: date-time
-             * @description When the gateway last checked it (Connect, Check now, the daily re-check, an agent listing its tools, or an
-             *     agent that could not reach it).
+             * @description When the gateway last checked it (Connect, Check now, the daily re-check, an agent listing its tools, or
+             *     agents' calls that worked again or kept failing).
              */
             checked_at: string | null;
             /** Format: date-time */
@@ -4777,9 +4788,9 @@ export interface components {
             default_access: components["schemas"]["McpDefaultAccess"];
             /**
              * Format: date-time
-             * @description When the server became disconnected: the first failed check, or the first agent with access that could not
-             *     reach it, after it last worked. `null` while it works and when its secret is gone. Owners and admins are told
-             *     at that time.
+             * @description When the server became disconnected: agents with access kept failing to reach it (at least 3 failed calls over
+             *     at least a minute, at least half the calls). `null` while it works; a failed Check now alone never sets it.
+             *     Owners and admins are told at that time.
              */
             disconnected_at: string | null;
             display_name: string;
@@ -4959,7 +4970,7 @@ export interface components {
          *     (phase `outcome`, outcome `error`; the gateway's hop error slugs).
          * @enum {string}
          */
-        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "redaction_failed" | "internal";
+        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "upstream_unavailable" | "redaction_failed" | "internal";
         /** @description The signed-in user's profile. */
         Me: {
             /** @description The user asks for a code by email at every sign-in (`PUT /v1/me/sign-in-code/setting`). */
@@ -7838,7 +7849,7 @@ export interface operations {
             };
         };
     };
-    report_mcp_link_failure: {
+    report_mcp_link: {
         parameters: {
             query?: never;
             header: {
@@ -7853,7 +7864,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LinkFailureReport"];
+                "application/json": components["schemas"]["LinkReport"];
             };
         };
         responses: {

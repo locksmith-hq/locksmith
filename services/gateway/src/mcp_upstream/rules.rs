@@ -42,9 +42,10 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 pub const MAX_TOOLS_PER_REQUEST: usize = 500;
 /// Largest answer read.
 const MAX_RESPONSE: usize = 512 * 1024;
-/// A server's failure is reported at most this often per reason (the control plane keeps one a minute).
+/// A failing server's calls are reported at most this often: the first failure at once, then what was counted since,
+/// so a busy server costs the control plane one write per this period, and a working one none.
 pub const LINK_REPORT_EVERY: Duration = Duration::from_secs(30);
-/// The longest an agent's failed call waits for its report.
+/// The longest an agent's call waits for a report.
 pub const LINK_REPORT_TIMEOUT: Duration = Duration::from_secs(2);
 /// Most answers kept; past it the expired ones are dropped, then all of them.
 const MAX_ENTRIES: usize = 4096;
@@ -54,13 +55,33 @@ fn path(server_id: Uuid) -> String {
 }
 
 fn link_path(server_id: Uuid) -> String {
-    format!("internal/v1/gateway/mcp-servers/{server_id}/link-failures")
+    format!("internal/v1/gateway/mcp-servers/{server_id}/link-reports")
 }
 
-#[derive(Serialize)]
-struct LinkFailure<'a> {
-    agent_id: Uuid,
-    reason: &'a str,
+/// What this gateway saw of a server's calls since its last report. Kept only from the first failure until a period
+/// with no failure has been reported, so a server that works costs nothing.
+#[derive(Debug, Clone, Copy)]
+struct Tally {
+    /// When the last report was sent (or a time due at once, for a first failure).
+    since: Instant,
+    failures: u32,
+    successes: u32,
+    /// The last failure's reason.
+    reason: Option<&'static str>,
+    /// The last agent seen, for the control plane's access check.
+    agent: Uuid,
+}
+
+/// A report to the control plane: the calls that failed and worked since the last one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct LinkReport {
+    #[serde(rename = "agent_id")]
+    pub agent: Uuid,
+    pub failures: u32,
+    pub successes: u32,
+    /// The last failure's reason; absent when no call failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -137,9 +158,11 @@ pub struct RulesToolPolicy {
     ttl: Duration,
     timeout: Duration,
     link_timeout: Duration,
+    /// [`LINK_REPORT_EVERY`], shorter in tests.
+    link_every: Duration,
     cache: Mutex<HashMap<Key, (Instant, Decisions)>>,
-    /// When each (server, reason) was last reported.
-    reported: Mutex<HashMap<(Uuid, &'static str), Instant>>,
+    /// What was counted of each failing server since its last report.
+    tallies: Mutex<HashMap<Uuid, Tally>>,
 }
 
 impl RulesToolPolicy {
@@ -162,8 +185,9 @@ impl RulesToolPolicy {
             ttl: CACHE_TTL,
             timeout: TIMEOUT,
             link_timeout: LINK_REPORT_TIMEOUT,
+            link_every: LINK_REPORT_EVERY,
             cache: Mutex::new(HashMap::new()),
-            reported: Mutex::new(HashMap::new()),
+            tallies: Mutex::new(HashMap::new()),
         }
     }
 
@@ -172,6 +196,13 @@ impl RulesToolPolicy {
     pub(crate) fn with_timings(mut self, ttl: Duration, timeout: Duration) -> Self {
         self.ttl = ttl.min(CACHE_TTL);
         self.timeout = timeout;
+        self
+    }
+
+    /// Another report period (tests).
+    #[cfg(test)]
+    pub(crate) fn with_link_every(mut self, every: Duration) -> Self {
+        self.link_every = every;
         self
     }
 
@@ -235,38 +266,71 @@ impl RulesToolPolicy {
         })
     }
 
-    /// Whether `(server, reason)` is due a report now; marks it reported.
-    fn due(&self, server: Uuid, reason: &'static str) -> bool {
-        let Ok(mut reported) = self.reported.lock() else {
-            return false;
+    /// Counts one exchange of `agent` with `server` (`Some(reason)` failed, `None` worked) and gives the report due
+    /// now, if any. A first failure is due at once; after that what was counted goes out once every
+    /// [`LINK_REPORT_EVERY`] while calls go on. A report with no failure ends the tally: the server works again. A
+    /// working call to a server with no tally counts nothing.
+    pub(crate) fn tally(
+        &self,
+        server: Uuid,
+        agent: Uuid,
+        failure: Option<&'static str>,
+    ) -> Option<LinkReport> {
+        let Ok(mut tallies) = self.tallies.lock() else {
+            return None;
         };
         let now = Instant::now();
-        if reported
-            .get(&(server, reason))
-            .is_some_and(|at| now.duration_since(*at) < LINK_REPORT_EVERY)
-        {
-            return false;
-        }
-        if reported.len() >= MAX_ENTRIES {
-            reported.retain(|_, at| now.duration_since(*at) < LINK_REPORT_EVERY);
-            if reported.len() >= MAX_ENTRIES {
-                reported.clear();
+        if failure.is_some() && !tallies.contains_key(&server) {
+            if tallies.len() >= MAX_ENTRIES {
+                tallies.clear();
             }
+            tallies.insert(
+                server,
+                Tally {
+                    since: now.checked_sub(self.link_every).unwrap_or(now),
+                    failures: 0,
+                    successes: 0,
+                    reason: None,
+                    agent,
+                },
+            );
         }
-        reported.insert((server, reason), now);
-        true
+        let tally = tallies.get_mut(&server)?;
+        match failure {
+            Some(reason) => {
+                tally.failures = tally.failures.saturating_add(1);
+                tally.reason = Some(reason);
+            }
+            None => tally.successes = tally.successes.saturating_add(1),
+        }
+        tally.agent = agent;
+        if now.duration_since(tally.since) < self.link_every {
+            return None;
+        }
+        let report = LinkReport {
+            agent: tally.agent,
+            failures: tally.failures,
+            successes: tally.successes,
+            reason: tally.reason.filter(|_| tally.failures > 0),
+        };
+        if report.failures == 0 {
+            tallies.remove(&server);
+        } else {
+            *tally = Tally {
+                since: now,
+                failures: 0,
+                successes: 0,
+                reason: None,
+                agent,
+            };
+        }
+        Some(report)
     }
 
-    /// Tells the control plane that `agent` could not reach `server`. The control plane decides whether the agent
-    /// has access and alerts owners and admins; a failed report is logged (the status only) and dropped.
-    async fn report_link_failure(&self, server: Uuid, agent: Uuid, reason: &'static str) {
-        if !self.due(server, reason) {
-            return;
-        }
-        let Ok(body) = serde_json::to_vec(&LinkFailure {
-            agent_id: agent,
-            reason,
-        }) else {
+    /// Sends `report` on `server` to the control plane, which checks that the agent has access, counts the calls and
+    /// alerts owners and admins only when they keep failing. A failed report is logged (the status only) and dropped.
+    async fn send_link_report(&self, server: Uuid, report: LinkReport) {
+        let Ok(body) = serde_json::to_vec(&report) else {
             return;
         };
         let path = link_path(server);
@@ -275,9 +339,9 @@ impl RulesToolPolicy {
             .internal_post_json(&path, body, MAX_RESPONSE);
         match tokio::time::timeout(self.link_timeout, call).await {
             Ok(Ok((status, _))) if (200..300).contains(&status) => {}
-            Ok(Ok((status, _))) => tracing::warn!(status, "mcp link failure report refused"),
-            Ok(Err(e)) => tracing::warn!(error = ?e, "mcp link failure not reported"),
-            Err(_) => tracing::warn!("mcp link failure report timed out"),
+            Ok(Ok((status, _))) => tracing::warn!(status, "mcp link report refused"),
+            Ok(Err(e)) => tracing::warn!(error = ?e, "mcp link report not sent"),
+            Err(_) => tracing::warn!("mcp link report timed out"),
         }
     }
 
@@ -380,12 +444,12 @@ impl ToolPolicy for RulesToolPolicy {
         }
     }
 
-    fn link_failed<'a>(
+    fn link_outcome<'a>(
         &'a self,
         org: &'a str,
         agent: &'a str,
         upstream: &'a str,
-        reason: &'static str,
+        failure: Option<&'static str>,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
             // Only an org server the rules decide, for this client's org, and a known agent.
@@ -398,7 +462,9 @@ impl ToolPolicy for RulesToolPolicy {
             let Ok(agent) = agent.parse::<Uuid>() else {
                 return;
             };
-            self.report_link_failure(server, agent, reason).await;
+            if let Some(report) = self.tally(server, agent, failure) {
+                self.send_link_report(server, report).await;
+            }
         })
     }
 }

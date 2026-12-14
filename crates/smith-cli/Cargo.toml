@@ -32,7 +32,7 @@ toml = "1.2.1"
 # `smith init --mcp-gateway`: edit a Codex config.toml in place (comments and order kept).
 toml_edit = "0.25.19"
 serde = { workspace = true }
-base64 = "0.22.1"
+base64 = "0.23.0"
 ls-redact = { version = "0.1.1", path = "../ls-redact" }
 # S4 task 3.1: remote mode against the gateway (state file, requests and redaction shared with
 # locksmith-mcp in ls-connector).

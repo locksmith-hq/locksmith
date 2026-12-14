@@ -17,6 +17,7 @@
   "chart": "Chart, from shadcn/ui, on Recharts.",
   "checkbox": "Checkbox, from shadcn/ui.",
   "chip": "the Chip component.",
+  "clamped-text": "ClampedText: text of unknown length cut to a few lines, with Show more to read the rest in place.",
   "code-block": "CodeBlock, from shadcn/ui.",
   "collapsible": "Collapsible, from shadcn/ui.",
   "combination": "Combination, digits that roll into place like the wheels of a combination lock.",

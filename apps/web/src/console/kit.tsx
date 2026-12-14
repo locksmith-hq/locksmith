@@ -143,7 +143,7 @@ export const UnderTabs = createContext<string[] | null>(null);
 
 /**
  * Page title, one-line explanation, and the page's main action(s) on the right. An icon, such as a server's
- * logo, sits left of the title, level with it.
+ * logo, sits left of the title on its line, and the line under them starts at the icon's edge.
  */
 export const Head = ({
   title,
@@ -158,28 +158,33 @@ export const Head = ({
 }) => {
   const tabs = useContext(UnderTabs);
   const repeats = tabs?.some((t) => t.toLowerCase() === title.toLowerCase());
-  const header = (
-    <PageHeader
-      title={repeats ? undefined : title}
-      level={tabs ? 2 : 1}
-      lede={sub}
-      className={icon ? "min-w-0 flex-1" : undefined}
-    >
-      {/* One box for the actions, so a setup tour can point at them. */}
-      {children && (
-        <span data-tour="actions" className="inline-flex flex-wrap items-center gap-3">
-          {children}
-        </span>
-      )}
-    </PageHeader>
+  const actions = children && (
+    // One box for the actions, so a setup tour can point at them.
+    <span data-tour="actions" className="inline-flex flex-wrap items-center gap-3">
+      {children}
+    </span>
   );
-  if (!icon) return header;
+  if (!icon || repeats)
+    return (
+      <PageHeader title={repeats ? undefined : title} level={tabs ? 2 : 1} lede={sub}>
+        {actions}
+      </PageHeader>
+    );
+  // The kit's header takes a plain title, so with an icon the same markup is built here: the icon and the title on
+  // one line, and the line under them starting at the icon's edge.
+  const Heading = tabs ? "h2" : "h1";
   return (
-    <div className="flex items-start gap-3">
-      <span data-slot="page-icon" className="flex h-8 shrink-0 items-center">
-        {icon}
-      </span>
-      {header}
+    <div data-slot="page-header" data-level={tabs ? 2 : 1} className="ls-screen-head">
+      <div>
+        <div className="flex items-center gap-3">
+          <span data-slot="page-icon" className="flex shrink-0">
+            {icon}
+          </span>
+          <Heading>{title}</Heading>
+        </div>
+        {sub ? <p className="ls-lede">{sub}</p> : null}
+      </div>
+      {actions}
     </div>
   );
 };

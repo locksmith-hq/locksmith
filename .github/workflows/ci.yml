@@ -151,6 +151,8 @@ jobs:
             sleep $((2 * i))
           done
           echo "::warning title=postgres:18 pre-pull failed::the tests pull it themselves"
+      # One Postgres for the shard: each migrated test gets a copy of a template migrated once (LS_PG_TEST_PORT below).
+      - run: just pg-test-server 55432
       # Profile `ci` (.config/nextest.toml): one retry and a JUnit report. The report becomes check-run annotations,
       # the one place cloud agents can read a failure (job logs are blocked by their proxy).
       # A pull request tests the crates it changes and every crate that depends on them
@@ -161,11 +163,13 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           SHARD: ${{ matrix.shard }}
           NEXTEST_PROFILE: ci
+          LS_PG_TEST_PORT: 55432
       - run: just test-rust-part nextest --partition "slice:$SHARD/$RUST_SHARDS" --no-tests=pass
         if: github.event_name != 'pull_request'
         env:
           SHARD: ${{ matrix.shard }}
           NEXTEST_PROFILE: ci
+          LS_PG_TEST_PORT: 55432
       - if: always()
         run: python3 scripts/junit-annotate.py target/nextest/ci/junit.xml
 

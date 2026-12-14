@@ -79,7 +79,7 @@ impl Ledger {
             return Self {
                 host: "127.0.0.1".into(),
                 port: pg.port,
-                database: "postgres".into(),
+                database: pg.database.clone(),
                 _pg: Some(pg),
                 scratch_admin: None,
             };

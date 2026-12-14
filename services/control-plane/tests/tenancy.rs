@@ -650,7 +650,12 @@ async fn readyz_follows_migrations_and_database() {
     assert!(wait_for(move || r.is_ready(), Duration::from_secs(10)).await);
     assert_eq!(readyz(&state).await, StatusCode::OK);
 
-    pg.container.stop().await.unwrap();
+    pg.container
+        .as_ref()
+        .expect("Pg::start owns its container")
+        .stop()
+        .await
+        .unwrap();
     let r = readiness.clone();
     assert!(
         wait_for(move || !r.is_ready(), Duration::from_secs(5)).await,

@@ -37,7 +37,7 @@ export function Secret({ value, label = "value", defaultRevealed = false, classN
         type="button"
         className="ls-copy-button"
         aria-pressed={shown}
-        aria-label={shown ? t.hideValue : t.revealValue}
+        aria-label={t.revealValue} // one name; aria-pressed says whether it is shown
         onClick={() => show(!shown)}
       >
         {shown ? <LockOpen /> : <Lock />}

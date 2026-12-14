@@ -203,7 +203,7 @@
 .ls-step-list > li { counter-increment: ls-step; position: relative; padding: 0 0 20px 40px; }
 .ls-step-list > li::before { content: counter(ls-step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--brand); color: var(--brand-foreground); font-size: var(--font-size-sm); font-weight: 700; }
 .ls-step-list > li:not(:last-child)::after { content: ""; position: absolute; left: 12.5px; top: 30px; bottom: 4px; width: 1px; background: var(--border); }
-.ls-step-list > li > h3 { margin: 2px 0 4px; font-size: var(--font-size-md); font-weight: 600; }
+.ls-step-list > li > :is(h2, h3, h4) { margin: 2px 0 4px; font-size: var(--font-size-md); font-weight: 600; }
 .ls-step-list > li > p { margin: 0 0 10px; color: var(--muted-foreground); font-size: var(--font-size-sm); }
 
 /* Meter: a ten-notch gauge. */
@@ -441,7 +441,7 @@
 .ls-hold-label { position: relative; display: inline-flex; align-items: center; gap: 6px; }
 
 /* Slide to unlock: the Switch's bolt and keyhole on a long track, thrown by hand. */
-.ls-slide-to-unlock { position: relative; display: flex; align-items: center; width: 280px; max-width: 100%; height: 44px; padding: 4px; border-radius: var(--radius-2xl); background: var(--input); box-shadow: inset 0 2px 3px -1px rgba(30, 25, 15, 0.25); touch-action: none; user-select: none; -webkit-user-select: none; transition: background-color var(--duration-base) var(--ease-out); }
+.ls-slide-to-unlock { position: relative; display: flex; align-items: center; width: 280px; max-width: 100%; height: 44px; padding: 4px; border-radius: var(--radius-2xl); background: var(--input); box-shadow: var(--shadow-inset); touch-action: none; user-select: none; -webkit-user-select: none; transition: background-color var(--duration-base) var(--ease-out); }
 .ls-slide-to-unlock[data-done] { background: var(--brand); }
 .ls-slide-to-unlock[data-disabled] { opacity: 0.55; }
 .ls-slide-label { position: absolute; inset: 0; display: grid; place-items: center; padding-left: 40px; font: 500 var(--font-size-sm) var(--font-sans); color: var(--chip-text); pointer-events: none; }

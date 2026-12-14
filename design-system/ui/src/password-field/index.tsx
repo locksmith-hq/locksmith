@@ -76,7 +76,7 @@ export function PasswordField({
             className="aria-pressed:text-(--brand-text)"
             disabled={disabled}
             aria-pressed={shown}
-            aria-label={shown ? t.hideValue : t.showValue}
+            aria-label={t.showValue}
             onClick={() => show(!shown)}
           >
             {shown ? <LockOpen /> : <Lock />}

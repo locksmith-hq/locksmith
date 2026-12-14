@@ -106,18 +106,23 @@ export function Mcp() {
   return (
     <section id="mcp" className="ground-surface" aria-labelledby="mcp-h">
       <div className="wrap">
-        <div className="head">
-          <h2 id="mcp-h">{MCP.title}</h2>
-          <p>{MCP.lead}</p>
+        <div className="mcp-top">
+          <div className="head">
+            <h2 id="mcp-h">{MCP.title}</h2>
+            <p>{MCP.lead}</p>
+          </div>
+          <ul className="mcp-rules">
+            {MCP.items.map((x) => (
+              <li key={x.name}>
+                <ShieldCheck aria-hidden="true" />
+                <p>
+                  <strong>{x.name}</strong>
+                  <span>{x.text}</span>
+                </p>
+              </li>
+            ))}
+          </ul>
         </div>
-        <dl className="points points-row">
-          {MCP.items.map((x) => (
-            <div key={x.name}>
-              <dt>{x.name}</dt>
-              <dd>{x.text}</dd>
-            </div>
-          ))}
-        </dl>
         <div className="panel mcp" data-ui>
           <Fan pick={pick} shut={shut} onPick={setPick} />
           <div className="mcp-side" data-allowed={allowed}>

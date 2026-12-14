@@ -2,7 +2,7 @@ import { Pill } from "@locksmith-hq/ui/pill";
 import { READERS } from "../content";
 
 // The security model as large type: one row for each party that could read a stored value, the answer beside
-// its name and how beside that. How each protection is labelled stands in a row under it.
+// its name and how beside that. Under it, the three layers of protection as one band, from before a leak to after.
 export function Readers() {
   return (
     <section id="security" aria-labelledby="security-h">
@@ -22,14 +22,18 @@ export function Readers() {
             </li>
           ))}
         </ul>
-        <dl className="points points-row labels">
+        {/* Defense in depth as one band read left to right: before a leak, if a token leaks, after. */}
+        <ol className="depth" aria-label="Defense in depth">
           {READERS.labels.map((x) => (
-            <div key={x.name}>
-              <dt>{x.name}</dt>
-              <dd>{x.text}</dd>
-            </div>
+            <li key={x.name}>
+              <span className="depth-band">
+                <span className="depth-when">{x.when}</span>
+                <strong>{x.name}</strong>
+              </span>
+              <span className="depth-text">{x.text}</span>
+            </li>
           ))}
-        </dl>
+        </ol>
       </div>
     </section>
   );

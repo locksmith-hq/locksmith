@@ -149,10 +149,6 @@
   .collage-pause { right: 4%; bottom: 4%; }
   /* Below 1024px the dial bleeds off the clipped hero, so its pause stays on the visible top edge. */
   @media (max-width: 1023px) { .collage-pause { top: 0; bottom: auto; right: 0; } }
-  /* Registration corners, as on a drawing: the top left and the bottom right of every product picture. */
-  .panel::before, .panel::after, .app-corners::before, .app-corners::after { content: ""; position: absolute; z-index: 1; width: 14px; height: 14px; border: 0 solid var(--brand); pointer-events: none; }
-  .panel::before, .app-corners::before { left: -1px; top: -1px; border-width: 2px 0 0 2px; border-top-left-radius: 8px; }
-  .panel::after, .app-corners::after { right: -1px; bottom: -1px; border-width: 0 2px 2px 0; border-bottom-right-radius: 8px; }
 
   /* A short list of points: a name and one sentence each */
   .points { display: grid; gap: 28px; }
@@ -774,7 +770,6 @@
     .tier-items { gap: 6px; }
     .more { margin-top: 20px; }
     .faq > div { padding-block: 12px; }
-    #open .points { gap: 18px; }
     .open-actions { margin-bottom: 24px; }
     .track-board { padding: 6px 20px; }
     .track li { gap: 4px; padding-block: 10px; }
@@ -845,4 +840,69 @@
   }
   /* On a tablet or phone the product emblem is smaller, so the first screen holds the words and the action. */
   @media (max-width: 1023px) { .emblem { width: min(100%, 360px, 100svh - 640px); } }
+
+  /* Platform: one stage that grows with the switch, the words on the left and the picture on the right. */
+  .scale { display: grid; gap: 24px; }
+  .scale-pick { justify-self: start; max-width: 100%; flex-wrap: wrap; height: auto; }
+  .scale-pick [data-slot="tabs-trigger"] { font-size: 15px; }
+  .scale-stage { display: grid; gap: 24px; align-items: center; }
+  .scale-stage[data-state="active"] { animation: scale-in 280ms var(--ease-out) both; }
+  .scale-text { max-width: 44ch; font-size: 20px; line-height: 30px; text-wrap: pretty; }
+  .scale-items { display: grid; gap: 12px; margin-top: 20px; }
+  .scale-items li { display: flex; align-items: center; gap: 10px; font-size: 16px; line-height: 24px; color: var(--ink-soft); }
+  .scale-items svg { flex: none; width: 18px; height: 18px; color: var(--brand-text); }
+  .scale-picture { padding: 24px; min-height: 240px; display: grid; align-content: center; background: var(--background); overflow: hidden; }
+  @keyframes scale-in { from { opacity: 0; transform: translateY(6px); } }
+  @media (prefers-reduced-motion: reduce) { .scale-stage[data-state="active"] { animation: none; } }
+  @media (min-width: 1024px) { .scale-stage { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 48px; } .scale-picture { min-height: 300px; padding: 32px; } }
+
+  /* Secrets: the notes beside the list, each pinned to the part of the list it explains. */
+  .annotated { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .note-pin { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 6px; vertical-align: -5px; border-radius: 999px; background: var(--brand-weak); color: var(--brand-text); }
+  .note-pin svg { width: 12px; height: 12px; }
+  .notes { display: grid; gap: 20px; align-content: center; }
+  .notes li { display: flex; align-items: flex-start; gap: 12px; }
+  .notes .note-pin { flex: none; width: 28px; height: 28px; margin: 0; }
+  .notes .note-pin svg { width: 15px; height: 15px; }
+  .notes p { display: grid; gap: 4px; }
+  .notes strong { font-size: 18px; line-height: 26px; font-weight: 500; }
+  .notes span { color: var(--ink-soft); text-wrap: pretty; }
+  @media (max-width: 639px) { .sheet th .note-pin { display: none; } }
+  @media (min-width: 1024px) { .annotated { grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; } }
+
+  /* Readers: defense in depth as one band of three chevrons, from before a leak to after. */
+  .depth { display: grid; gap: 16px; margin-top: 40px; }
+  .depth li { display: grid; gap: 12px; align-content: start; }
+  .depth-band { display: grid; gap: 2px; padding: 14px 20px; border-radius: 6px; background: color-mix(in oklab, var(--brand) var(--tint, 10%), transparent); }
+  .depth li:nth-child(2) { --tint: 16%; }
+  .depth li:nth-child(3) { --tint: 24%; }
+  .depth-when { font-size: 13px; line-height: 18px; color: var(--ink-soft); }
+  .depth-band strong { font-size: 20px; line-height: 28px; font-weight: 500; }
+  .depth-text { max-width: 36ch; color: var(--ink-soft); text-wrap: pretty; }
+  @media (min-width: 768px) {
+    .depth { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
+    .depth li + li .depth-band { margin-left: -10px; }
+    .depth-band { padding: 16px 32px 16px 24px; border-radius: 0; clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%, 18px 50%); }
+    .depth li:first-child .depth-band { clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%); border-radius: 6px 0 0 6px; }
+    .depth li + li .depth-band { padding-left: 36px; }
+    .depth-text { padding-inline: 24px 16px; }
+  }
+
+  /* MCP: the title and lead on the left, the three rules the demo proves on the right. */
+  .mcp-top { display: grid; gap: 24px; margin-bottom: 32px; }
+  .mcp-top .head { margin-bottom: 0; }
+  .mcp-rules { display: grid; gap: 16px; }
+  .mcp-rules li { display: flex; align-items: flex-start; gap: 12px; }
+  .mcp-rules svg { flex: none; width: 20px; height: 20px; margin-top: 3px; color: var(--brand-text); }
+  .mcp-rules p { display: grid; gap: 2px; }
+  .mcp-rules strong { font-weight: 500; }
+  .mcp-rules span { color: var(--ink-soft); font-size: 15px; line-height: 22px; text-wrap: pretty; }
+  @media (min-width: 1024px) { .mcp-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: end; } }
+
+  /* Open: what is open as a ledger, the name in the left column and the terms in the right. */
+  .open-ledger { display: grid; margin-bottom: 28px; border-top: 1px solid var(--border); }
+  .open-ledger > div { display: grid; gap: 4px; padding-block: 16px; border-bottom: 1px solid var(--border); }
+  .open-ledger dt { font-size: 18px; line-height: 26px; font-weight: 500; }
+  .open-ledger dd { font-size: 16px; line-height: 24px; color: var(--ink-soft); text-wrap: pretty; }
+  @media (min-width: 768px) { .open-ledger > div { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 32px; align-items: baseline; } }
 }

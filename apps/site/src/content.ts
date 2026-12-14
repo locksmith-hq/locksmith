@@ -252,9 +252,13 @@ export const READERS = {
   ],
   /** Every protection is named for what it really does. */
   labels: [
-    { name: "Prevention", text: "The secret never reaches the agent: relays, signing and injection." },
-    { name: "Containment", text: "A token that leaks is scoped and short-lived." },
-    { name: "Detection", text: "Redaction, honey tokens and the audit ledger show what happened." },
+    {
+      name: "Prevention",
+      when: "Before a leak",
+      text: "The secret never reaches the agent: relays, signing and injection.",
+    },
+    { name: "Containment", when: "If a token leaks", text: "A token that leaks is scoped and short-lived." },
+    { name: "Detection", when: "After", text: "Redaction, honey tokens and the audit ledger show what happened." },
   ],
 } as const;
 

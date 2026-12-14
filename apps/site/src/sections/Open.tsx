@@ -16,7 +16,7 @@ export function Open() {
           <h2 id="open-h">{OPEN.title}</h2>
           <p>{OPEN.lead}</p>
         </div>
-        <dl className="points points-row">
+        <dl className="open-ledger">
           {OPEN.items.map((x) => (
             <div key={x.name}>
               <dt>{x.name}</dt>

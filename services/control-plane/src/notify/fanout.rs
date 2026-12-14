@@ -97,6 +97,12 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         .filter(|(_, role)| role == "owner")
         .map(|(id, _)| *id)
         .collect();
+    // Some kinds need a fix only an admin can make, so admins are told with the owners.
+    let owners_and_admins: Vec<Uuid> = memberships
+        .iter()
+        .filter(|(_, role)| role == "owner" || role == "admin")
+        .map(|(id, _)| *id)
+        .collect();
     let members: HashSet<Uuid> = memberships.iter().map(|(id, _)| *id).collect();
 
     let mut written = 0;
@@ -122,6 +128,7 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
             }
             let users = match rule.user {
                 Some(user) => std::slice::from_ref(&user).to_vec(),
+                None if kind == Kind::McpServerNeedsAttention => owners_and_admins.clone(),
                 None => owners.clone(),
             };
             // Only people still in the org; a rule naming someone who left reaches nobody.
@@ -347,6 +354,20 @@ async fn payload(
             }
             (None, None) => None,
         }
+    } else if kind == Kind::McpServerNeedsAttention {
+        // The server, by its name.
+        match id_attr(ev.try_get("attrs")?, "server_id") {
+            Some(server) => {
+                sql::query_scalar(
+                    "SELECT display_name FROM mcp_servers WHERE org_id = $1 AND id = $2",
+                )
+                .bind(org_id)
+                .bind(server)
+                .fetch_optional(&mut *c)
+                .await?
+            }
+            None => None,
+        }
     } else if kind == Kind::HoneyTriggered {
         // The decoy, by name.
         match &target {
@@ -401,6 +422,10 @@ async fn payload(
                 "certificate"
             };
         (None, None, Some(which.to_owned()))
+    } else if kind == Kind::McpServerNeedsAttention {
+        // Why, as a code the words switch on.
+        let why = text_attr(ev.try_get("attrs")?, "reason").filter(|r| r == "secret_deleted");
+        (None, None, why)
     } else if kind == Kind::AuditStreamFailing {
         // The destination, by host only.
         (None, host_attr(ev.try_get("attrs")?, "host"), None)
@@ -418,7 +443,14 @@ async fn payload(
     } else {
         (None, None)
     };
-    let link = payload_link(kind, reason.as_deref());
+    let link = match kind {
+        // The server's own settings, where its secret is picked.
+        Kind::McpServerNeedsAttention => match id_attr(ev.try_get("attrs")?, "server_id") {
+            Some(server) => format!("{}/{server}/settings", kind.link()),
+            None => kind.link().to_owned(),
+        },
+        _ => payload_link(kind, reason.as_deref()),
+    };
     Ok(Payload {
         kind,
         actor,

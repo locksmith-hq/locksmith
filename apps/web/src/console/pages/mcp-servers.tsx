@@ -97,6 +97,8 @@ import {
   problemOf,
   REVIEWED_RISKS,
   reasonLabel,
+  serverIssues,
+  STATUS_LABEL,
   riskLabel,
   ruleLabel,
   ruleProblems,
@@ -128,13 +130,56 @@ import { McpDirectory } from "./mcp-directory";
 const BASE = "#/access/mcp-servers";
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
-const STATUS: Record<McpServer["status"], [label: string, tone: "live" | "warning" | "danger" | undefined]> = {
-  active: ["Active", "live"],
-  needs_sign_in: ["Needs sign-in", "warning"],
-  failing: ["Failing", "danger"],
-  paused: ["Paused", undefined],
-  not_checked: ["Not checked", undefined],
-};
+const STATUS = STATUS_LABEL;
+
+/**
+ * What is wrong with a server, each line with its fix. The status stays one word; this says why, and the server goes
+ * back to Active by itself once the fix lands.
+ */
+function Issues({
+  server,
+  admin,
+  checking,
+  onCheck,
+}: {
+  server: McpServer;
+  admin: boolean;
+  checking: boolean;
+  onCheck: () => void;
+}) {
+  const issues = serverIssues(server);
+  if (!issues.length) return null;
+  const [label] = STATUS[server.status];
+  return (
+    <Alert variant={issues.every((i) => i.id === "disabled") ? "default" : "destructive"} className="mb-4">
+      <AlertTitle>
+        {server.enabled ? label : "Disabled"}:{" "}
+        {issues.length === 1 ? "1 thing to fix" : `${issues.length} things to fix`}
+      </AlertTitle>
+      <AlertDescription>
+        <ul className="mt-1 grid w-full gap-2">
+          {issues.map((i) => (
+            <li key={i.id} className="flex flex-wrap items-center justify-between gap-3">
+              <span>{i.text}</span>
+              {admin &&
+                (i.fix === "check" ? (
+                  <Button type="button" variant="outline" size="sm" disabled={checking} onClick={onCheck}>
+                    {checking && <Spinner />}
+                    {i.fixLabel}
+                  </Button>
+                ) : (
+                  <Button asChild variant="outline" size="sm">
+                    <a href={`${BASE}/${server.id}/settings`}>{i.fixLabel}</a>
+                  </Button>
+                ))}
+            </li>
+          ))}
+        </ul>
+        {!admin && <p className="mt-2">An admin can fix this.</p>}
+      </AlertDescription>
+    </Alert>
+  );
+}
 
 /** The server's status, with when it was last checked and what went wrong on hover. */
 function StatusPill({ server }: { server: McpServer }) {
@@ -2238,12 +2283,7 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
           </Button>
         )}
       </Head>
-      {server.check_problem && (server.status === "failing" || server.status === "needs_sign_in") && (
-        <Alert variant="destructive" className="mb-4">
-          <AlertTitle>{STATUS[server.status][0]}</AlertTitle>
-          <AlertDescription>{sentence(server.check_problem)}</AlertDescription>
-        </Alert>
-      )}
+      <Issues server={server} admin={admin} checking={checking} onCheck={checkNow} />
       <PageTabs
         label={server.display_name}
         current={at}
@@ -2262,13 +2302,6 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
           ),
         }))}
       />
-      {server.auth === "secret_header" && !server.credential_hidden && !server.secret_id && (
-        <Alert variant="destructive" className="mb-4">
-          <AlertDescription>
-            Its secret was deleted, so the gateway serves nothing. {admin ? "Pick another in Settings." : ""}
-          </AlertDescription>
-        </Alert>
-      )}
       {server.require_secret_grant && (
         <Alert className="mb-4">
           <AlertDescription>Moved from a gateway binding: an agent also needs a grant on its secret.</AlertDescription>

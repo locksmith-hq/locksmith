@@ -565,6 +565,12 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     about: "A destination has refused every batch for an hour.",
   },
   {
+    kind: "mcp.server_needs_attention",
+    product: "Agent Gateway",
+    label: "MCP server needs attention",
+    about: "An MCP server stopped working, such as when its secret was deleted. Owners and admins are told.",
+  },
+  {
     kind: "certificate.expiring",
     product: "Certificates",
     label: "Certificate expires soon",

@@ -70,13 +70,17 @@ pub enum Kind {
     /// `certificate` or `authority`) and how many days are left (`count`).
     #[serde(rename = "certificate.expiring")]
     CertificateExpiring,
+    /// An MCP server stopped working and someone must fix it (the ledger's `mcp.server_needs_attention`). Owners and
+    /// admins are told. The payload names the server (`object_name`) and why (`reason`: `secret_deleted`).
+    #[serde(rename = "mcp.server_needs_attention")]
+    McpServerNeedsAttention,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -93,6 +97,7 @@ impl Kind {
         Self::AuditStreamFailing,
         Self::AgentQuarantined,
         Self::CertificateExpiring,
+        Self::McpServerNeedsAttention,
         Self::Test,
     ];
 
@@ -114,6 +119,7 @@ impl Kind {
             Self::AuditStreamFailing => "audit_stream.failing",
             Self::AgentQuarantined => "agent.quarantined",
             Self::CertificateExpiring => "certificate.expiring",
+            Self::McpServerNeedsAttention => "mcp.server_needs_attention",
             Self::Test => "notification.test",
         }
     }
@@ -141,6 +147,7 @@ impl Kind {
             // Settings > Audit, where the streams are (self-host trial 22).
             Self::AuditStreamFailing => "/settings/audit",
             Self::CertificateExpiring => "/app/certs/certificates",
+            Self::McpServerNeedsAttention => "/access/mcp-servers",
             Self::Test => "/notifications",
         }
     }
@@ -472,6 +479,22 @@ pub fn describe(p: &Payload) -> Described {
                 "Certificates",
             )
         }
+        Kind::McpServerNeedsAttention => words(
+            format!(
+                "{} needs a new secret",
+                p.object_name.as_deref().unwrap_or("An MCP server")
+            ),
+            format!(
+                "{}, so agents get none of its tools. Pick another secret in its settings and it is active again.",
+                if p.reason.as_deref() == Some("secret_deleted") {
+                    "The secret it signed in with was deleted"
+                } else {
+                    "It stopped working"
+                }
+            ),
+            Level::Urgent,
+            "Agent Gateway",
+        ),
         Kind::Test => words(
             "Email alerts work".into(),
             "This is the test you asked for. Security alerts for this workspace will reach this address.".into(),

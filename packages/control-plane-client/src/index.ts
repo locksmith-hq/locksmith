@@ -153,6 +153,7 @@ export type GatewayBindingUpdate = NonNullable<
   paths["/v1/gateway-bindings/{binding_id}"]["put"]["requestBody"]
 >["content"]["application/json"];
 export type Secret = components["schemas"]["Secret"];
+export type SecretUsage = components["schemas"]["SecretUsage"];
 export type SecretVersion = components["schemas"]["SecretVersion"];
 /** An environment's seal key: public half and the core's signature. Check it before sealing to it. */
 export type SealKey = Json<
@@ -499,6 +500,8 @@ export interface Client {
   listSecretVersions(projectId: string, envId: string, secretId: string): Promise<SecretVersion[]>;
   createSecret(projectId: string, envId: string, body: NewSecret): Promise<Secret>;
   deleteSecret(projectId: string, envId: string, secretId: string): Promise<void>;
+  /** What uses a secret (MCP servers, bindings, integrations, grants, shares), to confirm a delete knowingly. */
+  listSecretUsages(projectId: string, envId: string, secretId: string): Promise<SecretUsage[]>;
   getSealKey(projectId: string, envId: string): Promise<SealKey>;
   createSealedVersion(
     projectId: string,
@@ -881,6 +884,14 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
           params: { path: { project_id, environment_id, secret_id } },
         }),
       ),
+    listSecretUsages: async (project_id, environment_id, secret_id) =>
+      (
+        await run(
+          c.GET("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/usages", {
+            params: { path: { project_id, environment_id, secret_id } },
+          }),
+        )
+      ).items,
     getSealKey: (project_id, environment_id) =>
       run(
         c.GET("/v1/projects/{project_id}/environments/{environment_id}/seal-key", {

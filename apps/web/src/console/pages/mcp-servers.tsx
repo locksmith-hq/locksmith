@@ -114,6 +114,7 @@ import {
   toolNotices,
   toolsInReviewOrder,
   changedSinceReview,
+  disconnectedSince,
   toolsLabel,
   type Effect,
   type RuleForm,
@@ -184,8 +185,12 @@ function Issues({
 /** The server's status, with when it was last checked and what went wrong on hover. */
 function StatusPill({ server }: { server: McpServer }) {
   const [label, tone] = STATUS[server.status];
-  const when = server.checked_at ? `Checked ${ago(secs(server.checked_at))}` : "Never checked";
-  const title = server.check_problem ? `${when}: ${server.check_problem}` : when;
+  // Locksmith checks every server that is on by itself, so the time is recent even when no agent called it.
+  const when = server.checked_at
+    ? `Checked ${ago(secs(server.checked_at))} (Locksmith checks it every few minutes)`
+    : "Never checked";
+  const base = server.check_problem ? `${when}: ${server.check_problem}` : when;
+  const title = server.disconnected_at ? `${disconnectedSince(server.disconnected_at)} ${base}` : base;
   return (
     <Pill tone={tone} title={title}>
       {label}
@@ -252,6 +257,7 @@ const sampleApi: Api = {
       status: "active",
       checked_at: now(),
       check_problem: null,
+      disconnected_at: null,
       credential_hidden: false,
       created_by: viewer()?.email ?? null,
       created_at: now(),
@@ -290,7 +296,10 @@ const sampleApi: Api = {
   checkMcpServerConnection: async (id) => {
     const s = sampleRows().servers.find((x) => x.id === id);
     if (!s) return notFound();
-    Object.assign(s, { status: s.enabled ? "active" : "paused", checked_at: now(), check_problem: null });
+    Object.assign(s, { status: s.enabled ? "active" : "paused", checked_at: now(),
+      check_problem: null,
+      disconnected_at: null,
+    });
     return { ...s };
   },
   probeMcpServer: async (url) => {

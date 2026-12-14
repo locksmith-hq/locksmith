@@ -397,6 +397,50 @@ pub fn mcp_server_secret_deleted(
     }
 }
 
+/// `mcp.server_needs_attention`: two checks in a row failed, so the server is disconnected.
+pub fn mcp_server_disconnected(actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
+    Event {
+        kind: kind::MCP_SERVER_NEEDS_ATTENTION,
+        actor,
+        target: Some(Target::Org(org_id)),
+        outcome: outcome::OK,
+        attrs: Attrs::new().id(attr::SERVER_ID, server_id).text(
+            attr::REASON,
+            Text::parse("disconnected").expect("a fixed reason"),
+        ),
+    }
+}
+
+/// `mcp.server_reconnected`: a disconnected server works again.
+pub fn mcp_server_reconnected(actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
+    Event {
+        kind: kind::MCP_SERVER_RECONNECTED,
+        actor,
+        target: Some(Target::Org(org_id)),
+        outcome: outcome::OK,
+        attrs: Attrs::new().id(attr::SERVER_ID, server_id),
+    }
+}
+
+/// Writes `mcp.server_needs_attention` (disconnected) or `mcp.server_reconnected` when a status write moved a server
+/// across the line: `before` and `after` are its `disconnected_at` around the write (migration 0095 keeps it).
+pub async fn mcp_server_link_changed(
+    c: &mut PgConnection,
+    actor: Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    before: Option<OffsetDateTime>,
+    after: Option<OffsetDateTime>,
+) -> Result<(), sql::Error> {
+    let event = match (before, after) {
+        (None, Some(_)) => mcp_server_disconnected(actor, org_id, server_id),
+        (Some(_), None) => mcp_server_reconnected(actor, org_id, server_id),
+        _ => return Ok(()),
+    };
+    append(c, org_id, &event).await?;
+    Ok(())
+}
+
 /// `mcp.tool_reviewed`: who set which tool's risk.
 pub fn mcp_tool_reviewed(
     actor: Actor,

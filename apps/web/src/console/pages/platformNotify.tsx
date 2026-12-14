@@ -568,7 +568,14 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     kind: "mcp.server_needs_attention",
     product: "Agent Gateway",
     label: "MCP server needs attention",
-    about: "An MCP server stopped working, such as when its secret was deleted. Owners and admins are told.",
+    about:
+      "An MCP server stopped working: its secret was deleted, or two scheduled checks in a row could not reach it. Owners and admins are told.",
+  },
+  {
+    kind: "mcp.server_reconnected",
+    product: "Agent Gateway",
+    label: "MCP server connected again",
+    about: "A disconnected MCP server answers again. Owners and admins are told in the inbox.",
   },
   {
     kind: "certificate.expiring",

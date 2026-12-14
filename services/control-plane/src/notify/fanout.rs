@@ -128,7 +128,13 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
             }
             let users = match rule.user {
                 Some(user) => std::slice::from_ref(&user).to_vec(),
-                None if kind == Kind::McpServerNeedsAttention => owners_and_admins.clone(),
+                None if matches!(
+                    kind,
+                    Kind::McpServerNeedsAttention | Kind::McpServerReconnected
+                ) =>
+                {
+                    owners_and_admins.clone()
+                }
                 None => owners.clone(),
             };
             // Only people still in the org; a rule naming someone who left reaches nobody.
@@ -354,7 +360,10 @@ async fn payload(
             }
             (None, None) => None,
         }
-    } else if kind == Kind::McpServerNeedsAttention {
+    } else if matches!(
+        kind,
+        Kind::McpServerNeedsAttention | Kind::McpServerReconnected
+    ) {
         // The server, by its name.
         match id_attr(ev.try_get("attrs")?, "server_id") {
             Some(server) => {
@@ -424,7 +433,8 @@ async fn payload(
         (None, None, Some(which.to_owned()))
     } else if kind == Kind::McpServerNeedsAttention {
         // Why, as a code the words switch on.
-        let why = text_attr(ev.try_get("attrs")?, "reason").filter(|r| r == "secret_deleted");
+        let why = text_attr(ev.try_get("attrs")?, "reason")
+            .filter(|r| r == "secret_deleted" || r == "disconnected");
         (None, None, why)
     } else if kind == Kind::AuditStreamFailing {
         // The destination, by host only.
@@ -444,11 +454,17 @@ async fn payload(
         (None, None)
     };
     let link = match kind {
-        // The server's own settings, where its secret is picked.
-        Kind::McpServerNeedsAttention => match id_attr(ev.try_get("attrs")?, "server_id") {
-            Some(server) => format!("{}/{server}/settings", kind.link()),
-            None => kind.link().to_owned(),
-        },
+        // A missing secret opens the server's settings, where its secret is picked; anything else opens the
+        // server's page, which says what the last check found.
+        Kind::McpServerNeedsAttention | Kind::McpServerReconnected => {
+            match id_attr(ev.try_get("attrs")?, "server_id") {
+                Some(server) if reason.as_deref() == Some("secret_deleted") => {
+                    format!("{}/{server}/settings", kind.link())
+                }
+                Some(server) => format!("{}/{server}", kind.link()),
+                None => kind.link().to_owned(),
+            }
+        }
         _ => payload_link(kind, reason.as_deref()),
     };
     Ok(Payload {

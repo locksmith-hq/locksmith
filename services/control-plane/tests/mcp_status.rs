@@ -1,5 +1,5 @@
 //! Smith MCP status: each server shows whether the gateway can serve it (Active, Paused, Needs sign-in, Failing,
-//! Not checked), from its settings and its last check. Owners, admins and stewards check it now; the daily job
+//! Not checked), from its settings and its last check. Owners, admins and stewards check it now; the scheduled job
 //! checks every server that is on; each try is in the audit log.
 
 mod common;
@@ -144,7 +144,7 @@ async fn a_server_shows_its_status_and_admins_check_it_now() {
 }
 
 #[tokio::test]
-async fn the_daily_job_checks_each_server_that_is_on_and_waits_a_day() {
+async fn the_scheduled_job_checks_each_server_that_is_on_and_comes_back_later() {
     let check = Arc::new(FakeCheck::default());
     let w = world_checked(check.clone()).await;
     let x = workspace(&w, "daily").await;
@@ -160,10 +160,10 @@ async fn the_daily_job_checks_each_server_that_is_on_and_waits_a_day() {
         check.clone() as Arc<dyn ls_control_plane::mcp_check::McpCheck>,
     );
 
-    // Connect put the org on the list a day out: nothing is due yet.
-    assert_eq!(job.run_pass().await.orgs, 0);
+    // Connect just checked the server: nothing is due yet.
+    assert_eq!(job.run_pass().await.checked, 0);
 
-    // A day later the server that is on is checked; the paused one is not.
+    // Later the server that is on is checked; the paused one is not.
     {
         let mut c = w.pg.admin().await;
         sql::query(
@@ -191,16 +191,16 @@ async fn the_daily_job_checks_each_server_that_is_on_and_waits_a_day() {
         .body;
     assert_eq!(r["status"], "failing");
 
-    // Next due about a day from now, and a second pass does nothing.
+    // A failed check is tried again in about two minutes, and a second pass now does nothing.
     let mut c = w.pg.admin().await;
-    let hours: f64 = sql::query_scalar(
-        "SELECT (extract(epoch FROM due_at - now()) / 3600)::float8 FROM mcp_server_check_jobs WHERE org_id = $1",
+    let mins: f64 = sql::query_scalar(
+        "SELECT (extract(epoch FROM due_at - now()) / 60)::float8 FROM mcp_server_check_jobs WHERE org_id = $1",
     )
     .bind(x.id)
     .fetch_one(&mut c)
     .await
     .unwrap();
-    assert!((23.0..=24.1).contains(&hours), "{hours}");
+    assert!((1.5..=2.1).contains(&mins), "{mins}");
     assert_eq!(job.run_pass().await.orgs, 0);
     // The job's check is in the audit log as the control plane's.
     let ledger = w.ledger(x.id).await;
@@ -212,10 +212,10 @@ async fn the_daily_job_checks_each_server_that_is_on_and_waits_a_day() {
     assert!(last.1.contains("control_plane"), "{last:?}");
 }
 
-/// Two edges of the daily job: an org whose only server was off leaves the queue, and turning the server back on
+/// Two edges of the scheduled job: an org whose only server was off leaves the queue, and turning the server back on
 /// puts it back; and while a hold stops agents, the job sends no credential and tries the org again later.
 #[tokio::test]
-async fn the_daily_job_comes_back_for_a_server_turned_on_and_waits_out_a_hold() {
+async fn the_scheduled_job_comes_back_for_a_server_turned_on_and_waits_out_a_hold() {
     let check = Arc::new(FakeCheck::default());
     let w = world_checked(check.clone()).await;
     let x = workspace(&w, "daily-edges").await;
@@ -253,13 +253,13 @@ async fn the_daily_job_comes_back_for_a_server_turned_on_and_waits_out_a_hold() 
     make_due().await;
     assert_eq!(job.run_pass().await.checked, 0);
     assert_eq!(due().await, None);
-    // On again: queued a day out.
+    // On again: due at once.
     olga()
         .patch(&format!("{SERVERS}/{server}"), json!({ "enabled": true }))
         .await
         .expect(StatusCode::OK);
     let hours = due().await.expect("queued again");
-    assert!((23.0..=24.1).contains(&hours), "{hours}");
+    assert!(hours <= 0.01, "{hours}");
 
     // Agents paused: the pass checks nothing and comes back in about an hour.
     olga()

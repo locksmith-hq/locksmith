@@ -71,16 +71,21 @@ pub enum Kind {
     #[serde(rename = "certificate.expiring")]
     CertificateExpiring,
     /// An MCP server stopped working and someone must fix it (the ledger's `mcp.server_needs_attention`). Owners and
-    /// admins are told. The payload names the server (`object_name`) and why (`reason`: `secret_deleted`).
+    /// admins are told. The payload names the server (`object_name`) and why (`reason`: `secret_deleted`, or
+    /// `disconnected` when two scheduled checks in a row failed).
     #[serde(rename = "mcp.server_needs_attention")]
     McpServerNeedsAttention,
+    /// A disconnected MCP server answers again (the ledger's `mcp.server_reconnected`). Owners and admins are told in
+    /// the inbox. The payload names the server (`object_name`).
+    #[serde(rename = "mcp.server_reconnected")]
+    McpServerReconnected,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -98,6 +103,7 @@ impl Kind {
         Self::AgentQuarantined,
         Self::CertificateExpiring,
         Self::McpServerNeedsAttention,
+        Self::McpServerReconnected,
         Self::Test,
     ];
 
@@ -120,6 +126,7 @@ impl Kind {
             Self::AgentQuarantined => "agent.quarantined",
             Self::CertificateExpiring => "certificate.expiring",
             Self::McpServerNeedsAttention => "mcp.server_needs_attention",
+            Self::McpServerReconnected => "mcp.server_reconnected",
             Self::Test => "notification.test",
         }
     }
@@ -147,7 +154,7 @@ impl Kind {
             // Settings > Audit, where the streams are (self-host trial 22).
             Self::AuditStreamFailing => "/settings/audit",
             Self::CertificateExpiring => "/app/certs/certificates",
-            Self::McpServerNeedsAttention => "/access/mcp-servers",
+            Self::McpServerNeedsAttention | Self::McpServerReconnected => "/access/mcp-servers",
             Self::Test => "/notifications",
         }
     }
@@ -479,6 +486,24 @@ pub fn describe(p: &Payload) -> Described {
                 "Certificates",
             )
         }
+        Kind::McpServerNeedsAttention if p.reason.as_deref() == Some("disconnected") => words(
+            format!(
+                "{} is disconnected",
+                p.object_name.as_deref().unwrap_or("An MCP server")
+            ),
+            "The last two checks could not reach it or sign in, so agents get none of its tools. Its page says what the last check found; it is active again once a check gets an answer.".into(),
+            Level::Urgent,
+            "Agent Gateway",
+        ),
+        Kind::McpServerReconnected => words(
+            format!(
+                "{} is connected again",
+                p.object_name.as_deref().unwrap_or("An MCP server")
+            ),
+            "A check got an answer again, so agents get its tools as before.".into(),
+            Level::Info,
+            "Agent Gateway",
+        ),
         Kind::McpServerNeedsAttention => words(
             format!(
                 "{} needs a new secret",

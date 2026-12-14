@@ -4295,7 +4295,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "notification.test";
         /** @description An agent's right to use a key. */
         KmsGrant: {
             agent_id: string;
@@ -4727,7 +4727,7 @@ export interface components {
             check_problem: string | null;
             /**
              * Format: date-time
-             * @description When the gateway last checked it (Connect, Check now, the daily re-check, or an agent listing its tools).
+             * @description When the gateway last checked it (Connect, Check now, the scheduled re-check, or an agent listing its tools).
              */
             checked_at: string | null;
             /** Format: date-time */
@@ -4743,6 +4743,12 @@ export interface components {
              *     are absolute: changing a default never changes what an exception gives.
              */
             default_access: components["schemas"]["McpDefaultAccess"];
+            /**
+             * Format: date-time
+             * @description When the server became disconnected: the second failed check in a row. `null` while it works, after one
+             *     failure, and when its secret is gone. Owners and admins were told at that time.
+             */
+            disconnected_at: string | null;
             display_name: string;
             enabled: boolean;
             header: string | null;

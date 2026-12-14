@@ -3077,6 +3077,7 @@
           "agent.quarantined",
           "certificate.expiring",
           "mcp.server_needs_attention",
+          "mcp.server_reconnected",
           "notification.test"
         ],
         "type": "string"
@@ -4297,7 +4298,7 @@
             ]
           },
           "checked_at": {
-            "description": "When the gateway last checked it (Connect, Check now, the daily re-check, or an agent listing its tools).",
+            "description": "When the gateway last checked it (Connect, Check now, the scheduled re-check, or an agent listing its tools).",
             "format": "date-time",
             "type": [
               "string",
@@ -4321,6 +4322,14 @@
           "default_access": {
             "$ref": "#/components/schemas/McpDefaultAccess",
             "description": "What agents get on a tool no exception covers, by kind of agent and tool risk. Exceptions (the server's rules)\nare absolute: changing a default never changes what an exception gives."
+          },
+          "disconnected_at": {
+            "description": "When the server became disconnected: the second failed check in a row. `null` while it works, after one\nfailure, and when its secret is gone. Owners and admins were told at that time.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "display_name": {
             "type": "string"
@@ -4415,6 +4424,7 @@
           "status",
           "checked_at",
           "check_problem",
+          "disconnected_at",
           "credential_hidden",
           "created_by",
           "created_at",

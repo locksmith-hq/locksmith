@@ -61,10 +61,17 @@ Each server shows a status in the list and on its page:
 | Paused | The server is off, so agents get none of its tools. |
 | Not checked | Connected before checks were kept, and not checked since. |
 
-The gateway checks every server that is on once a day. An agent listing a server's tools through the gateway also
-counts as a check that worked. Owners, admins and the server's stewards can choose **Check now** on its page. Each
-check is in the audit log. While the workspace is on hold (agents paused, for example), the daily check waits and
-sends no credential.
+The gateway checks every server that is on every 15 minutes, so a broken server shows here before an agent calls it.
+An agent listing a server's tools through the gateway also counts as a check that worked. Owners, admins and the
+server's stewards can choose **Check now** on its page. Each check is in the audit log. While the workspace is on hold
+(agents paused, for example), the scheduled check waits and sends no credential.
+
+When a check fails, the gateway tries again two minutes later. When that fails too, the server is **disconnected**:
+its page says since when, in your time zone, and what the last check found, and owners and admins are told in the
+inbox and by email. When a later check gets an answer, they are told it is connected again.
+
+On a self-hosted install the server runs these checks itself, every `LOCKSMITH_MCP_CHECK_MINUTES` (see
+[Settings](../self-hosting/settings.md)). On Locksmith Cloud a schedule and a queue run them, with the same timing.
 
 ## Review each tool's risk
 

@@ -38,6 +38,10 @@ pub const ENV_UPDATE_CHECK: &str = "LOCKSMITH_UPDATE_CHECK";
 /// `0` turns off the MCP Registry mirror ([`crate::mcp_registry`]): once a day the API reads the official MCP
 /// Registry's public list of servers for Smith MCP's directory. It sends nothing about the install. Default `1`.
 pub const ENV_MCP_REGISTRY: &str = "LOCKSMITH_MCP_REGISTRY";
+/// How often, in minutes, the gateway checks each MCP server that is on ([`crate::mcp_recheck`]), so a server that
+/// went down shows before an agent calls it. A server that fails is checked again two minutes later, and two
+/// failures in a row tell owners and admins. `5` to `1440`; default `15`.
+pub const ENV_MCP_CHECK_MINUTES: &str = "LOCKSMITH_MCP_CHECK_MINUTES";
 pub const ENV_DEV_AUTH: &str = "LOCKSMITH_DEV_AUTH";
 /// Explicit override that lets a release build start with `LOCKSMITH_DEV_AUTH=1`.
 pub const ENV_ALLOW_DEV_AUTH: &str = "LOCKSMITH_ALLOW_DEV_AUTH";
@@ -255,6 +259,8 @@ pub struct Config {
     pub update_check: bool,
     /// `LOCKSMITH_MCP_REGISTRY` (default on).
     pub mcp_registry: bool,
+    /// `LOCKSMITH_MCP_CHECK_MINUTES`: how often each MCP server is checked.
+    pub mcp_check_every: std::time::Duration,
 }
 
 /// OpenBao transit settings for wrapping DEKs. No `Debug`/`Clone`: it holds the control
@@ -541,11 +547,19 @@ impl Config {
             Some("0") => false,
             Some(_) => return Err(ConfigError::Invalid(ENV_MCP_REGISTRY)),
         };
+        let mcp_check_every = match get(ENV_MCP_CHECK_MINUTES).as_deref().map(str::trim) {
+            None | Some("") => crate::mcp_recheck::DEFAULT_EVERY,
+            Some(v) => match v.parse::<u64>() {
+                Ok(m) if (5..=1440).contains(&m) => std::time::Duration::from_secs(m * 60),
+                _ => return Err(ConfigError::Invalid(ENV_MCP_CHECK_MINUTES)),
+            },
+        };
 
         Ok(Self {
             install,
             update_check,
             mcp_registry,
+            mcp_check_every,
             database_url,
             database_owner_url,
             bind,
@@ -885,6 +899,31 @@ mod tests {
         assert!(Config::from_lookup(lookup(&DB)).ok().unwrap().mcp_registry);
         let off = Config::from_lookup(lookup(&with(&[(ENV_MCP_REGISTRY, "0")])));
         assert!(!off.ok().unwrap().mcp_registry);
+    }
+
+    #[test]
+    fn mcp_servers_are_checked_every_15_minutes_unless_set() {
+        let every = |v: &[(&'static str, &'static str)]| {
+            Config::from_lookup(lookup(&with(v))).map(|c| c.mcp_check_every)
+        };
+        assert_eq!(
+            Config::from_lookup(lookup(&DB))
+                .ok()
+                .unwrap()
+                .mcp_check_every,
+            std::time::Duration::from_secs(15 * 60)
+        );
+        assert_eq!(
+            every(&[(ENV_MCP_CHECK_MINUTES, "60")]).ok(),
+            Some(std::time::Duration::from_secs(3600))
+        );
+        for bad in ["4", "1441", "0", "x", "-5"] {
+            assert_eq!(
+                every(&[(ENV_MCP_CHECK_MINUTES, bad)]).err(),
+                Some(ConfigError::Invalid(ENV_MCP_CHECK_MINUTES)),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

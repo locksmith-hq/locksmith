@@ -294,7 +294,7 @@
         <rect x="628" y="396" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
         <text x="638" y="405" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
         <text x="788" y="404" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → groups, SET NULL</text>
-        <text x="492" y="428" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 16 more (status; default_user_*, default_service_*)</text>
+        <text x="492" y="428" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 18 more (status, disconnect streak; default_user_*, default_service_*)</text>
         <text x="480" y="456" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">CHECKS</text>
         <text x="480" y="472" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">source in catalog, custom; auth in none, secret_header</text>
         <text x="480" y="486" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">source catalog exactly when catalog_key is set</text>
@@ -473,7 +473,7 @@
         <text x="348" y="928" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
         <text x="400" y="880" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">CHECKS</text>
         <text x="400" y="896" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">a work queue: a new server queues its org a day out</text>
-        <text x="400" y="910" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">the daily re-check claims due orgs with SKIP LOCKED</text>
+        <text x="400" y="910" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">the scheduled re-check (or a queue message per org) claims due orgs with SKIP LOCKED</text>
         <text x="400" y="924" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">no names or values; not kept on delete</text>
         <!-- Legend strip -->
         <line x1="40" y1="970" x2="1240" y2="970" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>

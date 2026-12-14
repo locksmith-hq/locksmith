@@ -472,6 +472,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_server_attention_notifications",
         include_str!("../migrations/0094_mcp_server_attention_notifications.sql"),
     ),
+    (
+        95,
+        "mcp_server_disconnects",
+        include_str!("../migrations/0095_mcp_server_disconnects.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

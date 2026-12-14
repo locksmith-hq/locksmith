@@ -154,13 +154,18 @@ pub struct McpServer {
     pub icon: Option<String>,
     /// Whether the gateway can serve it now, from the last check and the server's settings.
     pub status: ServerStatus,
-    /// When the gateway last checked it (Connect, Check now, the daily re-check, or an agent listing its tools).
+    /// When the gateway last checked it (Connect, Check now, the scheduled re-check, or an agent listing its tools).
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub checked_at: Option<OffsetDateTime>,
     /// What the last check found wrong, in words for the console; `null` when it worked or never ran.
     #[schema(required = true)]
     pub check_problem: Option<String>,
+    /// When the server became disconnected: the second failed check in a row. `null` while it works, after one
+    /// failure, and when its secret is gone. Owners and admins were told at that time.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub disconnected_at: Option<OffsetDateTime>,
     /// The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is
     /// neither an owner, an admin nor one of the server's stewards, so they only see what the server offers.
     pub credential_hidden: bool,
@@ -283,7 +288,7 @@ macro_rules! server_columns {
     () => {
         "id, slug, display_name, catalog_key, url, auth, secret_id, secret_version, header, template, \
          require_secret_grant, enabled, project_grant_max, steward_group_id, icon, check_outcome, checked_at, \
-         created_by, created_at, updated_at, default_user_read, default_user_write, default_user_destructive, \
+         disconnected_at, created_by, created_at, updated_at, default_user_read, default_user_write, default_user_destructive, \
          default_service_read, default_service_write, default_service_destructive"
     };
 }
@@ -322,6 +327,7 @@ fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
             .as_deref()
             .filter(|o| *o != "ok")
             .map(|o| check_failed(o).to_owned()),
+        disconnected_at: super::agents::optional_utc(r, "disconnected_at")?,
         credential_hidden: false,
         created_by: r.try_get("created_by")?,
         created_at: utc(r, "created_at")?,
@@ -1044,7 +1050,7 @@ pub(crate) fn outcome_slug(reason: &str) -> String {
     if ok { reason } else { "internal" }.to_owned()
 }
 
-/// Has the gateway check a saved server now (Check now and the daily re-check) and keeps the answer on the server:
+/// Has the gateway check a saved server now (Check now and the scheduled re-check) and keeps the answer on the server:
 /// its status, and the tools it listed. A server whose secret was deleted is not tried. If the server's settings
 /// changed while the check ran, the answer is dropped: it described the old settings. A gateway that does not
 /// answer changes nothing and is an error.
@@ -1141,15 +1147,32 @@ pub async fn check_saved(
             if !tools.is_empty() {
                 record_tools(c, org_id, server_id, tools).await?;
             }
+            // The streak and `disconnected_at` follow from the trigger of migration 0095.
             let row = sql::query(concat!(
-                "UPDATE mcp_servers SET check_outcome = $2, checked_at = now() WHERE id = $1 RETURNING ",
+                "UPDATE mcp_servers SET check_outcome = $2, checked_at = now() WHERE id = $1 RETURNING check_failures, ",
                 server_columns!()
             ))
             .bind(server_id)
             .bind(&outcome)
             .fetch_one(&mut *c)
             .await?;
-            server_from_row(&row)
+            let failures: i16 = row.try_get("check_failures")?;
+            let server = server_from_row(&row)?;
+            audit::mcp_server_link_changed(
+                c,
+                actor,
+                org_id,
+                server_id,
+                current.disconnected_at,
+                server.disconnected_at,
+            )
+            .await?;
+            if failures == 1 {
+                // One failure is not yet a disconnect: check again soon, so a server that is really down is
+                // reported within minutes and a blip is forgotten.
+                crate::mcp_recheck::due_within(c, org_id, crate::mcp_recheck::RETRY).await?;
+            }
+            Ok(server)
         })
     })
     .await
@@ -1343,7 +1366,18 @@ pub async fn update(
                     audit::append(c, org.org_id, &event).await?;
                 }
                 record_server(c, kind::MCP_SERVER_CHANGED, &org, server_id).await?;
-                server_from_row(&row)
+                let server = server_from_row(&row)?;
+                // A new address or credential that worked ends a disconnect.
+                audit::mcp_server_link_changed(
+                    c,
+                    org.actor(),
+                    org.org_id,
+                    server_id,
+                    current.disconnected_at,
+                    server.disconnected_at,
+                )
+                .await?;
+                Ok(server)
             })
         })
         .await?;
@@ -3155,7 +3189,7 @@ pub async fn decisions(
                 let tools = record_tools(c, org_id, server_id, input.tools).await?;
                 if listed {
                     // The server answered the gateway with its tools: it works. At most once a minute.
-                    sql::query(
+                    let written = sql::query(
                         "UPDATE mcp_servers SET check_outcome = 'ok', checked_at = now() WHERE id = $1 \
                          AND (check_outcome IS DISTINCT FROM 'ok' OR checked_at IS NULL \
                               OR checked_at < now() - interval '1 minute')",
@@ -3163,6 +3197,14 @@ pub async fn decisions(
                     .bind(server_id)
                     .execute(&mut *c)
                     .await?;
+                    if written.rows_affected() == 1 && server.disconnected_at.is_some() {
+                        let event = audit::mcp_server_reconnected(
+                            ls_audit::Actor::Service(ls_audit::service::GATEWAY),
+                            org_id,
+                            server_id,
+                        );
+                        audit::append(c, org_id, &event).await?;
+                    }
                 }
                 let answers = tools
                     .into_iter()

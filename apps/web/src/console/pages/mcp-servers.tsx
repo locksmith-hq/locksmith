@@ -296,7 +296,9 @@ const sampleApi: Api = {
   checkMcpServerConnection: async (id) => {
     const s = sampleRows().servers.find((x) => x.id === id);
     if (!s) return notFound();
-    Object.assign(s, { status: s.enabled ? "active" : "paused", checked_at: now(),
+    Object.assign(s, {
+      status: s.enabled ? "active" : "paused",
+      checked_at: now(),
       check_problem: null,
       disconnected_at: null,
     });

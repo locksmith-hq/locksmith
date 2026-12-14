@@ -663,7 +663,7 @@ function ConnectModal({
           </ModalTitle>
           <ModalDescription>
             The gateway signs in and lists the server's tools first; it is saved only if that works. Agents reach it
-            through the gateway, and nobody can use it until you add a rule.
+            through the gateway and get what its default access gives, once someone reviews each tool.
           </ModalDescription>
           <DocsLink topic="mcp" />
         </ModalHeader>

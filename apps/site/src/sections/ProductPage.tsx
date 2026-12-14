@@ -1,5 +1,6 @@
 import { lazy, Suspense, useRef, useState } from "react";
-import { useInView, useReducedMotion } from "motion/react";
+import { useStill } from "../motion";
+import { useInView } from "motion/react";
 import type { CSSProperties, ReactNode } from "react";
 import {
   AppWindow,
@@ -67,7 +68,7 @@ function Emblem({ id }: { id: Id }) {
   const Icon = ICON[id];
   const root = useRef<HTMLDivElement>(null);
   const seen = useInView(root, { amount: 0.3 });
-  const still = useReducedMotion();
+  const still = useStill();
   const run = seen && !still;
   return (
     <div className="emblem-wrap" ref={root}>

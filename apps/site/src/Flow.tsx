@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useInView, useReducedMotion } from "motion/react";
+import { useStill } from "./motion";
+import { useInView } from "motion/react";
 import { Bot, Cloud, CreditCard, GitBranch, type LucideIcon } from "lucide-react";
 import { Mark } from "@locksmith-hq/ui/mark";
 
@@ -97,7 +98,7 @@ export function Flow({ service }: { service: string }) {
   const way = WAYS[service] ?? WAYS["Stripe API"]!;
   const root = useRef<HTMLElement>(null);
   const seen = useInView(root, { amount: 0.2 });
-  const still = useReducedMotion();
+  const still = useStill();
   const runs = useRef<Animation[]>([]);
   const [open, setOpen] = useState(false);
 

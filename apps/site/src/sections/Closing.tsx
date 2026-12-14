@@ -1,8 +1,10 @@
 import { useRef } from "react";
-import { ArrowRight, Cloud, Gift, Server } from "lucide-react";
+import { ArrowRight, Cloud, Gift, Pause, Play, Server } from "lucide-react";
+import { Button } from "@locksmith-hq/ui/button";
 import { Link } from "@locksmith-hq/ui/link";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { CLOSE, DOCS, REPO } from "../content";
+import { setPaused, usePaused } from "../motion";
 import { Waitlist } from "../Waitlist";
 import type { WaitlistProps } from "../Waitlist";
 import { ease, fade, useScene, type Vec } from "../scene";
@@ -246,6 +248,7 @@ export function Join(props: Pick<WaitlistProps, "joined" | "onJoined">) {
 
 // The footer, on the inverse ground: the logo beside the link groups, then the small print.
 export function Closing() {
+  const paused = usePaused();
   return (
     <footer className="closing">
       <div className="wrap">
@@ -268,7 +271,14 @@ export function Closing() {
             </nav>
           ))}
         </div>
-        <p className="foot-legal">© 2026 Locksmith. Pre-release software.</p>
+        <div className="foot-legal">
+          <p>© 2026 Locksmith. Pre-release software.</p>
+          {/* Stops every moving picture on the page, and remembers it. */}
+          <Button variant="ghost" size="sm" aria-pressed={paused} onClick={() => setPaused(!paused)}>
+            {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+            {paused ? "Play animations" : "Pause animations"}
+          </Button>
+        </div>
       </div>
     </footer>
   );

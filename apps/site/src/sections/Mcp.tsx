@@ -48,15 +48,17 @@ function Fan(props: { pick: Tool; shut: readonly string[]; bare: boolean; onPick
           const y = cy + (i - (TOOLS.length - 1) / 2) * ROW;
           // From the vault, or straight from the agent without it; the same commands, so `d` can glide between them.
           const [s0, m] = props.bare ? [a, (a + t) / 2] : [v1, mid];
-          const d = `path("M${s0} ${cy}C${m} ${cy} ${m} ${y} ${t} ${y}")`;
+          // The attribute too, for browsers without the CSS `d` property (WebKit); CSS wins where it is supported.
+          const raw = `M${s0} ${cy}C${m} ${cy} ${m} ${y} ${t} ${y}`;
+          const d = `path("${raw}")`;
           const no = !props.bare && props.shut.includes(x.id);
           return (
             <g key={x.id} data-on={x.id === props.pick.id || undefined} data-no={no || undefined}>
-              <path className="fan-rail" style={{ d }} />
+              <path className="fan-rail" d={raw} style={{ d }} />
               {no ? null : x.id === props.pick.id ? (
-                <path className="fan-stream" style={{ d }} />
+                <path className="fan-stream" d={raw} style={{ d }} />
               ) : (
-                <path className="fan-pulse" pathLength={100} style={{ d, "--i": i } as CSSProperties} />
+                <path className="fan-pulse" d={raw} pathLength={100} style={{ d, "--i": i } as CSSProperties} />
               )}
               <circle className="fan-end" cx={t} cy={y} r={3} />
             </g>
@@ -82,7 +84,7 @@ function Fan(props: { pick: Tool; shut: readonly string[]; bare: boolean; onPick
             <button
               type="button"
               aria-pressed={x.id === props.pick.id}
-              data-no={props.shut.includes(x.id) || undefined}
+              data-no={(!props.bare && props.shut.includes(x.id)) || undefined}
               onClick={() => props.onPick(x)}
             >
               <img src={`/tools/${x.id}.svg`} alt="" width={24} height={24} />

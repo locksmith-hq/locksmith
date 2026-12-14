@@ -669,6 +669,10 @@
   .pq-words { display: grid; gap: 20px; position: relative; z-index: 1; }
   .pq-kicker { display: flex; flex-wrap: wrap; gap: 8px; }
   .pq-kicker code { padding: 3px 10px; border: 1px solid color-mix(in oklab, var(--brand) 50%, var(--border)); border-radius: var(--radius-full); background: color-mix(in oklab, var(--brand) 10%, transparent); color: var(--brand-text); font-size: 12px; line-height: 18px; letter-spacing: 0.04em; }
+  /* The page-level pause (motion.ts) stops every CSS animation too. */
+  :root[data-motion="paused"] :is(*, *::before, *::after) { animation-play-state: paused !important; }
+  .foot-legal { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+  .foot-legal button { color: inherit; }
   /* A section title with an icon before it, in the brand colour (it sets its own colour, since the quantum
      title's colour is clipped to its gradient). */
   .icon-title { display: flex; align-items: center; gap: 0.3em; }

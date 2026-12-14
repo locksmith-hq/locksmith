@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { useStill } from "../motion";
 import { KeyRound, Layers, Lock } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useReducedMotion } from "motion/react";
+
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { SECRETS } from "../content";
@@ -21,7 +22,7 @@ const cipher = () => Array.from({ length: 16 }, () => GLYPHS[Math.floor(Math.ran
 // One sealed value. A press tries to read it: ciphertext runs through the cell for a moment, since that is all
 // Locksmith holds, and the cell locks again.
 function Sealed({ name }: { name: string }) {
-  const still = useReducedMotion();
+  const still = useStill();
   const [text, setText] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
   const trying = text !== null;

@@ -2223,12 +2223,10 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
       <Crumbs trail={[["MCP servers", BASE], [server.display_name]]} />
       <Head
         title={server.display_name}
+        icon={<ServerLogo catalogKey={server.catalog_key} icon={server.icon} name={server.display_name} size={28} />}
         sub={
-          <span className="flex items-center gap-2">
-            <ServerLogo catalogKey={server.catalog_key} icon={server.icon} name={server.display_name} size={24} />
-            <span className="mono text-xs">
-              /mcp/upstream/{server.slug} → {server.url}
-            </span>
+          <span className="mono text-xs">
+            /mcp/upstream/{server.slug} → {server.url}
           </span>
         }
       >

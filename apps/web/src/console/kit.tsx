@@ -141,12 +141,30 @@ export type Pages = Record<string, ComponentType<PageProps>>;
  */
 export const UnderTabs = createContext<string[] | null>(null);
 
-/** Page title, one-line explanation, and the page's main action(s) on the right. */
-export const Head = ({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) => {
+/**
+ * Page title, one-line explanation, and the page's main action(s) on the right. An icon, such as a server's
+ * logo, sits left of the title, level with it.
+ */
+export const Head = ({
+  title,
+  sub,
+  icon,
+  children,
+}: {
+  title: string;
+  sub?: ReactNode;
+  icon?: ReactNode;
+  children?: ReactNode;
+}) => {
   const tabs = useContext(UnderTabs);
   const repeats = tabs?.some((t) => t.toLowerCase() === title.toLowerCase());
-  return (
-    <PageHeader title={repeats ? undefined : title} level={tabs ? 2 : 1} lede={sub}>
+  const header = (
+    <PageHeader
+      title={repeats ? undefined : title}
+      level={tabs ? 2 : 1}
+      lede={sub}
+      className={icon ? "min-w-0 flex-1" : undefined}
+    >
       {/* One box for the actions, so a setup tour can point at them. */}
       {children && (
         <span data-tour="actions" className="inline-flex flex-wrap items-center gap-3">
@@ -154,6 +172,15 @@ export const Head = ({ title, sub, children }: { title: string; sub?: ReactNode;
         </span>
       )}
     </PageHeader>
+  );
+  if (!icon) return header;
+  return (
+    <div className="flex items-start gap-3">
+      <span data-slot="page-icon" className="flex h-8 shrink-0 items-center">
+        {icon}
+      </span>
+      {header}
+    </div>
   );
 };
 

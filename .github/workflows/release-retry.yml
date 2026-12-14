@@ -22,19 +22,22 @@ jobs:
       # without starting this workflow again, so there would be only one retry.
       - name: Release App token
         id: app
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_KEY }}
+          # Only the re-run; the annotations are read with the workflow's own token.
+          permission-actions: write
       - name: Re-run a release that only lacked a runner
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          READ_TOKEN: ${{ github.token }}
         run: |
-          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+          jobs=$(GH_TOKEN=$READ_TOKEN gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
             --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')
           [ -n "$jobs" ] || { echo "no failed jobs"; exit 0; }
           for j in $jobs; do
-            msgs=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$j/annotations" --jq '.[].message')
+            msgs=$(GH_TOKEN=$READ_TOKEN gh api "repos/$GITHUB_REPOSITORY/check-runs/$j/annotations" --jq '.[].message')
             if ! grep -q "not acquired by Runner" <<<"$msgs"; then
               echo "job $j failed for another reason; leaving the run for a person"
               exit 0

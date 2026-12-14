@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - "v*"
+  # Nightly images of main (:nightly) for early adopters: built, scanned and signed like a release, no GitHub release.
+  schedule:
+    - cron: "15 2 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -17,6 +20,7 @@ permissions:
 env:
   # "true" only for a dispatch with dry_run ticked; a tag push is always a real release.
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+  NIGHTLY: ${{ github.event_name == 'schedule' }}
   REGISTRY: ghcr.io/locksmith-hq
 
 jobs:
@@ -26,14 +30,23 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.v.outputs.version }}
+      # The images' version label: the release, or for a nightly <workspace version>+nightly.<date>.<commit>.
+      label: ${{ steps.v.outputs.label }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Check tag matches workspace version
         id: v
         run: |
           WS_VERSION="$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && /^version *=/{gsub(/[" ]/,"",$3); print $3; exit}' Cargo.toml)"
           [ -n "$WS_VERSION" ] || { echo "No [workspace.package] version in Cargo.toml" >&2; exit 1; }
+          if [ "$NIGHTLY" = true ]; then
+            echo "version=$WS_VERSION" >> "$GITHUB_OUTPUT"
+            echo "label=$WS_VERSION+nightly.$(date -u +%Y%m%d).${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             if [ "${GITHUB_REF_NAME#v}" != "$WS_VERSION" ]; then
               echo "Tag $GITHUB_REF_NAME does not match [workspace.package] version '$WS_VERSION' in Cargo.toml" >&2
@@ -44,12 +57,14 @@ jobs:
             exit 1
           fi
           echo "version=$WS_VERSION" >> "$GITHUB_OUTPUT"
+          echo "label=$WS_VERSION" >> "$GITHUB_OUTPUT"
 
   build:
     # Both Mac targets build on one runner (the arm64 macOS pool is often short of runners, and a release used to need
     # two of them); x86_64 is cross-compiled there. A runner that never arrives is retried by release-retry.yml.
     name: build ${{ matrix.name }}
     needs: version
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
@@ -66,17 +81,20 @@ jobs:
             targets: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install SQLCipher build deps (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libssl-dev pkg-config
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: Swatinem/rust-cache@v2
-
+      # No build cache: a release builds from a clean state, so nothing a pull request's run cached can reach it.
       - name: Add targets to pinned toolchain
-        run: rustup target add ${{ matrix.targets }}
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: for t in $TARGETS; do rustup target add "$t"; done
 
       # smith, and locksmith-audit: the ledger verifier an owner runs on their own machine (`locksmith-audit pull`)
       # to keep an independent, checked copy of the server's audit log.
@@ -92,7 +110,7 @@ jobs:
             cp "target/$t/release/locksmith-audit" "dist/locksmith-audit-$t"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: smith-${{ matrix.name }}
           path: |
@@ -101,7 +119,9 @@ jobs:
           if-no-files-found: error
 
   images:
-    # One native runner per arch (no QEMU); the sign job joins the digests into multi-arch manifests.
+    # One native runner per arch (no QEMU); the sign job joins the digests into multi-arch manifests. Each image is
+    # pushed by digest only, with no tag, and scanned: a critical vulnerability with a fix available fails the job,
+    # so no version, :latest or :nightly tag ever names it.
     name: image ${{ matrix.image }} ${{ matrix.arch }}
     needs: version
     runs-on: ${{ matrix.runner }}
@@ -109,6 +129,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # The scan's SARIF report goes to the repository's code scanning alerts.
+      security-events: write
     strategy:
       fail-fast: false
       matrix:
@@ -121,11 +143,13 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: env.DRY_RUN != 'true'
         with:
           registry: ghcr.io
@@ -134,13 +158,43 @@ jobs:
 
       - name: Build image (push by digest unless dry run)
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: infra/docker/${{ matrix.image }}.Dockerfile
           platforms: linux/${{ matrix.arch }}
-          build-args: VERSION=${{ needs.version.outputs.version }}
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=${{ env.DRY_RUN != 'true' }}
+          build-args: VERSION=${{ needs.version.outputs.label }}
+          # A dry run loads the image into the runner's Docker instead, for the scan.
+          outputs: ${{ env.DRY_RUN == 'true' && format('type=docker,name={0}/{1}:scan', env.REGISTRY, matrix.image) || format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', env.REGISTRY, matrix.image) }}
+
+      - name: Install Trivy
+        env:
+          TRIVY_VERSION: 0.77.0
+          ARCH: ${{ matrix.arch }}
+        run: |
+          case "$ARCH" in amd64) a=64bit; sum=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 ;;
+            arm64) a=ARM64; sum=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 ;; esac
+          tgz="trivy_${TRIVY_VERSION}_Linux-$a.tar.gz"
+          curl -fsSL -o "$tgz" "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/$tgz"
+          echo "$sum  $tgz" | sha256sum -c -
+          tar xzf "$tgz" trivy && sudo install -m 755 trivy /usr/local/bin/trivy && rm trivy "$tgz"
+
+      # Every finding goes to code scanning; only a critical one with a fix available stops the release. One that
+      # can't be fixed yet and is accepted goes in .trivyignore at the repository root, with its reason.
+      - name: Scan image (Trivy)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: ${{ env.REGISTRY }}/${{ matrix.image }}
+        run: |
+          if [ "$DRY_RUN" = true ]; then ref="$IMAGE:scan"; else ref="$IMAGE@$DIGEST"; fi
+          trivy image --quiet --format sarif --output trivy.sarif --severity HIGH,CRITICAL "$ref"
+          trivy image --quiet --severity CRITICAL --ignore-unfixed --exit-code 1 "$ref"
+
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: always() && hashFiles('trivy.sarif') != ''
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-${{ matrix.image }}-${{ matrix.arch }}
 
       - name: Save digest
         if: env.DRY_RUN != 'true'
@@ -150,7 +204,7 @@ jobs:
           mkdir -p digests
           echo "$DIGEST" > "digests/${{ matrix.image }}-${{ matrix.arch }}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: env.DRY_RUN != 'true'
         with:
           name: digest-${{ matrix.image }}-${{ matrix.arch }}
@@ -171,16 +225,22 @@ jobs:
       artifact-metadata: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
+    outputs:
+      # The multi-arch manifest digest of each image, for the attest-images job.
+      locksmith: ${{ steps.manifests.outputs.locksmith }}
+      locksmith-keycloak: ${{ steps.manifests.outputs.locksmith-keycloak }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: smith-*
           path: dist
           merge-multiple: true
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: env.DRY_RUN != 'true'
         with:
           pattern: digest-*
@@ -194,14 +254,14 @@ jobs:
           echo "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  syft.tgz" | sha256sum -c -
           tar xzf syft.tgz syft && sudo install -m 755 syft /usr/local/bin/syft && rm syft syft.tgz
 
-      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: v3.1.4
+          cosign-release: v3.1.6
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: env.DRY_RUN != 'true'
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: env.DRY_RUN != 'true'
         with:
           registry: ghcr.io
@@ -209,14 +269,17 @@ jobs:
           password: ${{ github.token }}
 
       - name: Create multi-arch image manifests
+        id: manifests
         if: env.DRY_RUN != 'true'
         run: |
           : > images.txt
           for img in locksmith locksmith-keycloak; do
             name="$REGISTRY/$img"
             tags=(-t "$name:$VERSION")
-            # A stable release also moves the minor, major and latest tags, so a user can pin as loosely as they like.
+            # A stable release also moves the minor, major and latest tags, so a user can pin as loosely as they like;
+            # a release candidate moves :rc.
             case "$VERSION" in
+              *-rc.*) tags+=(-t "$name:rc") ;;
               *-*) ;;
               *) tags+=(-t "$name:${VERSION%.*}" -t "$name:${VERSION%%.*}" -t "$name:latest") ;;
             esac
@@ -224,10 +287,11 @@ jobs:
               "$name@$(cat "digests/$img-amd64")" "$name@$(cat "digests/$img-arm64")"
             digest="$(docker buildx imagetools inspect "$name:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)"
             echo "$name@$digest" >> images.txt
+            echo "$img=$digest" >> "$GITHUB_OUTPUT"
           done
           cat images.txt
 
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
 
       # The Helm chart at this version (version and appVersion both the release, so image.tag can stay empty), a
       # release file and an OCI artifact at oci://ghcr.io/locksmith-hq/charts/locksmith. Its digest joins images.txt,
@@ -264,10 +328,18 @@ jobs:
           sed "s/__LOCKSMITH_VERSION__/$VERSION/g" infra/docker/compose.yaml > dist/compose.yaml
           cp infra/docker/.env.example dist/env.example
 
+      # The usual checksum list next to the binaries and files, for `sha256sum -c SHA256SUMS.txt`. The signed
+      # manifest lists it too, so it is covered by the minisign and cosign signatures.
+      - name: SHA256SUMS.txt
+        run: |
+          cd dist
+          sha256sum smith-* locksmith-audit-* compose.yaml env.example smith.rb sbom.cdx.json "locksmith-$VERSION.tgz" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       # Again, now with the other files a customer runs or reads, so the signed manifest covers them too.
       - name: Manifest with every release file
         run: |
-          args=(--file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json --file "locksmith-$VERSION.tgz")
+          args=(--file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json --file "locksmith-$VERSION.tgz" --file SHA256SUMS.txt)
           for f in dist/locksmith-audit-*; do args+=(--file "$(basename "$f")"); done
           [ "$DRY_RUN" = true ] || args+=(--file images.txt)
           scripts/make-manifest.sh "$VERSION" dist "${args[@]}"
@@ -297,7 +369,7 @@ jobs:
 
       - name: Build provenance
         if: env.DRY_RUN != 'true'
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             dist/smith-*
@@ -305,11 +377,108 @@ jobs:
             dist/manifest.json
             dist/sbom.cdx.json
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-dist
           path: dist
           if-no-files-found: error
+
+  attest-images:
+    # SLSA build provenance and a CycloneDX SBOM for each multi-arch image, pushed to the registry next to it, so a
+    # customer can check where an image came from and what is in it:
+    #   gh attestation verify oci://ghcr.io/locksmith-hq/locksmith:<version> -R locksmith-hq/locksmith
+    name: attest image ${{ matrix.image }}
+    needs: sign
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      matrix:
+        image: [locksmith, locksmith-keycloak]
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Install syft
+        run: |
+          curl -fsSL -o syft.tgz https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz
+          echo "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  syft.tgz" | sha256sum -c -
+          tar xzf syft.tgz syft && sudo install -m 755 syft /usr/local/bin/syft && rm syft syft.tgz
+      - name: Image SBOM
+        env:
+          REF: ${{ env.REGISTRY }}/${{ matrix.image }}@${{ needs.sign.outputs[matrix.image] }}
+        run: syft scan "registry:$REF" -o cyclonedx-json=image-sbom.cdx.json
+      - name: Build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ matrix.image }}
+          subject-digest: ${{ needs.sign.outputs[matrix.image] }}
+          push-to-registry: true
+      - name: SBOM attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ matrix.image }}
+          subject-digest: ${{ needs.sign.outputs[matrix.image] }}
+          sbom-path: image-sbom.cdx.json
+          push-to-registry: true
+
+  nightly:
+    # The schedule's images: :nightly moves to them once both arches passed their scan. Signed and attested like a
+    # release; no binaries, chart or GitHub release.
+    name: nightly ${{ matrix.image }}
+    needs: [version, images]
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      matrix:
+        image: [locksmith, locksmith-keycloak]
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: digest-${{ matrix.image }}-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Tag :nightly and sign
+        id: m
+        env:
+          IMG: ${{ matrix.image }}
+        run: |
+          name="$REGISTRY/$IMG"
+          short="${GITHUB_SHA::7}"
+          docker buildx imagetools create -t "$name:nightly" -t "$name:nightly-$short" \
+            "$name@$(cat "digests/$IMG-amd64")" "$name@$(cat "digests/$IMG-arm64")"
+          digest="$(docker buildx imagetools inspect "$name:nightly-$short" --format '{{json .Manifest}}' | jq -r .digest)"
+          cosign sign --yes "$name@$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ matrix.image }}
+          subject-digest: ${{ steps.m.outputs.digest }}
+          push-to-registry: true
 
   publish:
     name: verify and publish release
@@ -321,9 +490,14 @@ jobs:
       # Breaking pull requests' "Upgrade notes" go into the release notes.
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # The migration notes compare this tag with the previous release.
+          fetch-depth: 0
+          fetch-tags: true
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-dist
           path: dist
@@ -331,9 +505,9 @@ jobs:
       - name: Install minisign
         run: sudo apt-get update -q && sudo apt-get install -y -q minisign
 
-      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: v3.1.4
+          cosign-release: v3.1.6
 
       - name: Verify release (required)
         run: |
@@ -360,11 +534,32 @@ jobs:
             # A breaking change gets an Upgrading section: the backup and upgrade pages, and each breaking pull
             # request's own upgrade notes.
             scripts/release-upgrade-notes.sh notes.md || echo "::warning::release notes: the Upgrading section could not be added"
+            # New database migrations since the previous release, each with its pull request's downtime note.
+            prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
+              --jq "[.[] | select((.draft | not) and .tag_name != \"$GITHUB_REF_NAME\")][0].tag_name // empty")
+            if [ -n "$prev" ]; then
+              scripts/release-migration-notes.sh notes.md "$prev" "$GITHUB_REF_NAME" \
+                || echo "::warning::release notes: the Database migrations section could not be added"
+            fi
             NOTES=(--notes-file notes.md)
           else
             NOTES=(--generate-notes)
           fi
           gh release create "$GITHUB_REF_NAME" dist/* --title "Locksmith $GITHUB_REF_NAME" "${NOTES[@]}" "${PRERELEASE[@]}"
+
+      # A chat message for the team when the repository secret RELEASE_WEBHOOK_URL is set (a Slack or Discord
+      # incoming webhook; both read their own key of the JSON). Nothing happens without it, and a failure only warns.
+      - name: Announce the release
+        if: env.DRY_RUN != 'true'
+        env:
+          WEBHOOK: ${{ secrets.RELEASE_WEBHOOK_URL }}
+        run: |
+          [ -n "$WEBHOOK" ] || exit 0
+          url="https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME"
+          msg="Locksmith $GITHUB_REF_NAME is out: $url"
+          jq -n --arg m "$msg" '{text: $m, content: $m}' \
+            | curl -fsS -m 20 -H 'Content-Type: application/json' --data-binary @- "$WEBHOOK" >/dev/null \
+            || echo "::warning::the release webhook did not answer"
 
   cloud:
     # locksmith-cloud pins this commit, tags the same version and publishes ghcr.io/locksmith-hq/locksmith-ee
@@ -377,12 +572,14 @@ jobs:
     steps:
       - name: Release App token for locksmith-cloud
         id: app
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_KEY }}
           owner: locksmith-hq
           repositories: locksmith-cloud
+          # Only the workflow dispatch below.
+          permission-actions: write
 
       - name: Start locksmith-cloud's pin and release
         env:

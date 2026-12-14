@@ -33,6 +33,7 @@ import {
   type McpServerPatch,
   type McpToolRisk,
   type NewMcpRule,
+  type McpAccessPreviewRequest,
   type NewMcpServer,
   type NewGatewayBinding,
   type Notification,
@@ -51,9 +52,33 @@ import { toAction } from "./session-actions";
 import { live } from "./paid";
 import { PLAN_LIMIT, setLivePlan } from "./plans";
 import { setLiveFlags } from "./flags";
-import { NOW } from "./time";
+import { localZone } from "./time";
+import { connectSetup, type SetupProgress } from "./setup-sync";
 
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+/** How many reads the first load runs at once when it fans out per project, environment or agent. */
+const FAN_OUT = 6;
+/** `items.map(fn)` with at most `limit` calls running at once; results keep the items' order. The first failure
+ * rejects the whole, as `Promise.all` does, and no new call starts after it. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, i: number) => Promise<R>) {
+  const out = Array.from<R>({ length: items.length });
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        out[i] = await fn(items[i]!, i);
+      } catch (e) {
+        failed = true;
+        throw e;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
+  return out;
+}
 const put = <T>(into: T[], rows: T[]) => void into.splice(0, into.length, ...rows);
 
 /** One of the signed-in person's organizations, as `GET /v1/orgs` lists them. */
@@ -72,17 +97,18 @@ let currentOrg = "";
 /** The current org's `seal_ref`, what a pasted share value is bound to. */
 let currentOrgRef = "";
 
-/** Remembers, in this browser only, which organization to open next time. An id is not a secret. */
-/** The browser's IANA time zone (`Asia/Jerusalem`), or undefined when it gives none. */
+/** The browser's IANA time zone (`Asia/Jerusalem`), or undefined when it gives none. Always the browser's, whatever
+ * zone the viewer chose to see the console in: emails go to the person, not to this page. */
 function browserTimeZone(): string | undefined {
   try {
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const zone = localZone();
     return zone && zone.length <= 64 ? zone : undefined;
   } catch {
     return undefined;
   }
 }
 
+/** Remembers, in this browser only, which organization to open next time. An id is not a secret. */
 export function rememberOrg(orgId: string) {
   try {
     localStorage.setItem(ORG_KEY, orgId);
@@ -136,6 +162,12 @@ const setApi = (c: Client) => {
   live.id = (kind, key) => ids[kind].get(key);
 };
 // The console names things (a project, an agent); the API wants their ids.
+/** A role on one project that an invite gives, as the console names it. */
+export interface InviteProjectPick {
+  project: string;
+  role: seed.ProjectRole;
+}
+
 const ids = {
   project: new Map<string, string>(),
   env: new Map<string, string>(),
@@ -145,6 +177,8 @@ const ids = {
   member: new Map<string, string>(),
   invite: new Map<string, string>(),
   machine: new Map<string, string>(),
+  // By name: the groups the members list names (paid builds), so a rule for a group can show its name.
+  group: new Map<string, string>(),
 };
 /** The console's name of a project from its API id (`prj_…`), so an address may name a project by either. */
 export const projectNameOf = (id: string): string | undefined => {
@@ -252,8 +286,9 @@ export const auditIds = {
  * The API's id for an agent (by name), a member (by email) or a project (by name), and back. Undefined for one the
  * console does not know, and always on sample data.
  */
-export const apiIdOf = (kind: "agent" | "member" | "project", key: string): string | undefined => ids[kind].get(key);
-export const apiNameOf = (kind: "agent" | "member" | "project", value: string): string | undefined =>
+export const apiIdOf = (kind: "agent" | "member" | "project" | "group", key: string): string | undefined =>
+  ids[kind].get(key);
+export const apiNameOf = (kind: "agent" | "member" | "project" | "group", value: string): string | undefined =>
   [...ids[kind]].find(([, v]) => v === value)?.[0];
 
 /** A user's public id (`usr_...`) by their email, when the console knows them as a member. */
@@ -495,6 +530,13 @@ export const remote = {
   async setDefaultEnvs(envs: seed.DefaultEnv[]) {
     await api!.setDefaultEnvironments(envs);
   },
+  /** Renames one project's environment; its secrets stay in it. */
+  async renameEnv(project: string, env: string, name: string) {
+    const eid = id("env", `${project}/${env}`);
+    await api!.updateEnvironment(id("project", project), eid, { name });
+    ids.env.delete(`${project}/${env}`);
+    ids.env.set(`${project}/${name}`, eid);
+  },
   async deleteEnv(project: string, env: string) {
     await api!.deleteEnvironment(id("project", project), id("env", `${project}/${env}`));
     ids.env.delete(`${project}/${env}`);
@@ -559,6 +601,9 @@ export const remote = {
   listMcpCatalog() {
     return api!.listMcpCatalog();
   },
+  listMcpRegistry(search?: string) {
+    return api!.listMcpRegistry(search);
+  },
   listMcpServers() {
     return api!.listMcpServers();
   },
@@ -570,6 +615,12 @@ export const remote = {
   },
   updateMcpServer(serverId: string, body: McpServerPatch) {
     return api!.updateMcpServer(serverId, body);
+  },
+  checkMcpServerConnection(serverId: string) {
+    return api!.checkMcpServerConnection(serverId);
+  },
+  probeMcpServer(url: string) {
+    return api!.probeMcpServer(url);
   },
   setMcpServerIcon(serverId: string, icon: string | null) {
     return api!.setMcpServerIcon(serverId, icon);
@@ -594,6 +645,9 @@ export const remote = {
   },
   checkMcpAccess(serverId: string, agentId: string) {
     return api!.checkMcpAccess(serverId, agentId);
+  },
+  previewMcpAccess(serverId: string, body: McpAccessPreviewRequest) {
+    return api!.previewMcpAccess(serverId, body);
   },
   /** One agent on every server: what it sees there, and what each tool would get now. */
   getAgentMcpAccess(agentId: string) {
@@ -653,10 +707,24 @@ export const remote = {
    * Returns the invite's token, shown once in a link and kept nowhere else, and whether the server also emailed the
    * link (a self-hosted install that sends email).
    */
-  async invite(email: string, role: string) {
-    const made = await api!.createInvite(email, orgRole(role));
+  async invite(email: string, role: string, access?: { groups: string[]; projects: InviteProjectPick[] }) {
+    const body =
+      access && (access.groups.length || access.projects.length)
+        ? {
+            groups: access.groups,
+            projects: access.projects.map((p) => ({
+              project_id: id("project", p.project),
+              role: p.role.toLowerCase() as "admin" | "developer" | "viewer",
+            })),
+          }
+        : undefined;
+    const made = await (body ? api!.createInvite(email, orgRole(role), body) : api!.createInvite(email, orgRole(role)));
     ids.invite.set(email, made.invite.id);
     return { token: made.token, emailed: made.emailed };
+  },
+  /** Users to invite whose name or email contains `text`. */
+  async findInviteCandidates(text: string) {
+    return api!.findInviteCandidates(text);
   },
   async cancelInvite(email: string) {
     await api!.revokeInvite(id("invite", email));
@@ -751,7 +819,16 @@ export const remote = {
     try {
       await writeSealed(pid, eid, s.id, s.seal_ref, 1, value);
     } catch (e) {
-      await api!.deleteSecret(pid, eid, s.id).catch(() => undefined);
+      // Remove the empty secret again. If that fails too, say so: the person must delete it before trying the name again.
+      const left = await api!.deleteSecret(pid, eid, s.id).then(
+        () => false,
+        () => true,
+      );
+      if (left)
+        throw new Error(
+          `${e instanceof Error ? e.message : "Saving the value failed."} The empty secret ${name} could not be removed: delete it, then add it again.`,
+          { cause: e },
+        );
       throw e;
     }
     return s.id;
@@ -768,10 +845,6 @@ export const remote = {
     const list = await api!.listSecretVersions(id("project", project), id("env", `${project}/${env}`), secretId);
     return list.map((v) => ({ version: v.version, at: secs(v.created_at) })).reverse();
   },
-  /**
-   * Share links: every one for owners and admins, a project's for its admins, the viewer's own for anyone else; with
-   * `project`, only that project's. Never a link or a value.
-   */
   /** The systems Locksmith can sync to. */
   listIntegrationProviders(): Promise<IntegrationProvider[]> {
     return api!.listIntegrationProviders();
@@ -891,6 +964,10 @@ export const remote = {
       operationsLimit: e.limits.kms_operations_per_month,
     };
   },
+  /**
+   * Share links: every one for owners and admins, a project's for its admins, the viewer's own for anyone else; with
+   * `project`, only that project's. Never a link or a value.
+   */
   async listShares(project?: string): Promise<seed.Share[]> {
     return (await api!.listShares(project ? id("project", project) : undefined)).map(toShare);
   },
@@ -936,6 +1013,10 @@ export const remote = {
   },
   async revokeShare(shareId: string) {
     await api!.revokeShare(shareId);
+  },
+  /** What would stop working, or go with it, if the secret were deleted. */
+  async secretUsages(project: string, env: string, secretId: string) {
+    return api!.listSecretUsages(id("project", project), id("env", `${project}/${env}`), secretId);
   },
   /** The control plane keeps a deleted secret until the retention purge; no read returns it again. */
   async deleteSecret(project: string, env: string, secretId: string) {
@@ -1131,6 +1212,18 @@ export const remote = {
   async placeHold(key: string, stops: string[], reason: string): Promise<WorkspaceHold[]> {
     seed.holds.items = await api!.placeHold(key, { stops, reason });
     return seed.holds.items;
+  },
+  /**
+   * The workspace's live holds, read again. A hold placed or lifted while the page is open (by billing, a quarantine,
+   * another admin) shows up without a reload. Undefined when the API did not answer (an API older than workspace
+   * holds, or a failed read): the console then keeps what it shows, the agents pause included.
+   */
+  async holds(): Promise<WorkspaceHold[] | undefined> {
+    const now = await Promise.resolve()
+      .then(() => api!.listHolds())
+      .catch(() => undefined);
+    if (now) seed.holds.items = now;
+    return now;
   },
   /** Lifts an admin hold; answers the workspace's live holds. */
   async liftHold(key: string): Promise<WorkspaceHold[]> {
@@ -1364,8 +1457,10 @@ export function write<T>(
 function failure(e: unknown): string {
   const problem = (e as { problem?: { type?: string } } | null)?.problem;
   const message = e instanceof Error ? e.message : String(e);
-  if (problem?.type === PLAN_LIMIT)
-    return selfHosted() ? `${message}.` : `${message}. Upgrade to add more (Plan and billing).`;
+  if (problem?.type === PLAN_LIMIT) {
+    const sentence = message.endsWith(".") ? message : `${message}.`;
+    return selfHosted() ? sentence : `${sentence} Upgrade to add more (Plan and billing).`;
+  }
   // The workspace started asking for a code by email after this sign-in: the code page comes with a reload.
   if (problem?.type === "urn:locksmith:problem:second-step-required")
     return "This workspace now asks for a code by email. Reload the page to get one.";
@@ -1440,6 +1535,14 @@ export async function load(
     .then(() => api.listPolicies())
     .catch(() => null);
   if (policyList) seed.policies.items = policyList.map((p) => ({ policy: p.policy, enabled: p.enabled }));
+  // Setup progress is not needed either: a failed read leaves the panel on this browser's copy.
+  connectSetup(
+    (patch) => api.send("PATCH", "/v1/me/setup", patch),
+    org.id,
+    await Promise.resolve()
+      .then(() => api.send<SetupProgress>("GET", "/v1/me/setup"))
+      .catch(() => null),
+  );
   // The inbox is not needed to open the console: a failed read shows an empty bell, and the next poll tries again.
   const notices = await Promise.resolve()
     .then(() => api.listNotifications())
@@ -1448,34 +1551,40 @@ export async function load(
   const announcements = await Promise.resolve()
     .then(() => api.listAnnouncements())
     .catch(() => null);
-  const envs = await Promise.all(projects.map((p) => api.listEnvironments(p.id)));
-  const grants = (await Promise.all(agents.map((a) => api.listGrants(a.id)))).flat();
+  // One read per project, agent and environment: a few at a time, so a large workspace does not open hundreds of
+  // requests at once.
+  const envs = await mapLimit(projects, FAN_OUT, (p) => api.listEnvironments(p.id));
+  const grants = (await mapLimit(agents, FAN_OUT, (a) => api.listGrants(a.id))).flat();
   const agentName = new Map(agents.map((a) => [a.id, a.name]));
-  const secrets = await Promise.all(
-    projects.flatMap((p, i) =>
-      envs[i]!.map(async (e) =>
-        (await api.listSecrets(p.id, e.id)).map((s): seed.Secret => ({
-          id: s.id,
-          project: p.name,
-          env: e.name,
-          name: s.name,
-          version: s.version_count,
-          updated: secs(s.updated_at),
-          lastUsed: s.last_used_at ? secs(s.last_used_at) : null,
-          restricted: s.restricted || e.restricted,
-          // Only owners and admins are told a secret is a decoy; to everyone else it reads like any other.
-          decoy: s.decoy === true || undefined,
-          grants: grants
-            .filter((g) => g.secret_id === s.id)
-            .map((g) => ({
-              agent: agentName.get(g.agent_id) ?? g.agent_id,
-              expires: g.expires_at ? secs(g.expires_at) : null,
-              mode: g.mode,
-              given: secs(g.created_at),
-            })),
+  // Each secret's grants, found by its id instead of scanning every grant for every secret.
+  const grantsBySecret = new Map<string, typeof grants>();
+  for (const g of grants) {
+    const list = grantsBySecret.get(g.secret_id);
+    if (list) list.push(g);
+    else grantsBySecret.set(g.secret_id, [g]);
+  }
+  const secretLists = await mapLimit(
+    projects.flatMap((p, i) => envs[i]!.map((e) => ({ p, e }))),
+    FAN_OUT,
+    async ({ p, e }) =>
+      (await api.listSecrets(p.id, e.id)).map((s): seed.Secret => ({
+        id: s.id,
+        project: p.name,
+        env: e.name,
+        name: s.name,
+        version: s.version_count,
+        updated: secs(s.updated_at),
+        lastUsed: s.last_used_at ? secs(s.last_used_at) : null,
+        restricted: s.restricted || e.restricted,
+        // Only owners and admins are told a secret is a decoy; to everyone else it reads like any other.
+        decoy: s.decoy === true || undefined,
+        grants: (grantsBySecret.get(s.id) ?? []).map((g) => ({
+          agent: agentName.get(g.agent_id) ?? g.agent_id,
+          expires: g.expires_at ? secs(g.expires_at) : null,
+          mode: g.mode,
+          given: secs(g.created_at),
         })),
-      ),
-    ),
+      })),
   );
 
   seed.live.on = true;
@@ -1505,7 +1614,7 @@ export async function load(
       ),
     ),
   );
-  put(seed.secrets, secrets.flat());
+  put(seed.secrets, secretLists.flat());
   put(
     seed.agents,
     agents.map((a) => {
@@ -1548,7 +1657,10 @@ export async function load(
     viewer && (role === "owner" || role === "admin")
       ? (await api.listInvites()).filter((i) => !i.accepted_at && !i.revoked_at && Date.parse(i.expires_at) > now)
       : [];
-  for (const m of members) if (m.email) ids.member.set(m.email, m.user_id);
+  for (const m of members) {
+    if (m.email) ids.member.set(m.email, m.user_id);
+    for (const g of m.groups ?? []) ids.group.set(g.name, g.id);
+  }
   // Grants to people are not needed to open the console either (and need the members' emails): an API without them shows none.
   put(
     seed.personGrants,
@@ -1572,7 +1684,6 @@ export async function load(
     email: i.email,
     role: cap(i.role),
     team: "",
-    seen: NOW,
     invited: true,
   }));
   // The viewer's own profile: how they signed in, and the name and picture they chose. An API without it shows the
@@ -1600,6 +1711,9 @@ export async function load(
       .then(() => api.setTimeZone(zone))
       .catch(() => undefined);
   seed.account.askEverySignIn = me?.ask_every_sign_in ?? false;
+  // Who the viewer is, for every page that asks "is this me?" (see `viewer` in ./data.ts).
+  seed.account.userId = me?.user_id ?? undefined;
+  seed.account.email = me?.email ?? viewer?.email ?? undefined;
   const rules = await Promise.resolve()
     .then(() => api.send<SignInRulesView>("GET", "/v1/orgs/current/sign-in-rules"))
     .catch(() => null);
@@ -1622,7 +1736,7 @@ export async function load(
       role: cap(m.role),
       team: (m.groups ?? []).map((g) => g.name).join(", "),
       groups: (m.groups ?? []).map((g) => g.name),
-      seen: NOW,
+      // The API reports when a member joined, not when they were last active: leave it unset rather than invent one.
       joined: secs(m.created_at),
       agentsBlock: m.agents_blocked ? { until: m.agents_blocked_until ?? null } : null,
     }));
@@ -1637,7 +1751,6 @@ export async function load(
             email: viewer?.email ?? "",
             role: "Owner",
             team: "",
-            seen: NOW,
             avatar: me?.avatar ?? undefined,
           },
           ...pending,

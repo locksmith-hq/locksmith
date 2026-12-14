@@ -461,6 +461,52 @@ async fn hop_does_not_follow_a_redirect() {
     assert!(!redirector.received_requests().await.unwrap().is_empty());
 }
 
+/// A status of 499 or above is a failing server (`upstream_unavailable`), a closed port one that cannot be reached;
+/// a lower status the server answered with is `upstream_error`, and 401 or 403 a refused credential.
+#[tokio::test]
+async fn hop_tells_a_failing_or_unreachable_server_from_one_that_answered() {
+    for (status, want) in [
+        (499, HopError::Unavailable),
+        (500, HopError::Unavailable),
+        (502, HopError::Unavailable),
+        (503, HopError::Unavailable),
+        (429, HopError::Upstream),
+        (404, HopError::Upstream),
+        (403, HopError::Unauthorized),
+    ] {
+        let failing = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&failing)
+            .await;
+        let b = binding(
+            &format!("{}/mcp", failing.uri()),
+            "Authorization",
+            "Bearer {secret}",
+            true,
+        );
+        let e = list_tools(&Kit::new().deps(), &b, ME, None)
+            .await
+            .unwrap_err();
+        assert_eq!(e, want, "HTTP {status}");
+    }
+
+    // A port nothing listens on.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let b = binding(
+        &format!("http://127.0.0.1:{port}/mcp"),
+        "Authorization",
+        "Bearer {secret}",
+        true,
+    );
+    let e = list_tools(&Kit::new().deps(), &b, ME, None)
+        .await
+        .unwrap_err();
+    assert_eq!(e, HopError::Unreachable);
+}
+
 /// Through the router with `echo` allowed: the agent's `Authorization` and its other
 /// headers never reach the upstream; only the four methods cross.
 #[tokio::test]

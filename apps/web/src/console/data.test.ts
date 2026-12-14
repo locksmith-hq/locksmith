@@ -15,3 +15,28 @@ describe("roles table", () => {
     ]);
   });
 });
+
+it("the viewer is the signed-in person's row, never just the first member once the API names them", async () => {
+  const { account, members, viewer } = await import("./data");
+  const saved = { userId: account.userId, email: account.email };
+  const rows = members.splice(0, members.length);
+  try {
+    members.push(
+      { name: "Ada", email: "ada@x", role: "Owner", team: "", id: "u1" },
+      { name: "Bo", email: "bo@x", role: "Member", team: "", id: "u2" },
+    );
+    account.userId = undefined;
+    account.email = undefined;
+    expect(viewer()?.name).toBe("Ada");
+    account.userId = "u2";
+    expect(viewer()?.name).toBe("Bo");
+    account.userId = undefined;
+    account.email = "bo@x";
+    expect(viewer()?.name).toBe("Bo");
+    account.email = "someone-else@x";
+    expect(viewer()).toBeUndefined();
+  } finally {
+    members.splice(0, members.length, ...rows);
+    Object.assign(account, saved);
+  }
+});

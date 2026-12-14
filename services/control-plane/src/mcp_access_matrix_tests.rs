@@ -79,6 +79,7 @@ fn r(n: u128, subject: Subject, tools: Tools, effect: Effect) -> Rule {
         subject,
         tools,
         effect,
+        guardrail: effect == Effect::Deny,
         expires_at: None,
         cap: None,
     }
@@ -119,8 +120,12 @@ enum E {
 impl E {
     fn decision(self) -> Decision {
         match self {
-            Self::Al(n) => Decision::Allow { rule: id(100 + n) },
-            Self::Ap(n) => Decision::Approve { rule: id(100 + n) },
+            Self::Al(n) => Decision::Allow {
+                rule: Some(id(100 + n)),
+            },
+            Self::Ap(n) => Decision::Approve {
+                rule: Some(id(100 + n)),
+            },
             Self::Dn(n) => Decision::Hide {
                 reason: HideReason::Denied,
                 rule: Some(id(100 + n)),
@@ -1021,7 +1026,9 @@ fn named_allow_on_a_changed_tool_waits_for_a_person() {
     for caller in [service(), user()] {
         assert_eq!(
             decide(&caller, true, &rules, &changed_tool("send_email"), now()),
-            Decision::Approve { rule: id(101) }
+            Decision::Approve {
+                rule: Some(id(101))
+            }
         );
         // Reviewed again, the rule allows it as before.
         let reviewed = Tool {
@@ -1031,7 +1038,9 @@ fn named_allow_on_a_changed_tool_waits_for_a_person() {
         };
         assert_eq!(
             decide(&caller, true, &rules, &reviewed, now()),
-            Decision::Allow { rule: id(101) }
+            Decision::Allow {
+                rule: Some(id(101))
+            }
         );
     }
 }
@@ -1048,7 +1057,9 @@ fn all_tools_allow_on_a_changed_tool_waits_for_a_person_and_a_deny_still_hides_i
             &changed_tool("t"),
             now()
         ),
-        Decision::Approve { rule: id(101) }
+        Decision::Approve {
+            rule: Some(id(101))
+        }
     );
     // A tool first seen and never reviewed is not a changed one: the old default keeps working for it.
     let fresh = Tool {
@@ -1058,7 +1069,9 @@ fn all_tools_allow_on_a_changed_tool_waits_for_a_person_and_a_deny_still_hides_i
     };
     assert_eq!(
         decide(&user(), true, std::slice::from_ref(&allow), &fresh, now()),
-        Decision::Allow { rule: id(101) }
+        Decision::Allow {
+            rule: Some(id(101))
+        }
     );
     // An approve stays approve and a deny stays a deny.
     let approve = r(2, Subject::User(id(X)), named(&["t"]), APPROVE);
@@ -1070,7 +1083,9 @@ fn all_tools_allow_on_a_changed_tool_waits_for_a_person_and_a_deny_still_hides_i
             &changed_tool("t"),
             now()
         ),
-        Decision::Approve { rule: id(102) }
+        Decision::Approve {
+            rule: Some(id(102))
+        }
     );
     let deny = r(3, Subject::Everyone, named(&["t"]), DENY);
     assert_eq!(
@@ -1109,7 +1124,9 @@ fn a_project_admins_rule_is_held_to_the_ceiling_the_server_has_now() {
                 &delete_repo(Risk::Read),
                 now()
             ),
-            Decision::Allow { rule: id(101) }
+            Decision::Allow {
+                rule: Some(id(101))
+            }
         );
         // Re-reviewed above the ceiling after the rule exists: the rule no longer covers it.
         assert_eq!(
@@ -1157,7 +1174,9 @@ fn a_project_admins_rule_is_held_to_the_ceiling_the_server_has_now() {
                 &delete_repo(Risk::Write),
                 now()
             ),
-            Decision::Allow { rule: id(101) }
+            Decision::Allow {
+                rule: Some(id(101))
+            }
         );
         assert_eq!(
             decide(
@@ -1179,7 +1198,9 @@ fn a_project_admins_rule_is_held_to_the_ceiling_the_server_has_now() {
                 &delete_repo(Risk::Destructive),
                 now()
             ),
-            Decision::Allow { rule: id(101) }
+            Decision::Allow {
+                rule: Some(id(101))
+            }
         );
         // A project admin's deny holds whatever the ceiling.
         let mut deny = project_rule(named(&["delete_repo"]), Some(Risk::Unreviewed));

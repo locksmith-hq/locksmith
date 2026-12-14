@@ -1,3 +1,4 @@
+import { DocsLink } from "./docs";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { ImportSecrets } from "./ImportSecrets";
 import {
@@ -37,14 +38,21 @@ import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Input } from "@locksmith-hq/ui/input";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import { SecretUsages } from "./secret-usages";
+import { McpAttention } from "./mcp-attention";
 import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { Dropdown, Option } from "../Dropdown";
+import { localZone, setTimeZonePref, timeTitle, useTimeZonePref } from "./time";
+import { usePaging } from "./pages/kms-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Fragment, useContext, useEffect, useMemo, useState } from "react";
+import { Fragment, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
-import { providerIcon } from "@locksmith/integrations";
+import { SYNC_CATALOG, providerIcon } from "@locksmith/integrations";
+import { AddConnection } from "./AddConnection";
+import { InviteUsers, type InviteAccess } from "./InviteUsers";
+import { sampleProviders } from "./sampleProviders";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
@@ -53,21 +61,37 @@ import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin"
 import { orgNoun, selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
+import { memberTrackOf, Onboarding, ownWork, useMemberSteps, useOnboardingSteps } from "./Onboarding";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
 import { current, navModel, pageRedirect, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
-import { Head, Icon, agentLogoOf, Logo, Switch, TabBusy, TabLoader, UnderTabs, warn } from "./kit";
+import {
+  DetailTrail,
+  Head,
+  Icon,
+  agentLogoOf,
+  Logo,
+  Switch,
+  TabBusy,
+  TabLoader,
+  UnderTabs,
+  warn,
+  type Trail,
+} from "./kit";
 import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
+import { Pill } from "@locksmith-hq/ui/pill";
 import * as seed from "./data";
 import { signOut } from "./auth";
 import {
   isLive,
   pollingAllowed,
   projectNameOf,
+  refName,
+  remote,
   send,
   signInCodes,
   startWorkspace,
@@ -351,7 +375,14 @@ function Selector({
 }
 
 /** The signed-in user: the first member, read when drawn, because signing in replaces the sample rows. */
-const viewerRow = () => seed.members[0]!;
+/** The signed-in person's row; connected, before the members list holds them, a row from their sign-in. */
+const viewerRow = (): seed.Member =>
+  seed.viewer() ?? {
+    name: seed.account.displayName || seed.account.email || "You",
+    email: seed.account.email ?? "",
+    role: "",
+    team: "",
+  };
 
 /** The provider a user signed in with, with its mark. */
 const LOGIN_ICON: Record<string, React.ReactNode> = {
@@ -370,6 +401,7 @@ function Account({
   say: (note: string) => void;
 }) {
   const me = viewerRow();
+  const zonePref = useTimeZonePref();
   const [name, setName] = useState(me.name);
   const [saved, setSaved] = useState(me.name);
   const [saving, setSaving] = useState(false);
@@ -388,7 +420,7 @@ function Account({
         setSavingCode(false);
         setAskCode(on);
         seed.account.askEverySignIn = on;
-        say(on ? "You'll get a code by email at each sign-in" : "Sign-in code turned off");
+        say(on ? "2FA is on: you'll get a code by email at each sign-in" : "2FA is off");
       },
       (e: unknown) => {
         setSavingCode(false);
@@ -501,18 +533,21 @@ function Account({
         </form>
       </Card>
       <Card variant="panel" className="panel form mb-4" role="region" aria-labelledby="account-security">
-        <h2 id="account-security">Sign-in code</h2>
-        <SettingRow
-          title="Ask for a code by email when I sign in"
-          about="After signing in, enter a 6-digit code we email you, in every workspace. Workspaces can also require it."
-        >
-          <Switch
-            label="Ask for a code by email when I sign in"
-            checked={askCode}
-            disabled={savingCode}
-            onChange={(on) => setAskEverySignIn(on)}
-          />
-        </SettingRow>
+        <h2 id="account-security">Authentication</h2>
+        <p className="text-muted-foreground">How you prove it's you when you sign in, in every workspace.</p>
+        <div style={{ marginTop: 16 }}>
+          <SettingRow
+            title="Two-factor authentication"
+            about="After you sign in, enter a 6-digit code sent to your email. A workspace can also require it for everyone."
+          >
+            <Switch
+              label="Use two-factor authentication"
+              checked={askCode}
+              disabled={savingCode}
+              onChange={(on) => setAskEverySignIn(on)}
+            />
+          </SettingRow>
+        </div>
       </Card>
       <EmailCodeDialog
         api={signInCodes()}
@@ -529,6 +564,22 @@ function Account({
         <p className="text-muted-foreground">System follows your computer's light or dark setting.</p>
         <div style={{ maxWidth: 280, marginTop: 12 }}>
           <AppearanceToggle labels value={appearance} onValueChange={setAppearance} />
+        </div>
+      </Card>
+      <Card variant="panel" className="panel form mb-4">
+        <h2>Time zone</h2>
+        <p className="text-muted-foreground">
+          Times in the console show in this zone. Hover a time to see it in UTC. Kept in this browser.
+        </p>
+        <div style={{ maxWidth: 280, marginTop: 12 }}>
+          <Dropdown
+            aria-label="Time zone"
+            value={zonePref}
+            onChange={(v) => setTimeZonePref(v === "utc" ? "utc" : "local")}
+          >
+            <Option value="local">Browser time ({localZone()})</Option>
+            <Option value="utc">UTC</Option>
+          </Dropdown>
         </div>
       </Card>
       <Card variant="panel" className="panel block">
@@ -690,6 +741,8 @@ export function Console() {
   const address = useRoute();
   const route = useMemo(() => projectRoute(address, projectNameOf), [address]);
   const [appearance, setAppearance] = useAppearance();
+  // Every page formats times in the zone the viewer chose: re-render the console when they switch it.
+  useTimeZonePref();
   const [sessions, setSessions] = useState(seed.sessions);
   // One copy of secrets and grants for the whole console, shared with the Grants, Policies and Overview pages.
   const [secrets, setSecrets] = useSecrets();
@@ -776,6 +829,7 @@ export function Console() {
   const [pm, setPm] = useState(seed.projectMembers);
   const viewer = seed.members[viewerAt]!;
   const isAdmin = viewer.role === "Owner" || viewer.role === "Admin";
+  const [onbHeight, setOnbHeight] = useState(0);
   const acl: Acl = {
     viewer,
     isAdmin,
@@ -878,9 +932,14 @@ export function Console() {
     holds: !(seed.live.on && seed.signInRules.personal),
   });
   const here = current(nav, route);
-  // An Administration page other than a project's own settings: no project scopes it.
+  // A page no project scopes, so the project switcher would change nothing there: Administration (but a project's own
+  // settings), Integrations, the gateway's Policies, and the products that do not read the scope (Certificates, Access
+  // Broker, Security).
   const workspaceWide =
-    (here?.product?.id === "workspace" && here.page !== nav.projectSettings) || here?.section.id === "integrations";
+    (here?.product?.id === "workspace" && here.page !== nav.projectSettings) ||
+    here?.section.id === "integrations" ||
+    (here?.product?.id === "access" && here.page.id === "settings") ||
+    ["certs", "broker", "scan"].includes(here?.product?.id ?? "");
   // A page's own address (#/secrets/<project>/lifecycle) opens its first tab.
   const toTab = pageRedirect(nav, route);
   useEffect(() => {
@@ -906,6 +965,10 @@ export function Console() {
   };
   const scoped: Scope = { scope, project: inScope, pick: pickScope };
   const tabs = here && "sections" in here.page && here.page.sections.length > 1 ? here.page.sections : [];
+  // A detail page open under the page (one server, one key...): its trail from <Crumbs>. The top bar's breadcrumb gets
+  // a layer per step and the page's tabs give way to the detail's own, so a page never shows tabs under tabs.
+  const [trail, setTrail] = useState<Trail | null>(null);
+  const detail = trail && trail.length > 0 ? trail : null;
   // On a phone the tabs scroll sideways; keep the open one in view.
   useEffect(() => {
     document
@@ -1030,6 +1093,27 @@ export function Console() {
     );
     return () => clearInterval(t);
   }, [onSessions]);
+  // Connected, the holds are read again when the viewer opens another page or comes back to the tab (at most every 10
+  // seconds), so a hold placed while the console was open (billing, a quarantine, another admin) shows its notice, and
+  // a lifted one stops showing, without a reload.
+  const holdsReadAt = useRef(Date.now());
+  useEffect(() => {
+    if (!seed.live.on) return;
+    const reread = () => {
+      if (document.visibilityState === "hidden" || Date.now() - holdsReadAt.current < 10_000) return;
+      holdsReadAt.current = Date.now();
+      write(
+        (r) => r.holds(),
+        // Only an answer from the API replaces the holds: without one, a paused workspace stays shown as paused.
+        (now) => now && changeHolds(now),
+        () => {}, // a failed read keeps what is shown; the next page or focus tries again
+      );
+    };
+    reread();
+    window.addEventListener("focus", reread);
+    return () => window.removeEventListener("focus", reread);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- changeHolds only sets state
+  }, [address]);
   const db: Db = {
     sessions,
     secrets,
@@ -1228,8 +1312,32 @@ export function Console() {
                         <span>{here.product.name}</span>
                       </>
                     )}
-                    <i aria-hidden="true">/</i>
-                    <span>{here.page.label}</span>
+                    {/* The page, then a detail's trail: the list links back, the item is where you are. The list's
+                        name is left out when it only repeats the page's. */}
+                    {(!detail || detail[0]![0] !== here.page.label) && (
+                      <>
+                        <i aria-hidden="true">/</i>
+                        {detail ? (
+                          <a className="crumb-link" href={here.page.sections[0]?.href}>
+                            {here.page.label}
+                          </a>
+                        ) : (
+                          <span aria-current="page">{here.page.label}</span>
+                        )}
+                      </>
+                    )}
+                    {detail?.map(([label, href], i) => (
+                      <Fragment key={`${i}:${label}`}>
+                        <i aria-hidden="true">/</i>
+                        {href && i < detail.length - 1 ? (
+                          <a className="crumb-link" href={href}>
+                            {label}
+                          </a>
+                        ) : (
+                          <span aria-current={i === detail.length - 1 ? "page" : undefined}>{label || "…"}</span>
+                        )}
+                      </Fragment>
+                    ))}
                   </>
                 )}
               </nav>
@@ -1295,7 +1403,7 @@ export function Console() {
                 {/* A self-hosted install's owners and admins: a newer release is out. */}
                 <UpdateNotice isAdmin={isAdmin} />
                 {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
-                {here && tabs.length > 0 && (
+                {here && tabs.length > 0 && !detail && (
                   <>
                     <PageHeader title={here.page.label} />
                     <div className="page-tabs mb-6 border-b border-border">
@@ -1315,168 +1423,183 @@ export function Console() {
                     </div>
                   </>
                 )}
-                <UnderTabs.Provider value={here && tabs.length > 0 ? [here.page.label, here.section.label] : null}>
-                  {loaded.whole !== whole ? (
-                    <Loader />
-                  ) : gate &&
-                    (lacks(planOf[at]!, gate) ||
-                      !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
-                    <section>
-                      <Locked feature={gate} />
-                    </section>
-                  ) : page === "secrets" ? (
-                    route[1] ? (
-                      <Project db={db} acl={acl} id={route[1]} tab={proj ? tab : undefined} env={route[3]} />
-                    ) : (
-                      <AllSecrets db={db} acl={acl} />
-                    )
-                  ) : page === "access" ? (
-                    tab === "agents" ? (
-                      <Agents key={route[2] ?? ""} db={db} />
-                    ) : tab === "platforms" ? (
-                      <AgentPlatforms say={say} />
-                    ) : tab === "activity" ? (
-                      <Activity
-                        session={route[2] === "session" ? route[3] : undefined}
-                        blocked={route[2] === "blocked"}
-                      />
-                    ) : tab === "sessions" ? (
-                      route[2] ? (
-                        <SessionPage key={route[2]} id={decodePart(route[2])} db={db} />
-                      ) : (
-                        <Sessions db={db} />
-                      )
-                    ) : tab === "grants" ? (
-                      <Grants key={route[2] ?? ""} db={db} />
-                    ) : tab === "settings" ? (
-                      <GatewaySettings db={db} owner={viewer.role === "Owner"} />
-                    ) : (
-                      // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
-                      <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
-                    )
-                  ) : HubPage ? (
-                    <HubPage sub={route[1]} say={say} />
-                  ) : page === "upgrade" && offersUpgrade() ? (
-                    <Upgrade
-                      name={ws.name}
-                      plan={planOf[at]!}
-                      setPlan={(p) => {
-                        setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
-                        say(`${ws.name} is now on ${p}`);
-                      }}
-                      say={say}
-                    />
-                  ) : page === "billing" ? (
-                    <Billing
-                      ws={at}
-                      name={ws.name}
-                      plan={planOf[at]!}
-                      setPlan={(p) => {
-                        setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
-                        say(`${ws.name} is now on ${p}`);
-                      }}
-                    />
-                  ) : page === "projects" && route[1] && route[1] !== "new" ? (
-                    !settingsOf ? (
-                      <EmptyState
-                        kind="no-access"
-                        title={`There is no project named ${route[1]}, or you do not manage it`}
-                        action={
-                          <Button asChild variant="outline">
-                            <a href="#/projects">Back to projects</a>
-                          </Button>
-                        }
-                      />
-                    ) : (
-                      <ProjectSettings p={settingsOf} db={db} />
-                    )
-                  ) : page === "projects" ? (
-                    <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
-                  ) : page === "environments" ? (
-                    <Environments env={route[1]} secrets={db.secrets} />
-                  ) : page === "settings" ? (
-                    <Settings
-                      key={ws.name}
-                      // The tab the nav opened, so the content matches the highlighted tab (no Holds on a personal workspace).
-                      tab={here?.page.id === "settings" ? here.section.id : "general"}
-                      ws={ws}
-                      say={say}
-                      canManage={isAdmin}
-                      canLoosen={viewer.role === "Owner"}
-                      holds={holds}
-                      setHolds={changeHolds}
-                    />
-                  ) : page === "integrations" ? (
-                    seed.live.on ? (
-                      <LiveIntegrations />
-                    ) : (
-                      <Integrations say={say} />
-                    )
-                  ) : page === "sharing" ? (
-                    <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
-                  ) : page === "sm" && route[1] === "activity" ? (
-                    <section>
-                      <Head
-                        title="Activity"
-                        sub="Changes to secrets and who may read them, across the projects you can open. Agent activity is in the Agent Gateway."
-                      />
-                      <ActivityLog area="secrets" scope={visible.map((p) => p.id)} />
-                    </section>
-                  ) : page === "sm" ? (
-                    <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
-                  ) : page === "activity" && isAdmin ? (
-                    <WorkspaceActivity />
-                  ) : page === "members" && route[1] === "user" ? (
-                    <UserPage
-                      key={route[2] ?? ""}
-                      email={userRouteEmail(route[2] ?? "")}
-                      pm={acl.pm}
-                      agents={db.agents}
-                      sessions={db.sessions}
-                      canManage={isAdmin}
-                      viewerEmail={viewer.email}
-                    />
-                  ) : page === "members" ? (
-                    <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
-                  ) : page === "account" ? (
-                    <Account appearance={appearance} setAppearance={setAppearance} say={say} />
-                  ) : page === "app" ? (
-                    <Soon id={route[1]} tab={product ? tab : undefined} sub={route[3]} say={say} />
-                  ) : page === "switch" ? (
-                    <SignInTo
-                      at={Number(route[1])}
-                      from={ws.name}
-                      signIn={(i) => {
-                        setAt(i);
-                        location.hash = "#/home";
-                      }}
-                    />
-                  ) : page === "welcome" ? (
-                    wsLimit ? (
+                <DetailTrail.Provider value={setTrail}>
+                  <UnderTabs.Provider
+                    value={here && tabs.length > 0 && !detail ? [here.page.label, here.section.label] : null}
+                  >
+                    {loaded.whole !== whole ? (
+                      <Loader />
+                    ) : gate &&
+                      (lacks(planOf[at]!, gate) ||
+                        !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
                       <section>
-                        <Head title="Create a workspace" />
-                        <WorkspaceLimit limit={wsLimit!} />
+                        {/* A page with no tabs draws its own title, so its locked notice needs one here. */}
+                        {here && tabs.length === 0 && (
+                          <PageHeader
+                            title={here.page.id === "overview" && here.product ? here.product.name : here.page.label}
+                          />
+                        )}
+                        <Locked feature={gate} />
                       </section>
-                    ) : (
-                      <Welcome
-                        create={(w) =>
-                          write(
-                            // A person has one personal workspace; what they can add is an organization.
-                            (r) => (w.org ? r.createOrg(w.name) : r.unsupported("Creating another personal workspace")),
-                            () => {
-                              seed.workspaces.push(w);
-                              setPlanOf((x) => [...x, "Free"]);
-                              setAt(seed.workspaces.length - 1);
-                            },
-                            warn,
-                          )
-                        }
+                    ) : page === "secrets" ? (
+                      route[1] ? (
+                        <Project db={db} acl={acl} id={route[1]} tab={proj ? tab : undefined} env={route[3]} />
+                      ) : (
+                        <AllSecrets db={db} acl={acl} />
+                      )
+                    ) : page === "access" ? (
+                      tab === "agents" ? (
+                        <Agents key={route[2] ?? ""} db={db} />
+                      ) : tab === "platforms" ? (
+                        <AgentPlatforms say={say} />
+                      ) : tab === "activity" ? (
+                        <Activity
+                          session={route[2] === "session" ? route[3] : undefined}
+                          blocked={route[2] === "blocked"}
+                        />
+                      ) : tab === "sessions" ? (
+                        route[2] ? (
+                          <SessionPage key={route[2]} id={decodePart(route[2])} db={db} />
+                        ) : (
+                          <Sessions db={db} />
+                        )
+                      ) : tab === "grants" ? (
+                        <Grants key={route[2] ?? ""} db={db} />
+                      ) : tab === "settings" ? (
+                        <GatewaySettings db={db} owner={viewer.role === "Owner"} />
+                      ) : (
+                        // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
+                        <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
+                      )
+                    ) : HubPage ? (
+                      <HubPage sub={route[1]} say={say} />
+                    ) : page === "upgrade" && offersUpgrade() ? (
+                      <Upgrade
+                        name={ws.name}
+                        plan={planOf[at]!}
+                        setPlan={(p) => {
+                          setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
+                          say(`${ws.name} is now on ${p}`);
+                        }}
+                        say={say}
                       />
-                    )
-                  ) : (
-                    <Hub db={db} org={ws.org} name={ws.name} admin={isAdmin} />
-                  )}
-                </UnderTabs.Provider>
+                    ) : page === "billing" ? (
+                      <Billing
+                        ws={at}
+                        name={ws.name}
+                        plan={planOf[at]!}
+                        setPlan={(p) => {
+                          setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
+                          say(`${ws.name} is now on ${p}`);
+                        }}
+                      />
+                    ) : page === "projects" && route[1] && route[1] !== "new" ? (
+                      !settingsOf ? (
+                        <EmptyState
+                          kind="no-access"
+                          title={`There is no project named ${route[1]}, or you do not manage it`}
+                          action={
+                            <Button asChild variant="outline">
+                              <a href="#/projects">Back to projects</a>
+                            </Button>
+                          }
+                        />
+                      ) : (
+                        <ProjectSettings p={settingsOf} db={db} />
+                      )
+                    ) : page === "projects" ? (
+                      <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
+                    ) : page === "environments" ? (
+                      <Environments env={route[1]} tab={route[2]} secrets={db.secrets} setSecrets={db.setSecrets} />
+                    ) : page === "settings" ? (
+                      <Settings
+                        key={ws.name}
+                        // The tab the nav opened, so the content matches the highlighted tab (no Holds on a personal workspace).
+                        tab={here?.page.id === "settings" ? here.section.id : "general"}
+                        ws={ws}
+                        say={say}
+                        canManage={isAdmin}
+                        canLoosen={viewer.role === "Owner"}
+                        holds={holds}
+                        setHolds={changeHolds}
+                      />
+                    ) : page === "integrations" ? (
+                      seed.live.on ? (
+                        <LiveIntegrations />
+                      ) : (
+                        <Integrations say={say} />
+                      )
+                    ) : page === "sharing" ? (
+                      <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
+                    ) : page === "sm" && route[1] === "activity" ? (
+                      <section>
+                        <Head
+                          title="Activity"
+                          sub="Changes to secrets and who may read them, across the projects you can open. Agent activity is in the Agent Gateway."
+                        />
+                        <ActivityLog area="secrets" scope={visible.map((p) => p.id)} />
+                      </section>
+                    ) : page === "sm" ? (
+                      <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
+                    ) : page === "activity" && isAdmin ? (
+                      <WorkspaceActivity />
+                    ) : page === "members" && route[1] === "user" ? (
+                      <UserPage
+                        key={route[2] ?? ""}
+                        email={userRouteEmail(route[2] ?? "")}
+                        pm={acl.pm}
+                        agents={db.agents}
+                        sessions={db.sessions}
+                        canManage={isAdmin}
+                        viewerEmail={viewer.email}
+                      />
+                    ) : page === "members" ? (
+                      <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
+                    ) : page === "account" ? (
+                      <Account appearance={appearance} setAppearance={setAppearance} say={say} />
+                    ) : page === "app" ? (
+                      <Soon id={route[1]} tab={product ? tab : undefined} sub={route[3]} say={say} />
+                    ) : page === "switch" ? (
+                      <SignInTo
+                        at={Number(route[1])}
+                        from={ws.name}
+                        signIn={(i) => {
+                          setAt(i);
+                          location.hash = "#/home";
+                        }}
+                      />
+                    ) : page === "welcome" ? (
+                      wsLimit ? (
+                        <section>
+                          <Head title="Create a workspace" />
+                          <WorkspaceLimit limit={wsLimit!} />
+                        </section>
+                      ) : (
+                        <Welcome
+                          create={(w) =>
+                            write(
+                              // A person has one personal workspace; what they can add is an organization.
+                              (r) =>
+                                w.org ? r.createOrg(w.name) : r.unsupported("Creating another personal workspace"),
+                              () => {
+                                seed.workspaces.push(w);
+                                setPlanOf((x) => [...x, "Free"]);
+                                setAt(seed.workspaces.length - 1);
+                              },
+                              warn,
+                            )
+                          }
+                        />
+                      )
+                    ) : route[0] && !["home", "activity", "upgrade"].includes(route[0]) ? (
+                      // Activity (admins only) and Upgrade (only where upgrades are offered) exist; a viewer who cannot
+                      // open them lands on Home, as before, rather than being told the page does not exist.
+                      <NotFound />
+                    ) : (
+                      <Hub db={db} org={ws.org} name={ws.name} />
+                    )}
+                  </UnderTabs.Provider>
+                </DetailTrail.Provider>
               </main>
             </TabBusy>
           </div>
@@ -1491,7 +1614,24 @@ export function Console() {
           </SidebarProvider>
         </SheetContent>
       </Sheet>
-      <Toaster theme={appearance} position="bottom-right" />
+      {isAdmin ? (
+        <OnboardingDock workspace={ws.name} org={ws.org} db={db} onHeight={setOnbHeight} />
+      ) : (
+        <MemberOnboarding
+          workspace={ws.name}
+          email={viewer.email}
+          track={memberTrackOf(seed.projects.map((p) => acl.roleIn(p.id)))}
+          db={db}
+          onHeight={setOnbHeight}
+        />
+      )}
+      <Toaster
+        theme={appearance}
+        position="bottom-right"
+        // Toasts rise above Locksmith Setup (its panel or pill) in the same corner.
+        offset={{ bottom: onbHeight ? onbHeight + 32 : 24 }}
+        mobileOffset={{ bottom: onbHeight ? onbHeight + 24 : 16 }}
+      />
     </Shell>
   );
 }
@@ -1506,7 +1646,72 @@ function Shell({ plan, scope, children }: { plan: PlanId; scope: Scope; children
   );
 }
 
-function Hub({ db, org, name, admin }: { db: Db; org: boolean; name: string; admin: boolean }) {
+/** A member's own first steps, on every page: a member who can only view gets the short track. */
+function MemberOnboarding({
+  workspace,
+  email,
+  track,
+  db,
+  onHeight,
+}: {
+  workspace: string;
+  email: string;
+  track: "member" | "viewer";
+  db: Db;
+  onHeight: (px: number) => void;
+}) {
+  const sso = seed.account.login.kind === "sso";
+  const own = ownWork({ email, agents: db.agents, sessions: db.sessions, events: seed.events, nameOf: refName });
+  const steps = useMemberSteps({
+    workspace: `${workspace}:${track}`,
+    write: track === "member",
+    ...own,
+    twoFactor: Boolean(seed.account.askEverySignIn) || sso,
+    canTwoFactor: seed.signInRules.canSend || sso,
+  });
+  return <Onboarding workspace={`${workspace}:${track}`} track={track} steps={steps} onHeight={onHeight} />;
+}
+
+/** Onboarding for owners and admins, on every page; it reads the whole workspace, not only the project in scope. */
+function OnboardingDock({
+  workspace,
+  org,
+  db,
+  onHeight,
+}: {
+  workspace: string;
+  org: boolean;
+  db: Db;
+  onHeight: (px: number) => void;
+}) {
+  const steps = useOnboardingSteps({
+    workspace,
+    secrets: db.secrets,
+    agents: db.agents,
+    sessions: db.sessions.length,
+    members: seed.members,
+    org,
+  });
+  return <Onboarding workspace={workspace} steps={steps} onHeight={onHeight} />;
+}
+
+/** A connection's state from its last check, in the words of design CV-2. */
+const CONNECTION_STATUS: Record<
+  seed.ConnectionStatus,
+  [label: string, tone: "live" | "warning" | "danger" | undefined]
+> = {
+  active: ["Active", "live"],
+  reconnect: ["Needs reconnect", "warning"],
+  failing: ["Failing", "danger"],
+  paused: ["Paused", undefined],
+};
+function ConnectionPill({ status }: { status?: seed.ConnectionStatus }) {
+  if (!status) return <Pill title="Not checked yet">Not checked</Pill>;
+  const [label, tone] = CONNECTION_STATUS[status];
+  return <Pill tone={tone}>{label}</Pill>;
+}
+
+function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
   const { project } = useScope();
   const mine = <T extends { project: string }>(xs: T[]) => (project ? xs.filter((x) => x.project === project) : xs);
   return (
@@ -1519,6 +1724,7 @@ function Hub({ db, org, name, admin }: { db: Db; org: boolean; name: string; adm
             : "What your agents and secrets are doing. Only you can see this workspace."
         }
       />
+      <McpAttention />
       <Dashboard
         sessions={mine(db.sessions)}
         secrets={mine(db.secrets)}
@@ -1526,8 +1732,26 @@ function Hub({ db, org, name, admin }: { db: Db; org: boolean; name: string; adm
         members={seed.members}
         paused={db.paused}
         now={NOW}
-        setup={admin ? { workspace: name, org, secrets: db.secrets } : undefined}
       />
+    </section>
+  );
+}
+
+/** An address the console has no page for: a mistyped or old link. Says so, rather than showing another page. */
+function NotFound() {
+  return (
+    <section>
+      <EmptyState
+        kind="no-results"
+        title="Page not found"
+        action={
+          <Button asChild variant="outline">
+            <a href="#/home">Back to home</a>
+          </Button>
+        }
+      >
+        This address has no page. The link may be mistyped or out of date.
+      </EmptyState>
     </section>
   );
 }
@@ -1548,24 +1772,20 @@ function Soon({
   say: (note: string) => void;
 }) {
   const p = [...seed.products, ...seed.extras].find((x) => x.id === id);
-  if (!p)
-    return (
-      <EmptyState
-        kind="no-results"
-        title="No such product"
-        action={
-          <Button asChild variant="outline">
-            <a href="#/home">Back to home</a>
-          </Button>
-        }
-      />
-    );
+  if (!p) return <NotFound />;
   const key = space ?? p.id;
   const Page = pageFor(`${key}/${tab}`);
   // Connected to the API, a page that still runs on example data says so instead of showing made-up rows.
   const offline = !!Page && seed.live.on && !liveReady(`${key}/${tab}`);
-  if (Page && !offline) return <Page project={project} sub={sub} say={say} />;
+  // Some sample pages load when opened (./pages/index.ts): the spinner shows while their code arrives.
+  if (Page && !offline)
+    return (
+      <Suspense fallback={<Loader />}>
+        <Page project={project} sub={sub} say={say} />
+      </Suspense>
+    );
   const item = seed.spaces[key]?.find(([t]) => t === tab);
+  if (tab && !item && !Page) return <NotFound />;
   const what = item ? `${item[1]} in ${p.name}` : p.name;
   return (
     <section>
@@ -1591,28 +1811,13 @@ function Integrations({ say }: { say: (note: string) => void }) {
   const [rows, setRows] = useState(seed.connections);
   const [kind, setKind] = useState<seed.Kind | "All">("All");
   const [adding, setAdding] = useState(false);
-  const [newKind, setNewKind] = useState<seed.Kind>("Source and CI");
   const [removing, setRemoving] = useState<string | null>(null);
   const shown = rows.filter((c) => kind === "All" || c.kind === kind);
   // The connection whose Remove waits for its confirmation (UX review M6).
   const gone = rows.find((c) => c.id === removing);
-  const add = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    setRows((r) => [
-      ...r,
-      {
-        id: `c_new${r.length}`,
-        kind: newKind,
-        provider: String(f.get("provider")),
-        name: String(f.get("name")),
-        icon: "relay",
-        uses: [],
-        scope: String(f.get("scope")),
-      },
-    ]);
-    say(`Connected ${f.get("name")}`);
-    setAdding(false);
+  const add = (c: Pick<seed.Connection, "name" | "provider" | "scope" | "kind">) => {
+    setRows((r) => [...r, { ...c, id: `c_new${r.length}`, icon: "relay", uses: [] }]);
+    say(`Connected ${c.name}`);
   };
   const remove = (c: seed.Connection) => {
     setRows((r) => r.filter((x) => x !== c));
@@ -1631,55 +1836,25 @@ function Integrations({ say }: { say: (note: string) => void }) {
         </Button>
       </Head>
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
-          <form className="contents" onSubmit={add} aria-label="Add connection">
-            <h2>Add a connection</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Kind
-                <Dropdown value={newKind} onChange={(e) => setNewKind(e as seed.Kind)}>
-                  {seed.kinds.map((k) => (
-                    <Option key={k}>{k}</Option>
-                  ))}
-                </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                System
-                <Dropdown name="provider" key={newKind}>
-                  {seed.providers[newKind].map((p) => (
-                    <Option key={p} value={p}>
-                      <span className="flex items-center gap-2">
-                        <SyncProviderMark name={p} size={16} />
-                        {p}
-                      </span>
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Name
-                <Input name="name" required autoFocus placeholder="Staging account" autoComplete="off" />
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Who may use it
-                <Dropdown name="scope">
-                  <Option>All projects</Option>
-                  {seed.projects.map((p) => (
-                    <Option key={p.id}>{p.id}</Option>
-                  ))}
-                </Dropdown>
-              </Label>
-              <Button type="submit">Connect</Button>
-              <Button variant="ghost" type="button" style={{ justifySelf: "start" }} onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-            </div>
-            <p className="hint">
-              The next step signs you in to that system. Its credential is kept as a Locksmith secret and rotated like
-              any other; nobody sees it here.
-            </p>
-          </form>
-        </Card>
+        <AddConnection
+          providers={sampleProviders}
+          projects={seed.projects.map((p) => p.id)}
+          onClose={() => setAdding(false)}
+          onConnect={async ({ project, provider, body }) => {
+            const category = SYNC_CATALOG.find((t) => t.id === provider.id)?.category;
+            add({
+              name: body.name,
+              provider: provider.name,
+              scope: project,
+              kind:
+                category === "CI and source control"
+                  ? "Source and CI"
+                  : category === "Data and infrastructure"
+                    ? "Databases"
+                    : "Cloud",
+            });
+          }}
+        />
       )}
       <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
         <ToggleGroup type="single" value={String(kind)} aria-label="Kind">
@@ -1738,6 +1913,12 @@ function Integrations({ say }: { say: (note: string) => void }) {
               </div>
               <span className="meta">
                 <span title="Which projects may pick this connection">{c.scope}</span>
+                <ConnectionPill status={c.status} />
+                {c.status === "reconnect" && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => setAdding(true)}>
+                    Reconnect
+                  </Button>
+                )}
                 <RowActions name={c.name} actions={[{ label: "Remove", run: () => setRemoving(c.id), danger: true }]} />
               </span>
             </li>
@@ -1772,9 +1953,8 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
   const [link, setLink] = useState<{ email: string; url: string; emailed: boolean } | null>(null);
   const noGroups = useLocked("groups");
   const Groups = paid.pages["members/groups"];
-  // Every plan lists each user's groups (the API reads them on Free too, often none). Putting a user in a group is
-  // the Team plan's, and needs a groups page to manage them: only then does the invite form offer one.
-  const canSetGroup = !noGroups && (!!Groups || !seed.live.on);
+  // Every plan lists each user's groups (the API reads them on Free too, often none). Giving groups and project roles
+  // at invite is the Team plan's, and needs a build that applies them: only then does Invite users offer them.
   const groupsOf = (u: (typeof users)[number]) => u.groups ?? (u.team ? [u.team] : []);
   // A click anywhere on a row opens the user's page, except on its controls (the role menu, the row's actions) and
   // on anything a control opened in a portal, which is outside the row.
@@ -1802,34 +1982,55 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
   const grantable = roles.filter((r) => owner || r.name !== "Owner");
   const mayManage = (u: (typeof users)[number]) => manager && u.i !== 0 && (owner || u.role !== "Owner");
   const joined = users.length; // users and open invites, as the list shows them
-  const invite = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const email = String(f.get("email")).trim().toLowerCase(),
-      role = String(f.get("role")),
-      team = String(f.get("group") ?? "");
-    const known = users.find((u) => u.email.toLowerCase() === email);
-    if (known) {
-      warn(
-        known.invited
-          ? `${email} already has an open invite. Cancel it first to send a new one.`
-          : `${email} is already a user of this workspace.`,
-      );
-      return;
-    }
-    write(
-      (r) => r.invite(email, role),
-      (made) => {
-        setUsers((us) => [...us, { name: email.split("@")[0]!, email, role, team, seen: NOW, i: -1, invited: true }]);
-        setInviting(false);
-        setLink(
-          made
-            ? { email, url: `${location.origin}${location.pathname}#/invite/${made.token}`, emailed: made.emailed }
-            : null,
-        );
-      },
-      warn,
+  const givesAccess = !noGroups && (!seed.live.on || !!paid.inviteGroups);
+  const [inviteGroups, setInviteGroups] = useState<{ id: string; name: string }[]>([]);
+  const openInvite = () => {
+    setLink(null);
+    setInviting(true);
+    // The groups an invite can give: the paid build's, or the sample's (named by their name).
+    if (!givesAccess) return setInviteGroups([]);
+    if (!seed.live.on) return setInviteGroups(seed.groups.map((g) => ({ id: g.name, name: g.name })));
+    paid.inviteGroups?.().then(setInviteGroups, () => setInviteGroups([]));
+  };
+  const known = new Map(
+    users.map((u) => [u.email.toLowerCase(), u.invited ? ("invited" as const) : ("user" as const)]),
+  );
+  const findUsers = useCallback(async (text: string) => {
+    if (seed.live.on) return remote.findInviteCandidates(text);
+    const t = text.toLowerCase();
+    return seed.inviteCandidates.filter((c) => c.email.includes(t) || (c.name ?? "").toLowerCase().includes(t));
+  }, []);
+  const sendInvite = (email: string, a: InviteAccess) =>
+    new Promise<{ url?: string; emailed?: boolean }>((resolve, reject) =>
+      write(
+        (r) => r.invite(email, a.role, givesAccess ? { groups: a.groups, projects: a.projects } : undefined),
+        (made) =>
+          resolve(
+            // Sample data makes no link, and says it emails one.
+            made
+              ? { url: `${location.origin}${location.pathname}#/invite/${made.token}`, emailed: made.emailed }
+              : { emailed: true },
+          ),
+        (message) => reject(new Error(message)),
+      ),
     );
+  const invited = (made: { email: string; access: InviteAccess }[]) => {
+    if (!made.length) return;
+    setUsers((us) => [
+      ...us,
+      ...made.map(({ email, access }) => {
+        const names = access.groups.map((id) => inviteGroups.find((g) => g.id === id)?.name ?? id);
+        return {
+          name: email.split("@")[0]!,
+          email,
+          role: access.role,
+          team: names.join(", "),
+          groups: names,
+          i: -1,
+          invited: true,
+        };
+      }),
+    ]);
   };
   return (
     <section>
@@ -1840,12 +2041,12 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
         {at === "users" && manager && (
           <Button
             type="button"
-            onClick={() => setInviting(true)}
+            onClick={openInvite}
             disabled={inviting || full}
             title={full ? `The ${plan} plan has ${cap} users` : undefined}
           >
             <Icon name="plus" />
-            Invite user
+            Invite users
           </Button>
         )}
       </Head>
@@ -1918,68 +2119,30 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
               </p>
               <code className="block break-all">{link.url}</code>
               <Button variant="outline" size="sm" type="button" style={{ marginTop: 12 }} onClick={() => setLink(null)}>
-                I have copied it
+                Close
               </Button>
             </Card>
           )}
           {inviting && (
-            <Card variant="panel" className="panel form mb-4">
-              <form className="contents" onSubmit={invite} aria-label="Invite user">
-                <h2>Invite a user</h2>
-                <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
-                  <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                    Email
-                    <Input
-                      name="email"
-                      type="email"
-                      required
-                      autoFocus
-                      placeholder="name@acme.example"
-                      autoComplete="off"
-                      style={{ width: 260 }}
-                    />
-                  </Label>
-                  <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                    Role
-                    <Dropdown name="role" defaultValue="Member">
-                      {grantable.map((r) => (
-                        <Option key={r.name}>{r.name}</Option>
-                      ))}
-                    </Dropdown>
-                  </Label>
-                  {canSetGroup ? (
-                    <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                      Group
-                      <Dropdown name="group">
-                        {seed.groups.map((g) => (
-                          <Option key={g.name}>{g.name}</Option>
-                        ))}
-                      </Dropdown>
-                    </Label>
-                  ) : (
-                    <span />
-                  )}
-                  <span />
-                  <Button type="submit">Send invite</Button>
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    style={{ justifySelf: "start" }}
-                    onClick={() => setInviting(false)}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-                <p className="hint">
-                  {seed.live.on
-                    ? selfHosted()
-                      ? "You get a link to send them. Locksmith emails it too when this install sends email."
-                      : "You get a link to send them; Locksmith does not email it."
-                    : "They get an email with a link."}{" "}
-                  Until they accept, they are listed as invited and can open nothing.
-                </p>
-              </form>
-            </Card>
+            <InviteUsers
+              roles={grantable.map((r) => r.name)}
+              known={known}
+              projects={seed.projects.map((p) => p.id)}
+              groups={inviteGroups}
+              projectRoles={givesAccess}
+              room={cap === null ? null : Math.max(0, cap - users.length)}
+              emailNote={
+                seed.live.on
+                  ? selfHosted()
+                    ? "Each user gets a link that works once, for 7 days. Locksmith emails it when this install sends email; you can also copy it."
+                    : "Each user gets a link that works once, for 7 days. Copy each link after sending: Locksmith does not email it yet."
+                  : "Each user gets an email with a link that works once, for 7 days."
+              }
+              search={findUsers}
+              send={sendInvite}
+              onDone={invited}
+              onClose={() => setInviting(false)}
+            />
           )}
           <div className="table-wrap">
             <Table>
@@ -2060,7 +2223,13 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                         </Badge>
                       ) : (
                         <span className="text-muted-foreground">
-                          {u.joined ? `Joined ${ago(u.joined)}` : `Active ${ago(u.seen)}`}
+                          {u.joined
+                            ? `Joined ${ago(u.joined)}`
+                            : u.seen !== undefined
+                              ? `Active ${ago(u.seen)}`
+                              : u.invited
+                                ? "Invited"
+                                : ""}
                         </span>
                       )}
                     </TableCell>
@@ -2448,6 +2617,8 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
     (s) =>
       mine.some((p) => p.id === s.project) && `${s.project}/${s.env}/${s.name}`.toLowerCase().includes(q.toLowerCase()),
   );
+  // A workspace can hold thousands of secrets: show them a page at a time, back to the first on a new search.
+  const { view, pager } = usePaging(rows, q, "secret");
   return (
     <section>
       <Head
@@ -2502,7 +2673,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((s) => (
+                {view.rows.map((s) => (
                   <TableRow key={s.id}>
                     <TableCell>
                       <a className="ls-link" href={`#/secrets/${part(s.project)}/secrets/${part(s.env)}`}>
@@ -2512,7 +2683,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                     <TableCell>{s.env}</TableCell>
                     <TableCell className="font-mono">{s.name}</TableCell>
                     <TableCell>v{s.version}</TableCell>
-                    <TableCell>{ago(s.updated)}</TableCell>
+                    <TableCell title={timeTitle(s.updated)}>{ago(s.updated)}</TableCell>
                     <TableCell className="text-right">
                       <RowActions
                         name={s.name}
@@ -2530,6 +2701,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
               </TableBody>
             </Table>
           )}
+          {pager}
         </>
       )}
       {sharing && <ShareSheet open onClose={() => setSharing(null)} secrets={[]} secret={sharing} />}
@@ -2614,7 +2786,10 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const next = projectSlug(name);
-  const renamed = !!next && next !== p.id;
+  // A project made before names were kept lower case ("Shop Api") keeps its name until someone edits the field: the
+  // page neither offers nor saves a rename nobody asked for (self-host trial 8).
+  const edited = name !== p.id;
+  const renamed = edited && !!next && next !== p.id;
   const taken = renamed && seed.projects.some((x) => x.id === next);
   const changed = renamed || description.trim() !== p.description;
   const save = (e: React.FormEvent<HTMLFormElement>) => {
@@ -2697,7 +2872,7 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
                   ? "Enter a name."
                   : taken
                     ? `There is already a project named ${next}.`
-                    : next !== name.trim()
+                    : edited && next !== name.trim()
                       ? `It will be called ${next}.`
                       : "Lower case letters, numbers and dashes."}
               </span>
@@ -2832,6 +3007,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             <DialogDescription>
               A project holds the secrets of one codebase. It starts with the workspace's default environments.
             </DialogDescription>
+            <DocsLink topic="projects" />
           </DialogHeader>
           <div className="flex flex-col gap-4 py-2">
             <AvatarUpload
@@ -3249,33 +3425,10 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
 
   return (
     <section>
-      <Head title="Secrets" sub={p.description} />
-      <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
-        <ToggleGroup type="single" value={env ?? ""} aria-label="Environment">
-          {p.envs.map((v) => (
-            <ToggleGroupItem
-              key={v}
-              size="sm"
-              value={v}
-              onClick={() => {
-                location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
-                setOpen(null);
-              }}
-            >
-              <span className={p.prod.includes(v) ? "text-(--warning-text)" : undefined}>{v}</span>
-              <span className="n">{db.secrets.filter((s) => s.project === id && s.env === v).length}</span>
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-80 [&_[data-slot=input]]:pl-9 max-[860px]:[&_[data-slot=input]]:w-full max-[860px]:flex-1 max-[860px]:basis-full">
-          <span className="sr-only">Find a secret</span>
-          <Icon name="search" />
-          <Input type="search" placeholder="Find a secret" value={q} onChange={(e) => setQ(e.target.value)} />
-        </label>
+      <Head title="Secrets">
         <Button
           type="button"
           variant="outline"
-          className="push"
           onClick={() => {
             setImporting(true);
             warmSeal(id, env);
@@ -3310,6 +3463,29 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           <Icon name="plus" />
           Add secret
         </Button>
+      </Head>
+      <div className="mb-4 flex flex-wrap items-center gap-4">
+        <ToggleGroup type="single" value={env ?? ""} aria-label="Environment">
+          {p.envs.map((v) => (
+            <ToggleGroupItem
+              key={v}
+              size="sm"
+              value={v}
+              onClick={() => {
+                location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
+                setOpen(null);
+              }}
+            >
+              <span className={p.prod.includes(v) ? "text-(--warning-text)" : undefined}>{v}</span>
+              <span className="n">{db.secrets.filter((s) => s.project === id && s.env === v).length}</span>
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-80 [&_[data-slot=input]]:pl-9 max-[860px]:[&_[data-slot=input]]:w-full max-[860px]:flex-1 max-[860px]:basis-full">
+          <span className="sr-only">Find a secret</span>
+          <Icon name="search" />
+          <Input type="search" placeholder="Find a secret" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
       </div>
       {/* A disabled button shows no tooltip, so the reason is written out. */}
       {(role === "Viewer" || prodLocked) && (
@@ -3503,7 +3679,13 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         confirmLabel="Delete secret"
         confirmText={deleting?.name}
       >
-        Every version is removed and any agent that uses it is refused from its next call. This cannot be undone here.
+        <div className="grid gap-3">
+          {deleting && <SecretUsages project={deleting.project} env={deleting.env} secretId={deleting.id} />}
+          <p>
+            Every version is removed and any agent that uses it is refused from its next call. This cannot be undone
+            here.
+          </p>
+        </div>
       </ConfirmDialog>
       {sharing && <ShareSheet open onClose={() => setSharing(null)} secrets={[]} secret={sharing} />}
     </section>
@@ -4235,7 +4417,7 @@ export function Agents({ db }: { db: Db }) {
                   >
                     <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "service"} />
                     <span className="grid min-w-0 gap-0.5">
-                      <span className="flex min-w-0 items-center gap-2">
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         <AgentName
                           name={a.name}
                           agent={a}
@@ -4258,11 +4440,14 @@ export function Agents({ db }: { db: Db }) {
                       </span>
                     </span>
                   </Button>
-                  <span className="text-muted-foreground small">{plural(gs.length, "secret")}</span>
-                  <span className="text-right text-muted-foreground small nowrap">
-                    {a.lastSeen === null ? "Never seen" : `Last seen ${ago(a.lastSeen)}`}
+                  {/* On a phone the count and the last sighting stack at the row's end; wider, each has its column. */}
+                  <span className="grid justify-items-end gap-0.5 text-muted-foreground small min-[761px]:contents">
+                    <span>{plural(gs.length, "secret")}</span>
+                    <span className="text-right nowrap">
+                      {a.lastSeen === null ? "Never seen" : `Last seen ${ago(a.lastSeen)}`}
+                    </span>
                   </span>
-                  <span />
+                  <span className="hidden min-[761px]:block" />
                 </div>
               </li>
             );

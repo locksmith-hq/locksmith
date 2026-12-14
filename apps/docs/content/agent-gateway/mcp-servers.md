@@ -1,21 +1,44 @@
 ---
 description: Connect an MCP server to the gateway once for the workspace, and decide which agents may call which of its tools.
-nav: MCP servers
+nav: Smith MCP
 ---
 
-# MCP servers
+# Smith MCP
 
-The gateway can front the remote MCP servers your agents use. An owner or admin connects a server once for the
-workspace, from the catalog or by its address. Agents reach it at `<gateway>/mcp/upstream/<slug>` and see only the
-tools their access rules allow. In the console, open **Agent Gateway > MCP servers**.
+Smith MCP is where the gateway fronts the remote MCP servers your agents use. An owner or admin connects a server
+once for the workspace, from the Smith MCP directory or by its address. Agents reach it at
+`<gateway>/mcp/upstream/<slug>` and see only the tools their access rules allow. In the console, open
+**Agent Gateway > Smith MCP**.
 
 ## Connect a server
 
-- **From the catalog.** Pick a server; its address and how it signs in are filled in.
-- **Custom.** Give it a name, a slug (lowercase letters, digits and dashes, unique in the workspace) and its `https`
-  address.
+Choose **Add server**. The panel lists the directory by category (developer tools, data and analytics, payments,
+productivity, AI and automation), with a search box.
 
-Each server shows a logo beside its name. A catalog server shows its company's logo. For a custom server, an admin
+- **From the directory.** Pick a server to see what it does, who publishes it, how the gateway signs in to it and
+  its links, then choose **Connect**. Its address and sign-in are filled in; you pick the secret that holds its key.
+  A server marked **Soon** signs in only with OAuth, which the gateway does not do yet.
+- **From the MCP Registry.** After the curated list come the remote servers of the official MCP Registry, which the
+  API mirrors once a day (searching looks through all of them). Locksmith has not reviewed these: each is marked
+  **From the MCP Registry**, with its publisher and a link to its source. Connect fills in a custom server with its
+  address, header and logo. Set `LOCKSMITH_MCP_REGISTRY=0` to turn the mirror off; an install without internet shows
+  the curated list only.
+- **Paste an address.** Paste a server's `https` address in the search box and choose **Try this address**. The
+  gateway connects with no credential and reports how the server signs in: no sign-in (with the tools it offers), a
+  key, or OAuth (not supported yet). A directory server opens its own page; anything else opens the form with its
+  name, slug, sign-in, and the header and logo the MCP Registry lists for that address. The try is in the audit log.
+- **Custom server.** Give it a name, a slug (lowercase letters, digits and dashes, unique in the workspace) and its
+  `https` address.
+
+**Connect** tests the server before it is saved: the gateway signs in with the credential, runs MCP `initialize`
+and lists the server's tools. The server is saved only if that works, and its tools then wait on the Tools tab for
+review. If it fails, nothing is saved and the panel says why: the address can't be reached, the server refused the
+credential, wants an OAuth sign-in or answered with an error, the address does not answer as an MCP server, or the address is private and
+this gateway may not reach it. A new address or credential on a saved server is tested the same way before it is
+saved. Every test is in the audit log (`mcp.server_checked`), failed or not, since the gateway sent the credential.
+Connecting needs the gateway (`LOCKSMITH_GATEWAY_URL` on the API).
+
+Each server shows a logo beside its name. A directory server shows its company's logo. For a custom server, an admin
 can upload a PNG, JPEG or WebP image when connecting it or later on its Settings tab; without one, the console shows
 its initials.
 
@@ -25,6 +48,33 @@ the agent never receives the value, and nothing in the agent's MCP file holds it
 most one server. If the secret is deleted, the server serves nothing until you pick another.
 
 Turning a server off hides all its tools from every agent at once, whatever the rules say. The rules stay.
+
+## Status
+
+Each server shows a status in the list and on its page:
+
+| Status | Meaning |
+|---|---|
+| Active | The last check reached the server, signed in and listed its tools. |
+| Needs sign-in | The server refused the credential or wants an OAuth sign-in, or the credential's secret was deleted or cannot be opened: set another on the Settings tab. |
+| Failing | The last check could not reach the server, sign in or list its tools. Its page says why. |
+| Paused | The server is off, so agents get none of its tools. |
+| Not checked | Connected before checks were kept, and not checked since. |
+
+The gateway checks every server that is on once a day. An agent listing a server's tools through the gateway also
+counts as a check that worked. Owners, admins and the server's stewards can choose **Check now** on its page to update
+its status. Each check is in the audit log. While the workspace is on hold (agents paused, for example), the daily
+check waits and sends no credential.
+
+When agents that have access to a server keep failing to reach it, the server is **disconnected**: its page says
+since when, in your time zone, and what went wrong, and owners and admins are told in the inbox and by email. A call
+fails to reach a server when the connection fails, the server takes too long, or it answers with HTTP status 499 or
+above. One error never alerts anyone: a server is disconnected only when at least 3 calls failed over at least a
+minute, with no more than 10 minutes between failures, and they were at least half of the calls in that time. A
+tool's own error, a refused credential, an OAuth sign-in and an agent the rules keep away from the server don't
+count. A **Check now** that fails shows why on the page but doesn't alert anyone. When an agent's call, its tool list
+or **Check now** works again, owners and admins are told it is connected again. A server that keeps dropping out
+sends at most one disconnect alert every six hours.
 
 ## Review each tool's risk
 
@@ -76,10 +126,18 @@ connected, a rule on the agent itself can only narrow what its person gets, neve
 | A project's admins | Rules for their own project, up to the most the server lets a project have (set in its **Settings**: none, or reviewed tools up to read, write or destructive). A deny is always allowed. |
 | A member | Needs approval or deny rules on an agent they connected, and removing such a rule they added. |
 
+## Who sees what
+
+Owners, admins and a server's stewards see all of its rules and how its credential is set up. Everyone else sees the
+servers, their status and their tools, but only the rules that cover them: rules for everyone, for every user's
+agents, for them, their groups, their projects and the agents they connected. They don't see which secret a server
+uses or its header.
+
 ## Check access
 
 The **Check access** tab shows, for one agent, what it gets on each known tool and which rule decided it, or that no
-rule covers the tool. Use it after you change a rule.
+rule covers the tool. Use it after you change a rule. Owners and admins can check any agent; anyone else can check
+their own agents and the agents of their projects.
 
 ## See access across servers
 
@@ -88,11 +146,11 @@ same rules and the same evaluator the gateway uses:
 
 | Where | What it shows | Who sees it |
 |---|---|---|
-| **MCP servers > Access map** | Every agent against every server: how many tools it calls freely, how many need approval, or no access. Pick a project to see only its agents. | Owners and admins |
+| **Smith MCP > Access map** | Every agent against every server: how many tools it calls freely, how many need approval, or no access. Pick a project to see only its agents. | Owners and admins |
 | An agent's panel (**Agents**, then the agent) | Each server the agent reaches and the tools it may call there now. | Owners and admins, the agent's person, and members of its projects |
-| **MCP servers > My access** | Your agents against every server, and the rules that name you, a group you are in, or one of your agents. | Everyone, for their own |
+| **Smith MCP > My access** | Your agents against every server, and the rules that name you, a group you are in, or one of your agents. | Everyone, for their own |
 | A project's **MCP tools** tab | The rules that name the project, and the project's agents against every server. | Anyone with a role on the project |
-| **MCP servers > Tool calls** | Each tool call agents made: the agent, server and tool, whether it ran, was held for approval or was refused, and why. Filter by agent, server or result. | Owners and admins see every call; a member sees their own agents' and their projects' |
+| **Smith MCP > Tool calls** | Each tool call agents made: the agent, server and tool, whether it ran, was held for approval or was refused, and why. Filter by agent, server or result. | Owners and admins see every call; a member sees their own agents' and their projects' |
 
 The API behind them is `GET /v1/mcp-access/agents/{agent_id}`, `GET /v1/mcp-access/map` (with `project_id` or
 `mine=true`) and `GET /v1/mcp-rules` (with `project_id` or `mine=true`). Tool calls are the `mcp.upstream_call` and

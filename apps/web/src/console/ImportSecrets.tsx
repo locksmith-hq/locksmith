@@ -4,6 +4,7 @@
 // as "Add secret" writes one (a new secret) or as "New version" does (an existing secret, only when the person turns
 // on replacing). Values are dropped from the page as soon as the import ends or the panel closes.
 import { useRef, useState } from "react";
+import { DocsLink } from "./docs";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -157,6 +158,7 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
             <SheetDescription>
               Into {env}. Values are read and encrypted in this browser; Locksmith's servers only receive ciphertext.
             </SheetDescription>
+            <DocsLink topic="secrets" />
           </SheetHeader>
           <SheetBody className="grid content-start gap-5 pb-2">
             {!rows ? (

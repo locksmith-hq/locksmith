@@ -2,6 +2,7 @@
 // ledger events the gateway tagged with the session (`GET /v1/audit/events?session=<id>`): each call with its time,
 // what it was (method and host, Git fetch or push, AWS region, MCP tool), the secret it used and how it ended. The
 // ledger holds no value, header, body, path or query string, so neither does this page.
+import { shortWhen } from "./time";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
@@ -40,15 +41,8 @@ export interface SessionPageDb {
   revoke: (ids: string[]) => void;
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
-/** The time of an action: hours, minutes and seconds today, with the date before that. */
-function when(ts: number) {
-  const d = new Date(ts * 1000);
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  return d.toDateString() === new Date().toDateString()
-    ? time
-    : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`;
-}
+/** The time of an action: hours, minutes and seconds today, with the date before that, in the zone the viewer chose. */
+const when = (ts: number) => shortWhen(ts, { seconds: true });
 
 const agentHref = (name: string) => `#/access/agents/${encodeURIComponent(name)}`;
 

@@ -108,7 +108,42 @@ impl OrgBinding {
     /// Whether the reader may see addresses and User-Agents (personal data): a workspace owner or
     /// admin, or the dev-only service under the dev org header (no person).
     pub fn sees_network(&self) -> bool {
+        self.is_owner_or_admin()
+    }
+
+    /// Whether the caller manages the whole workspace: an owner or admin, the person of a personal
+    /// workspace (a signed-in person with no membership row, which the binding allows only there),
+    /// or the dev org header.
+    pub fn manages_workspace(&self) -> bool {
+        match (self.user, self.role) {
+            (None, _) => true,
+            (Some(_), None | Some(OrgRole::Owner | OrgRole::Admin)) => true,
+            (Some(_), Some(OrgRole::Member)) => false,
+        }
+    }
+
+    /// `403` unless the caller [manages the workspace](Self::manages_workspace).
+    pub fn require_manager(&self) -> Result<(), ApiError> {
+        if self.manages_workspace() {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden())
+        }
+    }
+
+    /// An owner or admin of the workspace, or the dev org header. Narrower than
+    /// [`Self::manages_workspace`]: the person of a personal workspace (no membership row) is not one.
+    pub fn is_owner_or_admin(&self) -> bool {
         self.user.is_none() || matches!(self.role, Some(OrgRole::Owner | OrgRole::Admin))
+    }
+
+    /// `403` unless the caller [is an owner or admin](Self::is_owner_or_admin).
+    pub fn require_owner_or_admin(&self) -> Result<(), ApiError> {
+        if self.is_owner_or_admin() {
+            Ok(())
+        } else {
+            Err(ApiError::owner_or_admin_only())
+        }
     }
 }
 
@@ -211,7 +246,7 @@ impl OrgBinding {
             let role = role.as_deref().and_then(OrgRole::parse);
             if role.is_none() && install.is_some() {
                 // Signed up once but not (or no longer) a member of the install's workspace.
-                return Err(ApiError::not_invited());
+                return Err(ApiError::not_a_member_now());
             }
             if role.is_none() && org_id != user.org_id {
                 return Err(ApiError::not_found());

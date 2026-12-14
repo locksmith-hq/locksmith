@@ -1,5 +1,5 @@
-import type { McpRule, McpServer, McpServerTool } from "@locksmith/control-plane-client";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { McpProbe, McpRule, McpServer, McpServerTool } from "@locksmith/control-plane-client";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { members } from "../kit";
@@ -20,6 +20,15 @@ const server: McpServer = {
   project_grant_max: "read",
   steward_group_id: null,
   icon: null,
+  status: "active",
+  checked_at: "2026-12-01T00:00:00Z",
+  check_problem: null,
+  disconnected_at: null,
+  credential_hidden: false,
+  default_access: {
+    user_agents: { read: "hide", write: "hide", destructive: "hide" },
+    service_agents: { read: "hide", write: "hide", destructive: "hide" },
+  },
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
@@ -57,6 +66,7 @@ const rule: McpRule = {
   risk_max: "read",
   tool_names: [],
   effect: "allow",
+  guardrail: false,
   expires_at: null,
   reason: "Reading is fine",
   created_by: null,
@@ -74,11 +84,68 @@ const fake = {
       template: "Bearer {secret}",
       docs_url: "https://docs.stripe.com/mcp",
       credential_hint: "A Stripe agent API key",
+      publisher: "Stripe",
+      summary: "Customers, products, payments, invoices and refunds.",
+      category: "payments" as const,
+      website_url: "https://docs.stripe.com/mcp",
+      oauth_only: false,
+    },
+    {
+      catalog_key: "notion",
+      display_name: "Notion",
+      url: "https://mcp.notion.com/mcp",
+      auth: "none" as const,
+      header: null,
+      template: null,
+      docs_url: "https://developers.notion.com/docs/mcp",
+      credential_hint: "Signs in with OAuth",
+      publisher: "Notion",
+      summary: "Search, read and update pages and databases.",
+      category: "productivity" as const,
+      website_url: "https://www.notion.com",
+      oauth_only: true,
     },
   ]),
   listMcpServers: vi.fn(async () => [server]),
+  probeMcpServer: vi.fn(async (url: string): Promise<McpProbe> => ({
+    url,
+    sign_in: "none",
+    tools: [
+      { name: "list_notes", title: "List notes", description: null, read_only_hint: true, destructive_hint: null },
+    ],
+    catalog_key: null,
+    registry: null,
+    display_name: "Notes",
+    slug: "notes",
+  })),
+  listMcpRegistry: vi.fn(async (search?: string) =>
+    [
+      {
+        listing_id: "a1b2c3d4e5f6a1b2c3d4e5f6",
+        name: "com.example/notes",
+        title: "Team Notes",
+        publisher: "example.com",
+        description: "Notes for teams.",
+        version: "1.2.0",
+        url: "https://notes.example.com/mcp",
+        website_url: "https://example.com",
+        repository_url: null,
+        header: "X-Api-Key",
+        header_is_credential: true,
+        header_hint: "Your notes key",
+        icon: null,
+      },
+    ].filter((e) => !search || e.title.toLowerCase().includes(search.toLowerCase())),
+  ),
+  createMcpServer: vi.fn(async (): Promise<McpServer> => server),
   getMcpServer: vi.fn(async () => server),
   updateMcpServer: vi.fn(async (_id: string, p: { enabled?: boolean | null }) => ({ ...server, ...p })),
+  checkMcpServerConnection: vi.fn(async (): Promise<McpServer> => ({
+    ...server,
+    status: "failing",
+    checked_at: new Date().toISOString(),
+    check_problem: "the gateway could not reach the server at that address: check the URL",
+  })),
   setMcpServerIcon: vi.fn(async (_id: string, icon: string | null) => ({ ...custom, icon })),
   listMcpServerTools: vi.fn(async () => [
     tool("get_issue", "read", { read_only_hint: true }),
@@ -97,6 +164,23 @@ const fake = {
     });
   }),
   deleteMcpRule: vi.fn(async () => undefined),
+  previewMcpAccess: vi.fn(async (_id: string, body: { default_access?: unknown }) => ({
+    changes: body.default_access
+      ? [
+          {
+            agent_id: "a1",
+            agent_name: "Ada's agent",
+            tool: "get_issue",
+            before: "hide" as const,
+            after: "allow" as const,
+          },
+        ]
+      : [],
+    agents_changed: body.default_access ? 1 : 0,
+    agents_checked: 3,
+    truncated: false,
+    unchanged_by: [],
+  })),
   checkMcpAccess: vi.fn(async () => ({
     reachable: true,
     tools: [
@@ -110,10 +194,16 @@ vi.mock("../live", () => ({
   send: (call: (r: typeof fake) => Promise<unknown>) => call(fake),
   isLive: () => true,
   apiIdOf: (_: string, key: string) => `id-${key}`,
-  apiNameOf: () => undefined,
+  // Only the ids the naming test uses are known; every other id stays as the API gave it.
+  apiNameOf: (kind: string, id: string) =>
+    kind === "group" && id === "grp_billing"
+      ? "Billing"
+      : kind === "member" && id === "usr_first"
+        ? members[0]!.email
+        : undefined,
 }));
 
-const { McpServers } = await import("./mcp-servers");
+const { McpServers, subjectName } = await import("./mcp-servers");
 
 const role = members[0]!.role;
 beforeEach(() => vi.clearAllMocks());
@@ -122,11 +212,18 @@ afterEach(() => {
   location.hash = "";
 });
 
-test("the list shows catalog cards and connected servers; an admin turns a server off", async () => {
+test("a rule's subject reads as a person's or group's name, not an email or a raw id", () => {
+  expect(subjectName("user", "usr_first")).toBe(members[0]!.name);
+  expect(subjectName("group", "grp_billing")).toBe("Billing");
+  // An id the console does not know (a group nobody is in yet) stays as the API gave it.
+  expect(subjectName("group", "grp_unknown")).toBe("grp_unknown");
+  expect(subjectName("user", "usr_gone")).toBe("usr_gone");
+});
+
+test("the list shows connected servers; an admin turns a server off", async () => {
   const say = vi.fn();
   render(<McpServers say={say} />);
-  expect(await screen.findByRole("button", { name: "Connect Stripe" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: /Add custom server/ })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /Add server/ })).toBeTruthy();
   expect(await screen.findByText("GitHub")).toBeTruthy();
   await waitFor(() => expect(fake.listMcpServerTools).toHaveBeenCalledWith("s1"));
   fireEvent.click(screen.getByRole("switch", { name: "GitHub on" }));
@@ -138,9 +235,24 @@ test("a member sees the servers but no way to connect or switch them", async () 
   members[0]!.role = "Member";
   render(<McpServers say={vi.fn()} />);
   expect(await screen.findByText("GitHub")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Connect Stripe" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /Add custom server/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Add server/ })).toBeNull();
   expect(screen.getByRole("switch", { name: "GitHub on" })).toBeDisabled();
+});
+
+test("a member sees that an admin set the credential, not which secret it is or that it is missing", async () => {
+  members[0]!.role = "Member";
+  const hidden = {
+    ...server,
+    secret_id: null,
+    secret_version: null,
+    header: null,
+    template: null,
+    credential_hidden: true,
+  };
+  fake.listMcpServers.mockResolvedValueOnce([hidden]);
+  render(<McpServers say={vi.fn()} />);
+  expect(await screen.findByText("Set by an admin")).toBeTruthy();
+  expect(screen.queryByText("Secret deleted")).toBeNull();
 });
 
 test("the tools tab puts changed tools first, shows the old text next to the new and hints as hints", async () => {
@@ -186,31 +298,61 @@ test("a member sees each tool's risk but cannot change it, and has no Settings t
   expect(within(tabs).queryByRole("link", { name: "Settings" })).toBeNull();
 });
 
-test("the rules tab groups rules by who they are for", async () => {
+test("the access tab shows the default access and the exceptions in one table", async () => {
   render(<McpServers sub="s1/rules" say={vi.fn()} />);
-  const group = await screen.findByRole("region", { name: "Every agent" });
-  expect(within(group).getByText("Allow")).toBeTruthy();
-  expect(within(group).getByText(/Reviewed tools up to read/)).toBeTruthy();
-  expect(within(group).getByText(/Reading is fine/)).toBeTruthy();
+  const defaults = await screen.findByRole("table", { name: "Default access" });
+  expect(within(defaults).getAllByText("Hidden").length).toBe(6);
+  const table = await screen.findByRole("table", { name: "Exceptions" });
+  const row = within(table).getAllByRole("row")[1]!;
+  expect(within(row).getByText("Every agent")).toBeTruthy();
+  expect(within(row).getByText("Allow")).toBeTruthy();
+  expect(within(row).getByText(/Queries only/)).toBeTruthy();
+  expect(within(row).getByText(/Reading is fine/)).toBeTruthy();
+  expect(screen.queryByRole("tablist")).toBeNull();
 });
 
-test("the rule form asks who the rule is for before it calls the API", async () => {
+test("changing the defaults opens a centered form that previews who gains and loses tools", async () => {
   render(<McpServers sub="s1/rules" say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: /Add a rule/ }));
-  const form = await screen.findByRole("form", { name: "Add a rule" });
-  fireEvent.click(within(form).getByRole("button", { name: "Add rule" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Change defaults" }));
+  const form = await screen.findByRole("form", { name: "Default access" });
+  expect(within(form).getByRole("button", { name: "Save defaults" })).toBeDisabled();
+  fireEvent.keyDown(within(form).getByRole("combobox", { name: "Users' agents, queries" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: "Allowed" }));
+  await waitFor(() =>
+    expect(fake.previewMcpAccess).toHaveBeenCalledWith(
+      "s1",
+      expect.objectContaining({
+        default_access: expect.objectContaining({ user_agents: expect.objectContaining({ read: "allow" }) }),
+      }),
+    ),
+  );
+  expect(await within(form).findByText("1 agent: 1 tool opens.")).toBeTruthy();
+  fireEvent.click(within(form).getByRole("button", { name: "Save defaults" }));
+  await waitFor(() =>
+    expect(fake.updateMcpServer).toHaveBeenCalledWith(
+      "s1",
+      expect.objectContaining({ default_access: expect.any(Object) }),
+    ),
+  );
+});
+
+test("the exception form asks who it is for before it calls the API", async () => {
+  render(<McpServers sub="s1/rules" say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add an exception/ }));
+  const form = await screen.findByRole("form", { name: "Add an exception" });
+  fireEvent.click(within(form).getByRole("button", { name: "Add exception" }));
   expect(await within(form).findByText("Choose who the rule is for.")).toBeTruthy();
   expect(fake.createMcpRule).not.toHaveBeenCalled();
 });
 
 test("a group subject shows the Team plan notice instead of the rest of the form", async () => {
   render(<McpServers sub="s1/rules" say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: /Add a rule/ }));
-  const form = await screen.findByRole("form", { name: "Add a rule" });
+  fireEvent.click(await screen.findByRole("button", { name: /Add an exception/ }));
+  const form = await screen.findByRole("form", { name: "Add an exception" });
   fireEvent.keyDown(within(form).getByRole("combobox", { name: "For" }), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: /A group's agents/ }));
   expect(await within(form).findByText("Groups and project roles")).toBeTruthy();
-  expect(within(form).getByRole("button", { name: "Add rule" })).toBeDisabled();
+  expect(within(form).getByRole("button", { name: "Add exception" })).toBeDisabled();
 });
 
 test("check access shows each tool's decision and the rule that decided", async () => {
@@ -220,9 +362,16 @@ test("check access shows each tool's decision and the rule that decided", async 
   expect(fake.checkMcpAccess).toHaveBeenCalledWith("s1", expect.stringMatching(/^id-/));
   const rows = within(table).getAllByRole("row").slice(1);
   expect(within(rows[0]!).getByText("Allowed")).toBeTruthy();
-  expect(within(rows[0]!).getByText(/Allow: reviewed tools up to read, for every agent/)).toBeTruthy();
+  expect(within(rows[0]!).getByText(/Allow: queries only, for every agent/)).toBeTruthy();
   expect(within(rows[1]!).getByText("Hidden")).toBeTruthy();
-  expect(within(rows[1]!).getByText("No rule covers it.")).toBeTruthy();
+  expect(within(rows[1]!).getByText("No exception covers it, and the default hides it.")).toBeTruthy();
+});
+
+test("checking an agent the caller may not see says who can check it", async () => {
+  fake.checkMcpAccess.mockRejectedValueOnce(Object.assign(new Error("Not found."), { status: 404 }));
+  render(<McpServers sub="s1/check" say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+  expect(await screen.findByText(/You can check your own agents and the agents of your projects/)).toBeTruthy();
 });
 
 test("a refused read shows the API's message", async () => {
@@ -256,18 +405,18 @@ test("a build with group rules shows its own form for a group subject on a plan 
         <McpServers sub="s1/rules" say={vi.fn()} />
       </PlanContext.Provider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: /Add a rule/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Add an exception/ }));
     // The open form until a group is chosen.
-    const form = await screen.findByRole("form", { name: "Add a rule" });
+    const form = await screen.findByRole("form", { name: "Add an exception" });
     fireEvent.keyDown(within(form).getByRole("combobox", { name: "For" }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("option", { name: /A group's agents/ }));
-    const box = await screen.findByRole("group", { name: "Add a rule" });
-    expect(within(box).queryByRole("button", { name: "Add rule" })).toBeNull();
+    const box = await screen.findByRole("group", { name: "Add an exception" });
+    expect(within(box).queryByRole("button", { name: "Add exception" })).toBeNull();
     expect(within(box).queryByRole("textbox", { name: "Group id" })).toBeNull();
     expect(within(box).queryByText("Groups and project roles")).toBeNull();
     expect(seen.at(-1)).toMatchObject({ serverId: "s1" });
     fireEvent.click(within(box).getByRole("button", { name: "Paid group form" }));
-    await waitFor(() => expect(screen.queryByRole("group", { name: "Add a rule" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Add an exception" })).toBeNull());
     expect(fake.createMcpRule).not.toHaveBeenCalled();
   } finally {
     done();
@@ -278,8 +427,8 @@ test("on a plan without groups the group subject stays locked, even in a build w
   const done = registered("mcp/group-rule", () => <p>Paid group form</p>);
   try {
     render(<McpServers sub="s1/rules" say={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("button", { name: /Add a rule/ }));
-    const form = await screen.findByRole("form", { name: "Add a rule" });
+    fireEvent.click(await screen.findByRole("button", { name: /Add an exception/ }));
+    const form = await screen.findByRole("form", { name: "Add an exception" });
     fireEvent.keyDown(within(form).getByRole("combobox", { name: "For" }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("option", { name: /A group's agents/ }));
     expect(await within(form).findByText("Groups and project roles")).toBeTruthy();
@@ -309,9 +458,28 @@ test("the requests page is the paid inbox when a build has it, and says it is no
   unmount();
   const done = registered("mcp/requests", (p) => <p>Paid inbox {String(p.sub ?? "")}</p>);
   try {
-    render(<McpRequests sub="mrq_1" say={vi.fn()} />);
+    render(
+      <PlanContext.Provider value="Enterprise">
+        <McpRequests sub="mrq_1" say={vi.fn()} />
+      </PlanContext.Provider>,
+    );
     expect(screen.getByText("Paid inbox mrq_1")).toBeTruthy();
     expect(screen.queryByText(/This build has no requests inbox/)).toBeNull();
+  } finally {
+    done();
+  }
+});
+
+test("on a plan without requests the inbox says which plan has them, instead of forms the API refuses", async () => {
+  const done = registered("mcp/requests", () => <p>Paid inbox</p>);
+  try {
+    render(
+      <PlanContext.Provider value="Team">
+        <McpRequests say={vi.fn()} />
+      </PlanContext.Provider>,
+    );
+    expect(screen.getByText("MCP access requests")).toBeTruthy();
+    expect(screen.queryByText("Paid inbox")).toBeNull();
   } finally {
     done();
   }
@@ -333,9 +501,159 @@ test("an admin changes or removes a custom server's logo from its settings", asy
   await waitFor(() => expect(say).toHaveBeenCalledWith("Removed the logo of Billing tools"));
 });
 
-test("the custom server form offers a logo upload, and a catalog one does not", async () => {
+test("Add server opens the directory: search, a server's details, then its connect form", async () => {
   render(<McpServers say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Stripe" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  expect(within(panel).getByRole("region", { name: "Payments" })).toBeTruthy();
+  expect(within(panel).getByRole("button", { name: /Notion.*Soon/ })).toBeTruthy();
+  fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), { target: { value: "invoice" } });
+  expect(within(panel).queryByRole("button", { name: /Notion/ })).toBeNull();
+  fireEvent.click(within(panel).getByRole("button", { name: /Stripe/ }));
+  const detail = await screen.findByRole("dialog", { name: "Stripe" });
+  expect(within(detail).getByText(/A Stripe agent API key, kept as a secret in Locksmith/)).toBeTruthy();
+  expect(
+    within(detail)
+      .getByRole("link", { name: /Website/ })
+      .getAttribute("href"),
+  ).toBe("https://docs.stripe.com/mcp");
+  fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
   expect(await screen.findByRole("form", { name: "Connect Stripe" })).toBeTruthy();
+  // A directory server's logo comes with the directory: no upload.
   expect(screen.queryByRole("button", { name: /Upload picture/ })).toBeNull();
+});
+
+test("a server that signs in only with OAuth says so and cannot be connected yet", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Add an MCP server" })).getByRole("button", { name: /Notion/ }),
+  );
+  const detail = await screen.findByRole("dialog", { name: "Notion" });
+  expect(within(detail).getByText(/signs in with OAuth/)).toBeTruthy();
+  expect(within(detail).getByRole("button", { name: "Connect" })).toBeDisabled();
+});
+
+test("Custom server opens the form with a logo upload", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Add an MCP server" })).getByRole("button", {
+      name: /Custom server/,
+    }),
+  );
+  expect(await screen.findByRole("form", { name: "Add a custom server" })).toBeTruthy();
+});
+
+test("Connect waits for the gateway's check and says why it failed", async () => {
+  let refuse: (e: Error) => void = () => undefined;
+  fake.createMcpServer.mockImplementationOnce(
+    () =>
+      new Promise<McpServer>((_, reject) => {
+        refuse = reject;
+      }),
+  );
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Add an MCP server" })).getByRole("button", {
+      name: /Custom server/,
+    }),
+  );
+  const form = await screen.findByRole("form", { name: "Add a custom server" });
+  fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Notes" } });
+  fireEvent.change(within(form).getByLabelText("Address", { exact: true }), {
+    target: { value: "https://mcp.example.com/mcp" },
+  });
+  fireEvent.change(within(form).getByLabelText("Address on the gateway"), { target: { value: "notes" } });
+  fireEvent.click(within(form).getByRole("radio", { name: "No sign-in" }));
+  fireEvent.click(within(form).getByRole("button", { name: "Add server" }));
+  const checking = await within(form).findByRole("button", { name: /Checking/ });
+  expect(checking).toBeDisabled();
+  refuse(new Error("the gateway could not reach the server at that address: check the URL"));
+  expect(await within(form).findByText("Couldn't connect")).toBeTruthy();
+  expect(within(form).getByText("The gateway could not reach the server at that address: check the URL.")).toBeTruthy();
+  expect(within(form).getByRole("button", { name: "Add server" })).not.toBeDisabled();
+});
+
+test("the directory lists MCP Registry servers, marked, and connects one as a filled-in custom server", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  const section = await within(panel).findByRole("region", { name: "From the MCP Registry" });
+  fireEvent.click(within(section).getByRole("button", { name: /Team Notes/ }));
+  const detail = await screen.findByRole("dialog", { name: "Team Notes" });
+  expect(within(detail).getByText("From the MCP Registry")).toBeTruthy();
+  expect(within(detail).getByText(/Locksmith has not reviewed this server/)).toBeTruthy();
+  expect(within(detail).getByText(/The registry says: Your notes key/)).toBeTruthy();
+  fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
+  const form = await screen.findByRole("form", { name: "Connect Team Notes" });
+  expect((within(form).getByLabelText("Address", { exact: true }) as HTMLInputElement).value).toBe(
+    "https://notes.example.com/mcp",
+  );
+  expect((within(form).getByLabelText("Address on the gateway") as HTMLInputElement).value).toBe("team-notes");
+});
+
+test("a pasted address is tried first, and opens a filled-in form with what the server offers", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), {
+    target: { value: "https://mcp.notes.example.com/mcp" },
+  });
+  fireEvent.click(within(panel).getByRole("button", { name: "Try this address" }));
+  await waitFor(() => expect(fake.probeMcpServer).toHaveBeenCalledWith("https://mcp.notes.example.com/mcp"));
+  const form = await screen.findByRole("form", { name: "Connect Notes" });
+  expect(within(form).getByText(/answered with no sign-in and offers 1 tool: List notes/)).toBeTruthy();
+  expect((within(form).getByLabelText("Address on the gateway") as HTMLInputElement).value).toBe("notes");
+});
+
+test("a pasted address that signs in with OAuth says so, and one that cannot be reached says why", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  const box = within(panel).getByRole("textbox", { name: "Search servers" });
+  fireEvent.change(box, { target: { value: "https://mcp.docs.example.com/mcp" } });
+  fake.probeMcpServer.mockResolvedValueOnce({
+    url: "https://mcp.docs.example.com/mcp",
+    sign_in: "oauth",
+    tools: [],
+    catalog_key: null,
+    registry: null,
+    display_name: "Docs",
+    slug: "docs",
+  });
+  fireEvent.click(within(panel).getByRole("button", { name: "Try this address" }));
+  expect(await within(panel).findByText(/Docs signs users in with OAuth/)).toBeTruthy();
+  fake.probeMcpServer.mockRejectedValueOnce(new Error("the gateway could not reach the server at that address"));
+  fireEvent.click(within(panel).getByRole("button", { name: "Try this address" }));
+  expect(await within(panel).findByText(/The gateway could not reach the server/)).toBeTruthy();
+});
+
+test("a search with no curated match still finds MCP Registry servers on the API", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), { target: { value: "team notes" } });
+  await waitFor(() => expect(fake.listMcpRegistry).toHaveBeenLastCalledWith("team notes"));
+  expect(await within(panel).findByRole("button", { name: /Team Notes/ })).toBeTruthy();
+  expect(within(panel).queryByText("No server matches")).toBeNull();
+});
+
+test("each server shows its status; an admin checks it now and reads what failed", async () => {
+  const say = vi.fn();
+  render(<McpServers say={say} />);
+  expect(await screen.findByText("Active")).toBeTruthy();
+  cleanup();
+  render(<McpServers sub="s1/tools" say={say} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+  await waitFor(() => expect(fake.checkMcpServerConnection).toHaveBeenCalledWith("s1"));
+  expect(
+    await screen.findByText("Needs attention: 1 thing to fix", { selector: "[data-slot='alert-title']" }),
+  ).toBeTruthy();
+  expect(screen.getByText(/could not reach the server at that address/)).toBeTruthy();
+  expect(say).toHaveBeenCalledWith("GitHub: Needs attention");
+  // The fix sits beside the problem: another check.
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await waitFor(() => expect(fake.checkMcpServerConnection).toHaveBeenCalledTimes(2));
 });

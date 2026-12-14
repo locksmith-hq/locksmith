@@ -1,0 +1,4 @@
+# Dev-stack preset (see docs/dev-stack.md). Sourced by scripts/dev-stack.sh; set only the keys you need.
+DESCRIPTION='infrastructure and the Rust control plane (:8080) on dev auth; no frontend'
+INFRA=lite
+RUST=1

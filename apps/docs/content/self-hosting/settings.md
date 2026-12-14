@@ -75,13 +75,14 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_CONSOLE_OIDC_PROVIDERS` | `email` | The ways to sign in the console offers, comma-separated from `email`, `github` and `google`. Add `github` or `google` only after setting that provider up in the sign-in service. |
 | `LOCKSMITH_CONSOLE_DIR` | *image*: `/usr/share/locksmith/console` | Where the built web console is. Unset and missing: only the API is served. |
 | `LOCKSMITH_OAUTH_ISSUER` | `LOCKSMITH_CONSOLE_URL/v1/oauth` | The issuer of agent sign-in for MCP clients, when they reach it through another address than the console. |
-| `LOCKSMITH_MCP_RESOURCE_URL` | unset: `/mcp` answers 401 | The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. Needs the `LOCKSMITH_OIDC_*` settings. |
+| `LOCKSMITH_MCP_RESOURCE_URL` | unset: `/mcp` answers 401 | The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. The console shows it as the Hub MCP's address. Needs the `LOCKSMITH_OIDC_*` settings. |
 | `LOCKSMITH_WEB_ORIGINS` | unset | Other origins, comma-separated, whose pages may call the API from a browser. Not needed for the console, which is served on the API's own origin. |
 | `LOCKSMITH_WORKLOAD_RATE_PER_POLICY` | `60` | Workload token exchanges allowed per policy per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_RATE_PER_SOURCE` | `30` | Workload token exchanges allowed per source address per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_JTI_CACHE_ENTRIES` | `100000` | How many external token ids the replay check remembers. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset: no export | An OpenTelemetry collector to send traces to. The gateway reads it too. |
 | `LOCKSMITH_UPDATE_CHECK` | `1` | `1`: once a day the server reads the public list of Locksmith releases from GitHub, and the console tells owners and admins when a newer one is out. The request is an anonymous `GET` that sends nothing about the install. `0` turns it off, for example on an install with no way out to the internet. |
+| `LOCKSMITH_MCP_REGISTRY` | `1` | `1`: once a day the server reads the public list of servers in the official MCP Registry, and keeps the remote ones for Smith MCP's directory, with their logos. The requests are anonymous `GET`s that send nothing about the install. `0` turns it off; the directory then shows Locksmith's curated servers only. |
 | `LOCKSMITH_SECURITY_HOOK_SEED` *secret* | unset: batches unsigned | Enterprise image only. 64 hex characters (`openssl rand -hex 32`) that make the key signing audit streaming batches and security webhooks. Unset or not 64 hex characters, batches go out unsigned and security webhooks are not sent. The same seed always gives the same key, so back it up. See [Audit streaming](audit-streaming.md). |
 | `RUST_LOG` | `info` | Log filter, for example `debug` or `info,ls_control_plane=debug`. The gateway reads it too. No level logs a secret value. |
 

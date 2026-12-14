@@ -35,32 +35,39 @@ jobs:
       web: ${{ github.event_name != 'pull_request' || steps.f.outputs.web == 'true' }}
       desktop: ${{ github.event_name != 'pull_request' || steps.f.outputs.desktop == 'true' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: github.event_name == 'pull_request'
         with:
+          persist-credentials: false
           sparse-checkout: .github
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: f
         if: github.event_name == 'pull_request'
         with:
           filters: .github/affected.yml
           predicate-quantifier: every
 
-  # Repo layout, diagrams match the code, the self-hosting settings reference matches the code, OpenSpec task-edit guard, public-readiness check, secret scan.
+  # Repo layout, diagrams match the code, the self-hosting settings reference matches the code, OpenSpec task-edit guard, public-readiness check, workflow lint, secret scan.
   hygiene:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just
-      - name: tree-check, diagram-check, docs-check, task guard, public-check
+      - name: tree-check, diagram-check, docs-check, task guard, public-check, dev-stack-check
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
-        run: just tree-check diagram-check docs-check public-check migration-guard
+        run: just tree-check diagram-check docs-check public-check migration-guard dev-stack-check
+      - name: workflow lint (actionlint, zizmor)
+        env:
+          # zizmor's online audits: impostor commits behind pinned SHAs, actions with known advisories.
+          GH_TOKEN: ${{ github.token }}
+        run: just workflow-lint
       - name: release scripts (manifest, formula, verify-release)
         run: sudo apt-get update -q && sudo apt-get install -y -q minisign && just release-verify
       - name: gitleaks
@@ -70,7 +77,10 @@ jobs:
           curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
           ./gitleaks git --no-banner --redact --exit-code 1 --log-opts=HEAD .
 
-  rust:
+  # The Rust checks run as three kinds of job at once (wall time: the slowest one, not the sum):
+  # rust-lint (fmt, clippy, cargo-deny, doc tests) and rust-test, the nextest run split over RUST_SHARDS runners.
+  # `rust` is the required check: it passes when they all passed or were skipped, so branch protection is unchanged.
+  rust-lint:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
@@ -80,32 +90,105 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
       - run: sudo apt-get update -q && sudo apt-get install -y -q libssl-dev pkg-config
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: just,cargo-nextest@0.9.152
+          tool: just
       - run: just fmt
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      # Doc tests run here, once, not in every rust-test shard.
+      - run: just test-rust-affected "origin/$BASE_REF" doc
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+      - run: just test-rust-part doc
+        if: github.event_name != 'pull_request'
+
+  rust-test:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      # Every shard reports its own failures; one failing shard does not cancel the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      # Keep in step with matrix.shard. slice: deals the tests out one by one across all binaries, so the slow
+      # control-plane binaries are split evenly; --no-tests=pass because a small pull request can leave a shard empty.
+      RUST_SHARDS: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libssl-dev pkg-config
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      # The shards build the same thing, so they share one cache; only shard 1 saves it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust-test
+          save-if: ${{ matrix.shard == 1 }}
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just,cargo-nextest@0.9.152
+      # The Postgres tests (ls-pg-test) start postgres:18 containers; pull the image once before they all ask for it.
+      # Best effort: a pull that still fails after three tries leaves it to ls-pg-test, which retries pulls itself.
+      - name: pre-pull postgres:18
+        run: |
+          for i in 1 2 3; do
+            docker pull -q postgres:18 && exit 0
+            sleep $((2 * i))
+          done
+          echo "::warning title=postgres:18 pre-pull failed::the tests pull it themselves"
+      # One Postgres for the shard: each migrated test gets a copy of a template migrated once (LS_PG_TEST_PORT below).
+      - run: just pg-test-server 55432
       # Profile `ci` (.config/nextest.toml): one retry and a JUnit report. The report becomes check-run annotations,
       # the one place cloud agents can read a failure (job logs are blocked by their proxy).
       # A pull request tests the crates it changes and every crate that depends on them
       # (scripts/affected-crates.py); a change outside the crates, main, nightly and manual runs test everything.
-      - run: just test-rust-affected origin/${{ github.base_ref }}
+      - run: just test-rust-affected "origin/$BASE_REF" nextest --partition "slice:$SHARD/$RUST_SHARDS" --no-tests=pass
         if: github.event_name == 'pull_request'
         env:
+          BASE_REF: ${{ github.base_ref }}
+          SHARD: ${{ matrix.shard }}
           NEXTEST_PROFILE: ci
-      - run: just test-rust
+          LS_PG_TEST_PORT: 55432
+      - run: just test-rust-part nextest --partition "slice:$SHARD/$RUST_SHARDS" --no-tests=pass
         if: github.event_name != 'pull_request'
         env:
+          SHARD: ${{ matrix.shard }}
           NEXTEST_PROFILE: ci
+          LS_PG_TEST_PORT: 55432
       - if: always()
         run: python3 scripts/junit-annotate.py target/nextest/ci/junit.xml
+
+  # The required check (ruleset main-threads). Fails when any Rust job failed or was cancelled; passes when they
+  # passed, or were skipped because the pull request changes nothing Rust reads.
+  rust:
+    needs: [changes, rust-lint, rust-test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: every Rust job passed or was skipped
+        env:
+          RESULTS: ${{ needs.changes.result }} ${{ needs.rust-lint.result }} ${{ needs.rust-test.result }}
+        run: |
+          echo "changes, rust-lint, rust-test: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success | skipped) ;; *) exit 1 ;; esac
+          done
 
   web:
     needs: changes
@@ -113,16 +196,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just
       - run: npm ci
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .turbo
           key: turbo-${{ runner.os }}-${{ github.sha }}
@@ -139,9 +224,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - uses: taiki-e/install-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just
       # Skipped until the first Python adapter lands (p6-python-adapters), so main stays green.
@@ -154,15 +241,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev pkg-config
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             . -> target
             apps/desktop/src-tauri -> target
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just
       - run: just desktop-test
@@ -170,12 +259,12 @@ jobs:
         run: |
           just api-types
           git diff --exit-code packages/api-types
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .turbo
           key: turbo-${{ runner.os }}-${{ github.sha }}

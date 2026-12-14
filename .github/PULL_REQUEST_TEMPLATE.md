@@ -8,6 +8,11 @@
 <!-- Only for a breaking change (a `!` in the title): what someone running Locksmith must do when they upgrade.
      The release notes copy this section. Leave it out otherwise. -->
 
+## Database migrations
+<!-- Only when you add a migration: is it online (the running version keeps working while it applies, e.g. new
+     tables or nullable columns) or does it need a maintenance window (a long backfill, a lock on a big table), and
+     how long on a large install? The release notes copy this section. Leave it out otherwise. -->
+
 ## Checklist
 - [ ] `just ci` passes locally.
 - [ ] Tests cover the change.

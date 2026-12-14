@@ -350,7 +350,7 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
         return ApiError::new(
             Kind::PlanLimit,
             format!(
-                "This workspace has room for {max} {noun} on the {} plan, and users and open invites both count. Remove a user or cancel an invite to make room",
+                "This workspace has room for {max} {noun} on the {} plan, and users and open invites both count. Remove a user or cancel an invite to make room.",
                 plan.name
             ),
         );
@@ -411,7 +411,10 @@ mod tests {
             over(&free, Limit::Agents, 1).detail.as_deref(),
             Some("The Free plan includes 1 agent")
         );
-        assert_eq!(over(&free, Limit::Users, 5).kind, Kind::PlanLimit);
+        let users = over(&free, Limit::Users, 5);
+        assert_eq!(users.kind, Kind::PlanLimit);
+        // Shown as it is on the invite form, so it ends as a sentence (self-host trial 14).
+        assert!(users.detail.as_deref().is_some_and(|d| d.ends_with('.')));
     }
 
     #[test]

@@ -440,6 +440,12 @@ async fn platform_agent(
                 .bind(&subject)
                 .fetch_optional(&mut *c)
                 .await?;
+                // Read in this transaction, so the token is refused with the hold it lives under:
+                // `agents` refuses every grant; `changes` refuses creating a new agent.
+                let holds = crate::holds::active(&mut *c, org_id).await?;
+                if let Some(h) = stopped_by(&holds, known.is_none()) {
+                    return Err(Failure::Api(crate::holds::refused(h)));
+                }
                 if let Some(agent_id) = known {
                     sql::query(
                         "UPDATE platform_agents SET platform_agent_id = $3, \
@@ -629,9 +635,42 @@ fn resource_allowed(oauth: &AgentOAuth, resource: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/') && !rest.split('/').any(|s| s == ".."))
 }
 
+/// The hold that refuses a workload grant: `agents` stops every agent signing in; `changes`
+/// stops a grant that would create a new agent (every other agent-creating route is gated the
+/// same way by [`crate::holds::gate`]).
+fn stopped_by(holds: &crate::holds::Holds, creates: bool) -> Option<&crate::holds::Hold> {
+    holds.stopping(crate::holds::stop::AGENTS).or_else(|| {
+        creates
+            .then(|| holds.stopping(crate::holds::stop::CHANGES))
+            .flatten()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hold(stops: &[&str]) -> crate::holds::Holds {
+        crate::holds::Holds(vec![crate::holds::Hold {
+            key: "billing.suspension".into(),
+            stops: stops.iter().map(|s| (*s).to_owned()).collect(),
+            reason: "held".into(),
+            placed_at: OffsetDateTime::UNIX_EPOCH,
+            placed_by: "service".into(),
+        }])
+    }
+
+    #[test]
+    fn wag_grant_respects_workspace_holds() {
+        use crate::holds::{Holds, stop};
+        assert!(stopped_by(&Holds::default(), true).is_none());
+        assert!(stopped_by(&hold(&[stop::AGENTS]), false).is_some());
+        assert!(stopped_by(&hold(&[stop::AGENTS]), true).is_some());
+        assert!(stopped_by(&hold(&[stop::CHANGES]), true).is_some());
+        // A known agent signing in is access, not a change.
+        assert!(stopped_by(&hold(&[stop::CHANGES]), false).is_none());
+        assert!(stopped_by(&hold(&[stop::RELAY]), true).is_none());
+    }
 
     fn oauth(issuer: &str, gateway: Option<&str>) -> AgentOAuth {
         let mut o = AgentOAuth::new("https://console.example", Some(issuer));

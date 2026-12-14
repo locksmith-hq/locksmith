@@ -154,6 +154,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "environment": {
+            "description": "The name of the secret's environment",
+            "type": "string"
+          },
           "expires_at": {
             "format": "date-time",
             "type": [
@@ -163,6 +167,10 @@
           },
           "mode": {
             "description": "How the grant may be used, for example `relay`",
+            "type": "string"
+          },
+          "project": {
+            "description": "The name of the secret's project; with environment, tells apart two keys with one name",
             "type": "string"
           },
           "public_id": {

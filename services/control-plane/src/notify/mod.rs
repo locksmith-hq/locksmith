@@ -59,13 +59,33 @@ pub enum Kind {
     /// An audit stream destination has refused or missed every batch for an hour (a paid build streams the ledger).
     #[serde(rename = "audit_stream.failing")]
     AuditStreamFailing,
+    /// An automatic security response blocked an agent and ended its sessions (the ledger's `agent.quarantined`,
+    /// which a paid build's security watch writes). The payload names the agent (`object_name`), the rule
+    /// (`reason`) and how many sessions ended (`count`).
+    #[serde(rename = "agent.quarantined")]
+    AgentQuarantined,
+    /// A certificate or a certificate authority comes to the end of its validity soon. The ledger's
+    /// `certificate.expiring` (`certificate_id` or `ca_id`, `days_left`), which a paid build's expiry alerts write
+    /// once for each threshold crossed. The payload names it (`object_name`), says which it is (`reason`:
+    /// `certificate` or `authority`) and how many days are left (`count`).
+    #[serde(rename = "certificate.expiring")]
+    CertificateExpiring,
+    /// An MCP server stopped working and someone must fix it (the ledger's `mcp.server_needs_attention`). Owners and
+    /// admins are told. The payload names the server (`object_name`) and why (`reason`: `secret_deleted`, or
+    /// `disconnected` when agents with access kept failing to reach it).
+    #[serde(rename = "mcp.server_needs_attention")]
+    McpServerNeedsAttention,
+    /// A disconnected MCP server answers again (the ledger's `mcp.server_reconnected`). Owners and admins are told in
+    /// the inbox. The payload names the server (`object_name`).
+    #[serde(rename = "mcp.server_reconnected")]
+    McpServerReconnected,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 19] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -80,6 +100,10 @@ impl Kind {
         Self::WorkspaceHeld,
         Self::WorkspaceReleased,
         Self::AuditStreamFailing,
+        Self::AgentQuarantined,
+        Self::CertificateExpiring,
+        Self::McpServerNeedsAttention,
+        Self::McpServerReconnected,
         Self::Test,
     ];
 
@@ -99,6 +123,10 @@ impl Kind {
             Self::WorkspaceHeld => "workspace.held",
             Self::WorkspaceReleased => "workspace.released",
             Self::AuditStreamFailing => "audit_stream.failing",
+            Self::AgentQuarantined => "agent.quarantined",
+            Self::CertificateExpiring => "certificate.expiring",
+            Self::McpServerNeedsAttention => "mcp.server_needs_attention",
+            Self::McpServerReconnected => "mcp.server_reconnected",
             Self::Test => "notification.test",
         }
     }
@@ -110,7 +138,10 @@ impl Kind {
     /// Where the console shows this kind (a route without the `#`).
     pub fn link(self) -> &'static str {
         match self {
-            Self::AgentsPaused | Self::AgentsResumed | Self::AgentDeleted => "/access/agents",
+            Self::AgentsPaused
+            | Self::AgentsResumed
+            | Self::AgentDeleted
+            | Self::AgentQuarantined => "/access/agents",
             Self::SessionRevoked => "/access/sessions",
             Self::GrantRevoked => "/access/grants",
             Self::RelayDenied | Self::GitDenied => "/access/activity/blocked",
@@ -120,7 +151,10 @@ impl Kind {
             Self::SignInPassGiven => "/members",
             // The console names a hold where every page shows it; the overview is its home.
             Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
-            Self::AuditStreamFailing => "/settings",
+            // Settings > Audit, where the streams are (self-host trial 22).
+            Self::AuditStreamFailing => "/settings/audit",
+            Self::CertificateExpiring => "/app/certs/certificates",
+            Self::McpServerNeedsAttention | Self::McpServerReconnected => "/access/mcp-servers",
             Self::Test => "/notifications",
         }
     }
@@ -396,9 +430,95 @@ pub fn describe(p: &Payload) -> Described {
                 Some(host) => format!("Audit streaming to {host} is failing"),
                 None => "Audit streaming is failing".into(),
             },
-            "For an hour, every batch of audit events sent to this destination was refused or got no answer. Locksmith keeps retrying from where it stopped, so nothing is lost; after a week of failures the destination is paused. Check its address and its credential in Settings.".into(),
+            "For an hour, every batch of audit events sent to this destination was refused or got no answer. Locksmith keeps retrying from where it stopped, so nothing is lost; after a week of failures the destination is paused. Check its address and its credential in Settings > Audit.".into(),
             Level::Action,
             "Organization",
+        ),
+        Kind::AgentQuarantined => words(
+            format!(
+                "{} was quarantined",
+                p.object_name.as_deref().unwrap_or("An agent")
+            ),
+            format!(
+                "An automatic security response blocked it{}{}, so it can use no secret until an admin unblocks it. Check what it was asked to do before you unblock it.",
+                match p.reason.as_deref() {
+                    Some("denied_burst") => " after a burst of refused requests",
+                    Some("sign_in_failures") => " after repeated failed sign-ins",
+                    _ => "",
+                },
+                // Only when the event says how many: an absent count is not zero.
+                match p.count {
+                    Some(n) => format!(" and ended {n} of its sessions"),
+                    None => String::new(),
+                }
+            ),
+            Level::Urgent,
+            "Security",
+        ),
+        Kind::CertificateExpiring => {
+            let what = if p.reason.as_deref() == Some("authority") {
+                "certificate authority"
+            } else {
+                "certificate"
+            };
+            let name = p.object_name.as_deref();
+            let title = match (name, p.count) {
+                (Some(n), Some(0)) => format!("The {what} {n} expires today"),
+                (Some(n), Some(1)) => format!("The {what} {n} expires tomorrow"),
+                (Some(n), Some(d)) => format!("The {what} {n} expires in {d} days"),
+                (Some(n), None) => format!("The {what} {n} expires soon"),
+                (None, Some(d)) if d > 1 => format!("A {what} expires in {d} days"),
+                (None, _) => format!("A {what} expires soon"),
+            };
+            let body = if what == "certificate" {
+                "Issue a new certificate before it expires, so whatever uses it keeps working. Locksmith does not renew it on its own."
+            } else {
+                "Certificates it signed stop being trusted once it expires. Set up a new authority and move issuing to it before then."
+            };
+            words(
+                title,
+                body.into(),
+                if p.count.is_some_and(|d| d <= 7) {
+                    Level::Urgent
+                } else {
+                    Level::Action
+                },
+                "Certificates",
+            )
+        }
+        Kind::McpServerNeedsAttention if p.reason.as_deref() == Some("disconnected") => words(
+            format!(
+                "{} is disconnected",
+                p.object_name.as_deref().unwrap_or("An MCP server")
+            ),
+            "Agents that have access kept failing to reach it for over a minute: no connection, no answer in time, or an error status. Its page says what failed; it is connected again once a call or Check now works.".into(),
+            Level::Urgent,
+            "Agent Gateway",
+        ),
+        Kind::McpServerReconnected => words(
+            format!(
+                "{} is connected again",
+                p.object_name.as_deref().unwrap_or("An MCP server")
+            ),
+            "A check got an answer again, so agents get its tools as before.".into(),
+            Level::Info,
+            "Agent Gateway",
+        ),
+        Kind::McpServerNeedsAttention => words(
+            format!(
+                "{} needs a new secret",
+                p.object_name.as_deref().unwrap_or("An MCP server")
+            ),
+            format!(
+                "{}, so agents get none of its tools. Pick another secret in its settings and it is active again.",
+                if p.reason.as_deref() == Some("secret_deleted") {
+                    "The secret it signed in with was deleted"
+                } else {
+                    "It stopped working"
+                }
+            ),
+            Level::Urgent,
+            "Agent Gateway",
         ),
         Kind::Test => words(
             "Email alerts work".into(),
@@ -441,7 +561,7 @@ pub fn describe(p: &Payload) -> Described {
             "Security",
         ),
         Kind::HoneyTriggered => words(
-            "A honey token was used".into(),
+            "A decoy was used".into(),
             format!(
                 "{} used a decoy secret{}. Treat it as a leak: whoever holds it should not.",
                 acting_agent("Someone"),
@@ -550,6 +670,29 @@ mod tests {
             occurred_at: "2026-12-03T10:00:00.000Z".into(),
             link: kind.link().into(),
         }
+    }
+
+    #[test]
+    fn a_quarantine_names_the_sessions_ended_only_when_it_knows_how_many() {
+        let mut p = payload(Kind::AgentQuarantined);
+        p.object_name = Some("build-bot".into());
+        p.reason = Some("denied_burst".into());
+        let unknown = describe(&p);
+        assert!(!unknown.body.contains("sessions"), "{}", unknown.body);
+        assert!(
+            unknown.body.starts_with(
+                "An automatic security response blocked it after a burst of refused requests, so"
+            ),
+            "{}",
+            unknown.body
+        );
+        p.count = Some(3);
+        let known = describe(&p);
+        assert!(
+            known.body.contains("and ended 3 of its sessions,"),
+            "{}",
+            known.body
+        );
     }
 
     #[test]
@@ -671,7 +814,7 @@ mod tests {
         assert_eq!(d.title, "Audit streaming to siem.example.com is failing");
         assert!(d.body.contains("nothing is lost"), "{}", d.body);
         assert_eq!(d.level, Level::Action);
-        assert_eq!(Kind::AuditStreamFailing.link(), "/settings");
+        assert_eq!(Kind::AuditStreamFailing.link(), "/settings/audit");
         assert_eq!(
             Kind::parse("audit_stream.failing"),
             Some(Kind::AuditStreamFailing)

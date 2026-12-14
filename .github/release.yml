@@ -10,6 +10,9 @@ changelog:
       labels: [breaking-api, breaking]
     - title: Security
       labels: [security]
+    # For paid plans (scripts/conventional.py puts these, and `feat(ee): ...` titles, in their own section).
+    - title: Team and Enterprise
+      labels: [enterprise]
     - title: Features
       labels: [enhancement, feature]
     - title: Fixes

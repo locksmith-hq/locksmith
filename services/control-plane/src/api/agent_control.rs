@@ -165,7 +165,7 @@ async fn read_sessions(
             Box::pin(async move {
                 // `NULL` for a workspace manager: every agent.
                 let own: Option<Vec<String>> = match org.user {
-                    Some(me) if !agent_rights::manages_workspace(&org) => {
+                    Some(me) if !org.manages_workspace() => {
                         Some(agent_rights::own_agent_refs(c, me).await?)
                     }
                     _ => None,
@@ -311,7 +311,7 @@ pub async fn revoke_all(
     State(state): State<AppState>,
     org: OrgBinding,
 ) -> Result<Json<RevokedSessions>, ApiError> {
-    agent_rights::require_manager(&org)?;
+    org.require_manager()?;
     let revoked = state
         .db()
         .with_org(org, move |c| {
@@ -426,7 +426,7 @@ pub async fn set_pause(
     org: OrgBinding,
     input: Result<ApiJson<NewAgentPause>, ApiError>,
 ) -> Result<Json<AgentPause>, ApiError> {
-    agent_rights::require_manager(&org)?;
+    org.require_manager()?;
     let ApiJson(input) = input?;
     let paused = input.paused;
     state
@@ -632,7 +632,7 @@ pub async fn unblock(
                 agent_rights::require_own_agent(c, &org, agent_id).await?;
                 // A member lifts only a block they set themselves on their own agent: a block an
                 // owner or admin set stays until one of them lifts it.
-                if !agent_rights::manages_workspace(&org) {
+                if !org.manages_workspace() {
                     // Outer `None`: not blocked. Inner `None`: blocked by the dev header.
                     let block: Option<Option<Uuid>> = sql::query_scalar(
                         "SELECT blocked_by FROM agents WHERE id = $1 AND blocked_until > now()",
@@ -684,7 +684,7 @@ async fn require_manages_member(
     org: &OrgBinding,
     member: Uuid,
 ) -> Result<(), ApiError> {
-    agent_rights::require_manager(org)?;
+    org.require_manager()?;
     let theirs: Option<String> =
         sql::query_scalar("SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2")
             .bind(org.org_id)

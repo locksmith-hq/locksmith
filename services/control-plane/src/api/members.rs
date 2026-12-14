@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use ls_audit::Text;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::agents::no_store;
@@ -31,7 +31,7 @@ use crate::db::sql::{self, PgConnection, Row};
 use crate::invite_token::{InviteToken, PresentedInvite};
 use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind};
-use crate::project_access::{Access, Caller, ProjectRole};
+use crate::project_access::{Access, Caller, InviteAccess, InviteProjectRole, ProjectRole};
 use crate::public_id::Kind as PublicKind;
 
 /// The longest address an invite takes (RFC 5321 path limit).
@@ -111,7 +111,27 @@ pub struct NewInvite {
     /// Trimmed and lower-cased before it is checked: an invite is bound to that exact form.
     pub email: String,
     pub role: OrgRole,
+    /// Groups (public ids) the user joins when they accept. Needs groups and project roles in the plan and the build;
+    /// otherwise a non-empty list is refused.
+    #[serde(default)]
+    pub groups: Vec<String>,
+    /// Roles on single projects the user gets when they accept, one per project. Same condition as `groups`.
+    #[serde(default)]
+    pub projects: Vec<InviteProject>,
 }
+
+/// A role on one project that an invite gives.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InviteProject {
+    /// The project's public id.
+    pub project_id: String,
+    pub role: ProjectRole,
+}
+
+/// The most groups, and the most project roles, one invite carries.
+const MAX_INVITE_GROUPS: usize = 50;
+const MAX_INVITE_PROJECTS: usize = 100;
 
 /// An invite as it is listed: never its token, nor the token's hash.
 #[derive(Debug, Serialize, ToSchema)]
@@ -138,6 +158,10 @@ pub struct Invite {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub revoked_at: Option<OffsetDateTime>,
+    /// The groups (public ids) the user joins when they accept; a group deleted since is left out.
+    pub groups: Vec<String>,
+    /// The project roles the user gets when they accept; a project deleted since is left out.
+    pub projects: Vec<InviteProject>,
 }
 
 /// The create response: the only place the invite token is ever returned (T6 decision 3). No
@@ -183,7 +207,13 @@ macro_rules! invite_cols {
     () => {
         "id, public_id, email, role, invited_by, \
          (SELECT u.public_id FROM users u WHERE u.id = invited_by) AS invited_by_public_id, \
-         created_at, expires_at, accepted_at, revoked_at"
+         created_at, expires_at, accepted_at, revoked_at, \
+         (SELECT coalesce(jsonb_agg(g.public_id ORDER BY g.name), '[]'::jsonb) FROM groups g \
+            WHERE g.id::text IN (SELECT jsonb_array_elements_text(access -> 'groups')))::text AS access_groups, \
+         (SELECT coalesce(jsonb_agg(jsonb_build_object('project_id', p.public_id, 'role', x ->> 'role') \
+            ORDER BY p.name), '[]'::jsonb) \
+            FROM jsonb_array_elements(coalesce(access -> 'projects', '[]'::jsonb)) x \
+            JOIN projects p ON p.id::text = x ->> 'project')::text AS access_projects"
     };
 }
 
@@ -207,7 +237,15 @@ fn invite_from_row(r: &sql::PgRow) -> sql::Result<Invite> {
         expires_at: utc(r, "expires_at")?,
         accepted_at: utc_opt(r, "accepted_at")?,
         revoked_at: utc_opt(r, "revoked_at")?,
+        groups: json_col(r, "access_groups")?,
+        projects: json_col(r, "access_projects")?,
     })
+}
+
+/// A `jsonb` column read through its text form.
+fn json_col<T: serde::de::DeserializeOwned>(r: &sql::PgRow, column: &str) -> sql::Result<T> {
+    let text: String = r.try_get(column)?;
+    serde_json::from_str(&text).map_err(|e| sql::Error::Decode(e.into()))
 }
 
 fn member_from_row(r: &sql::PgRow) -> sql::Result<Member> {
@@ -416,9 +454,7 @@ pub async fn read(
     ApiPath(target): ApiPath<String>,
 ) -> Result<Json<MemberDetail>, ApiError> {
     let target = resolve(&state, org, PublicKind::User, &target).await?;
-    if org.user.is_some_and(|me| me != target)
-        && !matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin))
-    {
+    if org.user.is_some_and(|me| me != target) && !org.is_owner_or_admin() {
         return Err(ApiError::forbidden());
     }
     let org_id = org.org_id;
@@ -645,10 +681,32 @@ pub async fn invite(
     let org_id = org.org_id;
     let role = input.role;
     let policy = state.sign_in_policy();
+    let wants_access = !input.groups.is_empty() || !input.projects.is_empty();
+    if wants_access {
+        if input.groups.len() > MAX_INVITE_GROUPS || input.projects.len() > MAX_INVITE_PROJECTS {
+            return Err(ApiError::validation(format!(
+                "an invite carries at most {MAX_INVITE_GROUPS} groups and {MAX_INVITE_PROJECTS} project roles"
+            )));
+        }
+        // The open build gives every member every project: there is nothing for an invite to give.
+        if !state.project_access().applies_invite_access() {
+            return Err(ApiError::new(
+                Kind::PlanFeature,
+                "groups is not included in this plan".to_owned(),
+            ));
+        }
+    }
+    let (groups, projects) = (input.groups, input.projects);
     let invite = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                let access = if wants_access {
+                    plans::require(c, org_id, ls_entitlements::Feature::Groups).await?;
+                    invite_access(c, &groups, &projects).await?
+                } else {
+                    InviteAccess::default()
+                };
                 // One open invite per address, and none for a member: a second one would only
                 // be a second seat and a second row for the same person.
                 let taken = sql::query(
@@ -673,11 +731,21 @@ pub async fn invite(
                 if let Some(why) = policy.invite_refusal(c, org_id, &email).await? {
                     return Err(ApiError::conflict(why));
                 }
+                // An expired invite no longer holds the address: it is revoked, so the new one may take its
+                // place (the database keeps one open invite per address, migration 0091).
+                sql::query(
+                    "UPDATE invites SET revoked_at = now() WHERE org_id = $1 AND email = $2 \
+                     AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at <= now()",
+                )
+                .bind(org_id)
+                .bind(&email)
+                .execute(&mut *c)
+                .await?;
                 // An open invite holds a place: accepting it later is never refused.
                 plans::room(c, org_id, Counted::Users).await?;
                 let row = sql::query(concat!(
-                    "INSERT INTO invites (org_id, email, role, token_hash, invited_by, expires_at) \
-                     VALUES ($1, $2, $3, $4, $5, now() + interval '7 days') RETURNING ",
+                    "INSERT INTO invites (org_id, email, role, token_hash, invited_by, expires_at, access) \
+                     VALUES ($1, $2, $3, $4, $5, now() + interval '7 days', $6::text::jsonb) RETURNING ",
                     invite_cols!()
                 ))
                 .bind(org_id)
@@ -685,8 +753,20 @@ pub async fn invite(
                 .bind(role.as_str())
                 .bind(token_hash.as_slice())
                 .bind(me)
+                .bind(serde_json::to_string(&access).map_err(|_| ApiError::bare(Kind::Internal))?)
                 .fetch_one(&mut *c)
-                .await?;
+                .await
+                .map_err(|e| {
+                    // Another invite for the address was written at the same moment.
+                    if e.as_database_error().is_some_and(|d| {
+                        d.kind() == sqlx_core::error::ErrorKind::UniqueViolation
+                            && d.constraint() == Some("invites_open_email_uidx")
+                    }) {
+                        ApiError::conflict("this address already has an open invite")
+                    } else {
+                        e.into()
+                    }
+                })?;
                 let invite = invite_from_row(&row)?;
                 let event = audit::member_invited(me, org_id, invite.key, role_text(role)?);
                 audit::append(c, org_id, &event).await?;
@@ -775,6 +855,99 @@ pub async fn invites(
     })))
 }
 
+/// What an invite search looks for.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct CandidateQuery {
+    /// Part of a name or email address, any case. Empty lists the first few.
+    #[serde(default)]
+    q: String,
+}
+
+/// A user an invite search found.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InviteCandidate {
+    pub email: String,
+    /// The user's display name, when they set one.
+    pub name: Option<String>,
+}
+
+/// At most this many answers to one invite search.
+const MAX_CANDIDATES: i32 = 10;
+/// The longest search text.
+const MAX_CANDIDATE_QUERY: usize = 100;
+
+/// `GET /v1/orgs/current/invite-candidates`: for an owner or admin choosing whom to invite, the users they already
+/// share another workspace with (one not deleted), and the addresses of this workspace's invites that expired unaccepted
+/// (not revoked, and with no open invite since), whose name or email contains `q`. Members of the workspace are left
+/// out. Nobody else is listed, so the search never tells whether an address has an account.
+#[utoipa::path(
+    get,
+    path = "/v1/orgs/current/invite-candidates",
+    operation_id = "list_invite_candidates",
+    tag = "members",
+    summary = "Find users to invite",
+    params(CandidateQuery),
+    responses(
+        (status = 200, description = "OK", body = Vec<InviteCandidate>),
+        ListErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn invite_candidates(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiQuery(query): ApiQuery<CandidateQuery>,
+) -> Result<Json<Vec<InviteCandidate>>, ApiError> {
+    let me = org.manager(true)?;
+    let q = query.q.trim().to_lowercase();
+    if q.chars().count() > MAX_CANDIDATE_QUERY {
+        return Err(ApiError::validation("invalid field: q"));
+    }
+    let org_id = org.org_id;
+    let rows = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let rows = sql::query(
+                    "SELECT email, max(name) AS name FROM ( \
+                       SELECT email, display_name AS name FROM invite_candidates($1, $2, $3) \
+                       UNION ALL \
+                       SELECT lower(i.email), NULL FROM invites i \
+                        WHERE i.org_id = $4 AND i.accepted_at IS NULL AND i.revoked_at IS NULL \
+                          AND i.expires_at <= now() \
+                          AND NOT EXISTS (SELECT 1 FROM invites o WHERE o.org_id = $4 \
+                                           AND lower(o.email) = lower(i.email) AND o.accepted_at IS NULL \
+                                           AND o.revoked_at IS NULL AND o.expires_at > now()) \
+                          AND ($2 = '' OR strpos(lower(i.email), $2) > 0) \
+                          AND NOT EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
+                                           WHERE m.org_id = $4 AND lower(u.email) = lower(i.email)) \
+                     ) found GROUP BY email \
+                     ORDER BY lower(coalesce(max(name), email)), email LIMIT $3",
+                )
+                .bind(me)
+                .bind(&q)
+                .bind(MAX_CANDIDATES)
+                .bind(org_id)
+                .fetch_all(c)
+                .await?;
+                Ok::<_, ApiError>(rows)
+            })
+        })
+        .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(InviteCandidate {
+                email: r.try_get("email")?,
+                name: r.try_get("name")?,
+            })
+        })
+        .collect::<sql::Result<Vec<_>>>()
+        .map(Json)
+        .map_err(Into::into)
+}
+
 /// `DELETE /v1/orgs/current/invites/{invite_id}`: only an invite that is still open can be
 /// revoked.
 #[utoipa::path(
@@ -831,6 +1004,18 @@ pub struct InvitePreview {
     pub workspace: String,
     /// The role the invite gives.
     pub role: OrgRole,
+    /// `single_sign_on` when the workspace lets this person in only through its single sign-on, so the page offers
+    /// no other way to make an account. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub sign_in: Option<InviteSignIn>,
+}
+
+/// The only way an invited person may sign in, when the workspace allows just one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteSignIn {
+    SingleSignOn,
 }
 
 /// `POST /v1/invites/preview`: the address an open invite is for, so the sign-in page can fill it
@@ -851,6 +1036,7 @@ pub async fn preview(
     ApiJson(input): ApiJson<AcceptInvite>,
 ) -> Result<Response, ApiError> {
     let token_hash = input.token.hash().ok_or_else(ApiError::not_found)?;
+    let policy = state.sign_in_policy();
     let preview = state
         .db()
         .without_org(move |c| {
@@ -880,10 +1066,15 @@ pub async fn preview(
                 let Some(workspace) = workspace else {
                     return Ok(None);
                 };
+                let email: String = invite.try_get("email")?;
+                let sso_only = policy
+                    .invite_needs_single_sign_on(&mut *c, org, &email.to_lowercase())
+                    .await?;
                 Ok(Some(InvitePreview {
-                    email: invite.try_get("email")?,
+                    email,
                     workspace,
                     role: role_col(&invite, "role")?,
+                    sign_in: sso_only.then_some(InviteSignIn::SingleSignOn),
                 }))
             })
         })
@@ -953,6 +1144,7 @@ pub async fn accept(
     };
     let me = org.user.ok_or_else(ApiError::unauthenticated)?;
     let policy = state.sign_in_policy();
+    let source = state.project_access();
     let bound = org.org_id;
     let accepted = state
         .db()
@@ -981,7 +1173,7 @@ pub async fn accept(
                 // The row lock makes the invite single use: a second accept waits here, then
                 // finds it accepted.
                 let invite = sql::query(
-                    "SELECT id, org_id, email, role FROM invites \
+                    "SELECT id, org_id, email, role, access::text AS access FROM invites \
                      WHERE token_hash = $1 AND accepted_at IS NULL AND revoked_at IS NULL \
                        AND expires_at > now() FOR UPDATE",
                 )
@@ -1082,6 +1274,11 @@ pub async fn accept(
                 bind_org(c, invite_org).await?;
                 let event = audit::invite_accepted(me, invite_org, invite_id, role_text(role)?);
                 audit::append(c, invite_org, &event).await?;
+                // The groups and project roles the invite gives, after the membership they hang on.
+                let access: InviteAccess = json_col(&invite, "access")?;
+                if !access.is_empty() {
+                    source.joined(c, invite_org, me, &access).await?;
+                }
                 let org_id = PublicKind::Org
                     .of(c, invite_org)
                     .await?
@@ -1115,6 +1312,74 @@ async fn vouched_in(
     let admit = policy.admits(c, identity, org).await?;
     bind_org(c, bound).await?;
     Ok(admit.invite)
+}
+
+/// The groups and project roles an invite asks for, by internal id: `400` for one that is not in the bound workspace,
+/// or a project named twice. Run in the inviting transaction, so every lookup is the workspace's own.
+async fn invite_access(
+    c: &mut PgConnection,
+    groups: &[String],
+    projects: &[InviteProject],
+) -> Result<InviteAccess, ApiError> {
+    let mut access = InviteAccess::default();
+    for g in groups {
+        let id = body_id(
+            c,
+            PublicKind::Group,
+            g,
+            "`groups` names a group that is not in this workspace",
+        )
+        .await?;
+        if !access.groups.contains(&id) {
+            access.groups.push(id);
+        }
+    }
+    for p in projects {
+        let id = body_id(
+            c,
+            PublicKind::Project,
+            &p.project_id,
+            "`projects` names a project that is not in this workspace",
+        )
+        .await?;
+        if access.projects.iter().any(|x| x.project == id) {
+            return Err(ApiError::validation("`projects` names a project twice"));
+        }
+        access.projects.push(InviteProjectRole {
+            project: id,
+            role: p.role,
+        });
+    }
+    // The public id registry is the workspace's own already; the rows themselves are checked too (tenant-bound).
+    let gs: i64 = sql::query_scalar("SELECT count(*) FROM groups WHERE id = ANY($1)")
+        .bind(&access.groups)
+        .fetch_one(&mut *c)
+        .await?;
+    let ids: Vec<Uuid> = access.projects.iter().map(|p| p.project).collect();
+    let ps: i64 = sql::query_scalar("SELECT count(*) FROM projects WHERE id = ANY($1)")
+        .bind(&ids)
+        .fetch_one(&mut *c)
+        .await?;
+    if gs != access.groups.len() as i64 || ps != ids.len() as i64 {
+        return Err(ApiError::validation(
+            "a group or project the invite names is not in this workspace",
+        ));
+    }
+    Ok(access)
+}
+
+/// An id in a request body: the edge layer has already turned a public id into its uuid ([`crate::public_id_layer`]);
+/// a caller that reaches the handler without it names the row by public id.
+async fn body_id(
+    c: &mut PgConnection,
+    kind: PublicKind,
+    s: &str,
+    message: &str,
+) -> Result<Uuid, ApiError> {
+    match Uuid::parse_str(s) {
+        Ok(id) => Ok(id),
+        Err(_) => kind.resolve_input(c, s, message).await,
+    }
 }
 
 const INVITE_FOOTER: &str = "Locksmith sent this because an owner or admin of a Locksmith workspace invited this \

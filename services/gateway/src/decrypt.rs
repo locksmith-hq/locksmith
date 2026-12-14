@@ -156,6 +156,34 @@ impl ControlPlane {
         !self.token.expose_secret().is_empty() && want == got
     }
 
+    /// The prologue of every internal route the control plane calls on the gateway (sync runs,
+    /// deliveries, share rewraps, PKI signing, MCP checks): the bearer must be this gateway's
+    /// service token (`401`), [`ORG_HEADER`] must name an org (`400`), and a fixed-org gateway
+    /// serves only its own org (`404`). The org on success.
+    pub fn admit_internal(
+        &self,
+        fixed_org: Option<Uuid>,
+        headers: &axum::http::HeaderMap,
+    ) -> Result<Uuid, axum::http::StatusCode> {
+        use axum::http::StatusCode;
+        let token = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| ls_service::auth::bearer(v.as_bytes()))
+            .and_then(|t| std::str::from_utf8(t).ok());
+        if !token.is_some_and(|t| self.is_service_token(t)) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let org = headers
+            .get(ORG_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| Uuid::try_parse(v).ok())
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        if fixed_org.is_some_and(|fixed| fixed != org) {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        Ok(org)
+    }
+
     /// The org this client acts for.
     pub fn org_id(&self) -> Uuid {
         self.org_id

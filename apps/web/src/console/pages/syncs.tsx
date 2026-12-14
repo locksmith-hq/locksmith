@@ -1,6 +1,8 @@
 // Syncs on a real workspace (secrets-provider integrations, IN3/IN4): a project's connections to other systems and
 // the environments it copies there. A connection's secret sign-in fields name secrets of the project, so no sign-in
 // value is ever typed here; the gateway opens them when a sync runs. Only those who manage the project see this page.
+import { localTime } from "../time";
+import { DocsLink } from "../docs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
@@ -25,7 +27,7 @@ import { providerIcon } from "@locksmith/integrations";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { pollingAllowed, send } from "../live";
-import { members } from "../data";
+import { viewer } from "../data";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
 
@@ -64,11 +66,11 @@ const pointsSomewhere = (c: Pick<Connection, "config">) => Object.values(c.confi
  * Whether the viewer is a workspace owner or admin (the first member is the viewer). Only their save lets a
  * connection's syncs reach this install's internal hosts; another manager's save would take that away.
  */
-const workspaceAdmin = () => ["Owner", "Admin"].includes(members[0]?.role ?? "");
+const workspaceAdmin = () => ["Owner", "Admin"].includes(viewer()?.role ?? "");
 
 const errorText = (code: string | null | undefined) => (code ? (ERRORS[code] ?? `It failed (${code}).`) : "");
 
-const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const clock = (iso: string) => localTime(iso);
 
 /**
  * What happens next on its own: a sync with automatic runs on runs a few seconds after a secret changes, and after a
@@ -203,6 +205,7 @@ function ConnectSheet({
             <SheetDescription>
               Locksmith signs in with a secret you already keep in {project}. You never paste the key here.
             </SheetDescription>
+            <DocsLink topic="integrations" />
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
             <Field>
@@ -361,6 +364,7 @@ function SyncSheet({
               Copy one environment to a place in a connected system. Locksmith reads the values there only to skip the
               ones that did not change; they stay in the gateway and are never stored.
             </SheetDescription>
+            <DocsLink topic="integrations" />
           </SheetHeader>
           <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
             <Field>

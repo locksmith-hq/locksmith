@@ -12,6 +12,15 @@
 /crates/ls-license/ @tomer555
 /crates/ls-entitlements/ @tomer555
 
+# Open-core seams where the paid build plugs in (AGENTS.md "Open and paid"; owner 2026-12-13). Database migrations are
+# not listed: they merge by themselves, guarded by migration-guard and described in the release notes.
+/services/control-plane/src/plans.rs @tomer555
+/services/control-plane/src/app.rs @tomer555
+/services/control-plane/src/project_access.rs @tomer555
+/services/control-plane/src/sign_in_policy.rs @tomer555
+/services/control-plane/src/server.rs @tomer555
+/apps/web/src/console/paid.ts @tomer555
+
 # Design system: the published component kit (@locksmith-hq/ui), its docs site and its release.
 # Every change waits for the owner; agents may propose changes here but never merge them.
 /design-system/ @tomer555

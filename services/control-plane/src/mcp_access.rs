@@ -7,16 +7,21 @@
 //! The order, for one agent, one server and one tool:
 //!
 //! 1. A server that is off hides every tool.
-//! 2. A tool no unexpired rule covers for this agent is hidden (deny by default).
-//! 3. Any covering `deny` hides it, whatever else matches.
-//! 4. Otherwise the most specific subject level decides: the agent, then its person, then a group or project, then
-//!    all user or all service agents, then everyone.
-//! 5. Within that level a rule that names the tool beats a risk rule, which beats an all-tools rule; with the same
-//!    selector `approve` beats `allow`.
+//! 2. A covering guardrail (a `deny` marked `guardrail`) hides it, whatever else matches. Guardrails are the
+//!    workspace's hard limits, like a forbid in other policy engines.
+//! 3. Otherwise the rules are exceptions, and the most specific subject level with a covering exception decides:
+//!    the agent, then its person, then a group or project, then all user or all service agents, then everyone.
+//!    Within that level a rule that names the tool beats a risk rule, which beats an all-tools rule; with the same
+//!    selector `deny` beats `approve`, which beats `allow`. So an ordinary deny for a group can be lifted for one
+//!    person, which a guardrail cannot.
+//! 4. A tool no exception covers takes the server's default for the agent's kind (user or service agent) and the
+//!    tool's reviewed risk. A tool nobody reviewed is hidden by default. Defaults are a layer of their own, never
+//!    rules: changing a default never changes what an exception decides, only the tools and agents no exception
+//!    covers.
 //!
 //! A risk rule never covers a tool nobody reviewed. A tool whose description changed since anyone reviewed it is
-//! `approve` at best: an `allow` that names it or covers all tools waits for a person until someone reviews it again,
-//! so a rule written for what the tool did before never lets it run unseen. A rule a project admin wrote is held to
+//! `approve` at best: an `allow` (a rule's or a default's) on it waits for a person until someone reviews it again,
+//! so access given for what the tool did before never lets it run unseen. A rule a project admin wrote is held to
 //! the server's current project ceiling every time it is read, so re-reviewing a tool upward, a tool that changed or
 //! a lowered ceiling takes back what the rule gave. On a user agent, a rule on the agent itself can only make the
 //! answer stricter than what its person would get: it narrows, never widens.
@@ -155,6 +160,8 @@ pub struct Rule {
     pub subject: Subject,
     pub tools: Tools,
     pub effect: Effect,
+    /// A `deny` that wins over every other rule (step 2). Ignored on an allow or approve.
+    pub guardrail: bool,
     pub expires_at: Option<OffsetDateTime>,
     /// For a rule a project admin wrote: the server's project ceiling now. Such a rule's allow or approve covers
     /// only reviewed tools at or below it; `Some(Risk::Unreviewed)` (a ceiling of none) leaves it only its denies.
@@ -163,6 +170,10 @@ pub struct Rule {
 }
 
 impl Rule {
+    fn is_guardrail(&self) -> bool {
+        self.guardrail && self.effect == Effect::Deny
+    }
+
     fn live(&self, now: OffsetDateTime) -> bool {
         self.expires_at.is_none_or(|t| t > now)
     }
@@ -210,10 +221,120 @@ pub struct Tool {
     pub changed: bool,
 }
 
+/// What a server's default gives a tool no exception covers.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = McpDefaultEffect)]
+pub enum DefaultEffect {
+    Allow,
+    Approve,
+    #[default]
+    Hide,
+}
+
+impl DefaultEffect {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "allow" => Self::Allow,
+            "approve" => Self::Approve,
+            "hide" => Self::Hide,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Approve => "approve",
+            Self::Hide => "hide",
+        }
+    }
+}
+
+/// A default for each reviewed risk. A tool nobody reviewed is always hidden by default.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    utoipa::ToSchema,
+)]
+#[serde(deny_unknown_fields)]
+#[schema(as = McpTierDefaults)]
+pub struct TierDefaults {
+    pub read: DefaultEffect,
+    pub write: DefaultEffect,
+    pub destructive: DefaultEffect,
+}
+
+impl TierDefaults {
+    fn for_risk(self, risk: Risk) -> DefaultEffect {
+        match risk {
+            Risk::Unreviewed => DefaultEffect::Hide,
+            Risk::Read => self.read,
+            Risk::Write => self.write,
+            Risk::Destructive => self.destructive,
+        }
+    }
+
+    pub fn opens_anything(self) -> bool {
+        [self.read, self.write, self.destructive]
+            .iter()
+            .any(|e| *e != DefaultEffect::Hide)
+    }
+}
+
+/// A server's defaults: what user agents and service agents get on a tool no exception covers. `Defaults::default()`
+/// hides everything: no access until an admin opens it.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    utoipa::ToSchema,
+)]
+#[serde(deny_unknown_fields)]
+#[schema(as = McpDefaultAccess)]
+pub struct Defaults {
+    /// Agents a person connected (Claude Code, Cursor and the like).
+    pub user_agents: TierDefaults,
+    /// Agents that run for the workspace with no person behind them.
+    pub service_agents: TierDefaults,
+}
+
+impl Defaults {
+    fn of(&self, caller: &Caller) -> TierDefaults {
+        if caller.person.is_some() {
+            self.user_agents
+        } else {
+            self.service_agents
+        }
+    }
+}
+
 /// Why a tool is hidden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HideReason {
     ServerOff,
+    /// No exception covers it and the default hides it.
     NoRule,
     Denied,
 }
@@ -231,11 +352,12 @@ impl HideReason {
 /// The answer for one tool, with the rule that decided it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
+    /// `rule` is `None` when the server's default decided.
     Allow {
-        rule: Uuid,
+        rule: Option<Uuid>,
     },
     Approve {
-        rule: Uuid,
+        rule: Option<Uuid>,
     },
     Hide {
         reason: HideReason,
@@ -254,8 +376,15 @@ impl Decision {
 
     pub fn rule(self) -> Option<Uuid> {
         match self {
-            Self::Allow { rule } | Self::Approve { rule } => Some(rule),
-            Self::Hide { rule, .. } => rule,
+            Self::Allow { rule } | Self::Approve { rule } | Self::Hide { rule, .. } => rule,
+        }
+    }
+
+    /// Whether the server's default decided, not a rule: an allow or approve no rule gave, or a hide for want of one.
+    pub fn by_default(self) -> bool {
+        match self {
+            Self::Allow { rule } | Self::Approve { rule } => rule.is_none(),
+            Self::Hide { reason, .. } => reason == HideReason::NoRule,
         }
     }
 
@@ -269,15 +398,23 @@ impl Decision {
     }
 }
 
-/// The best rule among `rules` (all covering, none deny): named over risk over all, approve over allow.
+/// The best rule among `rules` (all covering, all at one level): named over risk over all, then deny over approve
+/// over allow.
 fn best<'a>(rules: impl Iterator<Item = &'a Rule>, tool: &Tool) -> Option<&'a Rule> {
-    rules.max_by_key(|r| (r.tools.rank(), r.effect_on(tool) == Effect::Approve))
+    rules.max_by_key(|r| {
+        let strict = match r.effect_on(tool) {
+            Effect::Allow => 0,
+            Effect::Approve => 1,
+            Effect::Deny => 2,
+        };
+        (r.tools.rank(), strict)
+    })
 }
 
 fn from_rule(r: &Rule, tool: &Tool) -> Decision {
     match r.effect_on(tool) {
-        Effect::Allow => Decision::Allow { rule: r.id },
-        Effect::Approve => Decision::Approve { rule: r.id },
+        Effect::Allow => Decision::Allow { rule: Some(r.id) },
+        Effect::Approve => Decision::Approve { rule: Some(r.id) },
         Effect::Deny => Decision::Hide {
             reason: HideReason::Denied,
             rule: Some(r.id),
@@ -285,10 +422,49 @@ fn from_rule(r: &Rule, tool: &Tool) -> Decision {
     }
 }
 
-/// The decision for one tool.
+/// The default's answer for a tool no exception covers. An allow on a changed tool waits for a person, as a rule's.
+fn from_default(d: TierDefaults, tool: &Tool) -> Decision {
+    match d.for_risk(tool.risk) {
+        DefaultEffect::Allow if tool.changed => Decision::Approve { rule: None },
+        DefaultEffect::Allow => Decision::Allow { rule: None },
+        DefaultEffect::Approve => Decision::Approve { rule: None },
+        DefaultEffect::Hide => Decision::Hide {
+            reason: HideReason::NoRule,
+            rule: None,
+        },
+    }
+}
+
+/// The decision without per-call approvals. Approving a call is an Enterprise feature
+/// (`Feature::McpApprovals`); a build or plan without it has nobody to ask, so a tool that would wait
+/// for a person (an `approve` rule, or an `allow` on a tool whose description changed) is hidden
+/// instead, by the same rule: never let it run unseen.
+pub fn without_approvals(d: Decision, approvals: bool) -> Decision {
+    match d {
+        Decision::Approve { rule } if !approvals => Decision::Hide {
+            reason: HideReason::Denied,
+            rule,
+        },
+        d => d,
+    }
+}
+
+/// The decision for one tool, with no defaults: what is not covered by a rule is hidden.
 pub fn decide(
     caller: &Caller,
     enabled: bool,
+    rules: &[Rule],
+    tool: &Tool,
+    now: OffsetDateTime,
+) -> Decision {
+    decide_with(caller, enabled, &Defaults::default(), rules, tool, now)
+}
+
+/// The decision for one tool, with the server's defaults for what no exception covers.
+pub fn decide_with(
+    caller: &Caller,
+    enabled: bool,
+    defaults: &Defaults,
     rules: &[Rule],
     tool: &Tool,
     now: OffsetDateTime,
@@ -303,8 +479,8 @@ pub fn decide(
         .iter()
         .filter(|r| r.live(now) && r.subject.matches(caller) && r.covers(tool))
         .collect();
-    if let Some(deny) = covering.iter().find(|r| r.effect == Effect::Deny) {
-        return from_rule(deny, tool);
+    if let Some(guard) = covering.iter().find(|r| r.is_guardrail()) {
+        return from_rule(guard, tool);
     }
     let user_agent = caller.person.is_some();
     // For a user agent the agent's own rules only narrow, so the person's answer is decided without them.
@@ -317,11 +493,8 @@ pub fn decide(
         .map(|r| r.subject.level())
         .min()
         .and_then(|level| best(base_rules.filter(|r| r.subject.level() == level), tool))
-        .map_or(
-            Decision::Hide {
-                reason: HideReason::NoRule,
-                rule: None,
-            },
+        .map_or_else(
+            || from_default(defaults.of(caller), tool),
             |r| from_rule(r, tool),
         );
     if !user_agent {
@@ -344,17 +517,30 @@ pub fn decide(
     }
 }
 
-/// Whether the agent may reach the server at all: it is on and some live allow or approve rule is for this agent.
-/// A server the agent cannot reach answers 404, so its existence does not leak.
+/// Whether the agent may reach the server at all, with no defaults.
 pub fn reachable(caller: &Caller, enabled: bool, rules: &[Rule], now: OffsetDateTime) -> bool {
+    reachable_with(caller, enabled, &Defaults::default(), rules, now)
+}
+
+/// Whether the agent may reach the server at all: it is on, and some live allow or approve rule is for this agent or
+/// the default for its kind opens a risk. A server the agent cannot reach answers 404, so its existence does not
+/// leak.
+pub fn reachable_with(
+    caller: &Caller,
+    enabled: bool,
+    defaults: &Defaults,
+    rules: &[Rule],
+    now: OffsetDateTime,
+) -> bool {
     enabled
-        && rules.iter().any(|r| {
-            r.live(now)
-                && r.effect != Effect::Deny
-                && r.cap != Some(Risk::Unreviewed)
-                && r.subject.matches(caller)
-                && !(caller.person.is_some() && matches!(r.subject, Subject::Agent(_)))
-        })
+        && (defaults.of(caller).opens_anything()
+            || rules.iter().any(|r| {
+                r.live(now)
+                    && r.effect != Effect::Deny
+                    && r.cap != Some(Risk::Unreviewed)
+                    && r.subject.matches(caller)
+                    && !(caller.person.is_some() && matches!(r.subject, Subject::Agent(_)))
+            }))
 }
 
 #[cfg(test)]

@@ -454,3 +454,117 @@ async fn a_changed_answer_replaces_the_cached_one_after_the_ttl() {
         Some(RULE.to_string().as_str())
     );
 }
+
+fn sent_reports(requests: &[wiremock::Request], link: &str) -> Vec<Value> {
+    requests
+        .iter()
+        .filter(|r| r.url.path() == link)
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_failing_server_is_reported_at_once_then_by_period_and_a_working_one_costs_nothing() {
+    let cp = MockServer::start().await;
+    let link = format!("/internal/v1/gateway/mcp-servers/{SERVER}/link-reports");
+    Mock::given(method("POST"))
+        .and(path(link.clone()))
+        .and(header(ORG_HEADER, ORG.to_string().as_str()))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("linear"), fixed("files")])
+        .with_link_every(Duration::from_millis(300));
+    let (org, agent) = (ORG.to_string(), AGENT.to_string());
+
+    // Calls that work on a server with no failure send nothing.
+    policy.link_outcome(&org, &agent, "linear", None).await;
+    policy.link_outcome(&org, &agent, "linear", None).await;
+    // The first failure goes at once; the next calls are counted until the period ends.
+    policy
+        .link_outcome(&org, &agent, "linear", Some("upstream_unreachable"))
+        .await;
+    policy
+        .link_outcome(&org, &agent, "linear", Some("upstream_unavailable"))
+        .await;
+    policy.link_outcome(&org, &agent, "linear", None).await;
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    policy
+        .link_outcome(&org, &agent, "linear", Some("upstream_timeout"))
+        .await;
+    // A period with no failure is the last report: the server works again.
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    policy.link_outcome(&org, &agent, "linear", None).await;
+    policy.link_outcome(&org, &agent, "linear", None).await;
+    // A config-file upstream, another org and a bad agent send nothing.
+    policy
+        .link_outcome(&org, &agent, "files", Some("upstream_unreachable"))
+        .await;
+    policy
+        .link_outcome(
+            &Uuid::from_u128(9).to_string(),
+            &agent,
+            "linear",
+            Some("upstream_unreachable"),
+        )
+        .await;
+    policy
+        .link_outcome(&org, "not-an-agent", "linear", Some("upstream_unreachable"))
+        .await;
+
+    assert_eq!(
+        sent_reports(&cp.received_requests().await.unwrap(), &link),
+        vec![
+            json!({ "agent_id": AGENT, "failures": 1, "successes": 0, "reason": "upstream_unreachable" }),
+            json!({ "agent_id": AGENT, "failures": 2, "successes": 1, "reason": "upstream_timeout" }),
+            json!({ "agent_id": AGENT, "failures": 0, "successes": 1 }),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_control_plane_that_does_not_answer_holds_a_report_for_two_seconds_at_most() {
+    let cp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(204).set_delay(Duration::from_secs(30)))
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("linear")]);
+    let started = std::time::Instant::now();
+    policy
+        .link_outcome(
+            &ORG.to_string(),
+            &AGENT.to_string(),
+            "linear",
+            Some("upstream_unreachable"),
+        )
+        .await;
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn only_a_server_that_cannot_be_reached_is_a_failed_link() {
+    use crate::mcp_upstream::hop::HopError;
+    use crate::mcp_upstream::link_failure;
+    for e in [
+        HopError::Unreachable,
+        HopError::Timeout,
+        HopError::Unavailable,
+    ] {
+        assert_eq!(link_failure(e), Some(e.slug()));
+    }
+    for e in [
+        HopError::Denied,
+        HopError::DeniedAddress,
+        HopError::SecretUnavailable,
+        HopError::SecretUnusable,
+        HopError::Upstream,
+        HopError::Unauthorized,
+        HopError::OauthRequired,
+        HopError::Unsupported,
+        HopError::RedactionFailed,
+        HopError::Internal,
+    ] {
+        assert_eq!(link_failure(e), None, "{e:?}");
+    }
+}

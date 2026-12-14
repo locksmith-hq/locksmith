@@ -58,8 +58,8 @@ impl Fixture {
 
     fn url(&self) -> String {
         format!(
-            "postgres://audit_verifier:{VERIFIER_PASSWORD}@127.0.0.1:{}/postgres",
-            self.pg.port
+            "postgres://audit_verifier:{VERIFIER_PASSWORD}@127.0.0.1:{}/{}",
+            self.pg.port, self.pg.database
         )
     }
 

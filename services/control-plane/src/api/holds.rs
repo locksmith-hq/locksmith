@@ -13,7 +13,6 @@ use utoipa::ToSchema;
 
 use super::extract::{ApiJson, ApiPath};
 use super::responses::{InternalReadErrors, ReadErrors, WriteErrors};
-use crate::agent_rights;
 use crate::app::AppState;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::holds::{self, Hold};
@@ -98,7 +97,7 @@ pub async fn place(
     ApiPath(key): ApiPath<String>,
     ApiJson(input): ApiJson<NewHold>,
 ) -> Result<Json<WorkspaceHolds>, ApiError> {
-    agent_rights::require_manager(&org)?;
+    org.require_manager()?;
     admin_key(&key)?;
     let org_id = org.org_id;
     let actor = org.actor();
@@ -134,7 +133,7 @@ pub async fn lift(
     org: OrgBinding,
     ApiPath(key): ApiPath<String>,
 ) -> Result<StatusCode, ApiError> {
-    agent_rights::require_manager(&org)?;
+    org.require_manager()?;
     admin_key(&key)?;
     let org_id = org.org_id;
     let actor = org.actor();

@@ -2,11 +2,12 @@
 //! servers and rules, and the gateway's decisions call. Used by `mcp_servers.rs` and `mcp_policy_matrix.rs`.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use ls_control_plane::auth::{OrgRole, ServiceToken};
 use ls_control_plane::db::sql;
+use ls_control_plane::mcp_check::{CheckFuture, CheckedTool, McpCheck, Outcome};
 use ls_control_plane::project_access::{
     AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
 };
@@ -67,15 +68,63 @@ impl ProjectAccessSource for RowAccess {
     }
 }
 
+/// The gateway's check, faked: it answers what the test set (no tools, at first) and keeps each check it ran.
+#[derive(Default)]
+pub struct FakeCheck {
+    pub answer: Mutex<Option<Outcome>>,
+    pub ran: Mutex<Vec<(Uuid, Uuid)>>,
+}
+
+impl FakeCheck {
+    pub fn lists(&self, names: &[&str]) {
+        let tools = names
+            .iter()
+            .map(|n| CheckedTool {
+                name: (*n).to_owned(),
+                title: None,
+                description_sha256: Some(sha('a')),
+                description: Some(format!("{n} does one thing")),
+                read_only_hint: Some(true),
+                destructive_hint: None,
+            })
+            .collect();
+        *self.answer.lock().unwrap() = Some(Outcome::Tools(tools));
+    }
+
+    pub fn fails(&self, reason: &str) {
+        *self.answer.lock().unwrap() = Some(Outcome::Failed(reason.to_owned()));
+    }
+}
+
+impl McpCheck for FakeCheck {
+    fn run(&self, org_id: Uuid, check_id: Uuid) -> CheckFuture<'_> {
+        self.ran.lock().unwrap().push((org_id, check_id));
+        let answer = self
+            .answer
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(Outcome::Tools(Vec::new()));
+        Box::pin(async move { Ok(answer) })
+    }
+}
+
 pub async fn world() -> World {
+    world_checked(Arc::new(FakeCheck::default())).await
+}
+
+/// The test world with the gateway's check the test drives.
+pub async fn world_checked(check: Arc<FakeCheck>) -> World {
     World::start_with(|s| {
         s.with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
             .with_project_access(Arc::new(RowAccess))
+            .with_mcp_check(check)
     })
     .await
 }
 
-/// A workspace olga owns, with a project, an environment and three secrets.
+/// A workspace olga owns, with a project, an environment and three secrets. It is on the Enterprise plan, so its
+/// rules may wait for a person to approve each call (`mcp_approvals`); [`without_approvals`] takes it off.
 pub struct Org {
     pub id: Uuid,
     pub secrets: [Uuid; 3],
@@ -91,6 +140,11 @@ pub async fn workspace(w: &World, name: &str) -> Org {
         .internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
         .await;
     let mut c = w.pg.admin().await;
+    sql::query("INSERT INTO org_plans (org_id, plan_id) VALUES ($1, 'enterprise')")
+        .bind(id)
+        .execute(&mut c)
+        .await
+        .unwrap();
     let project: Uuid =
         sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'p') RETURNING id")
             .bind(id)
@@ -120,6 +174,15 @@ pub async fn workspace(w: &World, name: &str) -> Org {
         .unwrap();
     }
     Org { id, secrets }
+}
+
+/// Ends the workspace's Enterprise plan: it is on Free, which approves no call one by one.
+pub async fn without_approvals(w: &World, org: Uuid) {
+    w.exec(
+        "UPDATE org_plans SET ends_at = now() - interval '1 second' WHERE org_id = $1",
+        &[org],
+    )
+    .await;
 }
 
 /// A member of `org` with `role`.
@@ -300,11 +363,12 @@ pub async fn review(w: &World, org: Uuid, server: Uuid, tool: &str, risk: &str) 
         .expect(StatusCode::OK);
 }
 
+/// The org's `mcp.*` events in order, without the connection checks (asserted on their own).
 pub async fn kinds(w: &World, org: Uuid) -> Vec<String> {
     w.ledger(org)
         .await
         .into_iter()
         .map(|e| e.0)
-        .filter(|k| k.starts_with("mcp."))
+        .filter(|k| k.starts_with("mcp.") && k != "mcp.server_checked")
         .collect()
 }

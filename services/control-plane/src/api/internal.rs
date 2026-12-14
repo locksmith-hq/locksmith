@@ -188,6 +188,9 @@ pub struct ActiveGrant {
     /// The secret's public id (`sec_...`): what an agent and its user see and type.
     pub secret_public_id: String,
     pub secret_name: String,
+    /// The secret's project and environment, by name, so two keys with one name can be told apart.
+    pub project_name: String,
+    pub environment_name: String,
     pub mode: GrantMode,
     /// The allow-list of a `delegate` grant; `null` for `relay`.
     pub scope: Option<GrantScope>,
@@ -267,7 +270,10 @@ pub async fn agent_grants(
                      ORDER BY s.id, g.expires_at DESC NULLS FIRST)) x \
                      CROSS JOIN LATERAL (SELECT max(v.version) AS current_version FROM secret_versions v \
                        WHERE v.secret_id = x.secret_id) cv \
-                     CROSS JOIN LATERAL (SELECT p.public_id AS secret_public_id FROM secrets p \
+                     CROSS JOIN LATERAL (SELECT p.public_id AS secret_public_id, pr.name AS project_name, \
+                       en.name AS environment_name FROM secrets p \
+                       JOIN projects pr ON pr.org_id = p.org_id AND pr.id = p.project_id \
+                       JOIN environments en ON en.org_id = p.org_id AND en.id = p.environment_id \
                        WHERE p.id = x.secret_id) sp \
                      ORDER BY x.id, x.secret_id"
                 ))
@@ -280,6 +286,8 @@ pub async fn agent_grants(
                         secret_id: r.try_get("secret_id")?,
                         secret_public_id: r.try_get("secret_public_id")?,
                         secret_name: r.try_get("secret_name")?,
+                        project_name: r.try_get("project_name")?,
+                        environment_name: r.try_get("environment_name")?,
                         mode: GrantMode::parse(r.try_get::<&str, _>("mode")?)?,
                         scope: scope_from_row(r)?,
                         expires_at: optional_utc(r, "expires_at")?,
@@ -879,80 +887,6 @@ pub async fn append_event(
     ))
 }
 
-/// The kind of a human audit event NestJS appends for a sign-in flow.
-#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
-pub enum HumanEventKind {
-    #[serde(rename = "auth.sign_in")]
-    SignIn,
-    #[serde(rename = "auth.sign_out")]
-    SignOut,
-    #[serde(rename = "org.personal_created")]
-    PersonalCreated,
-}
-
-/// One human audit event. A kind, the user and the issuer host only: no subject, email, token
-/// or claim text can reach the ledger.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct NewHumanEvent {
-    pub kind: HumanEventKind,
-    /// The human the event is about (the event's actor).
-    pub user_id: Uuid,
-    /// The identity provider's host name or IP literal; no scheme, port, path, query or
-    /// userinfo.
-    pub issuer: String,
-}
-
-#[utoipa::path(
-    post,
-    path = "/internal/v1/audit/human-events",
-    operation_id = "append_human_audit_event",
-    tag = "internal",
-    summary = "Append a human sign-in, sign-out or personal-org event (NestJS API only)",
-    description = "Appends `auth.sign_in`, `auth.sign_out` or `org.personal_created` for a user to the org's audit ledger, built by the same constructors the control plane uses itself. The issuer is a bare host; a port, path, query, userinfo or placeholder is a `400`, as are unknown fields and kinds.",
-    params(
-        ("X-Locksmith-Org" = Uuid, Header, description = "The org the event belongs to"),
-    ),
-    request_body = NewHumanEvent,
-    responses(
-        (status = 201, description = "Appended", body = AppendedEvent),
-        InternalWriteErrors,
-    ),
-    security(("service_token" = []))
-)]
-pub async fn append_human_event(
-    State(state): State<AppState>,
-    org: ServiceOrgBinding,
-    ApiJson(input): ApiJson<NewHumanEvent>,
-) -> Result<(StatusCode, Json<AppendedEvent>), ApiError> {
-    // The error never echoes the value.
-    let host = Host::parse(&input.issuer)
-        .map_err(|_| ApiError::validation("`issuer` must be a bare host name or IP"))?;
-    let org_id = org.org_id;
-    let issuer = host.as_str();
-    let event = match input.kind {
-        HumanEventKind::SignIn => crate::audit::auth_sign_in(input.user_id, org_id, issuer),
-        HumanEventKind::SignOut => crate::audit::auth_sign_out(input.user_id, org_id, issuer),
-        HumanEventKind::PersonalCreated => {
-            crate::audit::org_personal_created(input.user_id, org_id, issuer)
-        }
-    };
-    let a = state
-        .db()
-        .with_org(org_id, move |c| {
-            Box::pin(async move { crate::audit::append(c, org_id, &event).await })
-        })
-        .await
-        .map_err(ApiError::from)?;
-    Ok((
-        StatusCode::CREATED,
-        Json(AppendedEvent {
-            id: a.id,
-            seq: a.seq,
-        }),
-    ))
-}
-
 /// Why the gateway refused an agent's request after its token verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1280,7 +1214,13 @@ pub enum McpUpstreamReason {
     SecretUnusable,
     UpstreamError,
     UpstreamUnsupported,
+    /// The upstream refused the credential (HTTP 401 or 403).
+    UpstreamUnauthorized,
+    /// The upstream wants an OAuth sign-in, which the gateway does not drive.
+    UpstreamOauthRequired,
     UpstreamTimeout,
+    /// The upstream, or the proxy in front of it, answered HTTP 499 or above.
+    UpstreamUnavailable,
     RedactionFailed,
     Internal,
 }
@@ -1301,7 +1241,10 @@ impl McpUpstreamReason {
             Self::SecretUnusable => Code::new("secret_unusable"),
             Self::UpstreamError => Code::new("upstream_error"),
             Self::UpstreamUnsupported => Code::new("upstream_unsupported"),
+            Self::UpstreamUnauthorized => Code::new("upstream_unauthorized"),
+            Self::UpstreamOauthRequired => Code::new("upstream_oauth_required"),
             Self::UpstreamTimeout => Code::new("upstream_timeout"),
+            Self::UpstreamUnavailable => Code::new("upstream_unavailable"),
             Self::RedactionFailed => Code::new("redaction_failed"),
             Self::Internal => Code::new("internal"),
         }

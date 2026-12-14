@@ -1,21 +1,21 @@
 ---
-description: A second step at sign-in, a code sent by email, and the sign-in rules a workspace can require.
-nav: Sign-in codes
+description: Two-factor authentication (2FA) with a code sent by email, and the authentication rules a workspace can require.
+nav: Two-factor authentication (2FA)
 ---
 
-# Sign-in codes
+# Two-factor authentication (2FA)
 
-A sign-in code is a second step at sign-in: after the password (or Google or GitHub), Locksmith emails a six-digit
+Two-factor authentication adds a second step at sign-in: after the password (or Google or GitHub), Locksmith emails a six-digit
 code, and the console opens only once it is entered. It is on every plan.
 
 ## Turn it on for yourself
 
-In **Account**, turn on **Sign-in code**. From then on every new sign-in asks for a code. A code lasts 10 minutes and
+In **User settings > Two-factor authentication (2FA)**, turn on **Use 2FA with an email code**. From then on every new sign-in asks for a code. A code lasts 10 minutes and
 allows 5 tries.
 
 ## Require it for a workspace
 
-Owners and admins can set the workspace's sign-in rules in **Settings**: which ways of signing in are allowed, and
+Owners and admins set the workspace's rules in **Administration > Settings > Authentication**: which ways of signing in are allowed, and
 whether every member must enter an email code. Admins can only tighten them: turning the code off, or letting a way of
 signing in back in, is for owners. A member who signs in a way the workspace does not allow, or without a
 code it requires, cannot open that workspace.

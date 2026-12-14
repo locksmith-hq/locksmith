@@ -12,7 +12,6 @@ use tower::ServiceBuilder;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
-use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi};
@@ -27,6 +26,7 @@ use crate::auth::{OrgBinding, ServiceToken};
 use crate::db::Database;
 use crate::issuer_admin::IssuerAdmin;
 use crate::kms::DekWrapper;
+use crate::mcp_check::McpCheck;
 use crate::mcp_endpoint::{self, McpEndpoint};
 use crate::notify::mailer::Mailer;
 use crate::problem::ApiError;
@@ -37,6 +37,37 @@ use crate::share_rewrap::ShareRewrap;
 use crate::sync_run::SyncRunner;
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// A person running a sync waits for the gateway, which answers within 50 s (its `RUN_LIMIT`); the control plane's
+/// own call to it gives up at 60 s ([`crate::sync_run`]).
+pub const SYNC_RUN_TIMEOUT: Duration = Duration::from_secs(70);
+
+/// How long a request may take: [`SYNC_RUN_TIMEOUT`] for `POST /v1/syncs/{id}/run`, else [`REQUEST_TIMEOUT`].
+fn request_timeout(method: &Method, path: &str) -> Duration {
+    let mut parts = path.trim_end_matches('/').split('/');
+    let sync_run = method == Method::POST
+        && matches!(
+            (parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next()),
+            (Some(""), Some("v1"), Some("syncs"), Some(id), Some("run"), None) if !id.is_empty()
+        );
+    if sync_run {
+        SYNC_RUN_TIMEOUT
+    } else {
+        REQUEST_TIMEOUT
+    }
+}
+
+/// `408` when the handler takes longer than [`request_timeout`] allows.
+async fn timeout(req: Request, next: axum::middleware::Next) -> Response {
+    let limit = request_timeout(req.method(), req.uri().path());
+    match tokio::time::timeout(limit, next.run(req)).await {
+        Ok(res) => res,
+        Err(_) => {
+            let mut res = Response::new(axum::body::Body::empty());
+            *res.status_mut() = StatusCode::REQUEST_TIMEOUT;
+            res
+        }
+    }
+}
 /// The largest request body. 100 KB, as the NestJS API had: a workspace icon is up to 64 KB of
 /// image as a base64 data URL (90,000 characters), which a 64 KB limit would refuse.
 pub const BODY_LIMIT_BYTES: usize = 100 * 1024;
@@ -157,6 +188,7 @@ pub struct AppState {
     sign_in_policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
+    mcp_check: Option<Arc<dyn McpCheck>>,
     ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
     ca_signer: Option<Arc<dyn crate::pki::CaSigner>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
@@ -190,6 +222,7 @@ impl AppState {
             sign_in_policy: Arc::new(crate::sign_in_policy::OpenSignIn),
             seal_keys: None,
             share_rewrap: None,
+            mcp_check: None,
             ca_keys: None,
             ca_signer: None,
             sync_runner: None,
@@ -390,6 +423,16 @@ impl AppState {
 
     pub fn share_rewrap(&self) -> Option<&Arc<dyn ShareRewrap>> {
         self.share_rewrap.as_ref()
+    }
+
+    /// The gateway that tries an MCP server before it is saved (CV-1). Without one, no server can be connected.
+    pub fn with_mcp_check(mut self, check: Arc<dyn McpCheck>) -> Self {
+        self.mcp_check = Some(check);
+        self
+    }
+
+    pub fn mcp_check(&self) -> Option<&Arc<dyn McpCheck>> {
+        self.mcp_check.as_ref()
     }
 
     /// Where certificate authority keys are made (the core). Without one, making an authority answers `503`.
@@ -645,10 +688,7 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
                     .on_response(record_response),
             )
             .layer(PropagateRequestIdLayer::new(id_header))
-            .layer(TimeoutLayer::with_status_code(
-                StatusCode::REQUEST_TIMEOUT,
-                REQUEST_TIMEOUT,
-            ))
+            .layer(axum::middleware::from_fn(timeout))
             .layer(RequestBodyLimitLayer::new(BODY_LIMIT_BYTES))
             .layer(cors),
     );
@@ -772,5 +812,26 @@ mod loopback_tests {
         ] {
             assert!(!super::is_loopback_url(u), "{u}");
         }
+    }
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+
+    #[test]
+    fn only_running_a_sync_waits_longer() {
+        let id = "/v1/syncs/0190a0b0-0000-7000-8000-000000000000/run";
+        assert_eq!(request_timeout(&Method::POST, id), SYNC_RUN_TIMEOUT);
+        assert_eq!(request_timeout(&Method::GET, id), REQUEST_TIMEOUT);
+        assert_eq!(
+            request_timeout(&Method::POST, "/v1/syncs/x/run/more"),
+            REQUEST_TIMEOUT
+        );
+        assert_eq!(
+            request_timeout(&Method::POST, "/v1/syncs//run"),
+            REQUEST_TIMEOUT
+        );
+        assert_eq!(request_timeout(&Method::POST, "/v1/syncs"), REQUEST_TIMEOUT);
     }
 }

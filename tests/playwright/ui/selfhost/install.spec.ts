@@ -1,3 +1,4 @@
+import { addAddress } from "../../fixtures/invite";
 import { expect, test } from "@playwright/test";
 import {
   acceptInvite,
@@ -56,11 +57,12 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   // The console refuses a second invite to the same address, or one to a user already in, before asking the API (the
   // API's own 409 is covered by services/control-plane/tests/members.rs).
   for (const again of [MEMBER, OWNER]) {
-    await page.getByRole("button", { name: "Invite user" }).click();
-    await page.getByPlaceholder("name@acme.example").fill(again);
-    await page.getByRole("button", { name: "Send invite" }).click();
-    await expect(page.getByText(/already has an open invite|already a user of this workspace/).first()).toBeVisible();
-    await page.getByRole("form", { name: "Invite user" }).getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Invite users" }).click();
+    const dialog = page.getByRole("dialog", { name: "Invite users" });
+    await addAddress(dialog, again);
+    await expect(dialog.getByText(/already has an open invite|already a user of this workspace/).first()).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Send invite" })).toBeDisabled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
   }
 
   // An invite opened with another account says so and offers to sign out.
@@ -77,7 +79,7 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   await open(member, "#/members");
   const own = member.getByRole("row", { name: new RegExp(MEMBER) });
   await expect(own.getByRole("cell", { name: "Member", exact: true })).toBeVisible();
-  await expect(member.getByRole("button", { name: "Invite user" })).toHaveCount(0);
+  await expect(member.getByRole("button", { name: "Invite users" })).toHaveCount(0);
   await expect(member.getByRole("combobox", { name: /^Role of / })).toHaveCount(0);
 
   // Nor through the API: a request without the workspace header acts in the install's workspace, where a member may

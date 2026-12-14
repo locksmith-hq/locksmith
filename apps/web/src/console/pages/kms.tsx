@@ -1204,7 +1204,7 @@ function Settings({ say }: PageProps) {
         </div>
         <p className="text-muted-foreground mt-3">
           Every key type is available on every plan. Only successful operations count, and the count resets on{" "}
-          {localDateTime(monthlyReset(NOW))}, your time.
+          {localDateTime(monthlyReset(NOW), { zone: true })}.
         </p>
       </Card>
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-keys">

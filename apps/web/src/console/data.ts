@@ -508,7 +508,7 @@ export const products: Product[] = [
   {
     id: "scan",
     name: "Security",
-    icon: "search",
+    icon: "shield",
     tint: "d",
     group: "Products",
     blurb: "Scan repositories, builds and agent transcripts for exposed secrets, and trace each finding to its source.",
@@ -566,8 +566,8 @@ export interface Member {
   groups?: string[];
   /** The user id from the control plane; unset on sample rows and pending invites. */
   id?: string;
-  /** When the person was last active. */
-  seen: number;
+  /** When the person was last active; unset when nothing reports it (the control plane does not, nor does an invite). */
+  seen?: number;
   /** When the person joined; set for members read from the control plane, which reports no last-active time. */
   joined?: number;
   /** An invite that has not been accepted yet. */
@@ -589,6 +589,9 @@ export const account: {
   displayName?: string;
   /** The user asks for a code by email at every sign-in. */
   askEverySignIn?: boolean;
+  /** Who is signed in, as the control plane names them (`GET /v1/me`); unset on sample data. */
+  userId?: string;
+  email?: string;
 } = { login: { kind: "google", name: "Google" } };
 
 /**
@@ -641,6 +644,27 @@ export const members: Member[] = [
     seen: NOW - 6 * d,
   },
 ];
+
+/** Sample users from the viewer's other workspaces, offered when inviting; the API's search replaces them when connected. */
+export const inviteCandidates: { name: string | null; email: string }[] = [
+  { name: "Mina Park", email: "mina@acme.example" },
+  { name: "Omar Haddad", email: "omar@acme.example" },
+  { name: "Jonas Berg", email: "jonas@northwind.example" },
+  { name: null, email: "priya@northwind.example" },
+];
+
+/**
+ * The signed-in person's row of `members`. Connected, it is found by the control plane's user id, then by email, and
+ * is unset when neither matches (never someone else's row). Sample data, and an API that names no one (the dev org
+ * header), have the viewer first.
+ */
+export function viewer(): Member | undefined {
+  if (!account.userId && !account.email) return members[0];
+  return (
+    (account.userId ? members.find((m) => m.id === account.userId) : undefined) ??
+    (account.email ? members.find((m) => m.email === account.email) : undefined)
+  );
+}
 
 const keyOf = (project: string, env: string, name: string) =>
   secrets.find((x) => x.project === project && x.env === env && x.name === name)?.id ?? null;
@@ -848,8 +872,7 @@ export const about: Record<string, string> = {
     "Fake secrets that look real. Anything that reads, shares, syncs or changes one is refused and raises an alert.",
   "scan/detections":
     "What raises a security alert: a decoy touched, an agent refused again and again, sign-in codes being guessed.",
-  "scan/webhooks":
-    "Send security alerts to your own HTTPS endpoints, each signed with Ed25519 and the post-quantum ML-DSA-65.",
+  "scan/webhooks": "Send security alerts to your own HTTPS endpoints, each signed with Ed25519 and ML-DSA-65.",
 };
 
 // Organization roles and what each may do. Built-in roles are fixed; custom ones can be edited.
@@ -910,7 +933,15 @@ export interface Connection {
   uses: [product: string, what: string][];
   scope: string;
   problem?: string;
+  /**
+   * Whether it works, from its last check (design CV-2): active; needs a new sign-in (a revoked or expired token, an
+   * uninstalled app); failing for another reason (the reason is in `problem`); or paused by a user. Unset: not checked.
+   */
+  status?: ConnectionStatus;
+  /** When the status last changed, in seconds since the epoch. */
+  since?: number;
 }
+export type ConnectionStatus = "active" | "reconnect" | "failing" | "paused";
 export const providers: Record<Kind, string[]> = {
   Agents: ["Claude Code", "Cursor", "Codex", "Gemini CLI"],
   "Source and CI": ["GitHub", "GitLab", "CircleCI"],
@@ -922,6 +953,7 @@ export const providers: Record<Kind, string[]> = {
 export const connections: Connection[] = [
   {
     id: "c1",
+    status: "active",
     kind: "Agents",
     provider: "Claude Code",
     name: "Claude Code plugin",
@@ -931,6 +963,7 @@ export const connections: Connection[] = [
   },
   {
     id: "c2",
+    status: "active",
     kind: "Agents",
     provider: "Codex",
     name: "Codex plugin",
@@ -940,6 +973,7 @@ export const connections: Connection[] = [
   },
   {
     id: "c3",
+    status: "active",
     kind: "Source and CI",
     provider: "GitHub",
     name: "acme (GitHub organization)",
@@ -953,6 +987,7 @@ export const connections: Connection[] = [
   },
   {
     id: "c4",
+    status: "active",
     kind: "Cloud",
     provider: "AWS",
     name: "Production account",
@@ -972,9 +1007,12 @@ export const connections: Connection[] = [
     icon: "http",
     uses: [["Secret Management", "2 syncs"]],
     scope: "acme-web",
+    status: "reconnect",
+    problem: "Vercel revoked the token. Its 2 syncs are paused until you sign in again.",
   },
   {
     id: "c6",
+    status: "active",
     kind: "Databases",
     provider: "Postgres",
     name: "billing-db",
@@ -987,6 +1025,7 @@ export const connections: Connection[] = [
   },
   {
     id: "c7",
+    status: "active",
     kind: "Identity",
     provider: "Okta",
     name: "Okta sign-in and provisioning",
@@ -997,6 +1036,8 @@ export const connections: Connection[] = [
   },
   {
     id: "c8",
+    status: "failing",
+    problem: "Slack answers channel_not_found: the channel was renamed or archived.",
     kind: "Notifications",
     provider: "Slack",
     name: "#security channel",

@@ -85,6 +85,14 @@ pub struct PgListenerOptions {
     /// and token expiry, and is reported live (T8: the heartbeat, so a pause or revoke read
     /// through the 5-second access cache closes it within 10 seconds).
     pub watch_interval: Duration,
+    /// Connections served at once; a further one waits in the accept backlog for a free slot.
+    pub max_connections: usize,
+}
+
+/// The wait after the `failures`-th accept error in a row: 10 ms doubling, at most 1 s.
+fn accept_backoff(failures: u32) -> Duration {
+    let ms = 10u64.saturating_mul(1u64 << failures.saturating_sub(1).min(7));
+    Duration::from_millis(ms.min(1000))
 }
 
 impl Default for PgListenerOptions {
@@ -92,6 +100,7 @@ impl Default for PgListenerOptions {
         Self {
             handshake_timeout: Duration::from_secs(10),
             watch_interval: crate::agent_access::HEARTBEAT,
+            max_connections: 1024,
         }
     }
 }
@@ -248,10 +257,33 @@ impl PgListener {
         }
     }
 
-    /// Accept connections until the listener fails.
+    /// Accept connections, at most [`PgListenerOptions::max_connections`] at once. An accept
+    /// error (a reset before accept, too many open files) is logged and the loop goes on after a
+    /// backoff that grows while errors repeat; it never stops the listener.
     pub async fn serve(self: Arc<Self>, listener: TcpListener) -> io::Result<()> {
+        let slots = Arc::new(tokio::sync::Semaphore::new(
+            self.options.max_connections.max(1),
+        ));
+        let mut failures: u32 = 0;
         loop {
-            let (stream, peer) = listener.accept().await?;
+            // A slot first, so a flood waits in the kernel backlog instead of spawning tasks.
+            let Ok(permit) = slots.clone().acquire_owned().await else {
+                return Ok(());
+            };
+            let (stream, peer) = match listener.accept().await {
+                Ok(accepted) => {
+                    failures = 0;
+                    accepted
+                }
+                Err(e) => {
+                    failures = failures.saturating_add(1);
+                    let wait = accept_backoff(failures);
+                    tracing::warn!(error = %e, failures, wait_ms = wait.as_millis() as u64, "pg: accept failed; retrying");
+                    drop(permit);
+                    tokio::time::sleep(wait).await;
+                    continue;
+                }
+            };
             let this = self.clone();
             // The caller's address for the Agents page (a Postgres client sends no User-Agent).
             let meta = crate::client_meta::ClientMeta {
@@ -259,7 +291,8 @@ impl PgListener {
                 user_agent: None,
             };
             tokio::spawn(crate::client_meta::scope(meta, async move {
-                this.connection(stream).await
+                this.connection(stream).await;
+                drop(permit);
             }));
         }
     }
@@ -739,3 +772,17 @@ impl PgUpstream for UpstreamUnavailable {
 #[cfg(test)]
 #[path = "pg_auth_tests.rs"]
 mod pg_auth;
+
+#[cfg(test)]
+mod accept_tests {
+    use super::*;
+
+    #[test]
+    fn accept_backoff_grows_and_is_capped() {
+        assert_eq!(accept_backoff(1), Duration::from_millis(10));
+        assert_eq!(accept_backoff(2), Duration::from_millis(20));
+        assert_eq!(accept_backoff(4), Duration::from_millis(80));
+        assert_eq!(accept_backoff(8), Duration::from_millis(1000));
+        assert_eq!(accept_backoff(u32::MAX), Duration::from_millis(1000));
+    }
+}

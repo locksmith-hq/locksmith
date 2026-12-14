@@ -26,7 +26,7 @@ use ls_pki::wire::{self, Issuance, Signed};
 use ls_pki::{CA_KEY_BINDING_VERSION, KeySeed, SigningKey};
 use uuid::Uuid;
 
-use crate::decrypt::{ControlPlane, Internal, ORG_HEADER, Unwrapper};
+use crate::decrypt::{ControlPlane, Internal, Unwrapper};
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/pki/issuances/{issuance_id}/sign";
@@ -47,33 +47,18 @@ pub fn router(state: PkiState) -> Router {
     Router::new().route(PATH, post(sign)).with_state(state)
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-}
-
 async fn sign(
     State(state): State<PkiState>,
     Path(issuance_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Response {
-    match bearer(&headers) {
-        Some(t) if state.control_plane.is_service_token(t) => {}
-        _ => return StatusCode::UNAUTHORIZED.into_response(),
-    }
-    let Some(org) = headers
-        .get(ORG_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| Uuid::try_parse(v).ok())
-    else {
-        return StatusCode::BAD_REQUEST.into_response();
+    let org = match state
+        .control_plane
+        .admit_internal(state.fixed_org, &headers)
+    {
+        Ok(org) => org,
+        Err(status) => return status.into_response(),
     };
-    if state.fixed_org.is_some_and(|fixed| fixed != org) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     match sign_issuance(&state, org, issuance_id).await {
         Ok(der) => {
             tracing::info!(org.id = %org, issuance.id = %issuance_id, "certificate authority signed");

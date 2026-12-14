@@ -15,6 +15,8 @@ notes.md is GitHub's generated release notes (releases/generate-notes): one line
 when its title has a `!` or it carries a breaking label (the "Breaking changes" heading). `feat` is a feature;
 `fix` and `perf` are fixes; docs, test, ci, build, chore, style and refactor release nothing on their own. A title
 from before the convention counts as a fix, so nothing merged is ever left out of a release.
+Changes for the paid plans get their own section, so Team and Enterprise customers see what is new for them: a pull
+request with the scope `ee` (`feat(ee): ...`) or the label `enterprise` (the "Team and Enterprise" heading).
 scripts/next-version.sh turns the bump into a version (a breaking change bumps the minor while below 1.0).
 """
 
@@ -51,6 +53,7 @@ HEADING = re.compile(r"^#{2,3} (?P<name>.+?)\s*$")
 SECTIONS = [
     ("breaking", "Breaking changes"),
     ("security", "Security"),
+    ("ee", "Team and Enterprise"),
     ("feat", "Features"),
     ("fix", "Fixes"),
     ("docs", "Documentation"),
@@ -135,6 +138,8 @@ def changelog(notes):
             key = "breaking"
         elif heading == "Security":
             key = "security"
+        elif heading == "Team and Enterprise" or scope == "ee":
+            key = "ee"
         else:
             key = SECTION_OF.get(kind, "other") if kind else "other"
         groups[key].append(

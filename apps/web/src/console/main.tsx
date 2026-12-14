@@ -18,6 +18,7 @@ import { signedOriginFetch } from "./signed-origin";
 import { codeApi, EmailCodePage, InviteRefusedPage, METHOD_NOT_ALLOWED, problemType, SECOND_STEP } from "./EmailCode";
 import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
+import { localZone } from "./time";
 
 const root = createRoot(document.getElementById("root")!);
 // A self-hosted build reads its settings from the server first (./runtimeSettings.ts); a cloud build has them built in.
@@ -44,10 +45,17 @@ async function previewInvite(base: string, token: string): Promise<InviteInfo | 
       body: JSON.stringify({ token }),
       cache: "no-store",
     });
-    const body = r.ok ? ((await r.json()) as { email?: unknown; workspace?: unknown; role?: unknown }) : undefined;
+    const body = r.ok
+      ? ((await r.json()) as { email?: unknown; workspace?: unknown; role?: unknown; sign_in?: unknown })
+      : undefined;
     if (typeof body?.email !== "string") return undefined;
     const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
-    return { email: body.email, workspace: text(body.workspace), role: text(body.role) };
+    return {
+      email: body.email,
+      workspace: text(body.workspace),
+      role: text(body.role),
+      ssoOnly: body.sign_in === "single_sign_on",
+    };
   } catch {
     return undefined;
   }
@@ -106,7 +114,8 @@ async function open(): Promise<boolean> {
   // An invite link is #/invite/<token>. The token is spent here and leaves the address bar either way.
   const invite = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
   if (invite) {
-    history.replaceState(null, "", `${location.pathname}#/members`);
+    // A new member starts on Home, not on User Management (self-host trial 8).
+    history.replaceState(null, "", `${location.pathname}#/home`);
     try {
       rememberOrg((await personal.acceptInvite(invite)).org_id); // open the organization just joined
     } catch (e) {
@@ -175,7 +184,7 @@ async function open(): Promise<boolean> {
   const mine = visibleOrgs(listed, setting("VITE_SINGLE_WORKSPACE") === "1");
   const browserTimezone = () => {
     try {
-      return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+      return localZone() || undefined;
     } catch {
       return undefined;
     }

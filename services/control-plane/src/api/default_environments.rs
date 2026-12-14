@@ -13,7 +13,7 @@ use super::extract::ApiJson;
 use super::responses::{ReadErrors, WriteErrors};
 use super::validate_name;
 use crate::app::AppState;
-use crate::auth::{OrgBinding, OrgRole};
+use crate::auth::OrgBinding;
 use crate::db::sql::{self, Row};
 use crate::plans;
 use crate::problem::ApiError;
@@ -125,9 +125,7 @@ pub async fn put(
     org: OrgBinding,
     ApiJson(input): ApiJson<NewDefaultEnvironments>,
 ) -> Result<Json<DefaultEnvironments>, ApiError> {
-    if org.user.is_some() && !matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin)) {
-        return Err(ApiError::forbidden());
-    }
+    org.require_owner_or_admin()?;
     if input.items.is_empty() {
         return Err(ApiError::validation(
             "`items` must hold at least one environment",

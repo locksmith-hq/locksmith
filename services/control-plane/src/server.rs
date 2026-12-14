@@ -261,6 +261,14 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        // Connect means verified: the gateway reaches an MCP server and lists its tools before it is saved.
+        match crate::mcp_check::GatewayMcpCheck::new(url, token) {
+            Ok(g) => state = state.with_mcp_check(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
         // Certificate authorities sign after the root at the gateway, the only service that unwraps their keys.
         match crate::pki::GatewayCaSigner::new(url, token) {
             Ok(g) => state = state.with_ca_signer(Arc::new(g)),
@@ -474,6 +482,19 @@ where
             );
         }
     }
+    // Smith MCP's directory: the MCP Registry's remote servers, mirrored once a day.
+    let registry_mirror = if config.mcp_registry {
+        Some(
+            crate::mcp_registry::Mirror {
+                db: database.for_background(),
+                base: crate::mcp_registry::REGISTRY_URL.to_owned(),
+            }
+            .spawn(),
+        )
+    } else {
+        tracing::info!("{}=0: no MCP Registry mirror", config::ENV_MCP_REGISTRY);
+        None
+    };
     // A self-hosted install with one workspace: invite-only, and a setup link while nobody has signed in.
     let mut update_check = None;
     let setup_announce = match &config.install {
@@ -529,6 +550,15 @@ where
         let db = database.for_background();
         let used = db.clone();
         crate::sync_auto::AutoSync::new(db, runner).spawn(move || {
+            ready.is_migrated() && (!on_demand || used.used_within(db::ON_DEMAND_WINDOW))
+        })
+    });
+    // Smith MCP status: every server that is on is checked again once a day (only where a gateway is connected).
+    let mcp_rechecks = state.mcp_check().cloned().map(|checker| {
+        let ready = readiness.clone();
+        let db = database.for_background();
+        let used = db.clone();
+        crate::mcp_recheck::Recheck::new(db, checker).spawn(move || {
             ready.is_migrated() && (!on_demand || used.used_within(db::ON_DEMAND_WINDOW))
         })
     });
@@ -597,6 +627,12 @@ where
     }
     if let Some(task) = update_check {
         task.abort();
+    }
+    if let Some(task) = registry_mirror {
+        task.abort();
+    }
+    if let Some(job) = mcp_rechecks {
+        job.abort();
     }
     if let Some(job) = checkpoints {
         job.abort();

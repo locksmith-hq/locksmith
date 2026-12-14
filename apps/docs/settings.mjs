@@ -304,7 +304,7 @@ export const settings = [
     group: "server",
     default: "unset: `/mcp` answers 401",
     meaning:
-      "The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. Needs the `LOCKSMITH_OIDC_*` settings.",
+      "The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. The console shows it as the Hub MCP's address. Needs the `LOCKSMITH_OIDC_*` settings.",
   },
   {
     name: "LOCKSMITH_WEB_ORIGINS",
@@ -343,6 +343,13 @@ export const settings = [
     default: "`1`",
     meaning:
       "`1`: once a day the server reads the public list of Locksmith releases from GitHub, and the console tells owners and admins when a newer one is out. The request is an anonymous `GET` that sends nothing about the install. `0` turns it off, for example on an install with no way out to the internet.",
+  },
+  {
+    name: "LOCKSMITH_MCP_REGISTRY",
+    group: "server",
+    default: "`1`",
+    meaning:
+      "`1`: once a day the server reads the public list of servers in the official MCP Registry, and keeps the remote ones for Smith MCP's directory, with their logos. The requests are anonymous `GET`s that send nothing about the install. `0` turns it off; the directory then shows Locksmith's curated servers only.",
   },
   {
     name: "LOCKSMITH_SECURITY_HOOK_SEED",

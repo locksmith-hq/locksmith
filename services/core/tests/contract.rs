@@ -114,21 +114,14 @@ fn good_body(path: &str) -> Option<Value> {
                 "not_after": 1_900_000_000,
             },
         }),
-        "/v1/enrollment-secrets/generate" => json!({"org_id": ORG, "agent_id": AGENT}),
-        // Malformed and unknown-agent verdicts need no prior response.
-        "/v1/enrollment-secrets/verify" => {
-            json!({"enrollment_secret": "lse_nope", "enrollment_hash": null})
-        }
-        "/v1/invite-tokens/mint" => json!({}),
-        "/v1/invite-tokens/hash" => json!({"token": "A".repeat(43)}),
         // verify needs a prior response; see `chained_operations_match_the_contract`.
         _ => return None,
     })
 }
 
 #[test]
-fn the_contract_has_the_twelve_operations() {
-    assert_eq!(operations().len(), 12);
+fn the_contract_has_the_eight_operations() {
+    assert_eq!(operations().len(), 8);
 }
 
 #[tokio::test]
@@ -147,10 +140,6 @@ async fn every_operation_rejects_a_missing_or_wrong_token_with_401() {
 async fn every_operation_rejects_bad_input_with_400() {
     for (path, id) in operations() {
         for body in [json!({}), json!({"unexpected": 1}), json!([])] {
-            // Minting an invite token takes no input: an empty object is its valid body.
-            if path == "/v1/invite-tokens/mint" && body == json!({}) {
-                continue;
-            }
             let (st, v) = post(&path, Some(BEARER), body.clone()).await;
             assert_eq!(st, StatusCode::BAD_REQUEST, "{id} with {body}");
             assert_matches_contract(&path, 400, &v);
@@ -202,33 +191,4 @@ async fn chained_operations_match_the_contract() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(v["valid"], false);
     assert_matches_contract("/v1/agent-tokens/verify", 200, &v);
-
-    let (st, generated) = call(
-        "/v1/enrollment-secrets/generate",
-        json!({"org_id": ORG, "agent_id": AGENT}),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
-    assert_matches_contract("/v1/enrollment-secrets/generate", 200, &generated);
-    let (st, invite) = call("/v1/invite-tokens/mint", json!({})).await;
-    assert_eq!(st, StatusCode::OK);
-    assert_matches_contract("/v1/invite-tokens/mint", 200, &invite);
-    let (st, v) = call("/v1/invite-tokens/hash", json!({"token": invite["token"]})).await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(v["token_hash"], invite["token_hash"]);
-    let (_, other) = call("/v1/invite-tokens/mint", json!({})).await;
-    assert_ne!(other["token"], invite["token"]);
-    let (st, v) = call("/v1/invite-tokens/hash", json!({"token": "not a token"})).await;
-    assert_eq!(st, StatusCode::BAD_REQUEST);
-    assert!(!v.to_string().contains("not a token"));
-
-    for hash in [generated["enrollment_hash"].clone(), Value::Null] {
-        let (st, v) = call(
-            "/v1/enrollment-secrets/verify",
-            json!({"enrollment_secret": generated["enrollment_secret"], "enrollment_hash": hash}),
-        )
-        .await;
-        assert_eq!(st, StatusCode::OK);
-        assert_matches_contract("/v1/enrollment-secrets/verify", 200, &v);
-    }
 }

@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
+import { shortWhen } from "./time";
 import type { ReactNode } from "react";
 import { ArrowRight, Search } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
@@ -32,11 +33,8 @@ export const KIND: Record<string, string> = {
 /** A token lives 15 minutes (`ls_agent_token::DEFAULT_TTL`). */
 const TOKEN_MS = 15 * 60_000;
 
-const pad = (n: number) => String(n).padStart(2, "0");
-const clock = (ts: number) => {
-  const d = new Date(ts * 1000);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
+/** The clock today, the date and clock for another day, in the zone the viewer chose. */
+const clock = (ts: number) => shortWhen(ts);
 
 export interface SessionsDb {
   sessions: Session[];

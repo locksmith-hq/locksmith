@@ -1,6 +1,8 @@
 // Certificates product: your own certificate authorities. Overview, the certificates they
 // issued, and the authorities themselves. Reads and writes the control plane's `/v1/pki` when the console is connected
 // to one, and sample rows otherwise (./certs-data). Expiry alerts (Team) and outside roots (Enterprise) are paid pages.
+import { localDate, localDateTime } from "../time";
+import { DocsLink } from "../docs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
@@ -78,25 +80,9 @@ import "./certs.css";
 type Say = PageProps["say"];
 const PAGE = 20;
 const href = (tab: string, id?: string) => `#/app/certs/${tab}${id ? `/${encodeURIComponent(id)}` : ""}`;
-const day = (iso: string | null | undefined) =>
-  iso
-    ? new Date(iso).toLocaleDateString(undefined, {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      })
-    : "—";
-/** Date and time in the viewer's own time zone, as the browser reports it. */
-const when = (iso: string | null | undefined) =>
-  iso
-    ? new Date(iso).toLocaleString(undefined, {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      })
-    : "—";
+const day = (iso: string | null | undefined) => (iso ? localDate(iso) : "—");
+/** Date and time in the zone the viewer chose (their browser's by default), labelled with the zone. */
+const when = (iso: string | null | undefined) => (iso ? localDateTime(iso, { zone: true }) : "—");
 /** "in 12d", "ended 3d ago". */
 const until = (iso: string | null | undefined) => {
   const t = secs(iso);
@@ -770,6 +756,7 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
               Paste a certificate request made where the key lives. Locksmith signs it, and the private key never leaves
               that machine.
             </DialogDescription>
+            <DocsLink topic="certificates" />
           </DialogHeader>
           {usable.length === 0 ? (
             <Alert>
@@ -1032,6 +1019,7 @@ function AuthorityDialog({
               Locksmith makes its key and keeps it wrapped. Only the gateway can unwrap it, to sign, and nobody can
               export it.
             </DialogDescription>
+            <DocsLink topic="certificates" />
           </DialogHeader>
           <ToggleGroup
             type="single"

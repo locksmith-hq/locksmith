@@ -49,6 +49,8 @@ export const pendingInvite: Invite = {
   expires_at: "2026-11-27T09:00:00.000Z",
   accepted_at: null,
   revoked_at: null,
+  groups: [],
+  projects: [],
 };
 /** The create answer. The token is fake: the right shape (43 base64url characters), all `A`. */
 export const inviteCreated: InviteCreated = { invite: pendingInvite, token: "A".repeat(43), emailed: false };

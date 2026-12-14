@@ -13,6 +13,7 @@ const runtimeNames = {
   VITE_SEAL_VERIFYING_KEY: "sealVerifyingKey",
   VITE_SINGLE_WORKSPACE: "singleWorkspace",
   VITE_GATEWAY_URL: "gatewayUrl",
+  VITE_HUB_MCP_URL: "hubMcpUrl",
   VITE_OIDC_PROVIDERS: "oidcProviders",
 } as const;
 

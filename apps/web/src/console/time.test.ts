@@ -7,11 +7,24 @@ import {
   ago,
   days,
   inTime,
+  TIME_ZONE_PREF_KEY,
+  getTimeZonePref,
+  isoUtc,
+  localDate,
   localDateTime,
   localDay,
   localDayStart,
+  localTime,
   localZone,
   monthlyReset,
+  pickedDate,
+  sameShownDay,
+  setTimeZonePref,
+  shortWhen,
+  shownZoneName,
+  subscribeTimeZonePref,
+  timeTitle,
+  zoneLabel,
 } from "./time";
 
 describe("inTime", () => {
@@ -48,6 +61,7 @@ describe("long spans", () => {
 const TZ = process.env.TZ;
 afterEach(() => {
   process.env.TZ = TZ;
+  setTimeZonePref("local");
 });
 
 test("absolute times read in the browser's time zone, not UTC", () => {
@@ -76,4 +90,80 @@ test("the monthly count resets at the start of the next UTC month, shown as the 
   // A minute before the UTC month ends, it is already the next local month, and the reset is a minute away.
   expect(monthlyReset(Date.UTC(2026, 11, 31, 23, 59) / 1000)).toBe(Date.UTC(2027, 0, 1) / 1000);
   expect(localDateTime(Date.UTC(2027, 0, 1) / 1000)).toContain("2:00");
+});
+
+describe("the time zone preference", () => {
+  // 22:30 UTC on Dec 31 2026: Jan 1, 00:30 in Jerusalem (GMT+2).
+  const t = Date.UTC(2026, 11, 31, 22, 30) / 1000;
+
+  test("defaults to the browser's zone and labels it with its offset", () => {
+    process.env.TZ = "Asia/Jerusalem";
+    expect(getTimeZonePref()).toBe("local");
+    expect(shownZoneName()).toBe("Asia/Jerusalem");
+    expect(zoneLabel(t)).toBe("GMT+2");
+    expect(localDateTime(t, { zone: true })).toMatch(/12:30.* GMT\+2$/);
+  });
+
+  test("UTC shows UTC clocks and days, labelled UTC, and is kept in this browser", () => {
+    process.env.TZ = "Asia/Jerusalem";
+    setTimeZonePref("utc");
+    expect(localStorage.getItem(TIME_ZONE_PREF_KEY)).toBe("utc");
+    expect(shownZoneName()).toBe("UTC");
+    expect(zoneLabel(t)).toBe("UTC");
+    expect(localDateTime(t, { zone: true })).toMatch(/10:30.* UTC$/);
+    expect(localDay(t)).toBe(
+      new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(Date.UTC(2026, 11, 31)),
+    );
+    expect(localDayStart(t)).toBe(Date.UTC(2026, 11, 31) / 1000);
+    expect(localDayStart(t, 1)).toBe(Date.UTC(2026, 11, 30) / 1000);
+    expect(sameShownDay(t, Date.UTC(2026, 11, 31, 1) / 1000)).toBe(true);
+    setTimeZonePref("local");
+    expect(localStorage.getItem(TIME_ZONE_PREF_KEY)).toBeNull();
+    expect(sameShownDay(t, Date.UTC(2026, 11, 31, 1) / 1000)).toBe(false);
+  });
+
+  test("subscribers hear a change once, and not after they leave", () => {
+    let calls = 0;
+    const off = subscribeTimeZonePref(() => calls++);
+    setTimeZonePref("utc");
+    setTimeZonePref("utc");
+    expect(calls).toBe(1);
+    off();
+    setTimeZonePref("local");
+    expect(calls).toBe(1);
+  });
+
+  test("formatters take epoch seconds, ISO strings and Dates alike", () => {
+    setTimeZonePref("utc");
+    const iso = "2026-12-31T22:30:00Z";
+    expect(localDateTime(iso)).toBe(localDateTime(t));
+    expect(localDate(new Date(iso))).toBe(localDate(t));
+    expect(localTime(t)).toMatch(/10:30|22:30/);
+    expect(localTime(t, { seconds: true })).toMatch(/30:00/);
+  });
+
+  test("hover titles give the exact moment in ISO UTC", () => {
+    process.env.TZ = "Asia/Jerusalem";
+    expect(isoUtc(t)).toBe("2026-12-31T22:30:00Z");
+    expect(isoUtc("2026-12-31T22:30:00.250Z")).toBe("2026-12-31T22:30:00.250Z");
+    expect(timeTitle(t)).toMatch(/GMT\+2 \(2026-12-31T22:30:00Z\)$/);
+  });
+
+  test("a picked end date stays the browser's calendar day in UTC mode", () => {
+    process.env.TZ = "America/Los_Angeles";
+    // The end of Dec 31 in Los Angeles is already Jan 1 in UTC.
+    const end = new Date(2026, 11, 31, 23, 59, 59).toISOString();
+    const dec31 = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" }).format(
+      new Date(2026, 11, 31),
+    );
+    setTimeZonePref("utc");
+    expect(pickedDate(end)).toBe(dec31);
+    expect(localDate(end)).not.toBe(dec31);
+  });
+
+  test("shortWhen gives the clock alone today and the day before it otherwise", () => {
+    const now = Date.now() / 1000;
+    expect(shortWhen(now)).toBe(localTime(now));
+    expect(shortWhen(now - 3 * 86400)).toBe(`${localDay(now - 3 * 86400)} ${localTime(now - 3 * 86400)}`);
+  });
 });

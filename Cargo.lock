@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "a0-spikes"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm 0.10.3",
  "hex",
@@ -3074,9 +3074,9 @@ dependencies = [
 
 [[package]]
 name = "locksmith-audit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "ed25519-dalek",
  "hex",
@@ -3097,7 +3097,7 @@ dependencies = [
 
 [[package]]
 name = "locksmith-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ls-connector",
  "ls-ipc",
@@ -3108,7 +3108,7 @@ dependencies = [
 
 [[package]]
 name = "locksmithd"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.2.17",
  "libc",
@@ -3134,9 +3134,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "ls-agent-token"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "ed25519-dalek",
  "ls-crypto",
  "ml-dsa",
@@ -3151,7 +3151,7 @@ dependencies = [
 
 [[package]]
 name = "ls-audit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -3169,7 +3169,7 @@ dependencies = [
 
 [[package]]
 name = "ls-broker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.2.17",
  "inventory",
@@ -3181,9 +3181,9 @@ dependencies = [
 
 [[package]]
 name = "ls-connector"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "ls-core",
  "ls-http",
  "ls-platform",
@@ -3198,10 +3198,10 @@ dependencies = [
 
 [[package]]
 name = "ls-control-plane"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "der",
  "ed25519-dalek",
  "hex",
@@ -3266,14 +3266,14 @@ dependencies = [
 
 [[package]]
 name = "ls-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "ls-core-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "der",
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -3288,6 +3288,7 @@ dependencies = [
  "ls-oidc-verify",
  "ls-pg-test",
  "ls-pki",
+ "ls-service",
  "opentelemetry",
  "opentelemetry-appender-tracing",
  "opentelemetry-otlp",
@@ -3297,7 +3298,6 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "sqlx-core",
  "sqlx-postgres",
  "subtle",
@@ -3315,7 +3315,7 @@ dependencies = [
 
 [[package]]
 name = "ls-crypto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
@@ -3332,7 +3332,7 @@ dependencies = [
 
 [[package]]
 name = "ls-diag"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "inventory",
  "ls-core",
@@ -3343,7 +3343,7 @@ dependencies = [
 
 [[package]]
 name = "ls-e2e"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "jsonwebtoken",
@@ -3364,14 +3364,14 @@ dependencies = [
 
 [[package]]
 name = "ls-entitlements"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "ls-envelope"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm 0.10.3",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -3393,7 +3393,7 @@ dependencies = [
 
 [[package]]
 name = "ls-flags"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3402,10 +3402,10 @@ dependencies = [
 
 [[package]]
 name = "ls-gateway"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "getrandom 0.2.17",
  "http-body-util",
@@ -3449,7 +3449,7 @@ dependencies = [
 
 [[package]]
 name = "ls-hooks"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "regex",
  "serde_json",
@@ -3459,7 +3459,7 @@ dependencies = [
 
 [[package]]
 name = "ls-http"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "reqwest",
  "rustls",
@@ -3470,7 +3470,7 @@ dependencies = [
 
 [[package]]
 name = "ls-ipc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ciborium",
  "ls-core",
@@ -3484,7 +3484,7 @@ dependencies = [
 
 [[package]]
 name = "ls-kms"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -3502,7 +3502,7 @@ dependencies = [
 
 [[package]]
 name = "ls-mcp-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rmcp",
  "serde",
@@ -3512,9 +3512,9 @@ dependencies = [
 
 [[package]]
 name = "ls-oidc-verify"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "http",
  "jsonwebtoken",
  "ls-http",
@@ -3533,7 +3533,7 @@ dependencies = [
 
 [[package]]
 name = "ls-pg-test"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "sqlx-core",
  "sqlx-postgres",
@@ -3543,10 +3543,10 @@ dependencies = [
 
 [[package]]
 name = "ls-pki"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "const-oid",
  "der",
  "getrandom 0.2.17",
@@ -3567,7 +3567,7 @@ dependencies = [
 
 [[package]]
 name = "ls-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "core-foundation 0.10.1",
  "futures-lite",
@@ -3581,10 +3581,10 @@ dependencies = [
 
 [[package]]
 name = "ls-providers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "ls-crypto",
  "ls-http",
  "ls-providers",
@@ -3603,9 +3603,9 @@ dependencies = [
 
 [[package]]
 name = "ls-proxy"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "brotli",
  "brotli-decompressor",
  "flate2",
@@ -3629,10 +3629,10 @@ dependencies = [
 
 [[package]]
 name = "ls-redact"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aho-corasick",
- "base64 0.22.1",
+ "base64 0.23.1",
  "criterion",
  "data-encoding",
  "inventory",
@@ -3646,7 +3646,7 @@ dependencies = [
 
 [[package]]
 name = "ls-seal-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.2.17",
  "ls-envelope",
@@ -3655,10 +3655,10 @@ dependencies = [
 
 [[package]]
 name = "ls-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "getrandom 0.2.17",
  "http",
@@ -3685,7 +3685,7 @@ dependencies = [
 
 [[package]]
 name = "ls-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "opentelemetry",
@@ -3701,14 +3701,14 @@ dependencies = [
 
 [[package]]
 name = "ls-tenant-lint"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "ls-update"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "inventory",
@@ -3724,7 +3724,7 @@ dependencies = [
 
 [[package]]
 name = "ls-vault"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ciborium",
  "getrandom 0.2.17",
@@ -5855,9 +5855,9 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "smith-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "clap_complete",
  "inventory",

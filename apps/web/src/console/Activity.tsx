@@ -14,7 +14,7 @@ import * as seed from "./data";
 import { Head, warn } from "./kit";
 import { auditIds, isLive, refName, remote, targetName } from "./live";
 import { personOf } from "./Sessions";
-import { NOW } from "./time";
+import { NOW, isoUtc, shortWhen } from "./time";
 import { useScope } from "./scope";
 
 /** What a ledger code means, in words. A code missing here is shown as it is. */
@@ -37,6 +37,9 @@ const KIND_LABEL: Record<string, string> = {
   "mcp.server_added": "MCP server added",
   "mcp.server_changed": "MCP server changed",
   "mcp.server_removed": "MCP server removed",
+  "mcp.server_checked": "MCP server connection checked",
+  "mcp.server_needs_attention": "MCP server needs attention",
+  "mcp.server_reconnected": "MCP server connected again",
   "mcp.tool_reviewed": "MCP tool reviewed",
   "mcp.rule_added": "MCP access rule added",
   "mcp.rule_removed": "MCP access rule removed",
@@ -61,10 +64,10 @@ const KIND_LABEL: Record<string, string> = {
   "auth.sign_in": "Signed in",
   "auth.sign_out": "Signed out",
   "auth.verify_failed": "Sign-in refused",
-  "auth.email_code.sent": "Sign-in code sent",
-  "auth.email_code.passed": "Sign-in code entered",
-  "auth.email_code.failed": "Sign-in code used up by wrong tries",
-  "auth.email_code.switched": "Sign-in code setting changed",
+  "auth.email_code.sent": "2FA code sent",
+  "auth.email_code.passed": "2FA code entered",
+  "auth.email_code.failed": "2FA code used up by wrong tries",
+  "auth.email_code.switched": "2FA setting changed",
   "auth.sign_in_pass.given": "Sign-in pass given",
   "auth.password_reset.link_made": "Password reset link made",
   "auth.password_reset.emailed": "Password reset link emailed",
@@ -387,15 +390,8 @@ const LOG_KIND = {
   },
 } as const;
 
-const pad = (n: number) => String(n).padStart(2, "0");
-/** The time of an event: the clock today, with the date before that. */
-function when(ts: number) {
-  const d = new Date(ts * 1000);
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return d.toDateString() === new Date().toDateString()
-    ? time
-    : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`;
-}
+/** The time of an event: the clock today, with the date before that, in the zone the viewer chose. */
+const when = (ts: number) => shortWhen(ts);
 
 /** The ledger rows, newest first, with the names the console knows in place of ids. */
 const Log = ({ events }: { events: Event[] }) => (
@@ -418,7 +414,7 @@ const Log = ({ events }: { events: Event[] }) => (
           data-kind={kind}
           className="grid min-h-[34px] grid-cols-[92px_8px_190px_minmax(0,1fr)_minmax(0,190px)] items-center gap-x-3 border-t border-border px-2.5 text-[13px] last:border-b hover:bg-accent max-[1100px]:grid-cols-[92px_8px_170px_minmax(0,1fr)_minmax(0,150px)] max-[860px]:grid-cols-[92px_8px_minmax(0,1fr)] max-[860px]:py-1.5"
         >
-          <time className="mono text-muted-foreground" dateTime={new Date(e.at * 1000).toISOString()}>
+          <time className="mono text-muted-foreground" dateTime={isoUtc(e.at)} title={isoUtc(e.at)}>
             {when(e.at)}
           </time>
           <span className={k.mk} aria-hidden="true" />
@@ -481,11 +477,14 @@ export function ActivityLog({
   scope,
   session,
   start,
+  startEmpty,
 }: {
   area?: AuditCategory;
   scope?: string[];
   session?: string;
   start?: FilterValue;
+  /** What the page says when nothing matches the filters it opened with (`start`), untouched. */
+  startEmpty?: [string, string];
 }) {
   const [f, setF] = useState<FilterValue>(start ?? {});
   const [text, setText] = useState("");
@@ -584,6 +583,10 @@ export function ActivityLog({
   const filtered = Object.keys(f).length > 0 || text.trim() !== "" || q.trim() !== "";
   // Nothing recorded at all: filters would have nothing to narrow, so the page says what will show up instead.
   const bare = !loading && events.length === 0 && !filtered;
+  // A view that opens with its own filters (Blocked) and finds nothing has nothing to clear: say what would show here.
+  const untouched =
+    start !== undefined && JSON.stringify(f) === JSON.stringify(start) && text.trim() === "" && q.trim() === "";
+  const quiet = !loading && events.length === 0 && untouched && startEmpty !== undefined;
   const [emptyTitle, emptyBody] = session
     ? ["No actions in this session", "What the agent does through the gateway in this session shows here."]
     : EMPTY[area ?? "all"];
@@ -623,6 +626,10 @@ export function ActivityLog({
         <p className="m-0 border-t border-border px-2.5 py-3 text-muted-foreground" role="status">
           Loading activity…
         </p>
+      ) : quiet ? (
+        <EmptyState size="compact" icon={<History />} title={startEmpty[0]}>
+          {startEmpty[1]}
+        </EmptyState>
       ) : events.length === 0 && filtered ? (
         <EmptyState kind="no-results" size="compact" title="No activity matches">
           Clear the filters or the search to see everything.
@@ -645,6 +652,10 @@ export function ActivityLog({
 
 /** The picks behind `#/access/activity/blocked`: every secret use the gateway refused (it was Allowed hosts' list). */
 const BLOCKED: FilterValue = { event: ["Secret use (gateway)"], outcome: ["Refused or failed"] };
+const BLOCKED_EMPTY: [string, string] = [
+  "Nothing was refused",
+  "When the gateway refuses an agent's use of a secret, it shows here.",
+];
 
 /**
  * The Agent Gateway's Activity page: what agents did through the gateway and the changes to agents, sessions, grants
@@ -664,7 +675,7 @@ export function Activity({ session, blocked }: { session?: string; blocked?: boo
         area="gateway"
         {...(project ? { scope: [project] } : {})}
         {...(session ? { session } : {})}
-        {...(blocked ? { start: BLOCKED } : {})}
+        {...(blocked ? { start: BLOCKED, startEmpty: BLOCKED_EMPTY } : {})}
       />
     </section>
   );

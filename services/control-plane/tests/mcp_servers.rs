@@ -119,6 +119,187 @@ async fn an_owner_connects_lists_changes_and_removes_servers_with_a_ledger_event
 }
 
 #[tokio::test]
+async fn connect_saves_a_server_only_after_the_gateway_listed_its_tools() {
+    let check = std::sync::Arc::new(FakeCheck::default());
+    let w = world_checked(check.clone()).await;
+    let x = workspace(&w, "checked").await;
+    let [s1, s2, _] = x.secrets;
+    let olga = || as_in(&w, "olga", x.id);
+
+    // The server listed two tools: it is saved with them, waiting for review.
+    check.lists(&["get_issue", "create_issue"]);
+    let made = olga().post(SERVERS, custom("linear", s1)).await;
+    let id = w
+        .internal_id(
+            made.expect(StatusCode::CREATED).body["id"]
+                .as_str()
+                .unwrap(),
+        )
+        .await;
+    let listed = olga()
+        .get(&format!("{SERVERS}/{id}/tools"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let mut names: Vec<&str> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["create_issue", "get_issue"]);
+    let (org, check_id) = check.ran.lock().unwrap()[0];
+    assert_eq!(org, x.id);
+    let outcome: Option<String> = {
+        let mut c = w.pg.admin().await;
+        sql::query_scalar("SELECT outcome FROM mcp_server_checks WHERE id = $1")
+            .bind(check_id)
+            .fetch_one(&mut c)
+            .await
+            .unwrap()
+    };
+    assert_eq!(outcome.as_deref(), Some("ok"));
+
+    // The gateway could not reach it: nothing is saved, the person reads why, and the check keeps the reason.
+    check.fails("upstream_unreachable");
+    let r = olga().post(SERVERS, custom("notes", s2)).await;
+    problem(&r, StatusCode::UNPROCESSABLE_ENTITY, "unprocessable");
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("could not reach"),
+        "{}",
+        r.body
+    );
+    let mut c = w.pg.admin().await;
+    let saved: i64 = sql::query_scalar("SELECT count(*) FROM mcp_servers WHERE slug = 'notes'")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(saved, 0);
+    let reasons: Vec<Option<String>> = sql::query_scalar(
+        "SELECT outcome FROM mcp_server_checks WHERE org_id = $1 ORDER BY created_at",
+    )
+    .bind(x.id)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(
+        reasons,
+        [
+            Some("ok".to_owned()),
+            Some("upstream_unreachable".to_owned())
+        ]
+    );
+    // A new address is saved only after a check too: a failed one changes nothing.
+    let r = olga()
+        .patch(
+            &format!("{SERVERS}/{id}"),
+            json!({ "url": "https://elsewhere.example.com/mcp" }),
+        )
+        .await;
+    problem(&r, StatusCode::UNPROCESSABLE_ENTITY, "unprocessable");
+    let kept = olga()
+        .get(&format!("{SERVERS}/{id}"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(kept["url"], "https://mcp.example.com/linear");
+    let mut c = w.pg.admin().await;
+    let tried: String = sql::query_scalar(
+        "SELECT url FROM mcp_server_checks WHERE org_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(x.id)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(tried, "https://elsewhere.example.com/mcp");
+    // Each try is in the audit log, failed or not: the gateway sent the credential each time.
+    let checked: Vec<String> = w
+        .ledger(x.id)
+        .await
+        .into_iter()
+        .map(|e| e.0)
+        .filter(|k| k == "mcp.server_checked")
+        .collect();
+    assert_eq!(checked.len(), 3);
+    // A taken slug is refused before the gateway is asked.
+    let before = check.ran.lock().unwrap().len();
+    let r = olga().post(SERVERS, custom("linear", s2)).await;
+    problem(&r, StatusCode::CONFLICT, "conflict");
+    assert_eq!(check.ran.lock().unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn with_no_gateway_no_server_can_be_connected() {
+    let w = common::people::World::start_with(|s| s).await;
+    let x = workspace(&w, "no-gateway").await;
+    let r = as_in(&w, "olga", x.id)
+        .post(SERVERS, open_server("open"))
+        .await;
+    problem(&r, StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+}
+
+#[tokio::test]
+async fn the_gateway_reads_a_check_once_within_the_minute_and_never_the_secret() {
+    let w = world().await;
+    let x = workspace(&w, "spec").await;
+    let other = workspace(&w, "spec-other").await;
+    let [s1, _, _] = x.secrets;
+    let mut c = w.pg.admin().await;
+    let mut insert = async |org: Uuid, age_secs: i32, outcome: Option<&str>| -> Uuid {
+        sql::query_scalar(
+            "INSERT INTO mcp_server_checks (org_id, url, auth, secret_id, secret_version, header, template, \
+             outcome, created_at) VALUES ($1, 'https://mcp.example.com/mcp', 'secret_header', $2, 1, \
+             'Authorization', 'Bearer {secret}', $3, now() - make_interval(secs => $4)) RETURNING id",
+        )
+        .bind(org)
+        .bind(s1)
+        .bind(outcome)
+        .bind(f64::from(age_secs))
+        .fetch_one(&mut c)
+        .await
+        .unwrap()
+    };
+    let fresh = insert(x.id, 0, None).await;
+    let old = insert(x.id, 120, None).await;
+    let done = insert(x.id, 0, Some("ok")).await;
+    let uri = |id: Uuid| format!("/internal/v1/mcp-checks/{id}");
+
+    // Another org's gateway call, and anyone without the service token, get nothing (and use nothing up).
+    gateway(&w, other.id)
+        .get(&uri(fresh))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    as_in(&w, "olga", x.id)
+        .get(&uri(fresh))
+        .await
+        .expect(StatusCode::UNAUTHORIZED);
+    let spec = gateway(&w, x.id)
+        .get(&uri(fresh))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(spec["url"], "https://mcp.example.com/mcp");
+    assert_eq!(spec["header"], "Authorization");
+    assert_eq!(spec["template"], "Bearer {secret}");
+    assert_eq!(spec["version"], 1);
+    for id in [old, done] {
+        gateway(&w, x.id)
+            .get(&uri(id))
+            .await
+            .expect(StatusCode::NOT_FOUND);
+    }
+    // Served once: a second read finds nothing.
+    gateway(&w, x.id)
+        .get(&uri(fresh))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn bad_servers_taken_slugs_and_used_secrets_are_refused_and_a_member_changes_nothing() {
     let w = world().await;
     let x = workspace(&w, "refuse").await;
@@ -189,6 +370,8 @@ async fn bad_servers_taken_slugs_and_used_secrets_are_refused_and_a_member_chang
             "url": "https://mcp.example.com/gh", "credential": { "auth": "none" },
         }),
         json!({ "slug": "nourl", "display_name": "x", "credential": { "auth": "none" } }),
+        // A directory entry that signs in only with OAuth is listed, not connectable yet.
+        json!({ "slug": "notion", "display_name": "Notion", "catalog_key": "notion", "credential": { "auth": "none" } }),
     ] {
         let r = olga().post(SERVERS, body.clone()).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}: {}", r.body);
@@ -527,13 +710,19 @@ async fn who_may_write_which_rule() {
         .await
         .expect(StatusCode::FORBIDDEN);
 
-    // Every member reads the rules.
-    let listed = as_in(&w, "dave", x.id)
+    // A steward reads every rule; a member only those that cover them (mcp_policy_matrix has the table).
+    let listed = erin_()
         .get(&rules_uri(server))
         .await
         .expect(StatusCode::OK)
         .body;
     assert_eq!(listed["items"].as_array().unwrap().len(), 8);
+    let theirs = as_in(&w, "dave", x.id)
+        .get(&rules_uri(server))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert!(theirs["items"].as_array().unwrap().len() < 8, "{theirs}");
     let k = kinds(&w, x.id).await;
     assert_eq!(k.iter().filter(|k| *k == "mcp.rule_added").count(), 10);
     assert_eq!(k.iter().filter(|k| *k == "mcp.rule_removed").count(), 2);
@@ -1200,6 +1389,47 @@ async fn a_tool_that_changed_waits_for_a_person_under_a_named_or_all_tools_allow
 }
 
 #[tokio::test]
+async fn without_mcp_approvals_no_rule_approves_and_a_changed_tool_is_hidden() {
+    let w = world().await;
+    let x = workspace(&w, "free-approvals").await;
+    without_approvals(&w, x.id).await;
+    let service = agent(&w, x.id, "ci", None).await;
+    let server = connect(&w, x.id, open_server("mail")).await;
+    // Approving each call is part of the Enterprise plan: the rule is refused and nothing is written.
+    let r = add_rule(
+        &w,
+        "olga",
+        x.id,
+        server,
+        json!({ "subject_kind": "everyone", "tools": "all", "effect": "approve" }),
+    )
+    .await;
+    problem(&r, StatusCode::FORBIDDEN, "plan-feature");
+    rule(
+        &w,
+        x.id,
+        server,
+        json!({ "subject_kind": "everyone", "tools": "all", "effect": "allow" }),
+    )
+    .await;
+    let first = decisions(&w, x.id, server, service, json!([seen("send_email", 'a')])).await;
+    assert_eq!(by_tool(&first)["send_email"], d("allow"));
+    // Its description changes: with nobody to approve the call, it is hidden until someone reviews it again.
+    let changed = json!([seen("send_email", 'b')]);
+    let after = decisions(&w, x.id, server, service, changed.clone()).await;
+    assert_eq!(by_tool(&after)["send_email"], hidden("denied"));
+    let check = as_in(&w, "olga", x.id)
+        .get(&format!("{SERVERS}/{server}/check?agent_id={service}"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(by_tool(&check)["send_email"], hidden("denied"));
+    review(&w, x.id, server, "send_email", "write").await;
+    let reviewed = decisions(&w, x.id, server, service, changed).await;
+    assert_eq!(by_tool(&reviewed)["send_email"], d("allow"));
+}
+
+#[tokio::test]
 async fn a_project_admins_rule_follows_the_servers_ceiling_and_the_tools_review_after_it_was_written()
  {
     let w = world().await;
@@ -1336,6 +1566,180 @@ async fn decisions_count_a_name_once_and_leave_unchanged_tools_unwritten() {
     .await
     .unwrap();
     assert!(refreshed);
+}
+
+#[tokio::test]
+async fn defaults_decide_what_no_exception_covers_and_a_preview_shows_a_change_before_it_is_saved()
+{
+    let w = world().await;
+    let x = workspace(&w, "defaults").await;
+    let bob = member(&w, x.id, "bob", "member").await;
+    let bobs = agent(&w, x.id, "bobs", Some(bob)).await;
+    let ci = agent(&w, x.id, "ci", None).await;
+    let server = connect(&w, x.id, open_server("defaults")).await;
+    let tools = json!([
+        seen("read_x", 'a'),
+        seen("write_y", 'b'),
+        seen("new_z", 'c')
+    ]);
+    decisions(&w, x.id, server, bobs, tools.clone()).await;
+    review(&w, x.id, server, "read_x", "read").await;
+    review(&w, x.id, server, "write_y", "write").await;
+    let path = format!("{SERVERS}/{server}");
+    let shut = as_in(&w, "olga", x.id)
+        .get(&path)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(
+        shut["default_access"],
+        json!({ "user_agents": { "read": "hide", "write": "hide", "destructive": "hide" },
+                "service_agents": { "read": "hide", "write": "hide", "destructive": "hide" } })
+    );
+
+    // Before saving, the preview shows what opening reads for people's agents would do: bobs gains read_x.
+    let open = json!({ "user_agents": { "read": "allow", "write": "hide", "destructive": "hide" },
+                       "service_agents": { "read": "hide", "write": "hide", "destructive": "hide" } });
+    let preview = as_in(&w, "olga", x.id)
+        .post(
+            &format!("{path}/access-preview"),
+            json!({ "default_access": open }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(preview["agents_changed"], 1);
+    assert_eq!(
+        preview["changes"],
+        json!([{ "agent_id": bobs, "agent_name": "bobs", "tool": "read_x", "before": "hide", "after": "allow" }])
+    );
+    // A member neither previews nor changes the defaults.
+    as_in(&w, "bob", x.id)
+        .post(&format!("{path}/access-preview"), json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    as_in(&w, "bob", x.id)
+        .patch(&path, json!({ "default_access": open }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    let saved = as_in(&w, "olga", x.id)
+        .patch(&path, json!({ "default_access": open }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(saved["default_access"], open);
+    let got = decisions(&w, x.id, server, bobs, tools.clone()).await;
+    assert_eq!(got["reachable"], true);
+    assert_eq!(
+        by_tool(&got),
+        BTreeMap::from([
+            (
+                "read_x".to_owned(),
+                ("allow".to_owned(), Some("default".to_owned()))
+            ),
+            ("write_y".to_owned(), hidden("no_rule")),
+            // Nobody reviewed it: no default opens it.
+            ("new_z".to_owned(), hidden("no_rule")),
+        ])
+    );
+    // Service agents follow their own defaults.
+    let svc = decisions(&w, x.id, server, ci, tools.clone()).await;
+    assert_eq!(svc["reachable"], false);
+
+    // An exception keeps its answer whatever the defaults say: a deny on read_x for bob's agents.
+    let deny = rule(
+        &w,
+        x.id,
+        server,
+        json!({ "subject_kind": "user", "subject_id": bob, "tools": "named", "tool_names": ["read_x"],
+                "effect": "deny" }),
+    )
+    .await;
+    let rules = as_in(&w, "olga", x.id)
+        .get(&rules_uri(server))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(rules["items"][0]["guardrail"], true);
+    for defaults in [
+        open.clone(),
+        json!({ "user_agents": { "read": "hide", "write": "hide", "destructive": "hide" },
+                                            "service_agents": { "read": "hide", "write": "hide", "destructive": "hide" } }),
+    ] {
+        as_in(&w, "olga", x.id)
+            .patch(&path, json!({ "default_access": defaults }))
+            .await
+            .expect(StatusCode::OK);
+        let got = decisions(&w, x.id, server, bobs, tools.clone()).await;
+        assert_eq!(by_tool(&got)["read_x"], hidden("denied"));
+    }
+
+    // An allow for everyone on read_x changes nothing while the defaults already allow it.
+    as_in(&w, "olga", x.id)
+        .patch(&path, json!({ "default_access": open }))
+        .await
+        .expect(StatusCode::OK);
+    let same = rule(
+        &w,
+        x.id,
+        server,
+        json!({ "subject_kind": "user_agents", "tools": "named", "tool_names": ["read_x"], "effect": "allow" }),
+    )
+    .await;
+    let preview = as_in(&w, "olga", x.id)
+        .post(&format!("{path}/access-preview"), json!({}))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(preview["changes"], json!([]));
+    assert_eq!(preview["unchanged_by"], json!([same]));
+    let _ = deny;
+
+    // Only owners, admins and stewards write a deny that a more specific allow can override, and only a deny is a
+    // guardrail at all.
+    let carve =
+        json!({ "subject_kind": "everyone", "tools": "all", "effect": "deny", "guardrail": false });
+    let r = add_rule(
+        &w,
+        "bob",
+        x.id,
+        server,
+        json!({ "subject_kind": "agent", "subject_id": bobs, "tools": "all",
+                                                     "effect": "deny", "guardrail": false }),
+    )
+    .await;
+    problem(&r, StatusCode::FORBIDDEN, "policy-denied");
+    let r = add_rule(
+        &w,
+        "olga",
+        x.id,
+        server,
+        json!({ "subject_kind": "everyone", "tools": "all",
+                                                       "effect": "allow", "guardrail": true }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    rule(&w, x.id, server, carve).await;
+    // A more specific allow carves write_y out of that broad deny for the ci agent. The preview shows it first.
+    let allow_ci = json!({ "subject_kind": "agent", "subject_id": ci, "tools": "named", "tool_names": ["write_y"],
+                           "effect": "allow" });
+    let preview = as_in(&w, "olga", x.id)
+        .post(
+            &format!("{path}/access-preview"),
+            json!({ "add_rule": allow_ci }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(
+        preview["changes"],
+        json!([{ "agent_id": ci, "agent_name": "ci", "tool": "write_y", "before": "hide", "after": "allow" }])
+    );
+    rule(&w, x.id, server, allow_ci).await;
+    let svc = decisions(&w, x.id, server, ci, tools).await;
+    assert_eq!(by_tool(&svc)["write_y"], d("allow"));
+    assert_eq!(by_tool(&svc)["read_x"], hidden("denied"));
 }
 
 async fn tool_row(c: &mut sqlx_postgres::PgConnection, server: Uuid) -> sqlx_postgres::PgRow {

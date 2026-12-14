@@ -8,7 +8,11 @@ name: Cut release
 #   3. the changelog: those pull requests grouped by type (scripts/conventional.py changelog), added to the top of
 #      CHANGELOG.md;
 #   4. the version written everywhere (scripts/set-version.sh), committed with the changelog to main, and tagged;
-#   5. the tag starts release.yml (build, sign, images, GitHub release), which then asks locksmith-cloud to pin that
+#   5. with `rc` ticked, a release candidate of that version instead (v0.2.0-rc.1, then rc.2): a GitHub pre-release
+#      whose images also get the :rc tag, for a staging soak before the real release. Self-hosted servers on a
+#      stable version are never offered one. The next Cut release without `rc` releases the version itself, and its
+#      changelog covers everything since the last release that was not a candidate;
+#   6. the tag starts release.yml (build, sign, images, GitHub release), which then asks locksmith-cloud to pin that
 #      commit and release the Enterprise image with the same version.
 # Pushing to main and creating a v* tag pass the rulesets only as the locksmith-release GitHub App (variable
 # RELEASE_APP_ID, secret RELEASE_APP_KEY); a tag pushed with the default token would start no workflow either.
@@ -21,6 +25,10 @@ on:
         type: choice
         options: [auto, patch, minor, major, beta]
         default: auto
+      rc:
+        description: "Release candidate: vX.Y.Z-rc.N of the version above, tagged :rc, for a staging soak first"
+        type: boolean
+        default: false
       dry_run:
         description: "Show the version, changelog and diff; push nothing"
         type: boolean
@@ -43,12 +51,14 @@ jobs:
       - name: Release App token
         id: app
         if: ${{ !inputs.dry_run }}
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_KEY }}
+          # Only what the release commit and tag need, not everything the App's installation may do.
+          permission-contents: write
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -61,7 +71,9 @@ jobs:
         run: |
           # The notes start after the newest published release (a tag whose run failed has none). The tag name is a
           # placeholder until the version is known.
-          prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.draft | not)][0].tag_name // empty')
+          # Release candidates don't count: the real release's changelog covers everything its candidates had.
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
+            --jq '[.[] | select((.draft | not) and (.tag_name | test("-rc\\.") | not))][0].tag_name // empty')
           args=(-f tag_name=NEXT -f target_commitish="$GITHUB_SHA")
           [ -z "$prev" ] || args+=(-f previous_tag_name="$prev")
           gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${args[@]}" --jq .body >/tmp/notes.md
@@ -71,6 +83,7 @@ jobs:
         id: v
         env:
           BUMP: ${{ inputs.bump }}
+          RC: ${{ inputs.rc }}
           PREV: ${{ steps.prs.outputs.prev }}
         run: |
           kind=$BUMP
@@ -82,6 +95,11 @@ jobs:
             fi
           fi
           version=$(scripts/next-version.sh "$kind")
+          if [ "$RC" = true ]; then
+            version="${version%%-*}"
+            n=$(git tag --list "v$version-rc.*" | sed "s/^v$version-rc\.//" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)
+            version="$version-rc.$(( ${n:-0} + 1 ))"
+          fi
           if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then echo "tag v$version already exists" >&2; exit 1; fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "Next version: **v$version** (bump: $BUMP$([ "$BUMP" = auto ] && echo " -> $kind"), changes since ${PREV:-the first commit})" >>"$GITHUB_STEP_SUMMARY"
@@ -102,14 +120,16 @@ jobs:
           mv /tmp/CHANGELOG.md CHANGELOG.md
           { echo; echo "<details><summary>Changelog entry</summary>"; echo; cat /tmp/entry.md; echo "</details>"; } >>"$GITHUB_STEP_SUMMARY"
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             .
             apps/desktop/src-tauri
 
       - name: Write the version everywhere
-        run: scripts/set-version.sh "${{ steps.v.outputs.version }}"
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: scripts/set-version.sh "$VERSION"
 
       - name: Diff
         run: git diff --stat | tee -a "$GITHUB_STEP_SUMMARY"
@@ -121,9 +141,9 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
-          id=$(gh api "users/$SLUG%5Bbot%5D" --jq .id)
-          git config user.name "$SLUG[bot]"
-          git config user.email "$id+$SLUG[bot]@users.noreply.github.com"
+          id=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "$id+${SLUG}[bot]@users.noreply.github.com"
           git add -A
           git commit -qm "release: v$VERSION"
           git tag -a "v$VERSION" -m "Locksmith v$VERSION"

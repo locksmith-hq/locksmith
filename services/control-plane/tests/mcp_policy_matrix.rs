@@ -282,7 +282,6 @@ async fn who_may_change_a_server_and_review_its_tools() {
             path.clone(),
             format!("{path}/tools"),
             format!("{path}/rules"),
-            format!("{path}/check?agent_id={}", x.daves),
         ] {
             let r = call(&w, &x, actor).get(&read_path).await;
             check(
@@ -292,6 +291,18 @@ async fn who_may_change_a_server_and_review_its_tools() {
                 &format!("{who} reads {read_path}"),
             );
         }
+        // Checking one agent's access is for the workspace's managers and the agent's own people (dave): anyone
+        // else learns nothing about the agent, as on its access page.
+        let sees_daves = matches!(actor, Owner | Admin | Dev | Connector);
+        let r = call(&w, &x, actor)
+            .get(&format!("{path}/check?agent_id={}", x.daves))
+            .await;
+        check(
+            &r,
+            if sees_daves { read } else { NotFound },
+            StatusCode::OK,
+            &format!("{who} checks dave's agent"),
+        );
     }
     // A server that does not exist is not found, for every actor.
     let missing = format!("{SERVERS}/{}", Uuid::now_v7());
@@ -465,12 +476,37 @@ fn may_add(actor: Actor, subject: Subj, effect: &str, shape: Shape, ceiling: &st
     may_write(actor, subject, effect, shape, ceiling)
 }
 
-#[tokio::test]
-async fn who_may_add_which_rule() {
+/// One test per actor, so the matrix runs on several test threads (one test for all nine took about 110 s).
+macro_rules! per_actor {
+    ($run:ident: $($name:ident => $actor:ident),* $(,)?) => {
+        $(
+            #[tokio::test]
+            async fn $name() {
+                $run($actor).await;
+            }
+        )*
+    };
+}
+
+per_actor! {
+    who_may_add_which_rule:
+    who_may_add_which_rule_owner => Owner,
+    who_may_add_which_rule_admin => Admin,
+    who_may_add_which_rule_dev => Dev,
+    who_may_add_which_rule_steward => Steward,
+    who_may_add_which_rule_admin_of_p => AdminOfP,
+    who_may_add_which_rule_admin_of_q => AdminOfQ,
+    who_may_add_which_rule_developer_of_p => DeveloperOfP,
+    who_may_add_which_rule_connector => Connector,
+    who_may_add_which_rule_member => Member,
+}
+
+async fn who_may_add_which_rule(actor: Actor) {
     let w = world().await;
     let x = cast(&w, "add-matrix").await;
     let mut cells = 0;
-    for (n, actor) in ACTORS.into_iter().enumerate() {
+    {
+        let n = ACTORS.iter().position(|a| *a == actor).unwrap();
         let server = server(&w, &x, &format!("add-{n}")).await;
         for subject in SUBJECTS {
             for effect in EFFECTS {
@@ -495,7 +531,7 @@ async fn who_may_add_which_rule() {
             }
         }
     }
-    assert_eq!(cells, 9 * 9 * 3 * 9);
+    assert_eq!(cells, 9 * 3 * 9);
 }
 
 async fn add_rule_as(w: &World, x: &Cast, actor: Actor, server: Uuid, body: Value) -> Reply {
@@ -576,12 +612,25 @@ fn may_remove(actor: Actor, subject: Subj, effect: &str, shape: Shape, by_dave: 
     }
 }
 
-#[tokio::test]
-async fn who_may_remove_which_rule() {
+per_actor! {
+    who_may_remove_which_rule:
+    who_may_remove_which_rule_owner => Owner,
+    who_may_remove_which_rule_admin => Admin,
+    who_may_remove_which_rule_dev => Dev,
+    who_may_remove_which_rule_steward => Steward,
+    who_may_remove_which_rule_admin_of_p => AdminOfP,
+    who_may_remove_which_rule_admin_of_q => AdminOfQ,
+    who_may_remove_which_rule_developer_of_p => DeveloperOfP,
+    who_may_remove_which_rule_connector => Connector,
+    who_may_remove_which_rule_member => Member,
+}
+
+async fn who_may_remove_which_rule(actor: Actor) {
     let w = world().await;
     let x = cast(&w, "remove-matrix").await;
     let shapes = [Shape::All, Shape::Risk("read"), Shape::Named(&["w1"])];
-    for (n, actor) in ACTORS.into_iter().enumerate() {
+    {
+        let n = ACTORS.iter().position(|a| *a == actor).unwrap();
         let server = server(&w, &x, &format!("remove-{n}")).await;
         // (subject, effect, shape, made by dave, id)
         let mut made = Vec::new();
@@ -637,6 +686,12 @@ async fn who_may_remove_which_rule() {
             &format!("{actor:?} removes a missing rule"),
         );
     }
+}
+
+#[tokio::test]
+async fn a_rule_of_another_server_is_not_found_and_the_remove_spec_holds() {
+    let w = world().await;
+    let x = cast(&w, "remove-matrix").await;
     let a = server(&w, &x, "remove-a").await;
     let b = server(&w, &x, "remove-b").await;
     let on_a = rule(
@@ -1027,4 +1082,132 @@ async fn a_server_that_lost_its_secret_hides_everything() {
     assert_eq!(off["reachable"], false);
     assert_eq!(off["tools"][0]["decision"], "hide");
     assert_eq!(off["tools"][0]["reason"], "server_off");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// What each person sees
+
+/// Owners, admins and the server's stewards see every rule and how the credential is set up. Anyone else sees only
+/// the rules that cover them (everyone's, every user's agents', their own, their groups', their projects' and their
+/// agents') and no credential settings: the rest is the workspace's wiring, which they cannot change.
+#[tokio::test]
+async fn members_see_only_the_rules_that_cover_them_and_no_credential_settings() {
+    let w = world().await;
+    let x = cast(&w, "see-matrix").await;
+    let server = connect(&w, x.org.id, custom("seen", x.org.secrets[0])).await;
+    w.exec(
+        "UPDATE mcp_servers SET steward_group_id = $2 WHERE id = $1",
+        &[server, x.stewards],
+    )
+    .await;
+    let mut by_id = BTreeMap::new();
+    for subject in SUBJECTS {
+        // Group rules are a Team plan feature: planted, as the paid build would add them.
+        let id = if subject == Subj::Group {
+            group_rule(&w, &x, server, "deny", Shape::All)
+                .await
+                .to_string()
+        } else {
+            let r = add_rule_as(
+                &w,
+                &x,
+                Owner,
+                server,
+                rule_body(&x, subject, "deny", Shape::All),
+            )
+            .await;
+            r.expect(StatusCode::CREATED).body["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        by_id.insert(id, subject);
+    }
+    use Subj::*;
+    for actor in ACTORS {
+        let full = matches!(actor, Owner | Admin | Dev | Steward);
+        let mut want: Vec<Subj> = match actor {
+            _ if full => SUBJECTS.to_vec(),
+            AdminOfP | DeveloperOfP => vec![Everyone, UserAgents, ProjectP],
+            AdminOfQ => vec![Everyone, UserAgents, ProjectQ],
+            Connector => vec![Everyone, UserAgents, User, AgentDaves],
+            Member => vec![Everyone, UserAgents, Group],
+            _ => unreachable!(),
+        };
+        want.sort_by_key(|s| format!("{s:?}"));
+        let r = call(&w, &x, actor)
+            .get(&rules_uri(server))
+            .await
+            .expect(StatusCode::OK);
+        let mut seen: Vec<Subj> = r.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                *by_id
+                    .get(i["id"].as_str().unwrap())
+                    .unwrap_or_else(|| panic!("{i} is not one of {by_id:?}"))
+            })
+            .collect();
+        seen.sort_by_key(|s| format!("{s:?}"));
+        assert_eq!(seen, want, "{actor:?} sees these rules");
+
+        let one = call(&w, &x, actor)
+            .get(&format!("{SERVERS}/{server}"))
+            .await
+            .expect(StatusCode::OK);
+        let listed = call(&w, &x, actor)
+            .get(SERVERS)
+            .await
+            .expect(StatusCode::OK);
+        let listed = listed.body["items"][0].clone();
+        for s in [&one.body, &listed] {
+            assert_eq!(s["credential_hidden"], !full, "{actor:?}: {s}");
+            assert_eq!(s["secret_id"].is_null(), !full, "{actor:?}: {s}");
+            assert_eq!(s["header"].is_null(), !full, "{actor:?}: {s}");
+            assert_eq!(s["template"].is_null(), !full, "{actor:?}: {s}");
+            assert_eq!(s["status"], one.body["status"], "{actor:?} sees the status");
+        }
+    }
+}
+
+/// Check access through a project: once dave's agent works in P (a scope grant), P's admin and developer may check
+/// it, Q's admin still may not; and an agent id that does not exist answers as a hidden agent, `404`, for anyone
+/// but a manager.
+#[tokio::test]
+async fn a_projects_people_check_its_agents_and_a_missing_agent_looks_hidden() {
+    let w = world().await;
+    let x = cast(&w, "check-project").await;
+    let server = server(&w, &x, "via-project").await;
+    w.exec(
+        "INSERT INTO agent_scope_grants (org_id, agent_id, project_id) \
+         SELECT org_id, $1, id FROM projects WHERE id = $2",
+        &[x.daves, x.p],
+    )
+    .await;
+    let path = format!("{SERVERS}/{server}/check?agent_id={}", x.daves);
+    for (actor, want) in [
+        (AdminOfP, Done),
+        (DeveloperOfP, Done),
+        (AdminOfQ, NotFound),
+        (Member, NotFound),
+    ] {
+        let r = call(&w, &x, actor).get(&path).await;
+        check(
+            &r,
+            want,
+            StatusCode::OK,
+            &format!("{actor:?} checks dave's agent in P"),
+        );
+    }
+    let missing = format!("{SERVERS}/{server}/check?agent_id={}", Uuid::now_v7());
+    for actor in [Member, Steward, AdminOfP] {
+        let r = call(&w, &x, actor).get(&missing).await;
+        check(
+            &r,
+            NotFound,
+            StatusCode::OK,
+            &format!("{actor:?} checks no agent"),
+        );
+    }
 }

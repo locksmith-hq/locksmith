@@ -28,7 +28,7 @@ use super::responses::{
 use super::utc;
 use crate::app::AppState;
 use crate::audit;
-use crate::auth::{OrgBinding, OrgRole, ServiceOrgBinding};
+use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::db::sql::{self, PgRow, Row};
 use crate::gateway_binding_spec::{self as spec, BindingKind, HttpSpec};
 use crate::problem::{ApiError, Kind};
@@ -137,10 +137,7 @@ fn from_row(r: &PgRow) -> Result<GatewayBinding, ApiError> {
 /// Owner or admin, as for every write that changes who can reach what. With the dev org header
 /// there is no person, and so no role to check.
 fn writer(org: &OrgBinding) -> Result<(), ApiError> {
-    if org.user.is_some() && !matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin)) {
-        return Err(ApiError::forbidden());
-    }
-    Ok(())
+    org.require_owner_or_admin()
 }
 
 /// The secret must be one of the org's (row-level security scopes the read). `field` is how the
@@ -287,7 +284,7 @@ pub(super) async fn follow_instance(
     secret_id: Uuid,
     instance: &str,
 ) -> Result<(), ApiError> {
-    if org.user.is_some() && !matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin)) {
+    if !org.is_owner_or_admin() {
         return Ok(());
     }
     let Ok(url) = url::Url::parse(instance) else {

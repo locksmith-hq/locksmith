@@ -1,5 +1,6 @@
 // The self-hosted bundle (infra/docker/compose.yaml): sign-up and sign-in on its Keycloak, and the console steps the
 // install and upgrade tests share. There is no mail server: setup and invite links prove the email.
+import { addAddress } from "./invite";
 import { expect, type Browser, type Page } from "@playwright/test";
 
 /** The password every account made by these tests gets. Dev-only, not a secret. */
@@ -68,13 +69,15 @@ export async function saveSecret(page: Page, project: string, env: string, name:
 /** Invites `email` from the Members page and returns the invite link. */
 export async function invite(page: Page, email: string): Promise<string> {
   await open(page, "#/members");
-  await page.getByRole("button", { name: "Invite user" }).click();
-  await page.getByPlaceholder("name@acme.example").fill(email);
-  await page.getByRole("button", { name: "Send invite" }).click();
-  const link = (await page.locator("code", { hasText: "#/invite/" }).innerText()).trim();
+  await page.getByRole("button", { name: "Invite users" }).click();
+  const dialog = page.getByRole("dialog", { name: "Invite users" });
+  await addAddress(dialog, email);
+  await dialog.getByRole("button", { name: "Send invite" }).click();
+  const sent = page.getByRole("dialog", { name: "Invites sent" });
+  const link = (await sent.locator("code", { hasText: "#/invite/" }).innerText()).trim();
   expect(link).toMatch(/\/#\/invite\/[\w-]+$/);
   // Closed, so the next invite's link is the only one on the page.
-  await page.getByRole("button", { name: "I have copied it" }).click();
+  await sent.getByRole("button", { name: "Done" }).click();
   return link;
 }
 

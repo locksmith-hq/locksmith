@@ -65,6 +65,8 @@ fn grant(secret_id: Uuid) -> Grant {
         secret_id,
         secret_public_id: None,
         secret_name: "DB".to_owned(),
+        project_name: None,
+        environment_name: None,
         mode: "relay".to_owned(),
         expires_at: None,
         current_version: None,
@@ -235,6 +237,7 @@ impl Harness {
             PgListenerOptions {
                 handshake_timeout: handshake,
                 watch_interval,
+                ..PgListenerOptions::default()
             },
         ));
         let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -212,7 +212,7 @@ const SAMPLES: NotificationEmailProps[] = [
     product: "Security",
     icon: "shield",
     tone: "urgent",
-    title: "A honey token was used",
+    title: "A decoy was used",
     body: "x".repeat(149),
     rows: [
       ["Workspace", "@@LS_TITLE@@"],

@@ -80,7 +80,14 @@ export const FEATURES = {
     plan: "Team",
     key: "saml_sso",
     title: "Single sign-on",
-    about: "Users sign in through your identity provider, with OIDC or SAML.",
+    about: "Users sign in through your identity provider, with OpenID Connect (OIDC).",
+  },
+  mcpRequests: {
+    plan: "Enterprise",
+    key: "mcp_approvals",
+    title: "MCP access requests",
+    about:
+      "Members ask for an MCP server or for access to one, and a server's stewards or an admin answer. Owners and admins write rules in every plan.",
   },
   dynamic: {
     plan: "Enterprise",
@@ -91,7 +98,7 @@ export const FEATURES = {
   scim: {
     plan: "Enterprise",
     key: "scim",
-    title: "User provisioning",
+    title: "SCIM provisioning",
     about: "Your identity provider adds and removes users through SCIM.",
   },
   customRoles: {
@@ -111,7 +118,7 @@ export const FEATURES = {
     key: "security_watch",
     title: "Security watch",
     about:
-      "Decoy secrets that raise an alert the moment anything touches them, an alert when someone guesses a user's sign-in codes, and the security page.",
+      "Decoy secrets that raise an alert the moment anything touches them, an alert when someone guesses a user's 2FA codes, and the security page.",
   },
   securityResponse: {
     plan: "Enterprise",
@@ -200,7 +207,7 @@ export function useLocked(feature: Feature) {
 }
 
 /** The plan that brings a feature: on a self-hosted install every paid feature comes with an Enterprise licence. */
-const planFor = (feature: Feature): PlanId => (selfHosted() ? "Enterprise" : FEATURES[feature].plan);
+export const planFor = (feature: Feature): PlanId => (selfHosted() ? "Enterprise" : FEATURES[feature].plan);
 
 /** On a self-hosted build with a licence page, the link to it: where a licence that unlocks the feature is added. */
 export function LicenceLink({ variant = "outline" }: { variant?: "outline" | "default" }) {

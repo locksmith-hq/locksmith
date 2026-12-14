@@ -1,0 +1,5 @@
+# Dev-stack preset (see docs/dev-stack.md). Sourced by scripts/dev-stack.sh; set only the keys you need.
+DESCRIPTION='console on dev auth: Postgres, OpenBao, core, Rust control plane (:8080), web (:5173); no Keycloak'
+INFRA=lite
+RUST=1
+WEB=1

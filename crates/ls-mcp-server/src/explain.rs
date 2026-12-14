@@ -28,6 +28,16 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Issue a new short-lived credential and use it before it expires.",
     ),
     (
+        "short_lived_unavailable",
+        "This gateway cannot issue short-lived credentials: it runs as several instances and has no store they share.",
+        "Use the relay with your own agent token instead, or ask the human.",
+    ),
+    (
+        "approval_required",
+        "That tool call needs an approval and no approver is available, so it was denied.",
+        "Do not retry or look for a workaround; ask the human whether the call should be allowed.",
+    ),
+    (
         "denied_address",
         "The destination resolves to an address the relay never contacts (private, loopback or link-local).",
         "Use a public https host. Do not look for a way around the address rule; ask the human if the host is legitimate.",
@@ -263,6 +273,8 @@ mod tests {
             "agent_blocked",
             "member_removed",
             "workspace_held",
+            "short_lived_unavailable",
+            "approval_required",
         ] {
             assert_eq!(lookup(code).rule, Some(code), "{code}");
         }

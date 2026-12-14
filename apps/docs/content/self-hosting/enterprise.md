@@ -33,7 +33,7 @@ Use the same `LOCKSMITH_VERSION` as before. The Enterprise image of a release is
 
 You receive the licence as a file. Add it in either of two ways:
 
-- **In the console.** Sign in as the workspace owner and open **Administration > Plan and billing**. Paste the file or
+- **In the console.** Sign in as the workspace owner and open **Administration > Licence**. Paste the file or
   choose it, then **Add licence**. It is checked, kept in the `data` volume, and takes effect at once.
 - **As a mounted file.** Put the file next to `compose.yaml` and add a `compose.override.yaml`:
 

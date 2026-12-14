@@ -44,7 +44,9 @@ serde_json = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 # The ledger's allow-listed event types (the core turns request strings into these).
 ls-envelope = { path = "../../crates/ls-envelope" }
-base64 = "0.22"
+# The one bearer parser (case-insensitive scheme).
+ls-service = { path = "../../crates/ls-service" }
+base64 = "0.23"
 ls-crypto = { path = "../../crates/ls-crypto" }
 ls-pki = { path = "../../crates/ls-pki" }
 # Same version ls-envelope uses; only for random handles and DEK ids.
@@ -58,12 +60,10 @@ ls-audit = { path = "../../crates/ls-audit", features = ["postgres"] }
 sqlx-core = { version = "0.9.0", default-features = false, features = ["_rt-tokio", "_tls-rustls-aws-lc-rs", "uuid"] }
 sqlx-postgres = { version = "0.9.0", default-features = false, features = ["uuid"] }
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
-# Enrollment secret bytes are wiped on drop (same version the control plane uses).
+# Key seeds are wiped on drop (same version the control plane uses).
 zeroize = "1.9.1"
 # Signs environment seal keys (t7 design decision 2); the same version ls-envelope verifies with.
 ed25519-dalek = { version = "3.0.0", features = ["zeroize"] }
-# SHA-256 of an invite token (same version ls-crypto uses).
-sha2 = "0.10"
 
 [dev-dependencies]
 der = "0.8"

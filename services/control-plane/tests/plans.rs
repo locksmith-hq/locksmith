@@ -267,7 +267,7 @@ async fn agents_workload_identities_and_users_are_limited() {
         .expect(StatusCode::FORBIDDEN);
     assert_eq!(
         full.body["detail"],
-        "This workspace has room for 2 users on the Free plan, and users and open invites both count. Remove a user or cancel an invite to make room"
+        "This workspace has room for 2 users on the Free plan, and users and open invites both count. Remove a user or cancel an invite to make room."
     );
     assert_eq!(entitlements(&w, olga.org).await["usage"]["users"], 2);
     // A revoked invite gives its place back.

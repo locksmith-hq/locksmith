@@ -3,6 +3,7 @@
 // a project's servers and rules (the project's MCP tab), what the viewer has (My access), and what agents called
 // and what became of each call (tool-call activity, from the audit ledger).
 // Addresses: #/access/mcp-access, #/access/mcp-mine, #/access/mcp-activity[/<agent>], #/secrets/<project>/mcp.
+import { pickedDate, timeTitle } from "../time";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -17,6 +18,7 @@ import { Dropdown, Option } from "../../Dropdown";
 import { apiIdOf, apiNameOf, isLive } from "../live";
 import { Empty, Head, agents, ago, plural, projects, type PageProps, type Pages } from "../kit";
 import { paid } from "../paid";
+import { useLocked } from "../plans";
 import {
   callReason,
   callResult,
@@ -77,7 +79,7 @@ function CellBadge({ c }: { c: McpAccessMap["cells"][number] | undefined }) {
 function AccessGrid({ map, label }: { map: McpAccessMap; label: string }) {
   const cell = (agent: string, server: string) => map.cells.find((c) => c.agent_id === agent && c.server_id === server);
   if (map.servers.length === 0)
-    return <Empty icon="token">No MCP servers yet. Owners and admins connect them under MCP servers.</Empty>;
+    return <Empty icon="token">No MCP servers yet. Owners and admins connect them under Smith MCP.</Empty>;
   if (map.agents.length === 0) return <Empty icon="s_claude">No agents here yet.</Empty>;
   return (
     <div className="table-wrap">
@@ -161,7 +163,7 @@ function RuleList({ rules, servers, label }: { rules: McpRule[]; servers: McpAcc
               <TableCell>{ruleLabel(r)}</TableCell>
               <TableCell>{subjectInText(r, subjectName)}</TableCell>
               <TableCell className="small text-muted-foreground">
-                {r.expires_at ? (expired(r) ? "Expired" : new Date(r.expires_at).toLocaleDateString()) : "No end"}
+                {r.expires_at ? (expired(r) ? "Expired" : pickedDate(r.expires_at)) : "No end"}
               </TableCell>
             </TableRow>
           ))}
@@ -228,10 +230,12 @@ export function AccessMapPage(_: PageProps) {
 
 /** Page: the viewer's own agents on every server, and the rules that name them. */
 export function McpMine(_: PageProps) {
+  const locked = useLocked("mcpRequests");
   const { data, failed } = useLoad("mine", () =>
     Promise.all([call((r) => r.getMcpAccessMap({ mine: true })), call((r) => r.listMcpRulesNaming({ mine: true }))]),
   );
-  const ask = paid.pages["mcp/requests"];
+  // The inbox's forms, where the build has them and the plan has requests.
+  const ask = paid.pages["mcp/requests"] && !locked;
   const [map, rules] = data ?? [null, null];
   return (
     <section>
@@ -445,7 +449,7 @@ export function McpActivity({ sub }: PageProps) {
                 const id = serverId(c.server);
                 return (
                   <TableRow key={c.id}>
-                    <TableCell className="small text-muted-foreground" title={new Date(c.at).toLocaleString()}>
+                    <TableCell className="small text-muted-foreground" title={timeTitle(c.at)}>
                       {ago(secs(c.at))}
                     </TableCell>
                     <TableCell>

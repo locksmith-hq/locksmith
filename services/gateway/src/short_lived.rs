@@ -16,6 +16,13 @@
 //! the gateway only until the tool result is serialized. An entry is destroyed at its expiry
 //! (dropped on the next lookup or issue), so a token cannot outlive its minutes, and a gateway
 //! restart destroys every entry. Nothing here logs or serializes a token.
+//!
+//! Where the entries live is a seam ([`TokenBackend`]); the default ([`InMemoryTokens`]) is this
+//! process's memory, which only works when one process serves every relay. A gateway that runs
+//! as several instances (Lambda, several containers, a stateless `/mcp`) would mint a token on
+//! one instance that every other instance refuses, so there [`ShortLivedStore::mint`] refuses
+//! ([`StoreError::NotShared`]) unless a backend shared by every instance is configured
+//! ([`ShortLivedStore::with_backend`]).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -73,12 +80,127 @@ pub enum StoreError {
     TooMany,
     /// The OS random source failed.
     Rng,
+    /// The gateway runs as several instances and no store shared by all of them is configured:
+    /// a credential minted here would be refused by every other instance.
+    NotShared,
+}
+
+/// Where live credentials are kept, keyed by the SHA-256 of the token. Implementations drop an
+/// expired entry when they meet it and never hold a token itself.
+pub trait TokenBackend: Send + Sync {
+    /// Whether every gateway instance sees the same entries (a database, a shared cache). The
+    /// in-memory default does not.
+    fn shared(&self) -> bool;
+    /// Live credentials `agent_id` holds at `now`.
+    fn held_by(&self, agent_id: Uuid, now: OffsetDateTime) -> usize;
+    /// Store `scope` under `hash` unless its agent already holds `max` live credentials.
+    fn insert_limited(
+        &self,
+        hash: [u8; 32],
+        scope: Scope,
+        max: usize,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError>;
+    /// The scope stored under `hash`, if it is live at `now` (an expired one is destroyed).
+    fn resolve(&self, hash: &[u8; 32], now: OffsetDateTime) -> Option<Scope>;
+    /// Destroy every credential of `agent_id`; returns how many there were.
+    fn drop_agent(&self, agent_id: Uuid) -> usize;
+    /// Live credentials at `now`.
+    fn live(&self, now: OffsetDateTime) -> usize;
+}
+
+/// The default backend: this process's memory. Correct only for a single-instance gateway.
+#[derive(Default)]
+pub struct InMemoryTokens {
+    live: Mutex<HashMap<[u8; 32], Scope>>,
+}
+
+impl InMemoryTokens {
+    fn pruned(&self, now: OffsetDateTime) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], Scope>> {
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        live.retain(|_, s| s.expires_at > now);
+        live
+    }
+}
+
+impl TokenBackend for InMemoryTokens {
+    fn shared(&self) -> bool {
+        false
+    }
+
+    fn held_by(&self, agent_id: Uuid, now: OffsetDateTime) -> usize {
+        self.pruned(now)
+            .values()
+            .filter(|s| s.agent_id == agent_id)
+            .count()
+    }
+
+    fn insert_limited(
+        &self,
+        hash: [u8; 32],
+        scope: Scope,
+        max: usize,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut live = self.pruned(now);
+        let held = live
+            .values()
+            .filter(|s| s.agent_id == scope.agent_id)
+            .count();
+        if held >= max {
+            return Err(StoreError::TooMany);
+        }
+        live.insert(hash, scope);
+        Ok(())
+    }
+
+    fn resolve(&self, hash: &[u8; 32], now: OffsetDateTime) -> Option<Scope> {
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        match live.get(hash) {
+            Some(s) if s.expires_at > now => Some(*s),
+            Some(_) => {
+                live.remove(hash);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn drop_agent(&self, agent_id: Uuid) -> usize {
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let before = live.len();
+        live.retain(|_, s| s.agent_id != agent_id);
+        before - live.len()
+    }
+
+    fn live(&self, now: OffsetDateTime) -> usize {
+        self.pruned(now).len()
+    }
+}
+
+/// Whether this gateway surely runs as several instances that do not share memory: an AWS Lambda
+/// runtime (`AWS_LAMBDA_FUNCTION_NAME` is set). A stateless `/mcp` or request-driven upkeep alone
+/// does not count, since a self-hosted gateway may use either as one process, where this
+/// process's memory serves every call.
+pub fn multi_instance(env: impl Fn(&str) -> Option<String>) -> bool {
+    env("AWS_LAMBDA_FUNCTION_NAME").is_some_and(|v| !v.trim().is_empty())
 }
 
 /// The live credentials, keyed by the SHA-256 of the token.
-#[derive(Default)]
 pub struct ShortLivedStore {
-    live: Mutex<HashMap<[u8; 32], Scope>>,
+    backend: Box<dyn TokenBackend>,
+    /// The gateway runs as several instances: refuse to mint unless the backend is shared.
+    multi_instance: bool,
+}
+
+impl Default for ShortLivedStore {
+    /// In memory, for a single-instance gateway.
+    fn default() -> Self {
+        Self {
+            backend: Box::new(InMemoryTokens::default()),
+            multi_instance: false,
+        }
+    }
 }
 
 fn digest(token: &str) -> [u8; 32] {
@@ -86,6 +208,21 @@ fn digest(token: &str) -> [u8; 32] {
 }
 
 impl ShortLivedStore {
+    /// The in-memory store for a gateway that runs as one instance, or that refuses to mint when
+    /// it runs as several ([`multi_instance`]).
+    pub fn for_deployment(multi_instance: bool) -> Self {
+        Self {
+            multi_instance,
+            ..Self::default()
+        }
+    }
+
+    /// Keep credentials in `backend` instead of this process's memory.
+    pub fn with_backend(mut self, backend: Box<dyn TokenBackend>) -> Self {
+        self.backend = backend;
+        self
+    }
+
     /// Mint a credential for `agent_id` in `org_id`, scoped to `secret_id`, expiring at
     /// `expires_at`. Not usable until [`ShortLivedStore::insert`], which the caller runs only once
     /// the issue is in the ledger.
@@ -97,13 +234,11 @@ impl ShortLivedStore {
         expires_at: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<Minted, StoreError> {
-        {
-            let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
-            live.retain(|_, s| s.expires_at > now);
-            let held = live.values().filter(|s| s.agent_id == agent_id).count();
-            if held >= MAX_LIVE_PER_AGENT {
-                return Err(StoreError::TooMany);
-            }
+        if self.multi_instance && !self.backend.shared() {
+            return Err(StoreError::NotShared);
+        }
+        if self.backend.held_by(agent_id, now) >= MAX_LIVE_PER_AGENT {
+            return Err(StoreError::TooMany);
         }
         let mut raw = Zeroizing::new([0u8; 32]);
         getrandom::getrandom(raw.as_mut()).map_err(|_| StoreError::Rng)?;
@@ -127,17 +262,11 @@ impl ShortLivedStore {
     /// Make a minted credential usable. Re-checks the per-agent limit (another issue may have
     /// landed since the mint).
     pub fn insert(&self, minted: &Minted, now: OffsetDateTime) -> Result<(), StoreError> {
-        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        live.retain(|_, s| s.expires_at > now);
-        let held = live
-            .values()
-            .filter(|s| s.agent_id == minted.scope.agent_id)
-            .count();
-        if held >= MAX_LIVE_PER_AGENT {
-            return Err(StoreError::TooMany);
+        if self.multi_instance && !self.backend.shared() {
+            return Err(StoreError::NotShared);
         }
-        live.insert(minted.hash, minted.scope);
-        Ok(())
+        self.backend
+            .insert_limited(minted.hash, minted.scope, MAX_LIVE_PER_AGENT, now)
     }
 
     /// The scope of a live credential. An expired one is destroyed and resolves to nothing, as
@@ -146,32 +275,18 @@ impl ShortLivedStore {
         if token.len() != TOKEN_LEN || !token.starts_with(PREFIX) {
             return None;
         }
-        let hash = digest(token);
-        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        match live.get(&hash) {
-            Some(s) if s.expires_at > now => Some(*s),
-            Some(_) => {
-                live.remove(&hash);
-                None
-            }
-            None => None,
-        }
+        self.backend.resolve(&digest(token), now)
     }
 
     /// Destroy every credential issued to `agent_id` (its MCP access was revoked, task 4.2).
     /// Returns how many were live.
     pub fn drop_agent(&self, agent_id: Uuid) -> usize {
-        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        let before = live.len();
-        live.retain(|_, s| s.agent_id != agent_id);
-        before - live.len()
+        self.backend.drop_agent(agent_id)
     }
 
     /// Live credentials (tests and metrics).
     pub fn live(&self, now: OffsetDateTime) -> usize {
-        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        live.retain(|_, s| s.expires_at > now);
-        live.len()
+        self.backend.live(now)
     }
 }
 
@@ -273,6 +388,61 @@ mod tests {
         for (agent, token) in &tokens {
             assert_eq!(store.resolve(token, t).is_some(), *agent == B);
         }
+    }
+
+    #[test]
+    fn multi_instance_gateway_refuses_to_mint_without_a_shared_backend() {
+        let t = now();
+        let store = ShortLivedStore::for_deployment(true);
+        assert_eq!(
+            store.mint(A, ORG, S, t + Duration::minutes(5), t).err(),
+            Some(StoreError::NotShared)
+        );
+        assert_eq!(store.live(t), 0);
+
+        /// The in-memory store standing in for one every instance shares.
+        #[derive(Default)]
+        struct Shared(InMemoryTokens);
+        impl TokenBackend for Shared {
+            fn shared(&self) -> bool {
+                true
+            }
+            fn held_by(&self, a: Uuid, now: OffsetDateTime) -> usize {
+                self.0.held_by(a, now)
+            }
+            fn insert_limited(
+                &self,
+                h: [u8; 32],
+                s: Scope,
+                max: usize,
+                now: OffsetDateTime,
+            ) -> Result<(), StoreError> {
+                self.0.insert_limited(h, s, max, now)
+            }
+            fn resolve(&self, h: &[u8; 32], now: OffsetDateTime) -> Option<Scope> {
+                self.0.resolve(h, now)
+            }
+            fn drop_agent(&self, a: Uuid) -> usize {
+                self.0.drop_agent(a)
+            }
+            fn live(&self, now: OffsetDateTime) -> usize {
+                self.0.live(now)
+            }
+        }
+        let store = ShortLivedStore::for_deployment(true).with_backend(Box::new(Shared::default()));
+        let m = store.mint(A, ORG, S, t + Duration::minutes(5), t).unwrap();
+        store.insert(&m, t).unwrap();
+        assert_eq!(store.resolve(m.token().expose_secret(), t), Some(m.scope));
+    }
+
+    #[test]
+    fn multi_instance_is_detected_from_the_deployment() {
+        let none = |_: &str| None;
+        assert!(!multi_instance(none));
+        let lambda = |k: &str| (k == "AWS_LAMBDA_FUNCTION_NAME").then(|| "gw".to_owned());
+        assert!(multi_instance(lambda));
+        let blank = |_: &str| Some(" ".to_owned());
+        assert!(!multi_instance(blank));
     }
 
     #[test]

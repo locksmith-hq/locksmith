@@ -111,6 +111,21 @@ pub fn manages_production(caller: &Caller, scope: &ProjectScope, project_id: Uui
     }
 }
 
+/// `404` unless the caller may open the project; `refuse(scope)` unless they manage it
+/// ([`manages_production`]: workspace owners and admins, the project's admins). Returns their reach.
+pub async fn require_project_manager(
+    c: &mut PgConnection,
+    access: &Access,
+    project_id: Uuid,
+    refuse: impl FnOnce(&ProjectScope) -> ApiError,
+) -> Result<Reach, ApiError> {
+    let reach = access.require_open(c, project_id).await?;
+    if !manages_production(&access.caller(), &reach.scope, project_id) {
+        return Err(refuse(&reach.scope));
+    }
+    Ok(reach)
+}
+
 /// The refusal for one who does not manage the project ([`manages_production`]), naming the role
 /// that does. Where the caller's project role comes from the whole workspace (the open build, where
 /// every member is an admin of every project by default), a project admin role of their own would
@@ -538,16 +553,22 @@ pub async fn revoke_unmanaged_production_grants(
     if !enabled(c, PolicyKey::ProtectProduction).await? {
         return Ok(0);
     }
-    // (grant, agent, project, giver, is a scope grant) into production environments, service agents only.
+    // (grant, agent, project, giver, is a scope grant) into production environments, service agents only: an agent
+    // with no person, by the same rule as [`agent_person`], read here for every grant at once.
     let rows: Vec<(Uuid, Uuid, Uuid, Uuid, bool)> = sql::query_as(
-        "SELECT g.id, g.agent_id, s.project_id, g.created_by, false FROM agent_grants g \
+        "SELECT x.* FROM ( \
+         SELECT g.id, g.agent_id, s.project_id, g.created_by, false AS scope_grant FROM agent_grants g \
          JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
          JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
          WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL \
          UNION ALL \
          SELECT g.id, g.agent_id, g.project_id, g.created_by, true FROM agent_scope_grants g \
          JOIN environments e ON e.org_id = g.org_id AND e.id = g.environment_id \
-         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL",
+         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL) x \
+         WHERE coalesce( \
+           (SELECT p.connected_by FROM agent_profiles p WHERE p.agent_id = x.agent_id), \
+           (SELECT o.created_by FROM agent_oauth_codes o \
+            WHERE o.agent_id = x.agent_id ORDER BY o.created_at LIMIT 1)) IS NULL",
     )
     .bind(environment)
     .fetch_all(&mut *c)
@@ -555,9 +576,6 @@ pub async fn revoke_unmanaged_production_grants(
     let mut scopes: BTreeMap<Uuid, Option<(Caller, ProjectScope)>> = BTreeMap::new();
     let mut revoked = 0;
     for (grant_id, agent_id, project_id, giver, scope_grant) in rows {
-        if agent_person(c, agent_id).await?.is_some() {
-            continue;
-        }
         if let std::collections::btree_map::Entry::Vacant(e) = scopes.entry(giver) {
             let found = match person_caller(c, org_id, giver).await? {
                 Some(caller) => {

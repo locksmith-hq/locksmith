@@ -29,8 +29,11 @@ pub(crate) mod integrations;
 mod internal;
 pub(crate) mod kms;
 mod mcp;
+pub mod mcp_probe;
+pub mod mcp_registry;
 pub mod mcp_servers;
 mod me;
+mod me_setup;
 mod members;
 mod notifications;
 mod oauth;
@@ -103,6 +106,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(members::list))
         .routes(routes!(members::read, members::set_role, members::remove))
         .routes(routes!(members::invite, members::invites))
+        .routes(routes!(members::invite_candidates))
         .routes(routes!(members::revoke))
         .routes(routes!(members::accept))
         .routes(routes!(members::preview))
@@ -145,6 +149,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(gateway_bindings::document))
         .routes(routes!(gateway_bindings::pin))
         .routes(routes!(mcp_servers::catalog))
+        .routes(routes!(mcp_registry::list))
         .routes(routes!(mcp_servers::list, mcp_servers::create))
         .routes(routes!(
             mcp_servers::get_one,
@@ -152,15 +157,20 @@ pub fn router() -> OpenApiRouter<AppState> {
             mcp_servers::delete
         ))
         .routes(routes!(mcp_servers::set_icon))
+        .routes(routes!(mcp_servers::check_connection))
+        .routes(routes!(mcp_probe::probe))
         .routes(routes!(mcp_servers::tools))
         .routes(routes!(mcp_servers::review))
         .routes(routes!(mcp_servers::rules, mcp_servers::create_rule))
         .routes(routes!(mcp_servers::delete_rule))
         .routes(routes!(mcp_servers::check))
+        .routes(routes!(mcp_servers::preview))
         .routes(routes!(mcp_servers::agent_access))
         .routes(routes!(mcp_servers::access_map))
         .routes(routes!(mcp_servers::rules_across))
         .routes(routes!(mcp_servers::decisions))
+        .routes(routes!(mcp_servers::link_report))
+        .routes(routes!(mcp_servers::check_spec))
         .routes(routes!(projects::roles))
         .routes(routes!(projects::create, projects::list))
         .routes(routes!(
@@ -177,6 +187,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(secrets::create, secrets::list))
         .routes(routes!(secrets::get_one, secrets::patch, secrets::delete))
+        .routes(routes!(secrets::usages))
         .routes(routes!(versions::create, versions::list))
         .routes(routes!(oauth::metadata_rfc8414_appended))
         .routes(routes!(oauth::metadata_oidc_appended))
@@ -218,6 +229,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(session::sign_in))
         .routes(routes!(session::sign_out))
         .routes(routes!(me::get, me::patch))
+        .routes(routes!(me_setup::get, me_setup::patch))
         .routes(routes!(me::set_avatar, me::delete_avatar))
         .routes(routes!(sign_in_code::get, sign_in_code::send))
         .routes(routes!(sign_in_code::verify))
@@ -290,7 +302,6 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(agent_sessions::report))
         .routes(routes!(agent_sessions::access))
         .routes(routes!(internal::append_event))
-        .routes(routes!(internal::append_human_event))
         .routes(routes!(internal::append_agent_refusal))
 }
 
@@ -478,6 +489,15 @@ fn encode_cursor(id: Uuid) -> String {
 fn decode_cursor(cursor: &str) -> Result<Uuid, ()> {
     let bytes = URL_SAFE_NO_PAD.decode(cursor).map_err(|_| ())?;
     Uuid::from_slice(&bytes).map_err(|_| ())
+}
+
+/// Cuts `rows`, fetched with a `LIMIT` of `max + 1`, to `max`: `true` when there were more. For lists that answer
+/// whole with a `truncated` flag instead of paging.
+pub(crate) fn cap<T>(rows: &mut Vec<T>, max: i64) -> bool {
+    let max = usize::try_from(max).unwrap_or(usize::MAX);
+    let more = rows.len() > max;
+    rows.truncate(max);
+    more
 }
 
 /// One page of a list. `next` is absent on the last page.

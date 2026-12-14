@@ -97,6 +97,12 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         .filter(|(_, role)| role == "owner")
         .map(|(id, _)| *id)
         .collect();
+    // Some kinds need a fix only an admin can make, so admins are told with the owners.
+    let owners_and_admins: Vec<Uuid> = memberships
+        .iter()
+        .filter(|(_, role)| role == "owner" || role == "admin")
+        .map(|(id, _)| *id)
+        .collect();
     let members: HashSet<Uuid> = memberships.iter().map(|(id, _)| *id).collect();
 
     let mut written = 0;
@@ -122,6 +128,13 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
             }
             let users = match rule.user {
                 Some(user) => std::slice::from_ref(&user).to_vec(),
+                None if matches!(
+                    kind,
+                    Kind::McpServerNeedsAttention | Kind::McpServerReconnected
+                ) =>
+                {
+                    owners_and_admins.clone()
+                }
                 None => owners.clone(),
             };
             // Only people still in the org; a rule naming someone who left reaches nobody.
@@ -322,6 +335,48 @@ async fn payload(
             Some((k, id)) => object_name(&mut *c, org_id, &k, &id).await?,
             None => None,
         }
+    } else if kind == Kind::CertificateExpiring {
+        // The certificate by its common name (else its subject), or the authority by name.
+        let attrs: &str = ev.try_get("attrs")?;
+        match (id_attr(attrs, "certificate_id"), id_attr(attrs, "ca_id")) {
+            (Some(cert), _) => {
+                sql::query_scalar(
+                    "SELECT coalesce(nullif(common_name, ''), subject) FROM certificates \
+                     WHERE org_id = $1 AND id = $2",
+                )
+                .bind(org_id)
+                .bind(cert)
+                .fetch_optional(&mut *c)
+                .await?
+            }
+            (None, Some(ca)) => {
+                sql::query_scalar(
+                    "SELECT name FROM certificate_authorities WHERE org_id = $1 AND id = $2",
+                )
+                .bind(org_id)
+                .bind(ca)
+                .fetch_optional(&mut *c)
+                .await?
+            }
+            (None, None) => None,
+        }
+    } else if matches!(
+        kind,
+        Kind::McpServerNeedsAttention | Kind::McpServerReconnected
+    ) {
+        // The server, by its name.
+        match id_attr(ev.try_get("attrs")?, "server_id") {
+            Some(server) => {
+                sql::query_scalar(
+                    "SELECT display_name FROM mcp_servers WHERE org_id = $1 AND id = $2",
+                )
+                .bind(org_id)
+                .bind(server)
+                .fetch_optional(&mut *c)
+                .await?
+            }
+            None => None,
+        }
     } else if kind == Kind::HoneyTriggered {
         // The decoy, by name.
         match &target {
@@ -340,6 +395,11 @@ async fn payload(
     let count = match kind {
         Kind::SessionRevoked => int_attr(ev.try_get("attrs")?, "sessions_revoked"),
         Kind::SecurityAlert => int_attr(ev.try_get("attrs")?, "count"),
+        Kind::AgentQuarantined => int_attr(ev.try_get("attrs")?, "sessions_revoked"),
+        Kind::CertificateExpiring => {
+            let attrs: &str = ev.try_get("attrs")?;
+            int_attr(attrs, "days_left").or_else(|| int_attr(attrs, "days_before"))
+        }
         _ => None,
     };
     // Gateway events: which secret (by name), the host the gateway recorded, and why it refused.
@@ -361,10 +421,25 @@ async fn payload(
             .then(|| ev.try_get::<String, _>("outcome").ok())
             .flatten();
         (secret, host_attr(attrs, "host"), reason)
+    } else if kind == Kind::CertificateExpiring {
+        // Which it is, as a code the words switch on: an authority when only `ca_id` is named.
+        let attrs: &str = ev.try_get("attrs")?;
+        let which =
+            if id_attr(attrs, "certificate_id").is_none() && id_attr(attrs, "ca_id").is_some() {
+                "authority"
+            } else {
+                "certificate"
+            };
+        (None, None, Some(which.to_owned()))
+    } else if kind == Kind::McpServerNeedsAttention {
+        // Why, as a code the words switch on.
+        let why = text_attr(ev.try_get("attrs")?, "reason")
+            .filter(|r| r == "secret_deleted" || r == "disconnected");
+        (None, None, why)
     } else if kind == Kind::AuditStreamFailing {
         // The destination, by host only.
         (None, host_attr(ev.try_get("attrs")?, "host"), None)
-    } else if kind == Kind::SecurityAlert {
+    } else if matches!(kind, Kind::SecurityAlert | Kind::AgentQuarantined) {
         // The rule, as a code the words switch on.
         let rule =
             code_attr(ev.try_get("attrs")?, "rule").filter(|r| ALERT_RULES.contains(&r.as_str()));
@@ -378,6 +453,20 @@ async fn payload(
     } else {
         (None, None)
     };
+    let link = match kind {
+        // A missing secret opens the server's settings, where its secret is picked; anything else opens the
+        // server's page, which says what the last check found.
+        Kind::McpServerNeedsAttention | Kind::McpServerReconnected => {
+            match id_attr(ev.try_get("attrs")?, "server_id") {
+                Some(server) if reason.as_deref() == Some("secret_deleted") => {
+                    format!("{}/{server}/settings", kind.link())
+                }
+                Some(server) => format!("{}/{server}", kind.link()),
+                None => kind.link().to_owned(),
+            }
+        }
+        _ => payload_link(kind, reason.as_deref()),
+    };
     Ok(Payload {
         kind,
         actor,
@@ -389,8 +478,18 @@ async fn payload(
         hold,
         stops,
         occurred_at: iso_millis(ev.try_get::<OffsetDateTime, _>("at")?),
-        link: kind.link().to_owned(),
+        link,
     })
+}
+
+/// The console page a notification opens: the kind's own page, except an expiring authority,
+/// which is replaced on the Authorities tab.
+fn payload_link(kind: Kind, reason: Option<&str>) -> String {
+    if kind == Kind::CertificateExpiring && reason == Some("authority") {
+        "/app/certs/authorities".to_owned()
+    } else {
+        kind.link().to_owned()
+    }
 }
 
 async fn actor(
@@ -475,6 +574,22 @@ async fn agent_name(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_expiring_authority_opens_the_authorities_tab() {
+        assert_eq!(
+            payload_link(Kind::CertificateExpiring, Some("authority")),
+            "/app/certs/authorities"
+        );
+        assert_eq!(
+            payload_link(Kind::CertificateExpiring, Some("certificate")),
+            "/app/certs/certificates"
+        );
+        assert_eq!(
+            payload_link(Kind::SecurityAlert, Some("authority")),
+            Kind::SecurityAlert.link()
+        );
+    }
 
     #[test]
     fn reads_ledger_references_and_nothing_else() {

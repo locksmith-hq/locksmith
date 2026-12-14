@@ -1,6 +1,7 @@
 // Certificates: the authorities and certificates the console shows, read from the control plane (`/v1/pki`) when the
 // console is connected to one, and from the sample rows below otherwise. The rows keep the API's own shape, so the
 // pages draw the same thing either way. Pure helpers (status, chain, filters, counts) are exported for the tests.
+import { localDay } from "../time";
 import { live } from "../paid";
 import { createStore, DAY, NOW } from "../kit";
 
@@ -231,10 +232,7 @@ export function summary(certs: Certificate[], all: Authority[], now = NOW) {
   const live = certs.filter((c) => ["Valid", "Ends soon"].includes(certStatus(c, now)));
   // What ends in each of the next 13 weeks, counted from today, each labelled by its first day in the viewer's zone.
   const weeks = Array.from({ length: 13 }, (_, i) => ({
-    week: new Date((now + i * 7 * DAY) * 1000).toLocaleDateString(undefined, {
-      day: "numeric",
-      month: "short",
-    }),
+    week: localDay(now + i * 7 * DAY),
     count: live.filter((c) => Math.floor(daysLeft(c.not_after, now)! / 7) === i).length,
   }));
   const keys = new Map<string, number>();

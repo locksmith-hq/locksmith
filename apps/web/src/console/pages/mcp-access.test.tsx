@@ -30,6 +30,7 @@ const rule: McpRule = {
   risk_max: "read",
   tool_names: [],
   effect: "allow",
+  guardrail: false,
   expires_at: null,
   reason: null,
   created_by: null,

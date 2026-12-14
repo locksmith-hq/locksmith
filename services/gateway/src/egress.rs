@@ -14,7 +14,6 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-use ls_proxy::forward::{is_metadata, is_private};
 use url::{Host, Url};
 
 use crate::config::Binding;
@@ -84,14 +83,8 @@ pub fn check_origin(binding: &Binding, url: &Url) -> Result<(), EgressError> {
     }
 }
 
-/// Whether the relay may connect to `ip`.
-pub fn address_allowed(ip: IpAddr, allow_private: bool) -> bool {
-    let ip = ip.to_canonical();
-    if is_metadata(ip) || ip.is_multicast() || ip.is_unspecified() {
-        return false;
-    }
-    allow_private || !is_private(ip)
-}
+/// Whether the relay may connect to `ip`: the shared outbound-address rule.
+pub use ls_proxy::forward::address_allowed;
 
 /// A checked target: the URL plus the validated addresses its host is pinned to.
 pub struct EgressTarget {

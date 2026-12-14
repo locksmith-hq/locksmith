@@ -275,6 +275,13 @@ impl Relay {
         &self.git
     }
 
+    /// Replace the short-lived credential store ([`crate::short_lived::ShortLivedStore`]): one
+    /// that refuses to mint on a multi-instance gateway, or one with a shared backend.
+    pub fn with_short_lived(mut self, store: crate::short_lived::ShortLivedStore) -> Self {
+        self.short_lived = store;
+        self
+    }
+
     pub(crate) fn short_lived(&self) -> &crate::short_lived::ShortLivedStore {
         &self.short_lived
     }
@@ -1474,6 +1481,8 @@ mod tests {
             secret_id,
             secret_public_id: None,
             secret_name: name.to_owned(),
+            project_name: None,
+            environment_name: None,
             mode: "relay".to_owned(),
             scope: None,
             expires_at,
@@ -2675,6 +2684,8 @@ mod tests {
                     secret_id: SECRET,
                     public_id: None,
                     secret_name: "UPSTREAM_KEY".to_owned(),
+                    project: None,
+                    environment: None,
                     mode: "relay".to_owned(),
                     expires_at: list.grants[0].expires_at,
                     current_version: Some(1),
@@ -2684,6 +2695,8 @@ mod tests {
                     secret_id: UNBOUND,
                     public_id: None,
                     secret_name: "NOT_HERE".to_owned(),
+                    project: None,
+                    environment: None,
                     mode: "relay".to_owned(),
                     expires_at: None,
                     current_version: Some(1),

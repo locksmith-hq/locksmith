@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 ls-crypto = { path = "../ls-crypto" }
-base64 = "0.22"
+base64 = "0.23"
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["alloc", "fast", "zeroize"] }
 # The post-quantum half of the composite ML-DSA-44-Ed25519 signature (src/composite.rs). RustCrypto, unaudited: only
 # ever used together with Ed25519.

@@ -32,6 +32,34 @@
         ],
         "type": "object"
       },
+      "AccessChange": {
+        "description": "One agent's answer on one tool that the change would move.",
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/McpToolDecision"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "agent_name": {
+            "type": "string"
+          },
+          "before": {
+            "$ref": "#/components/schemas/McpToolDecision"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "agent_name",
+          "tool",
+          "before",
+          "after"
+        ],
+        "type": "object"
+      },
       "AccessCheck": {
         "properties": {
           "reachable": {
@@ -141,10 +169,15 @@
               "$ref": "#/components/schemas/AccessGrant"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "More exist than one answer lists (at most 1000).",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -192,6 +225,82 @@
         ],
         "type": "object"
       },
+      "AccessPreview": {
+        "properties": {
+          "agents_changed": {
+            "description": "How many agents would gain or lose anything.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "agents_checked": {
+            "description": "How many agents were checked.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "changes": {
+            "description": "The answers that would move, agents by name then tools by name; at most 500.",
+            "items": {
+              "$ref": "#/components/schemas/AccessChange"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "The workspace has more agents, or more changes, than were checked or listed.",
+            "type": "boolean"
+          },
+          "unchanged_by": {
+            "description": "Exceptions that, after the change, decide nothing differently from what agents would get without them: the\ndefaults or a broader exception already give the same. Worth a look, never removed by themselves. `null` when\nthe server has too many rules, tools and agents to work it out in one answer.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "changes",
+          "agents_changed",
+          "agents_checked",
+          "truncated",
+          "unchanged_by"
+        ],
+        "type": "object"
+      },
+      "AccessPreviewRequest": {
+        "additionalProperties": false,
+        "description": "A change to try before saving it: new defaults, an exception to add, an exception to remove, or any mix. Leave all\nout to see only which exceptions change nothing today.",
+        "properties": {
+          "add_rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NewMcpRuleBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpDefaultAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remove_rule_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ActiveGrant": {
         "description": "One unexpired grant, as the gateway needs it. Ids, a name and a mode: never a value.",
         "properties": {
@@ -202,6 +311,9 @@
               "integer",
               "null"
             ]
+          },
+          "environment_name": {
+            "type": "string"
           },
           "expires_at": {
             "description": "`null` when the grant does not expire. The gateway must still refuse it at or after this\ntime, even while cached.",
@@ -217,6 +329,10 @@
           },
           "mode": {
             "$ref": "#/components/schemas/GrantMode"
+          },
+          "project_name": {
+            "description": "The secret's project and environment, by name, so two keys with one name can be told apart.",
+            "type": "string"
           },
           "scope": {
             "oneOf": [
@@ -246,6 +362,8 @@
           "secret_id",
           "secret_public_id",
           "secret_name",
+          "project_name",
+          "environment_name",
           "mode"
         ],
         "type": "object"
@@ -1746,6 +1864,17 @@
         ],
         "type": "string"
       },
+      "Category": {
+        "description": "The directory's groups, in the order the console lists them.",
+        "enum": [
+          "developer_tools",
+          "data_and_analytics",
+          "payments",
+          "productivity",
+          "ai_and_automation"
+        ],
+        "type": "string"
+      },
       "CertificateList": {
         "properties": {
           "items": {
@@ -1753,10 +1882,15 @@
               "$ref": "#/components/schemas/IssuedCertificate"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "More exist than one answer lists (at most 500).",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -1948,10 +2082,15 @@
               "$ref": "#/components/schemas/Connection"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "More exist than one answer lists (at most 500).",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -2543,15 +2682,6 @@
         ],
         "type": "object"
       },
-      "HumanEventKind": {
-        "description": "The kind of a human audit event NestJS appends for a sign-in flow.",
-        "enum": [
-          "auth.sign_in",
-          "auth.sign_out",
-          "org.personal_created"
-        ],
-        "type": "string"
-      },
       "InstallUpdate": {
         "description": "The running version and the newest release after it.",
         "properties": {
@@ -2625,6 +2755,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "groups": {
+            "description": "The groups (public ids) the user joins when they accept; a group deleted since is left out.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "id": {
             "description": "The invite's public id (`inv_` and 14 characters).",
             "type": "string"
@@ -2635,6 +2772,13 @@
               "string",
               "null"
             ]
+          },
+          "projects": {
+            "description": "The project roles the user gets when they accept; a project deleted since is left out.",
+            "items": {
+              "$ref": "#/components/schemas/InviteProject"
+            },
+            "type": "array"
           },
           "revoked_at": {
             "format": "date-time",
@@ -2655,7 +2799,28 @@
           "created_at",
           "expires_at",
           "accepted_at",
-          "revoked_at"
+          "revoked_at",
+          "groups",
+          "projects"
+        ],
+        "type": "object"
+      },
+      "InviteCandidate": {
+        "description": "A user an invite search found.",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "description": "The user's display name, when they set one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "email"
         ],
         "type": "object"
       },
@@ -2694,6 +2859,17 @@
             "$ref": "#/components/schemas/OrgRole",
             "description": "The role the invite gives."
           },
+          "sign_in": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InviteSignIn",
+                "description": "`single_sign_on` when the workspace lets this person in only through its single sign-on, so the page offers\nno other way to make an account. Absent otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "workspace": {
             "description": "The name of the workspace the invite is to, as the invite email names it.",
             "type": "string"
@@ -2705,6 +2881,31 @@
           "role"
         ],
         "type": "object"
+      },
+      "InviteProject": {
+        "additionalProperties": false,
+        "description": "A role on one project that an invite gives.",
+        "properties": {
+          "project_id": {
+            "description": "The project's public id.",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole"
+          }
+        },
+        "required": [
+          "project_id",
+          "role"
+        ],
+        "type": "object"
+      },
+      "InviteSignIn": {
+        "description": "The only way an invited person may sign in, when the workspace allows just one.",
+        "enum": [
+          "single_sign_on"
+        ],
+        "type": "string"
       },
       "IssuedCertificate": {
         "description": "A certificate an authority issued.",
@@ -2873,6 +3074,10 @@
           "workspace.held",
           "workspace.released",
           "audit_stream.failing",
+          "agent.quarantined",
+          "certificate.expiring",
+          "mcp.server_needs_attention",
+          "mcp.server_reconnected",
           "notification.test"
         ],
         "type": "string"
@@ -3074,10 +3279,15 @@
               "$ref": "#/components/schemas/KmsKey"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "More exist than one answer lists (at most 1000).",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -3455,6 +3665,55 @@
         ],
         "type": "object"
       },
+      "LinkFailure": {
+        "description": "Why an agent could not reach a server: the gateway's reasons that say the server cannot be reached, never one\ntool's error, a refused credential or a status below 499.",
+        "enum": [
+          "upstream_unreachable",
+          "upstream_timeout",
+          "upstream_unavailable"
+        ],
+        "type": "string"
+      },
+      "LinkReport": {
+        "additionalProperties": false,
+        "description": "What the gateway counted of agents' calls to a server since its last report.",
+        "properties": {
+          "agent_id": {
+            "description": "The last agent whose call was counted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "failures": {
+            "description": "Calls that could not reach the server.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkFailure",
+                "description": "Why the last failed call failed; required when `failures` is above 0."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "successes": {
+            "description": "Calls that worked.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "failures",
+          "successes"
+        ],
+        "type": "object"
+      },
       "LoginMethod": {
         "description": "How the user signed in, for display.",
         "properties": {
@@ -3549,6 +3808,9 @@
             "description": "What `catalog_key` names when a server is connected from this entry.",
             "type": "string"
           },
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
           "credential_hint": {
             "type": "string"
           },
@@ -3564,6 +3826,16 @@
               "null"
             ]
           },
+          "oauth_only": {
+            "description": "Listed but not connectable yet: the server signs in only with OAuth.",
+            "type": "boolean"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
           "template": {
             "type": [
               "string",
@@ -3571,6 +3843,9 @@
             ]
           },
           "url": {
+            "type": "string"
+          },
+          "website_url": {
             "type": "string"
           }
         },
@@ -3582,7 +3857,12 @@
           "header",
           "template",
           "docs_url",
-          "credential_hint"
+          "credential_hint",
+          "publisher",
+          "summary",
+          "category",
+          "website_url",
+          "oauth_only"
         ],
         "type": "object"
       },
@@ -3634,6 +3914,34 @@
           "last_seen_at"
         ],
         "type": "object"
+      },
+      "McpDefaultAccess": {
+        "additionalProperties": false,
+        "description": "A server's defaults: what user agents and service agents get on a tool no exception covers. `Defaults::default()`\nhides everything: no access until an admin opens it.",
+        "properties": {
+          "service_agents": {
+            "$ref": "#/components/schemas/McpTierDefaults",
+            "description": "Agents that run for the workspace with no person behind them."
+          },
+          "user_agents": {
+            "$ref": "#/components/schemas/McpTierDefaults",
+            "description": "Agents a person connected (Claude Code, Cursor and the like)."
+          }
+        },
+        "required": [
+          "user_agents",
+          "service_agents"
+        ],
+        "type": "object"
+      },
+      "McpDefaultEffect": {
+        "description": "What a server's default gives a tool no exception covers.",
+        "enum": [
+          "allow",
+          "approve",
+          "hide"
+        ],
+        "type": "string"
       },
       "McpLayer": {
         "description": "Which MCP server a tool or client belongs to.",
@@ -3708,6 +4016,218 @@
         ],
         "type": "object"
       },
+      "McpProbe": {
+        "properties": {
+          "catalog_key": {
+            "description": "The curated directory's entry for this URL: connect it with this `catalog_key`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "description": "A name to show, from the directory, the registry or the host.",
+            "type": "string"
+          },
+          "registry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpRegistryServer",
+                "description": "The MCP Registry's entry for this URL, with its logo and header."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sign_in": {
+            "$ref": "#/components/schemas/McpSignIn"
+          },
+          "slug": {
+            "description": "A free slug made from that name.",
+            "type": "string"
+          },
+          "tools": {
+            "description": "The tools it listed when it needs no sign-in; empty otherwise.",
+            "items": {
+              "$ref": "#/components/schemas/McpProbeTool"
+            },
+            "type": "array"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "sign_in",
+          "tools",
+          "catalog_key",
+          "registry",
+          "display_name",
+          "slug"
+        ],
+        "type": "object"
+      },
+      "McpProbeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "description": "The server's streamable HTTP endpoint, `https` only.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "McpProbeTool": {
+        "description": "A tool an open server listed.",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "destructive_hint": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "read_only_hint": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "description",
+          "read_only_hint",
+          "destructive_hint"
+        ],
+        "type": "object"
+      },
+      "McpRegistryList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/McpRegistryServer"
+            },
+            "type": "array"
+          },
+          "mirrored_at": {
+            "description": "When the mirror last read the registry; `null` before its first run or when it is off.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "mirrored_at"
+        ],
+        "type": "object"
+      },
+      "McpRegistryServer": {
+        "description": "One server from the MCP Registry. Its text is the registry's, shown as text.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "header": {
+            "description": "The header it asks for, when it asks for one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "header_hint": {
+            "description": "What the registry says to put in the header.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "header_is_credential": {
+            "description": "Whether that header holds a credential, such as an API key.",
+            "type": "boolean"
+          },
+          "icon": {
+            "description": "Its logo as a data URL (PNG, JPEG or WebP, checked by the API), or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "listing_id": {
+            "description": "The directory's id for it.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The registry name, such as `com.example/notes`.",
+            "type": "string"
+          },
+          "publisher": {
+            "description": "Who published it: the GitHub account of an `io.github.*` name, else its domain.",
+            "type": "string"
+          },
+          "repository_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "description": "Its streamable HTTP endpoint.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "website_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "listing_id",
+          "name",
+          "title",
+          "publisher",
+          "description",
+          "version",
+          "url",
+          "website_url",
+          "repository_url",
+          "header",
+          "header_is_credential",
+          "header_hint",
+          "icon"
+        ],
+        "type": "object"
+      },
       "McpRule": {
         "properties": {
           "created_at": {
@@ -3729,6 +4249,10 @@
               "string",
               "null"
             ]
+          },
+          "guardrail": {
+            "description": "A deny that wins over every other rule. A deny that is not one is an exception like any other: a more specific\nallow carves tools out of it.",
+            "type": "boolean"
           },
           "id": {
             "type": "string"
@@ -3781,6 +4305,7 @@
           "risk_max",
           "tool_names",
           "effect",
+          "guardrail",
           "expires_at",
           "reason",
           "created_by",
@@ -3814,11 +4339,42 @@
               "null"
             ]
           },
+          "check_problem": {
+            "description": "What the last check found wrong, in words for the console; `null` when it worked or never ran.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checked_at": {
+            "description": "When the gateway last checked it (Connect, Check now, the daily re-check, an agent listing its tools, or\nagents' calls that worked again or kept failing).",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
           },
           "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credential_hidden": {
+            "description": "The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is\nneither an owner, an admin nor one of the server's stewards, so they only see what the server offers.",
+            "type": "boolean"
+          },
+          "default_access": {
+            "$ref": "#/components/schemas/McpDefaultAccess",
+            "description": "What agents get on a tool no exception covers, by kind of agent and tool risk. Exceptions (the server's rules)\nare absolute: changing a default never changes what an exception gives."
+          },
+          "disconnected_at": {
+            "description": "When the server became disconnected: agents with access kept failing to reach it (at least 3 failed calls over\nat least a minute, at least half the calls). `null` while it works; a failed Check now alone never sets it.\nOwners and admins are told at that time.",
+            "format": "date-time",
             "type": [
               "string",
               "null"
@@ -3871,6 +4427,10 @@
             "description": "Unique in the org; the gateway serves the server at `/mcp/upstream/{slug}`.",
             "type": "string"
           },
+          "status": {
+            "$ref": "#/components/schemas/ServerStatus",
+            "description": "Whether the gateway can serve it now, from the last check and the server's settings."
+          },
           "steward_group_id": {
             "description": "The group whose members run this server day to day (paid build).",
             "type": [
@@ -3907,8 +4467,14 @@
           "require_secret_grant",
           "enabled",
           "project_grant_max",
+          "default_access",
           "steward_group_id",
           "icon",
+          "status",
+          "checked_at",
+          "check_problem",
+          "disconnected_at",
+          "credential_hidden",
           "created_by",
           "created_at",
           "updated_at"
@@ -3936,6 +4502,55 @@
           "server",
           "reachable",
           "tools"
+        ],
+        "type": "object"
+      },
+      "McpServerCheck": {
+        "description": "The MCP server an owner or admin is connecting, for the gateway to try before it is saved. Ids, the address and\nthe header shape only: never the secret.",
+        "properties": {
+          "check_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "template": {
+            "description": "Holds `{secret}` once; never the secret.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "check_id",
+          "url",
+          "secret_id",
+          "version",
+          "header",
+          "template"
         ],
         "type": "object"
       },
@@ -3978,6 +4593,17 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ServerCredential"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpDefaultAccess",
+                "description": "Owners, admins and the server's stewards change it. Exceptions keep their answer."
               },
               {
                 "type": "null"
@@ -4053,6 +4679,36 @@
           "catalog_key",
           "icon",
           "serving"
+        ],
+        "type": "object"
+      },
+      "McpSignIn": {
+        "description": "How the server signs agents in, as the try found it.",
+        "enum": [
+          "none",
+          "key",
+          "oauth"
+        ],
+        "type": "string"
+      },
+      "McpTierDefaults": {
+        "additionalProperties": false,
+        "description": "A default for each reviewed risk. A tool nobody reviewed is always hidden by default.",
+        "properties": {
+          "destructive": {
+            "$ref": "#/components/schemas/McpDefaultEffect"
+          },
+          "read": {
+            "$ref": "#/components/schemas/McpDefaultEffect"
+          },
+          "write": {
+            "$ref": "#/components/schemas/McpDefaultEffect"
+          }
+        },
+        "required": [
+          "read",
+          "write",
+          "destructive"
         ],
         "type": "object"
       },
@@ -4274,7 +4930,10 @@
           "secret_unusable",
           "upstream_error",
           "upstream_unsupported",
+          "upstream_unauthorized",
+          "upstream_oauth_required",
           "upstream_timeout",
+          "upstream_unavailable",
           "redaction_failed",
           "internal"
         ],
@@ -5048,36 +5707,26 @@
         ],
         "type": "object"
       },
-      "NewHumanEvent": {
-        "additionalProperties": false,
-        "description": "One human audit event. A kind, the user and the issuer host only: no subject, email, token\nor claim text can reach the ledger.",
-        "properties": {
-          "issuer": {
-            "description": "The identity provider's host name or IP literal; no scheme, port, path, query or\nuserinfo.",
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/HumanEventKind"
-          },
-          "user_id": {
-            "description": "The human the event is about (the event's actor).",
-            "format": "uuid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "user_id",
-          "issuer"
-        ],
-        "type": "object"
-      },
       "NewInvite": {
         "additionalProperties": false,
         "properties": {
           "email": {
             "description": "Trimmed and lower-cased before it is checked: an invite is bound to that exact form.",
             "type": "string"
+          },
+          "groups": {
+            "description": "Groups (public ids) the user joins when they accept. Needs groups and project roles in the plan and the build;\notherwise a non-empty list is refused.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "projects": {
+            "description": "Roles on single projects the user gets when they accept, one per project. Same condition as `groups`.",
+            "items": {
+              "$ref": "#/components/schemas/InviteProject"
+            },
+            "type": "array"
           },
           "role": {
             "$ref": "#/components/schemas/OrgRole"
@@ -5257,6 +5906,13 @@
               "null"
             ]
           },
+          "guardrail": {
+            "description": "For a `deny` only, and `true` when left out: the deny wins over every other rule. `false` makes it an exception\nlike any other, so a more specific allow can carve a tool out of it; only owners, admins and the server's\nstewards write such a deny.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "reason": {
             "type": [
               "string",
@@ -5317,6 +5973,17 @@
           },
           "credential": {
             "$ref": "#/components/schemas/ServerCredential"
+          },
+          "default_access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpDefaultAccess",
+                "description": "Defaults to hiding every tool until someone opens it. `approve` is part of the Enterprise plan."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "display_name": {
             "type": "string"
@@ -6721,6 +7388,13 @@
                   "format": "date-time",
                   "type": "string"
                 },
+                "groups": {
+                  "description": "The groups (public ids) the user joins when they accept; a group deleted since is left out.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "id": {
                   "description": "The invite's public id (`inv_` and 14 characters).",
                   "type": "string"
@@ -6731,6 +7405,13 @@
                     "string",
                     "null"
                   ]
+                },
+                "projects": {
+                  "description": "The project roles the user gets when they accept; a project deleted since is left out.",
+                  "items": {
+                    "$ref": "#/components/schemas/InviteProject"
+                  },
+                  "type": "array"
                 },
                 "revoked_at": {
                   "format": "date-time",
@@ -6751,7 +7432,9 @@
                 "created_at",
                 "expires_at",
                 "accepted_at",
-                "revoked_at"
+                "revoked_at",
+                "groups",
+                "projects"
               ],
               "type": "object"
             },
@@ -7336,6 +8019,58 @@
         "required": [
           "role"
         ],
+        "type": "object"
+      },
+      "PatchSetup": {
+        "additionalProperties": false,
+        "description": "What to change. Step and tour ids are added to what is kept, never removed, so two devices never undo each other.",
+        "properties": {
+          "audit_opened": {
+            "description": "`true` records the first time the caller opened the audit log; later calls keep that time.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "celebrated": {
+            "description": "Step ids to add: lower-case letters, digits and `-`, up to 32 characters.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "chapter": {
+            "description": "0 to 15.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "panel": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetupPanel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tours": {
+            "description": "Tour ids to add, spelled as step ids.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "Payload": {
@@ -8796,6 +9531,67 @@
         ],
         "type": "object"
       },
+      "SecretUsage": {
+        "properties": {
+          "breaks": {
+            "description": "Whether it stops working (rather than just being removed) when the secret is deleted.",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretUsageKind"
+          },
+          "name": {
+            "description": "Its name, as the console shows it.",
+            "type": "string"
+          },
+          "of_kind": {
+            "description": "How many uses of this kind there are in all, counted past the list's limit, so the console can say\n\"50 of 200\".",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ref_id": {
+            "description": "The id of what uses it, for an MCP server or an integration, so the console can link to it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "ref_id",
+          "name",
+          "breaks",
+          "of_kind"
+        ],
+        "type": "object"
+      },
+      "SecretUsageKind": {
+        "description": "What a secret is used for. Deleting it breaks the first three kinds and removes the rest.",
+        "enum": [
+          "mcp_server",
+          "binding",
+          "integration",
+          "agent_grant",
+          "access_grant",
+          "share"
+        ],
+        "type": "string"
+      },
+      "SecretUsages": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecretUsage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "SecretVersion": {
         "description": "Metadata of one stored version. Never carries the value or any key material.",
         "properties": {
@@ -8826,17 +9622,22 @@
         "type": "object"
       },
       "SecretVersionList": {
-        "description": "All versions of a secret, oldest first.",
+        "description": "A secret's versions, oldest first: every version, or the newest 1000 when `truncated`.",
         "properties": {
           "items": {
             "items": {
               "$ref": "#/components/schemas/SecretVersion"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "The secret has more versions, older than these.",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -8982,6 +9783,17 @@
         ],
         "type": "object"
       },
+      "ServerStatus": {
+        "description": "A server's status in Smith MCP.",
+        "enum": [
+          "active",
+          "paused",
+          "needs_sign_in",
+          "failing",
+          "not_checked"
+        ],
+        "type": "string"
+      },
       "SessionCloseReason": {
         "description": "Why a relayed Postgres session ended (`db.session.closed`).",
         "enum": [
@@ -9044,6 +9856,72 @@
           "org_id"
         ],
         "type": "object"
+      },
+      "SetupPanel": {
+        "description": "Whether the panel is open, folded into its pill, or turned off for this track.",
+        "enum": [
+          "open",
+          "folded",
+          "off"
+        ],
+        "type": "string"
+      },
+      "SetupProgress": {
+        "description": "The caller's Locksmith Setup in this workspace. A user who never changed it gets the defaults.",
+        "properties": {
+          "audit_opened_at": {
+            "description": "The first time the caller opened the audit log in this workspace.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "celebrated": {
+            "description": "Step ids already shown done, so each tick animates once.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "chapter": {
+            "description": "The chapter the panel shows, counted from 0.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "panel": {
+            "$ref": "#/components/schemas/SetupPanel"
+          },
+          "tours": {
+            "description": "Tour ids played to the end.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "track": {
+            "$ref": "#/components/schemas/SetupTrack"
+          }
+        },
+        "required": [
+          "track",
+          "panel",
+          "chapter",
+          "celebrated",
+          "tours",
+          "audit_opened_at"
+        ],
+        "type": "object"
+      },
+      "SetupTrack": {
+        "description": "Which walkthrough a user gets, from their role in the workspace.",
+        "enum": [
+          "workspace",
+          "member",
+          "viewer",
+          "personal"
+        ],
+        "type": "string"
       },
       "Share": {
         "description": "One share link, as its maker and the workspace's owners and admins see it. Never the link, its key or the value.",
@@ -9534,10 +10412,15 @@
               "$ref": "#/components/schemas/Sync"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "More exist than one answer lists (at most 500).",
+            "type": "boolean"
           }
         },
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -9725,7 +10608,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why a tool is hidden: `server_off`, `no_rule` or `denied`.",
+            "description": "Why: `default` when the server's default access decided an allowed or approved tool; for a hidden tool,\n`server_off`, `no_rule` (no exception covers it and the default hides it) or `denied`.",
             "type": [
               "string",
               "null"
@@ -9996,7 +10879,7 @@
       "name": "see repository"
     },
     "title": "Locksmith control-plane API",
-    "version": "0.1.0"
+    "version": "0.1.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -10660,125 +11543,6 @@
         ]
       }
     },
-    "/internal/v1/audit/human-events": {
-      "post": {
-        "description": "Appends `auth.sign_in`, `auth.sign_out` or `org.personal_created` for a user to the org's audit ledger, built by the same constructors the control plane uses itself. The issuer is a bare host; a port, path, query, userinfo or placeholder is a `400`, as are unknown fields and kinds.",
-        "operationId": "append_human_audit_event",
-        "parameters": [
-          {
-            "description": "The org the event belongs to",
-            "in": "header",
-            "name": "X-Locksmith-Org",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewHumanEvent"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppendedEvent"
-                }
-              }
-            },
-            "description": "Appended"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Invalid request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Missing or invalid service token or org header"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Email verification required"
-          },
-          "413": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Request body too large"
-          },
-          "415": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Unsupported media type"
-          },
-          "423": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "A workspace hold stops this change; the detail says why"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Service unavailable"
-          }
-        },
-        "security": [
-          {
-            "service_token": []
-          }
-        ],
-        "summary": "Append a human sign-in, sign-out or personal-org event (NestJS API only)",
-        "tags": [
-          "internal"
-        ]
-      }
-    },
     "/internal/v1/environments/{environment_id}/reseal-key": {
       "get": {
         "description": "Made by the core first when the environment has no X-Wing key; an X25519 key is retired then, so versions sealed to it still open.",
@@ -11103,6 +11867,127 @@
           }
         ],
         "summary": "Decide an agent's access to a server's tools (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/gateway/mcp-servers/{server_id}/link-reports": {
+      "post": {
+        "operationId": "report_mcp_link",
+        "parameters": [
+          {
+            "description": "The agent's org (the token's `org`)",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Recorded, or nothing to record"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Report how agents' calls to a server went (gateway only)",
         "tags": [
           "internal"
         ]
@@ -11606,6 +12491,57 @@
           }
         ],
         "summary": "A key's wrapped versions and an agent's grant on it (gateway only; never a key)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/mcp-checks/{check_id}": {
+      "get": {
+        "operationId": "get_mcp_server_check",
+        "parameters": [
+          {
+            "description": "Check id",
+            "in": "path",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerCheck"
+                }
+              }
+            },
+            "description": "The address and credential shape to try"
+          },
+          "404": {
+            "description": "No such check waiting in this org"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "An MCP server about to be connected, for the gateway to try first (gateway only)",
         "tags": [
           "internal"
         ]
@@ -18340,6 +19276,107 @@
         ]
       }
     },
+    "/v1/mcp-registry": {
+      "get": {
+        "description": "The MCP Registry's remote servers the API mirrors once a day, by title. Empty when the mirror is off or has not run.",
+        "operationId": "list_mcp_registry",
+        "parameters": [
+          {
+            "description": "Words to look for in the server's title, name or description.",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "At most 100; default 30.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpRegistryList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Remote servers from the MCP Registry",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/v1/mcp-rules": {
       "get": {
         "operationId": "list_mcp_rules_across_servers",
@@ -18610,6 +19647,116 @@
           }
         ],
         "summary": "Connect an MCP server",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-servers/probe": {
+      "post": {
+        "description": "Owners and admins. The gateway tries the URL with no credential: the answer says whether the server needs no sign-in (with its tools), a key or an OAuth sign-in, and what the curated directory or the MCP Registry knows about that URL. Nothing is saved but the audited try. A URL that cannot be reached is a `422` with the reason.",
+        "operationId": "probe_mcp_server",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpProbeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpProbe"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Try an MCP server's address before connecting it",
         "tags": [
           "mcp"
         ]
@@ -18904,6 +20051,126 @@
         ]
       }
     },
+    "/v1/mcp-servers/{server_id}/access-preview": {
+      "post": {
+        "operationId": "preview_mcp_access",
+        "parameters": [
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Preview what a change to a server's access would do",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/v1/mcp-servers/{server_id}/check": {
       "get": {
         "operationId": "check_mcp_access",
@@ -18988,6 +20255,116 @@
           }
         ],
         "summary": "What an agent gets on a server's tools",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-servers/{server_id}/connection-check": {
+      "post": {
+        "operationId": "check_mcp_server_connection",
+        "parameters": [
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServer"
+                }
+              }
+            },
+            "description": "The server with its new status"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Check an MCP server's connection now",
         "tags": [
           "mcp"
         ]
@@ -19193,7 +20570,7 @@
         ]
       },
       "post": {
-        "description": "Owners, admins and the server's stewards add any rule; a project's admins add rules for their project up to the server's `project_grant_max` (and any deny); a member adds deny or approve rules for an agent they connected. A group subject is part of the Team plan.",
+        "description": "Owners, admins and the server's stewards add any rule; a project's admins add rules for their project up to the server's `project_grant_max` (and any deny); a member adds deny or approve rules for an agent they connected. A group subject is part of the Team plan; an `approve` rule, which waits for a person to approve each call, is part of the Enterprise plan.",
         "operationId": "create_mcp_rule",
         "parameters": [
           {
@@ -20369,6 +21746,176 @@
           }
         ],
         "summary": "Set the signed-in user's picture",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/setup": {
+      "get": {
+        "operationId": "get_my_setup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupProgress"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get the caller's Locksmith Setup in this workspace",
+        "tags": [
+          "me"
+        ]
+      },
+      "patch": {
+        "operationId": "patch_my_setup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupProgress"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Change the caller's Locksmith Setup in this workspace",
         "tags": [
           "me"
         ]
@@ -22791,6 +24338,99 @@
         "summary": "Set or clear the bound org's icon",
         "tags": [
           "orgs"
+        ]
+      }
+    },
+    "/v1/orgs/current/invite-candidates": {
+      "get": {
+        "operationId": "list_invite_candidates",
+        "parameters": [
+          {
+            "description": "Part of a name or email address, any case. Empty lists the first few.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InviteCandidate"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Find users to invite",
+        "tags": [
+          "members"
         ]
       }
     },
@@ -28131,6 +29771,104 @@
           }
         ],
         "summary": "Store a secret version sealed by the client (the server never sees the value)",
+        "tags": [
+          "secrets"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/usages": {
+      "get": {
+        "operationId": "list_secret_usages",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Environment id",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Secret id",
+            "in": "path",
+            "name": "secret_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretUsages"
+                }
+              }
+            },
+            "description": "What would break or go first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "What uses a secret, so deleting it can be confirmed knowingly",
         "tags": [
           "secrets"
         ]

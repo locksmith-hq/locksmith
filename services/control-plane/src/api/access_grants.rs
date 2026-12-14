@@ -69,9 +69,14 @@ pub struct AccessGrant {
     pub can_manage: bool,
 }
 
+/// Most grants one list returns.
+const MAX_LIST: i64 = 1000;
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AccessGrantList {
     pub items: Vec<AccessGrant>,
+    /// More exist than one answer lists (at most 1000).
+    pub truncated: bool,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -186,11 +191,7 @@ pub(crate) async fn require_manager(
     access: &Access,
     project_id: Uuid,
 ) -> Result<Reach, ApiError> {
-    let reach = access.require_open(c, project_id).await?;
-    if !policy::manages_production(&access.caller(), &reach.scope, project_id) {
-        return Err(policy::grant_managers_only());
-    }
-    Ok(reach)
+    policy::require_project_manager(c, access, project_id, |_| policy::grant_managers_only()).await
 }
 
 /// The groups the caller is in.
@@ -226,7 +227,7 @@ pub async fn list(
     ApiQuery(filter): ApiQuery<AccessGrantFilter>,
 ) -> Result<Json<AccessGrantList>, ApiError> {
     let access = state.access(org);
-    let items = state
+    let (items, truncated) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
@@ -244,13 +245,17 @@ pub async fn list(
                        environment_id = (SELECT environment_id FROM secrets WHERE id = $3)) \
                        OR (environment_id IS NULL AND \
                        project_id = (SELECT project_id FROM secrets WHERE id = $3))) \
-                     ORDER BY created_at"
+                     ORDER BY created_at LIMIT $4"
                 )))
                 .bind(filter.project_id)
                 .bind(user_filter)
                 .bind(filter.secret_id)
+                .bind(MAX_LIST + 1)
                 .fetch_all(&mut *c)
                 .await?;
+                // Cut before the rows the caller may not see are left out: `truncated` says more rows were there.
+                let mut rows = rows;
+                let truncated = super::cap(&mut rows, MAX_LIST);
                 let mut items = Vec::with_capacity(rows.len());
                 for r in &rows {
                     let project_id: Uuid = r.try_get("project_id")?;
@@ -263,11 +268,11 @@ pub async fn list(
                         items.push(from_row(r, manages)?);
                     }
                 }
-                Ok::<_, ApiError>(items)
+                Ok::<_, ApiError>((items, truncated))
             })
         })
         .await?;
-    Ok(Json(AccessGrantList { items }))
+    Ok(Json(AccessGrantList { items, truncated }))
 }
 
 #[utoipa::path(
@@ -370,6 +375,31 @@ pub(crate) async fn target_exists(c: &mut PgConnection, t: &Target) -> Result<bo
             }
         };
     Ok(found.is_some())
+}
+
+/// Whether every target exists ([`target_exists`]), in one statement whatever their count. `targets` holds no
+/// duplicates.
+pub(crate) async fn targets_exist(
+    c: &mut PgConnection,
+    targets: &[Target],
+) -> Result<bool, ApiError> {
+    let projects: Vec<Uuid> = targets.iter().map(|t| t.project_id).collect();
+    let envs: Vec<Option<Uuid>> = targets.iter().map(|t| t.environment_id).collect();
+    let secrets: Vec<Option<Uuid>> = targets.iter().map(|t| t.secret_id).collect();
+    let found: i64 = sql::query_scalar(
+        "SELECT count(*) FROM unnest($1::uuid[], $2::uuid[], $3::uuid[]) AS t(p, e, s) WHERE \
+           (t.s IS NOT NULL AND t.e IS NOT NULL AND EXISTS (SELECT 1 FROM secrets x \
+              WHERE x.id = t.s AND x.project_id = t.p AND x.environment_id = t.e)) \
+           OR (t.s IS NULL AND t.e IS NOT NULL AND EXISTS (SELECT 1 FROM environments x \
+              WHERE x.id = t.e AND x.project_id = t.p)) \
+           OR (t.s IS NULL AND t.e IS NULL AND EXISTS (SELECT 1 FROM projects x WHERE x.id = t.p))",
+    )
+    .bind(&projects)
+    .bind(&envs)
+    .bind(&secrets)
+    .fetch_one(&mut *c)
+    .await?;
+    Ok(usize::try_from(found).is_ok_and(|n| n == targets.len()))
 }
 
 /// Give a member the target (or give it again, replacing what it allows, its end and reason), and record it. The

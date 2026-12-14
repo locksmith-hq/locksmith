@@ -42,7 +42,7 @@ use super::responses::{CreateErrors, InternalReadErrors, ListErrors, ReadErrors,
 use super::{created, utc};
 use crate::app::AppState;
 use crate::audit::{self, AuthorityFacts};
-use crate::auth::{OrgBinding, OrgRole, ServiceOrgBinding};
+use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::pki::{self as clients, PkiError};
 use crate::problem::{ApiError, Kind};
@@ -287,6 +287,8 @@ pub struct IssuedCertificate {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CertificateList {
     pub items: Vec<IssuedCertificate>,
+    /// More exist than one answer lists (at most 500).
+    pub truncated: bool,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -323,12 +325,9 @@ pub struct Revocation {
     pub reason: Option<String>,
 }
 
-fn manages(org: &OrgBinding) -> bool {
-    org.user.is_none() || matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin) | None)
-}
-
+/// [`OrgBinding::manages_workspace`], answered with this API's own refusal.
 fn require_manager(org: &OrgBinding) -> Result<(), ApiError> {
-    if manages(org) {
+    if org.manages_workspace() {
         Ok(())
     } else {
         Err(ApiError::new(
@@ -1388,7 +1387,7 @@ pub async fn list_certificates(
             "`expires_within_days` must be at most 3650",
         ));
     }
-    let items = state
+    let (items, truncated) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
@@ -1406,15 +1405,21 @@ pub async fn list_certificates(
                 ))
                 .bind(ca_id)
                 .bind(filter.expires_within_days.map(|d| d as i32))
-                .bind(MAX_LIST)
+                .bind(MAX_LIST + 1)
                 .fetch_all(&mut *c)
                 .await?;
+                let mut rows = rows;
+                let truncated = super::cap(&mut rows, MAX_LIST);
                 let now = OffsetDateTime::now_utc();
-                rows.iter().map(|r| certificate_of(r, now)).collect::<Result<Vec<_>, _>>()
+                let items = rows
+                    .iter()
+                    .map(|r| certificate_of(r, now))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok::<_, ApiError>((items, truncated))
             })
         })
         .await?;
-    Ok(Json(CertificateList { items }))
+    Ok(Json(CertificateList { items, truncated }))
 }
 
 #[utoipa::path(

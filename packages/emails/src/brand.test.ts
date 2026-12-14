@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { render } from "@react-email/components";
 import { createElement as h } from "react";
 import { describe, expect, it } from "vitest";
-import { Action, Eyebrow, LOGO_IMAGES, Layout, Paragraph, Title, brand } from "./brand.js";
+import { ACTION_DARK, Action, Eyebrow, LOGO_IMAGES, Layout, Paragraph, Title, brand } from "./brand.js";
 
 const tokens = readFileSync(new URL("../../../design-system/ui/styles/tokens.css", import.meta.url), "utf8");
 // The first block is light (:root), the [data-theme="dark"] block is dark.
@@ -32,15 +32,16 @@ describe("brand", () => {
     for (const img of LOGO_IMAGES) expect(html).toContain(`cid:${img.contentId}`);
     expect(html).toContain("Chakra Petch");
     expect(html).toContain("prefers-color-scheme: dark");
-    // The logo sits on a bar the Gmail apps can't recolour: a one-colour gradient as well as the colour.
-    expect(html).toContain(`linear-gradient(${brand.dark.background}, ${brand.dark.background})`);
+    // Only the wordmark on its white cover: no header bar around it. In dark the button is white, like the cover.
+    expect(html).not.toContain("linear-gradient");
+    expect(html).toContain(`.ls-action { background-color: ${ACTION_DARK} !important;`);
     expect(html).toContain(brand.dark.background);
     expect(html).toContain(brand.light.destructiveText);
     expect(html).toContain("Body &lt;b&gt;text&lt;/b&gt;");
     expect(html).toContain('href="https://console.example.test/#/access/agents"');
   });
 
-  it("ships the logo as one PNG", () => {
+  it("ships the logo as one PNG: the wordmark on its white cover", () => {
     for (const img of LOGO_IMAGES) expect(Buffer.from(img.content, "base64").subarray(1, 4).toString()).toBe("PNG");
     expect(LOGO_IMAGES.map((i) => i.contentId)).toEqual(["locksmith-logo"]);
   });

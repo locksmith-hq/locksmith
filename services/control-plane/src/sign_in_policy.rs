@@ -117,6 +117,19 @@ pub trait SignInPolicy: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// Whether the person an invite to `email` (lower case) in `org_id` is for may only sign in with the workspace's
+    /// single sign-on, so the invite page offers only that and no account by password or email code
+    /// (`POST /v1/invites/preview`, `sign_in`). Asked inside a transaction bound to `org_id`. `false` in the open
+    /// build. A hint for the page only: sign-in itself is still decided by [`SignInPolicy::verdict`].
+    fn invite_needs_single_sign_on<'a>(
+        &'a self,
+        _c: &'a mut PgConnection,
+        _org_id: Uuid,
+        _email: &'a str,
+    ) -> PolicyFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// What the policy vouches for about `identity` in `org_id` ([`Admit`]). Asked only for an identity
     /// [`SignInPolicy::links_by_email`] refused, so never in the open build, inside a transaction bound to `org_id`:
     /// - on a self-hosted install, at a new identity's first sign-in, for the install's workspace (`invite` and
@@ -146,7 +159,14 @@ pub async fn resolve(
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
     let policy: Arc<dyn SignInPolicy> = state.sign_in_policy();
-    let user = users::resolve_linking(state.db(), identity, admission, policy.clone()).await?;
+    let user = users::resolve_linking(
+        state.db(),
+        identity,
+        admission,
+        policy.clone(),
+        state.project_access(),
+    )
+    .await?;
     policy.signed_in(state.db(), identity, &user).await?;
     Ok(user)
 }

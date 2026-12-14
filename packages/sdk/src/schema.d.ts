@@ -175,26 +175,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/internal/v1/audit/human-events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Append a human sign-in, sign-out or personal-org event (NestJS API only)
-         * @description Appends `auth.sign_in`, `auth.sign_out` or `org.personal_created` for a user to the org's audit ledger, built by the same constructors the control plane uses itself. The issuer is a bare host; a port, path, query, userinfo or placeholder is a `400`, as are unknown fields and kinds.
-         */
-        post: operations["append_human_audit_event"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/internal/v1/environments/{environment_id}/reseal-key": {
         parameters: {
             query?: never;
@@ -246,6 +226,23 @@ export interface paths {
         put?: never;
         /** Decide an agent's access to a server's tools (gateway only) */
         post: operations["decide_mcp_tools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/gateway/mcp-servers/{server_id}/link-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report how agents' calls to a server went (gateway only) */
+        post: operations["report_mcp_link"];
         delete?: never;
         options?: never;
         head?: never;
@@ -338,6 +335,23 @@ export interface paths {
          * @description Rotates a key whose schedule is due first, so a scheduled rotation needs no job. Versions come only when the key is enabled and the agent holds an unexpired grant.
          */
         get: operations["get_internal_kms_key_material"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/mcp-checks/{check_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An MCP server about to be connected, for the gateway to try first (gateway only) */
+        get: operations["get_mcp_server_check"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1440,6 +1454,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp-registry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Remote servers from the MCP Registry
+         * @description The MCP Registry's remote servers the API mirrors once a day, by title. Empty when the mirror is off or has not run.
+         */
+        get: operations["list_mcp_registry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-rules": {
         parameters: {
             query?: never;
@@ -1475,6 +1509,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp-servers/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try an MCP server's address before connecting it
+         * @description Owners and admins. The gateway tries the URL with no credential: the answer says whether the server needs no sign-in (with its tools), a key or an OAuth sign-in, and what the curated directory or the MCP Registry knows about that URL. Nothing is saved but the audited try. A URL that cannot be reached is a `422` with the reason.
+         */
+        post: operations["probe_mcp_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-servers/{server_id}": {
         parameters: {
             query?: never;
@@ -1494,6 +1548,23 @@ export interface paths {
         patch: operations["update_mcp_server"];
         trace?: never;
     };
+    "/v1/mcp-servers/{server_id}/access-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview what a change to a server's access would do */
+        post: operations["preview_mcp_access"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-servers/{server_id}/check": {
         parameters: {
             query?: never;
@@ -1505,6 +1576,23 @@ export interface paths {
         get: operations["check_mcp_access"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/connection-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check an MCP server's connection now */
+        post: operations["check_mcp_server_connection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1540,7 +1628,7 @@ export interface paths {
         put?: never;
         /**
          * Add an access rule
-         * @description Owners, admins and the server's stewards add any rule; a project's admins add rules for their project up to the server's `project_grant_max` (and any deny); a member adds deny or approve rules for an agent they connected. A group subject is part of the Team plan.
+         * @description Owners, admins and the server's stewards add any rule; a project's admins add rules for their project up to the server's `project_grant_max` (and any deny); a member adds deny or approve rules for an agent they connected. A group subject is part of the Team plan; an `approve` rule, which waits for a person to approve each call, is part of the Enterprise plan.
          */
         post: operations["create_mcp_rule"];
         delete?: never;
@@ -1708,6 +1796,24 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/me/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the caller's Locksmith Setup in this workspace */
+        get: operations["get_my_setup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change the caller's Locksmith Setup in this workspace */
+        patch: operations["patch_my_setup"];
         trace?: never;
     };
     "/v1/me/sign-in-code": {
@@ -2109,6 +2215,23 @@ export interface paths {
         get: operations["get_org_icon"];
         /** Set or clear the bound org's icon */
         put: operations["set_org_icon"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/current/invite-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find users to invite */
+        get: operations["list_invite_candidates"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2753,6 +2876,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/usages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What uses a secret, so deleting it can be confirmed knowingly */
+        get: operations["list_secret_usages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/versions": {
         parameters: {
             query?: never;
@@ -3046,6 +3186,14 @@ export interface components {
             org_id: string;
             role: components["schemas"]["OrgRole"];
         };
+        /** @description One agent's answer on one tool that the change would move. */
+        AccessChange: {
+            after: components["schemas"]["McpToolDecision"];
+            agent_id: string;
+            agent_name: string;
+            before: components["schemas"]["McpToolDecision"];
+            tool: string;
+        };
         AccessCheck: {
             /** @description Whether the agent sees the server at all. */
             reachable: boolean;
@@ -3082,6 +3230,8 @@ export interface components {
         };
         AccessGrantList: {
             items: components["schemas"]["AccessGrant"][];
+            /** @description More exist than one answer lists (at most 1000). */
+            truncated: boolean;
         };
         /** @description `PATCH` body: renew (a new end, or `null` for until removed) and/or change what it allows. */
         AccessGrantPatch: {
@@ -3099,6 +3249,31 @@ export interface components {
             reason: string;
             stops: string[];
         };
+        AccessPreview: {
+            /** @description How many agents would gain or lose anything. */
+            agents_changed: number;
+            /** @description How many agents were checked. */
+            agents_checked: number;
+            /** @description The answers that would move, agents by name then tools by name; at most 500. */
+            changes: components["schemas"]["AccessChange"][];
+            /** @description The workspace has more agents, or more changes, than were checked or listed. */
+            truncated: boolean;
+            /**
+             * @description Exceptions that, after the change, decide nothing differently from what agents would get without them: the
+             *     defaults or a broader exception already give the same. Worth a look, never removed by themselves. `null` when
+             *     the server has too many rules, tools and agents to work it out in one answer.
+             */
+            unchanged_by: string[] | null;
+        };
+        /**
+         * @description A change to try before saving it: new defaults, an exception to add, an exception to remove, or any mix. Leave all
+         *     out to see only which exceptions change nothing today.
+         */
+        AccessPreviewRequest: {
+            add_rule?: components["schemas"]["NewMcpRuleBody"] | null;
+            default_access?: components["schemas"]["McpDefaultAccess"] | null;
+            remove_rule_id?: string | null;
+        };
         /** @description One unexpired grant, as the gateway needs it. Ids, a name and a mode: never a value. */
         ActiveGrant: {
             /**
@@ -3107,6 +3282,7 @@ export interface components {
              *     secret has no version yet.
              */
             current_version?: number | null;
+            environment_name: string;
             /**
              * Format: date-time
              * @description `null` when the grant does not expire. The gateway must still refuse it at or after this
@@ -3116,6 +3292,8 @@ export interface components {
             /** Format: uuid */
             grant_id: string;
             mode: components["schemas"]["GrantMode"];
+            /** @description The secret's project and environment, by name, so two keys with one name can be told apart. */
+            project_name: string;
             scope?: components["schemas"]["GrantScope"] | null;
             /** Format: uuid */
             secret_id: string;
@@ -3701,8 +3879,15 @@ export interface components {
          * @enum {string}
          */
         BlockDuration: "1h" | "24h" | "indefinite";
+        /**
+         * @description The directory's groups, in the order the console lists them.
+         * @enum {string}
+         */
+        Category: "developer_tools" | "data_and_analytics" | "payments" | "productivity" | "ai_and_automation";
         CertificateList: {
             items: components["schemas"]["IssuedCertificate"][];
+            /** @description More exist than one answer lists (at most 500). */
+            truncated: boolean;
         };
         /** @description The names a certificate is for. */
         CertificateNames: {
@@ -3759,6 +3944,8 @@ export interface components {
         };
         ConnectionList: {
             items: components["schemas"]["Connection"][];
+            /** @description More exist than one answer lists (at most 500). */
+            truncated: boolean;
         };
         /** @description Only the fields given change; `config` and `credentials` are replaced as a whole. */
         ConnectionUpdate: {
@@ -3967,11 +4154,6 @@ export interface components {
             /** @description What it stops: `changes`, `agents`, `relay`, or a name a feature checks. */
             stops: string[];
         };
-        /**
-         * @description The kind of a human audit event NestJS appends for a sign-in flow.
-         * @enum {string}
-         */
-        HumanEventKind: "auth.sign_in" | "auth.sign_out" | "org.personal_created";
         /** @description The running version and the newest release after it. */
         InstallUpdate: {
             /**
@@ -4006,13 +4188,23 @@ export interface components {
             email: string;
             /** Format: date-time */
             expires_at: string;
+            /** @description The groups (public ids) the user joins when they accept; a group deleted since is left out. */
+            groups: string[];
             /** @description The invite's public id (`inv_` and 14 characters). */
             id: string;
             /** @description Public id of the user who sent it; null once they are no longer a member of the org. */
             invited_by: string | null;
+            /** @description The project roles the user gets when they accept; a project deleted since is left out. */
+            projects: components["schemas"]["InviteProject"][];
             /** Format: date-time */
             revoked_at: string | null;
             role: components["schemas"]["OrgRole"];
+        };
+        /** @description A user an invite search found. */
+        InviteCandidate: {
+            email: string;
+            /** @description The user's display name, when they set one. */
+            name?: string | null;
         };
         /**
          * @description The create response: the only place the invite token is ever returned (T6 decision 3). No
@@ -4037,9 +4229,21 @@ export interface components {
             email: string;
             /** @description The role the invite gives. */
             role: components["schemas"]["OrgRole"];
+            sign_in?: components["schemas"]["InviteSignIn"] | null;
             /** @description The name of the workspace the invite is to, as the invite email names it. */
             workspace: string;
         };
+        /** @description A role on one project that an invite gives. */
+        InviteProject: {
+            /** @description The project's public id. */
+            project_id: string;
+            role: components["schemas"]["ProjectRole"];
+        };
+        /**
+         * @description The only way an invited person may sign in, when the workspace allows just one.
+         * @enum {string}
+         */
+        InviteSignIn: "single_sign_on";
         /** @description A certificate an authority issued. */
         IssuedCertificate: {
             ca_id: string;
@@ -4108,7 +4312,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "notification.test";
         /** @description An agent's right to use a key. */
         KmsGrant: {
             agent_id: string;
@@ -4186,6 +4390,8 @@ export interface components {
         };
         KmsKeyList: {
             items: components["schemas"]["KmsKey"][];
+            /** @description More exist than one answer lists (at most 1000). */
+            truncated: boolean;
         };
         /** @description What the gateway needs to run an agent's operation on a key. */
         KmsKeyMaterial: {
@@ -4328,6 +4534,31 @@ export interface components {
             /** Format: int64 */
             workload_identities: number | null;
         };
+        /**
+         * @description Why an agent could not reach a server: the gateway's reasons that say the server cannot be reached, never one
+         *     tool's error, a refused credential or a status below 499.
+         * @enum {string}
+         */
+        LinkFailure: "upstream_unreachable" | "upstream_timeout" | "upstream_unavailable";
+        /** @description What the gateway counted of agents' calls to a server since its last report. */
+        LinkReport: {
+            /**
+             * Format: uuid
+             * @description The last agent whose call was counted.
+             */
+            agent_id: string;
+            /**
+             * Format: int32
+             * @description Calls that could not reach the server.
+             */
+            failures: number;
+            reason?: components["schemas"]["LinkFailure"] | null;
+            /**
+             * Format: int32
+             * @description Calls that worked.
+             */
+            successes: number;
+        };
         /** @description How the user signed in, for display. */
         LoginMethod: {
             /**
@@ -4367,12 +4598,18 @@ export interface components {
             auth: components["schemas"]["ServerAuth"];
             /** @description What `catalog_key` names when a server is connected from this entry. */
             catalog_key: string;
+            category: components["schemas"]["Category"];
             credential_hint: string;
             display_name: string;
             docs_url: string;
             header: string | null;
+            /** @description Listed but not connectable yet: the server signs in only with OAuth. */
+            oauth_only: boolean;
+            publisher: string;
+            summary: string;
             template: string | null;
             url: string;
+            website_url: string;
         };
         /** @description A client that signed in to an MCP server. Never carries a token. */
         McpClient: {
@@ -4394,6 +4631,21 @@ export interface components {
              */
             revoked_at?: string | null;
         };
+        /**
+         * @description A server's defaults: what user agents and service agents get on a tool no exception covers. `Defaults::default()`
+         *     hides everything: no access until an admin opens it.
+         */
+        McpDefaultAccess: {
+            /** @description Agents that run for the workspace with no person behind them. */
+            service_agents: components["schemas"]["McpTierDefaults"];
+            /** @description Agents a person connected (Claude Code, Cursor and the like). */
+            user_agents: components["schemas"]["McpTierDefaults"];
+        };
+        /**
+         * @description What a server's default gives a tool no exception covers.
+         * @enum {string}
+         */
+        McpDefaultEffect: "allow" | "approve" | "hide";
         /**
          * @description Which MCP server a tool or client belongs to.
          * @enum {string}
@@ -4427,6 +4679,63 @@ export interface components {
             reachable: boolean;
             server_id: string;
         };
+        McpProbe: {
+            /** @description The curated directory's entry for this URL: connect it with this `catalog_key`. */
+            catalog_key: string | null;
+            /** @description A name to show, from the directory, the registry or the host. */
+            display_name: string;
+            registry: components["schemas"]["McpRegistryServer"] | null;
+            sign_in: components["schemas"]["McpSignIn"];
+            /** @description A free slug made from that name. */
+            slug: string;
+            /** @description The tools it listed when it needs no sign-in; empty otherwise. */
+            tools: components["schemas"]["McpProbeTool"][];
+            url: string;
+        };
+        McpProbeRequest: {
+            /** @description The server's streamable HTTP endpoint, `https` only. */
+            url: string;
+        };
+        /** @description A tool an open server listed. */
+        McpProbeTool: {
+            description: string | null;
+            destructive_hint: boolean | null;
+            name: string;
+            read_only_hint: boolean | null;
+            title: string | null;
+        };
+        McpRegistryList: {
+            items: components["schemas"]["McpRegistryServer"][];
+            /**
+             * Format: date-time
+             * @description When the mirror last read the registry; `null` before its first run or when it is off.
+             */
+            mirrored_at: string | null;
+        };
+        /** @description One server from the MCP Registry. Its text is the registry's, shown as text. */
+        McpRegistryServer: {
+            description: string;
+            /** @description The header it asks for, when it asks for one. */
+            header: string | null;
+            /** @description What the registry says to put in the header. */
+            header_hint: string | null;
+            /** @description Whether that header holds a credential, such as an API key. */
+            header_is_credential: boolean;
+            /** @description Its logo as a data URL (PNG, JPEG or WebP, checked by the API), or `null`. */
+            icon: string | null;
+            /** @description The directory's id for it. */
+            listing_id: string;
+            /** @description The registry name, such as `com.example/notes`. */
+            name: string;
+            /** @description Who published it: the GitHub account of an `io.github.*` name, else its domain. */
+            publisher: string;
+            repository_url: string | null;
+            title: string;
+            /** @description Its streamable HTTP endpoint. */
+            url: string;
+            version: string;
+            website_url: string | null;
+        };
         McpRule: {
             /** Format: date-time */
             created_at: string;
@@ -4434,6 +4743,11 @@ export interface components {
             effect: components["schemas"]["RuleEffect"];
             /** Format: date-time */
             expires_at: string | null;
+            /**
+             * @description A deny that wins over every other rule. A deny that is not one is an exception like any other: a more specific
+             *     allow carves tools out of it.
+             */
+            guardrail: boolean;
             id: string;
             reason: string | null;
             risk_max: components["schemas"]["RuleRisk"] | null;
@@ -4451,9 +4765,34 @@ export interface components {
             auth: components["schemas"]["ServerAuth"];
             /** @description The catalog entry it came from; `null` for a custom server. */
             catalog_key: string | null;
+            /** @description What the last check found wrong, in words for the console; `null` when it worked or never ran. */
+            check_problem: string | null;
+            /**
+             * Format: date-time
+             * @description When the gateway last checked it (Connect, Check now, the daily re-check, an agent listing its tools, or
+             *     agents' calls that worked again or kept failing).
+             */
+            checked_at: string | null;
             /** Format: date-time */
             created_at: string;
             created_by: string | null;
+            /**
+             * @description The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is
+             *     neither an owner, an admin nor one of the server's stewards, so they only see what the server offers.
+             */
+            credential_hidden: boolean;
+            /**
+             * @description What agents get on a tool no exception covers, by kind of agent and tool risk. Exceptions (the server's rules)
+             *     are absolute: changing a default never changes what an exception gives.
+             */
+            default_access: components["schemas"]["McpDefaultAccess"];
+            /**
+             * Format: date-time
+             * @description When the server became disconnected: agents with access kept failing to reach it (at least 3 failed calls over
+             *     at least a minute, at least half the calls). `null` while it works; a failed Check now alone never sets it.
+             *     Owners and admins are told at that time.
+             */
+            disconnected_at: string | null;
             display_name: string;
             enabled: boolean;
             header: string | null;
@@ -4475,6 +4814,8 @@ export interface components {
             secret_version: number | null;
             /** @description Unique in the org; the gateway serves the server at `/mcp/upstream/{slug}`. */
             slug: string;
+            /** @description Whether the gateway can serve it now, from the last check and the server's settings. */
+            status: components["schemas"]["ServerStatus"];
             /** @description The group whose members run this server day to day (paid build). */
             steward_group_id: string | null;
             /** @description Holds `{secret}` once; never the secret. */
@@ -4490,6 +4831,22 @@ export interface components {
             server: components["schemas"]["McpServerRef"];
             tools: components["schemas"]["ToolAnswer"][];
         };
+        /**
+         * @description The MCP server an owner or admin is connecting, for the gateway to try before it is saved. Ids, the address and
+         *     the header shape only: never the secret.
+         */
+        McpServerCheck: {
+            /** Format: uuid */
+            check_id: string;
+            header: string | null;
+            /** Format: uuid */
+            secret_id: string | null;
+            /** @description Holds `{secret}` once; never the secret. */
+            template: string | null;
+            url: string;
+            /** Format: int32 */
+            version: number | null;
+        };
         /** @description Set or remove a custom server's logo. */
         McpServerIcon: {
             /** @description A base64 PNG, JPEG or WebP data URL of at most 64 KB; `null` removes it. */
@@ -4501,6 +4858,7 @@ export interface components {
         /** @description Fields to change. The URL and the credential are for owners and admins; a steward may change `enabled`. */
         McpServerPatch: {
             credential?: components["schemas"]["ServerCredential"] | null;
+            default_access?: components["schemas"]["McpDefaultAccess"] | null;
             display_name?: string | null;
             enabled?: boolean | null;
             project_grant_max?: components["schemas"]["GrantMax"] | null;
@@ -4517,6 +4875,17 @@ export interface components {
             /** @description On, and holding its secret when it needs one. */
             serving: boolean;
             slug: string;
+        };
+        /**
+         * @description How the server signs agents in, as the try found it.
+         * @enum {string}
+         */
+        McpSignIn: "none" | "key" | "oauth";
+        /** @description A default for each reviewed risk. A tool nobody reviewed is always hidden by default. */
+        McpTierDefaults: {
+            destructive: components["schemas"]["McpDefaultEffect"];
+            read: components["schemas"]["McpDefaultEffect"];
+            write: components["schemas"]["McpDefaultEffect"];
         };
         McpTool: {
             /**
@@ -4601,7 +4970,7 @@ export interface components {
          *     (phase `outcome`, outcome `error`; the gateway's hop error slugs).
          * @enum {string}
          */
-        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_timeout" | "redaction_failed" | "internal";
+        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "upstream_unavailable" | "redaction_failed" | "internal";
         /** @description The signed-in user's profile. */
         Me: {
             /** @description The user asks for a code by email at every sign-in (`PUT /v1/me/sign-in-code/setting`). */
@@ -4877,26 +5246,16 @@ export interface components {
             /** @description `changes`, `agents`, `relay`, or a name a feature checks. */
             stops: string[];
         };
-        /**
-         * @description One human audit event. A kind, the user and the issuer host only: no subject, email, token
-         *     or claim text can reach the ledger.
-         */
-        NewHumanEvent: {
-            /**
-             * @description The identity provider's host name or IP literal; no scheme, port, path, query or
-             *     userinfo.
-             */
-            issuer: string;
-            kind: components["schemas"]["HumanEventKind"];
-            /**
-             * Format: uuid
-             * @description The human the event is about (the event's actor).
-             */
-            user_id: string;
-        };
         NewInvite: {
             /** @description Trimmed and lower-cased before it is checked: an invite is bound to that exact form. */
             email: string;
+            /**
+             * @description Groups (public ids) the user joins when they accept. Needs groups and project roles in the plan and the build;
+             *     otherwise a non-empty list is refused.
+             */
+            groups?: string[];
+            /** @description Roles on single projects the user gets when they accept, one per project. Same condition as `groups`. */
+            projects?: components["schemas"]["InviteProject"][];
             role: components["schemas"]["OrgRole"];
         };
         NewKmsGrant: {
@@ -4963,6 +5322,12 @@ export interface components {
             effect: components["schemas"]["RuleEffect"];
             /** Format: date-time */
             expires_at?: string | null;
+            /**
+             * @description For a `deny` only, and `true` when left out: the deny wins over every other rule. `false` makes it an exception
+             *     like any other, so a more specific allow can carve a tool out of it; only owners, admins and the server's
+             *     stewards write such a deny.
+             */
+            guardrail?: boolean | null;
             reason?: string | null;
             risk_max?: components["schemas"]["RuleRisk"] | null;
             /** @description Required for `user`, `group`, `project` and `agent`: the person, group, project or agent's id. */
@@ -4976,6 +5341,7 @@ export interface components {
             /** @description A catalog entry: its URL and credential shape are used. Leave out for a custom server. */
             catalog_key?: string | null;
             credential: components["schemas"]["ServerCredential"];
+            default_access?: components["schemas"]["McpDefaultAccess"] | null;
             display_name: string;
             /** @description Defaults to `true`. */
             enabled?: boolean | null;
@@ -5501,10 +5867,14 @@ export interface components {
                 email: string;
                 /** Format: date-time */
                 expires_at: string;
+                /** @description The groups (public ids) the user joins when they accept; a group deleted since is left out. */
+                groups: string[];
                 /** @description The invite's public id (`inv_` and 14 characters). */
                 id: string;
                 /** @description Public id of the user who sent it; null once they are no longer a member of the org. */
                 invited_by: string | null;
+                /** @description The project roles the user gets when they accept; a project deleted since is left out. */
+                projects: components["schemas"]["InviteProject"][];
                 /** Format: date-time */
                 revoked_at: string | null;
                 role: components["schemas"]["OrgRole"];
@@ -5718,6 +6088,21 @@ export interface components {
         };
         PatchMember: {
             role: components["schemas"]["OrgRole"];
+        };
+        /** @description What to change. Step and tour ids are added to what is kept, never removed, so two devices never undo each other. */
+        PatchSetup: {
+            /** @description `true` records the first time the caller opened the audit log; later calls keep that time. */
+            audit_opened?: boolean | null;
+            /** @description Step ids to add: lower-case letters, digits and `-`, up to 32 characters. */
+            celebrated?: string[] | null;
+            /**
+             * Format: int32
+             * @description 0 to 15.
+             */
+            chapter?: number | null;
+            panel?: components["schemas"]["SetupPanel"] | null;
+            /** @description Tour ids to add, spelled as step ids. */
+            tours?: string[] | null;
         };
         /**
          * @description The allow-listed payload (N1 decision 6). Adding a field is a reviewed act: a stored payload
@@ -6215,6 +6600,29 @@ export interface components {
              */
             version_count: number;
         };
+        SecretUsage: {
+            /** @description Whether it stops working (rather than just being removed) when the secret is deleted. */
+            breaks: boolean;
+            kind: components["schemas"]["SecretUsageKind"];
+            /** @description Its name, as the console shows it. */
+            name: string;
+            /**
+             * Format: int64
+             * @description How many uses of this kind there are in all, counted past the list's limit, so the console can say
+             *     "50 of 200".
+             */
+            of_kind: number;
+            /** @description The id of what uses it, for an MCP server or an integration, so the console can link to it. */
+            ref_id: string | null;
+        };
+        /**
+         * @description What a secret is used for. Deleting it breaks the first three kinds and removes the rest.
+         * @enum {string}
+         */
+        SecretUsageKind: "mcp_server" | "binding" | "integration" | "agent_grant" | "access_grant" | "share";
+        SecretUsages: {
+            items: components["schemas"]["SecretUsage"][];
+        };
         /** @description Metadata of one stored version. Never carries the value or any key material. */
         SecretVersion: {
             /** Format: date-time */
@@ -6231,9 +6639,11 @@ export interface components {
              */
             version: number;
         };
-        /** @description All versions of a secret, oldest first. */
+        /** @description A secret's versions, oldest first: every version, or the newest 1000 when `truncated`. */
         SecretVersionList: {
             items: components["schemas"]["SecretVersion"][];
+            /** @description The secret has more versions, older than these. */
+            truncated: boolean;
         };
         /**
          * @description The stored envelope of one secret version. Ciphertext and a wrapped data key only: never the
@@ -6284,6 +6694,11 @@ export interface components {
             template?: string | null;
         };
         /**
+         * @description A server's status in Smith MCP.
+         * @enum {string}
+         */
+        ServerStatus: "active" | "paused" | "needs_sign_in" | "failing" | "not_checked";
+        /**
          * @description Why a relayed Postgres session ended (`db.session.closed`).
          * @enum {string}
          */
@@ -6303,6 +6718,35 @@ export interface components {
             /** @description The workspace's public id: the caller owns it. */
             org_id: string;
         };
+        /**
+         * @description Whether the panel is open, folded into its pill, or turned off for this track.
+         * @enum {string}
+         */
+        SetupPanel: "open" | "folded" | "off";
+        /** @description The caller's Locksmith Setup in this workspace. A user who never changed it gets the defaults. */
+        SetupProgress: {
+            /**
+             * Format: date-time
+             * @description The first time the caller opened the audit log in this workspace.
+             */
+            audit_opened_at: string | null;
+            /** @description Step ids already shown done, so each tick animates once. */
+            celebrated: string[];
+            /**
+             * Format: int32
+             * @description The chapter the panel shows, counted from 0.
+             */
+            chapter: number;
+            panel: components["schemas"]["SetupPanel"];
+            /** @description Tour ids played to the end. */
+            tours: string[];
+            track: components["schemas"]["SetupTrack"];
+        };
+        /**
+         * @description Which walkthrough a user gets, from their role in the workspace.
+         * @enum {string}
+         */
+        SetupTrack: "workspace" | "member" | "viewer" | "personal";
         /** @description One share link, as its maker and the workspace's owners and admins see it. Never the link, its key or the value. */
         Share: {
             /** Format: date-time */
@@ -6487,6 +6931,8 @@ export interface components {
         };
         SyncList: {
             items: components["schemas"]["Sync"][];
+            /** @description More exist than one answer lists (at most 500). */
+            truncated: boolean;
         };
         /** @description How a sync names and writes entries on the other side. */
         SyncSettings: {
@@ -6546,7 +6992,10 @@ export interface components {
         ToolAnswer: {
             decision: components["schemas"]["McpToolDecision"];
             name: string;
-            /** @description Why a tool is hidden: `server_off`, `no_rule` or `denied`. */
+            /**
+             * @description Why: `default` when the server's default access decided an allowed or approved tool; for a hidden tool,
+             *     `server_off`, `no_rule` (no exception covers it and the default hides it) or `denied`.
+             */
             reason: string | null;
             /** @description The rule that decided; `null` when none did. */
             rule_id: string | null;
@@ -7157,96 +7606,6 @@ export interface operations {
             };
         };
     };
-    append_human_audit_event: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description The org the event belongs to */
-                "X-Locksmith-Org": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewHumanEvent"];
-            };
-        };
-        responses: {
-            /** @description Appended */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AppendedEvent"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Missing or invalid service token or org header */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Email verification required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Request body too large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unsupported media type */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A workspace hold stops this change; the detail says why */
-            423: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     get_reseal_key: {
         parameters: {
             query?: never;
@@ -7424,6 +7783,97 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DecisionsAnswer"];
                 };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    report_mcp_link: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkReport"];
+            };
+        };
+        responses: {
+            /** @description Recorded, or nothing to record */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {
@@ -7855,6 +8305,39 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    get_mcp_server_check: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Check id */
+                check_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address and credential shape to try */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerCheck"];
+                };
+            };
+            /** @description No such check waiting in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -12943,6 +13426,76 @@ export interface operations {
             };
         };
     };
+    list_mcp_registry: {
+        parameters: {
+            query?: {
+                /** @description Words to look for in the server's title, name or description. */
+                search?: string;
+                /** @description At most 100; default 30. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpRegistryList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_mcp_rules_across_servers: {
         parameters: {
             query?: {
@@ -13120,6 +13673,93 @@ export interface operations {
             };
             /** @description Email verification required */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    probe_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpProbe"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13380,6 +14020,96 @@ export interface operations {
             };
         };
     };
+    preview_mcp_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPreview"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     check_mcp_access: {
         parameters: {
             query: {
@@ -13424,6 +14154,92 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_mcp_server_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server with its new status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14432,6 +15248,149 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_my_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupProgress"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patch_my_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchSetup"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupProgress"];
                 };
             };
             /** @description Invalid request */
@@ -16412,6 +17371,74 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_invite_candidates: {
+        parameters: {
+            query?: {
+                /** @description Part of a name or email address, any case. Empty lists the first few. */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteCandidate"][];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20412,6 +21439,69 @@ export interface operations {
                 };
             };
             /** @description Service or key service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_secret_usages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description Environment id */
+                environment_id: string;
+                /** @description Secret id */
+                secret_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What would break or go first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretUsages"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

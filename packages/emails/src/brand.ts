@@ -6,9 +6,9 @@
 // Email clients take inline styles, which are the light theme. Dark mode is a <style> block for the clients that
 // honour prefers-color-scheme (Apple Mail, iOS, Outlook for Mac); the others show light, or invert it themselves.
 // The logo is sent inline with the email (cid: images), so it shows with no hosting and no remote-image prompt.
-// The logo (light letters, bright teal) sits on a dark header bar that no client recolours: its colour is a
-// one-colour linear-gradient as well as a background colour, and the Gmail apps, which darken or invert the HTML on
-// their own, leave background images alone. So one image reads the same in light and dark everywhere.
+// The logo is the full wordmark with its mark, as on the landing page, on its own white cover, with no header bar
+// around it. The cover is part of the picture, and no client recolours a picture, so the logo reads the same in light
+// and dark everywhere.
 import { Body, Button, Container, Head, Html, Img, Preview, Section, Text } from "@react-email/components";
 import { createElement as h, type CSSProperties, type ReactNode } from "react";
 import { ICON_SIZE, shieldPng } from "./icon.js";
@@ -99,8 +99,11 @@ const WEAK: Record<Tone, Key> = {
 };
 const TONES = Object.keys(TONE) as Tone[];
 
-// Light is inline; this block repaints for dark. `!important` beats the inline styles. The header bar needs no rule:
-// it is dark already.
+/** The button in dark mode: white, like the logo's cover. */
+export const ACTION_DARK = "#ffffff";
+
+// Light is inline; this block repaints for dark. `!important` beats the inline styles. The logo needs no rule: its
+// white cover is part of the picture. In dark the button turns white, to match the logo's cover.
 const DARK_CSS = `
 :root { color-scheme: light dark; supported-color-schemes: light dark; }
 @media (prefers-color-scheme: dark) {
@@ -113,7 +116,7 @@ const DARK_CSS = `
   ${TONES.map((t) => `.ls-tone-${t} { color: ${d[TONE[t]]} !important; }`).join("\n  ")}
   ${TONES.map((t) => `.ls-solid-${t} { background-color: ${d[SOLID[t]]} !important; border-color: ${d[SOLID[t]]} !important; }`).join("\n  ")}
   ${TONES.map((t) => `.ls-weak-${t} { background-color: ${d[WEAK[t]]} !important; }`).join("\n  ")}
-  .ls-action { background-color: ${d.primary} !important; color: ${d.primaryForeground} !important; }
+  .ls-action { background-color: ${ACTION_DARK} !important; color: ${d.primaryForeground} !important; }
   .ls-link { color: ${d.brandText} !important; }
 }`;
 
@@ -140,9 +143,6 @@ export interface LayoutProps {
   children?: ReactNode;
 }
 
-/** The header bar's colour: the console's dark page. */
-const BAR = d.background;
-
 export function Layout({ preview, tag, footer, children }: LayoutProps) {
   return h(
     Html,
@@ -168,27 +168,14 @@ export function Layout({ preview, tag, footer, children }: LayoutProps) {
         h(
           Section,
           { style: { padding: "0 0 12px" } },
-          // The bar: the gradient keeps it dark where a client recolours background colours (the Gmail apps), and the
-          // colour and bgcolor cover the clients without background images (Outlook for Windows).
-          h(
-            Section,
-            {
-              bgcolor: BAR,
-              style: {
-                backgroundColor: BAR,
-                backgroundImage: `linear-gradient(${BAR}, ${BAR})`,
-                borderRadius: 6,
-                padding: "16px 20px",
-              },
-            } as Record<string, unknown>,
-            h(Img, {
-              src: "cid:locksmith-logo",
-              width: LOGO.width,
-              height: LOGO.height,
-              alt: "Locksmith",
-              style: { display: "block", border: 0 },
-            }),
-          ),
+          // Only the wordmark on its white cover: no bar, so nothing around it can be recoloured.
+          h(Img, {
+            src: "cid:locksmith-logo",
+            width: LOGO.width,
+            height: LOGO.height,
+            alt: "Locksmith",
+            style: { display: "block", border: 0 },
+          }),
           tag
             ? h(
                 Text,

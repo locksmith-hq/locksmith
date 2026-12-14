@@ -661,7 +661,8 @@ pub fn hex_sha256(data: &[u8]) -> String {
     hex(digest::digest(&digest::SHA256, data).as_ref())
 }
 
-fn hex(b: &[u8]) -> String {
+/// Lower-case hex (the crate's one hex encoder).
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter()
         .fold(String::with_capacity(b.len() * 2), |mut s, x| {
             let _ = write!(s, "{x:02x}");

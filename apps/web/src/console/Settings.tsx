@@ -19,6 +19,7 @@ import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, 
 import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
 import { paid } from "./paid";
 import { HoldsCard } from "./HoldsCard";
+import { DocsLink } from "./docs";
 import type { WorkspaceHold } from "@locksmith/control-plane-client";
 import "./settings.css";
 
@@ -309,7 +310,7 @@ export function Settings({
 
       {tab === "sign-in" && (
         <>
-          <Head title="Sign-in" sub="How users sign in to this workspace." />
+          <Head title="Authentication" sub="Sign-in methods and two-factor authentication (2FA) for this workspace." />
           <Card variant="panel" className="panel block" role="region" aria-label="Sign-in methods">
             {fixed && (
               <p className="text-muted-foreground">
@@ -319,20 +320,21 @@ export function Settings({
               </p>
             )}
             {!fixed && anyLocked && (
-              <p className="text-muted-foreground">Only owners turn the code off or let a sign-in method back in.</p>
+              <p className="text-muted-foreground">Only owners turn 2FA off or let a sign-in method back in.</p>
             )}
             <SettingRow title="Email and password">{toggle("password", "Allow email and password")}</SettingRow>
             {offered("google") && <SettingRow title="Google">{toggle("google", "Allow Google sign-in")}</SettingRow>}
             {offered("github") && <SettingRow title="GitHub">{toggle("github", "Allow GitHub sign-in")}</SettingRow>}
             <SettingRow
-              title="Require a code by email"
+              title="Require two-factor authentication (2FA)"
+              badge={<DocsLink topic="sign-in" />}
               about={
                 r.canSend
-                  ? "After signing in, everyone enters a 6-digit code we email them, whichever way they signed in."
-                  : "This Locksmith cannot send email, so it cannot require a code. Set up email first."
+                  ? "After signing in, everyone enters a 6-digit code sent to their email, whichever sign-in method they used."
+                  : "This Locksmith cannot send email, so it cannot require 2FA by email code. Set up email first."
               }
             >
-              {toggle("emailCode", "Require a code by email", !r.canSend && !s.emailCode)}
+              {toggle("emailCode", "Require 2FA", !r.canSend && !s.emailCode)}
             </SettingRow>
             {noSignIn && (
               <Alert variant="destructive">
@@ -349,8 +351,12 @@ export function Settings({
           <Card variant="panel" className="panel block" role="region" aria-label="Single sign-on">
             <SettingRow
               title="Identity provider"
-              about="OIDC or SAML, such as Okta, Microsoft Entra ID or Google Workspace."
-              badge={<GateBadge feature="sso" />}
+              about="An OpenID Connect (OIDC) provider, such as Okta, Microsoft Entra ID or Google Workspace."
+              badge={
+                <>
+                  <GateBadge feature="sso" /> <DocsLink topic="sso" />
+                </>
+              }
             >
               <Paid feature="sso" action="Set up" />
             </SettingRow>
@@ -360,12 +366,16 @@ export function Settings({
 
       {tab === "scim" && (
         <>
-          <Head title="User provisioning" sub={FEATURES.scim.about} />
-          <Card variant="panel" className="panel block" role="region" aria-label="User provisioning">
+          <Head title="SCIM provisioning" sub={FEATURES.scim.about} />
+          <Card variant="panel" className="panel block" role="region" aria-label="SCIM provisioning">
             <SettingRow
               title="SCIM"
               about="The SCIM 2.0 address and token your identity provider uses."
-              badge={<GateBadge feature="scim" />}
+              badge={
+                <>
+                  <GateBadge feature="scim" /> <DocsLink topic="scim" />
+                </>
+              }
             >
               <Paid feature="scim" action="Set up" />
             </SettingRow>
@@ -388,7 +398,11 @@ export function Settings({
             <SettingRow
               title="Audit streaming"
               about={FEATURES.streaming.about}
-              badge={<GateBadge feature="streaming" />}
+              badge={
+                <>
+                  <GateBadge feature="streaming" /> <DocsLink topic="audit" />
+                </>
+              }
             >
               <Paid feature="streaming" action="Set up" />
             </SettingRow>

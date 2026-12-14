@@ -64,6 +64,10 @@ export type OrgRole = OrgMembership["role"];
 /** One member of the bound org. */
 export type Member = Items<"/v1/orgs/current/members">;
 export type MemberDetail = components["schemas"]["MemberDetail"];
+/** A user an invite search found: someone the caller shares another workspace with, or an expired invite's address. */
+export type InviteCandidate = components["schemas"]["InviteCandidate"];
+/** What an invite gives besides its role: groups (public ids) and roles on single projects. */
+export type InviteAccess = Pick<components["schemas"]["NewInvite"], "groups" | "projects">;
 /** An invite as listed: never its token. */
 export type Invite = Items<"/v1/orgs/current/invites">;
 type Json<R> = R extends { content: { "application/json": infer T } } ? T : never;
@@ -149,6 +153,7 @@ export type GatewayBindingUpdate = NonNullable<
   paths["/v1/gateway-bindings/{binding_id}"]["put"]["requestBody"]
 >["content"]["application/json"];
 export type Secret = components["schemas"]["Secret"];
+export type SecretUsage = components["schemas"]["SecretUsage"];
 export type SecretVersion = components["schemas"]["SecretVersion"];
 /** An environment's seal key: public half and the core's signature. Check it before sealing to it. */
 export type SealKey = Json<
@@ -168,6 +173,8 @@ export type McpToolSetting = components["schemas"]["McpToolSetting"];
 export type McpClient = components["schemas"]["McpClient"];
 /** A server the org can connect from the catalog: its URL and credential shape. */
 export type McpCatalogEntry = components["schemas"]["McpCatalogEntry"];
+export type McpRegistryServer = components["schemas"]["McpRegistryServer"];
+export type McpProbe = components["schemas"]["McpProbe"];
 /** An upstream MCP server the org connected. Its credential names a secret, never a value. */
 export type McpServer = components["schemas"]["McpServer"];
 export type NewMcpServer = components["schemas"]["NewMcpServer"];
@@ -182,6 +189,10 @@ export type McpRule = components["schemas"]["McpRule"];
 export type NewMcpRule = components["schemas"]["NewMcpRuleBody"];
 /** What one agent gets on each of a server's tools. */
 export type McpAccessCheck = components["schemas"]["AccessCheck"];
+export type McpDefaultAccess = components["schemas"]["McpDefaultAccess"];
+export type McpDefaultEffect = components["schemas"]["McpDefaultEffect"];
+export type McpAccessPreviewRequest = components["schemas"]["AccessPreviewRequest"];
+export type McpAccessPreview = components["schemas"]["AccessPreview"];
 /** One tool's answer in an access check: allow, approve (held for a person) or hide. */
 export type McpToolAnswer = components["schemas"]["ToolAnswer"];
 /** What one agent gets on every MCP server. */
@@ -381,9 +392,14 @@ export interface Client {
   ): Promise<AgentBlock>;
   /** Ends the block on a person's agents. */
   unblockMemberAgents(userId: string): Promise<AgentBlock>;
-  /** Invites an address. No email is sent: pass the returned `token` on yourself; it is shown this once. */
-  createInvite(email: string, role: OrgRole): Promise<InviteCreated>;
+  /**
+   * Invites an address. Pass the returned `token` on yourself (it is shown this once) unless `emailed` says the server
+   * sent it. `access` gives groups and project roles on accept, where the build and plan have them.
+   */
+  createInvite(email: string, role: OrgRole, access?: InviteAccess): Promise<InviteCreated>;
   listInvites(): Promise<Invite[]>;
+  /** Users to invite whose name or email contains `q`: people the caller shares another workspace with, and lapsed invites. */
+  findInviteCandidates(q: string): Promise<InviteCandidate[]>;
   revokeInvite(id: string): Promise<void>;
   /** Joins the inviting org. The token goes in the body; any failure is the same 404. */
   acceptInvite(token: string): Promise<AcceptedInvite>;
@@ -484,6 +500,8 @@ export interface Client {
   listSecretVersions(projectId: string, envId: string, secretId: string): Promise<SecretVersion[]>;
   createSecret(projectId: string, envId: string, body: NewSecret): Promise<Secret>;
   deleteSecret(projectId: string, envId: string, secretId: string): Promise<void>;
+  /** What uses a secret (MCP servers, bindings, integrations, grants, shares), to confirm a delete knowingly. */
+  listSecretUsages(projectId: string, envId: string, secretId: string): Promise<SecretUsage[]>;
   getSealKey(projectId: string, envId: string): Promise<SealKey>;
   createSealedVersion(
     projectId: string,
@@ -502,12 +520,18 @@ export interface Client {
   listMcpClients(): Promise<McpClient[]>;
   /** The servers the org can connect in a few clicks. */
   listMcpCatalog(): Promise<McpCatalogEntry[]>;
+  /** Remote servers from the MCP Registry the API mirrors, matching `search`. */
+  listMcpRegistry(search?: string): Promise<McpRegistryServer[]>;
   /** The org's MCP servers. */
   listMcpServers(): Promise<McpServer[]>;
   getMcpServer(serverId: string): Promise<McpServer>;
   /** Owners and admins. */
   createMcpServer(body: NewMcpServer): Promise<McpServer>;
   updateMcpServer(serverId: string, body: McpServerPatch): Promise<McpServer>;
+  /** Owners, admins and the server's stewards: the gateway checks the server now; returns it with its new status. */
+  checkMcpServerConnection(serverId: string): Promise<McpServer>;
+  /** Owners and admins: the gateway tries an address with no credential and says how the server signs in. */
+  probeMcpServer(url: string): Promise<McpProbe>;
   /** A custom server's logo: a PNG, JPEG or WebP data URL, or `null` to remove it. Owners and admins only. */
   setMcpServerIcon(serverId: string, icon: string | null): Promise<McpServer>;
   deleteMcpServer(serverId: string): Promise<void>;
@@ -519,6 +543,8 @@ export interface Client {
   deleteMcpRule(serverId: string, ruleId: string): Promise<void>;
   /** What one agent would get on each of the server's tools now. */
   checkMcpAccess(serverId: string, agentId: string): Promise<McpAccessCheck>;
+  /** What a change to a server's defaults or exceptions would do to every agent, before it is saved. */
+  previewMcpAccess(serverId: string, body: McpAccessPreviewRequest): Promise<McpAccessPreview>;
   /** What one agent gets on every server: its own people, a project's people and admins may look. */
   getAgentMcpAccess(agentId: string): Promise<AgentMcpAccess>;
   /** Agents by servers, for every agent (owners and admins), a project's agents, or the caller's own. */
@@ -696,8 +722,11 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       run(c.PUT("/v1/orgs/current/members/{user_id}/agent-block", { params: { path: { user_id } }, body: end })),
     unblockMemberAgents: (user_id) =>
       run(c.DELETE("/v1/orgs/current/members/{user_id}/agent-block", { params: { path: { user_id } } })),
-    createInvite: (email, role) => run(c.POST("/v1/orgs/current/invites", { body: { email, role } })),
+    createInvite: (email, role, access) =>
+      run(c.POST("/v1/orgs/current/invites", { body: { email, role, ...access } })),
     listInvites: () => all((cursor) => run(c.GET("/v1/orgs/current/invites", { params: { query: q(cursor) } }))),
+    findInviteCandidates: (text) =>
+      run(c.GET("/v1/orgs/current/invite-candidates", { params: { query: { q: text } } })),
     revokeInvite: (invite_id) =>
       run(c.DELETE("/v1/orgs/current/invites/{invite_id}", { params: { path: { invite_id } } })),
     acceptInvite: (token) => run(c.POST("/v1/invites/accept", { body: { token } })),
@@ -855,6 +884,14 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
           params: { path: { project_id, environment_id, secret_id } },
         }),
       ),
+    listSecretUsages: async (project_id, environment_id, secret_id) =>
+      (
+        await run(
+          c.GET("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/usages", {
+            params: { path: { project_id, environment_id, secret_id } },
+          }),
+        )
+      ).items,
     getSealKey: (project_id, environment_id) =>
       run(
         c.GET("/v1/projects/{project_id}/environments/{environment_id}/seal-key", {
@@ -885,11 +922,16 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     },
     listMcpClients: () => all((cursor) => run(c.GET("/v1/mcp/clients", { params: { query: q(cursor) } }))),
     listMcpCatalog: async () => (await run(c.GET("/v1/mcp-catalog"))).items,
+    listMcpRegistry: async (search) =>
+      (await run(c.GET("/v1/mcp-registry", { params: { query: search ? { search } : {} } }))).items,
     listMcpServers: async () => (await run(c.GET("/v1/mcp-servers"))).items,
     getMcpServer: (server_id) => run(c.GET("/v1/mcp-servers/{server_id}", { params: { path: { server_id } } })),
     createMcpServer: (body) => run(c.POST("/v1/mcp-servers", { body })),
     updateMcpServer: (server_id, body) =>
       run(c.PATCH("/v1/mcp-servers/{server_id}", { params: { path: { server_id } }, body })),
+    checkMcpServerConnection: (server_id) =>
+      run(c.POST("/v1/mcp-servers/{server_id}/connection-check", { params: { path: { server_id } } })),
+    probeMcpServer: (url) => run(c.POST("/v1/mcp-servers/probe", { body: { url } })),
     setMcpServerIcon: (server_id, icon) =>
       run(c.PUT("/v1/mcp-servers/{server_id}/icon", { params: { path: { server_id } }, body: { icon } })),
     deleteMcpServer: async (server_id) => {
@@ -915,6 +957,8 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       (await run(
         c.GET("/v1/mcp-servers/{server_id}/check", { params: { path: { server_id }, query: { agent_id } } }),
       )) as McpAccessCheck,
+    previewMcpAccess: (server_id, body) =>
+      run(c.POST("/v1/mcp-servers/{server_id}/access-preview", { params: { path: { server_id } }, body })),
     getAgentMcpAccess: (agent_id) => run(c.GET("/v1/mcp-access/agents/{agent_id}", { params: { path: { agent_id } } })),
     getMcpAccessMap: ({ projectId, mine } = {}) =>
       run(

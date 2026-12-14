@@ -531,6 +531,44 @@ test("write calls the API with the API's ids and changes the page only when the 
   expect(seed.holds.items.map((h) => h.key)).toEqual(["billing.unpaid"]);
   billing = false;
   seed.holds.items = [];
+  // A hold placed while the page is open shows up when the console reads the holds again (another page, the tab
+  // focused again), without a reload; a lifted one goes.
+  freeze = true;
+  let reread: { key: string }[] | undefined;
+  write(
+    (r) => r.holds(),
+    (now) => (reread = now),
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(reread?.map((h) => h.key)).toEqual(["admin.hold"]);
+  freeze = false;
+  write(
+    (r) => r.holds(),
+    (now) => (reread = now),
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(reread).toEqual([]);
+  expect(seed.holds.items).toEqual([]);
+  // An API that cannot list holds answers nothing: the console keeps what it shows rather than an empty list, so a
+  // paused workspace is not shown as running.
+  const listHolds = api.listHolds;
+  (api as { listHolds: () => Promise<unknown> }).listHolds = async () => {
+    throw new Error("404");
+  };
+  seed.holds.items = [{ key: "admin.agents", stops: ["agents"], reason: "", placed_at: at, placed_by: "user" }];
+  let failed: unknown = "unset";
+  write(
+    (r) => r.holds(),
+    (now) => (failed = now),
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(failed).toBeUndefined();
+  expect(seed.holds.items.map((h) => h.key)).toEqual(["admin.agents"]);
+  (api as { listHolds: typeof listHolds }).listHolds = listHolds;
+  seed.holds.items = [];
 
   // The API gives a new project its environments; the console learns them, so a secret can go in at once.
   calls.length = 0;
@@ -884,6 +922,7 @@ test("a member opens the projects their project roles give them, with that role"
 });
 
 test("adding a secret seals the value in the browser; a failed seal leaves no empty secret", async () => {
+  let failDelete = false;
   const calls: unknown[][] = [];
   const key = {
     key_ref: "k1",
@@ -923,7 +962,10 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
       calls.push(["createSealedVersion", ...a]),
       { version: (a[3] as { version: number }).version }
     ),
-    deleteSecret: async (...a: unknown[]) => void calls.push(["deleteSecret", ...a]),
+    deleteSecret: async (...a: unknown[]) => {
+      calls.push(["deleteSecret", ...a]);
+      if (failDelete) throw new Error("refused");
+    },
     getSecret: async (...a: unknown[]) => (calls.push(["getSecret", ...a]), { id: a[2], seal_ref: `ref-${a[2]}` }),
   } as unknown as Client;
   await load(api, "o1");
@@ -976,6 +1018,17 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
   await settle();
   expect(calls.map((c) => c[0])).toEqual(["createSecret", "deleteSecret"]);
   expect(said.at(-1)).toMatch(/not signed/);
+
+  // When the empty secret cannot be removed either, the page says so instead of leaving it unmentioned.
+  failDelete = true;
+  write(
+    (r) => r.addSecret("shop", "prod", "OTHER", "refuse"),
+    (x) => got.push(x),
+    (m) => said.push(m),
+  );
+  await settle();
+  failDelete = false;
+  expect(said.at(-1)).toMatch(/not signed.*The empty secret OTHER could not be removed/);
 
   // A failed write drops the kept key, so the next one fetches it again. A new version is the next number, sealed for it.
   calls.length = 0;
@@ -1090,4 +1143,29 @@ test("workspace events name the environment, project or user they are about, not
   expect(aboutOf({ target: "secret:s1", attrs: { project_id: { id: "p91" } } })).toBeUndefined();
   expect(refName("project:prj_gone")).toBe("A removed project");
   expect(refName("environment:unknown/unknown")).toBe("A removed environment");
+});
+
+test("the first load's fan-out runs a few reads at a time and keeps their order", async () => {
+  const { mapLimit } = await import("./live");
+  let running = 0;
+  let most = 0;
+  const out = await mapLimit([5, 1, 4, 2, 3, 0, 6, 7], 3, async (n, i) => {
+    running++;
+    most = Math.max(most, running);
+    await new Promise((r) => setTimeout(r, n));
+    running--;
+    return `${i}:${n}`;
+  });
+  expect(most).toBe(3);
+  expect(out).toEqual(["0:5", "1:1", "2:4", "3:2", "4:3", "5:0", "6:6", "7:7"]);
+  expect(await mapLimit([], 6, async () => 1)).toEqual([]);
+  let started = 0;
+  await expect(
+    mapLimit([1, 2, 3, 4], 1, async (n) => {
+      started++;
+      if (n === 2) throw new Error("refused");
+      return n;
+    }),
+  ).rejects.toThrow("refused");
+  expect(started).toBe(2);
 });

@@ -170,7 +170,10 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "kms_usage",
             "mcp_access_rules",
             "mcp_clients",
+            "mcp_registry_servers",
             "mcp_requests",
+            "mcp_server_check_jobs",
+            "mcp_server_checks",
             "mcp_server_tools",
             "mcp_servers",
             "mcp_tool_settings",
@@ -199,6 +202,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "secret_shares",
             "secret_versions",
             "secrets",
+            "setup_progress",
             "sign_in_passes",
             "users",
             "workload_identities",
@@ -215,7 +219,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 69);
+    assert_eq!(policies, 72);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -646,7 +650,12 @@ async fn readyz_follows_migrations_and_database() {
     assert!(wait_for(move || r.is_ready(), Duration::from_secs(10)).await);
     assert_eq!(readyz(&state).await, StatusCode::OK);
 
-    pg.container.stop().await.unwrap();
+    pg.container
+        .as_ref()
+        .expect("Pg::start owns its container")
+        .stop()
+        .await
+        .unwrap();
     let r = readiness.clone();
     assert!(
         wait_for(move || !r.is_ready(), Duration::from_secs(5)).await,
@@ -875,6 +884,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "kms_usage",
             "mcp_access_rules",
             "mcp_requests",
+            "mcp_server_checks",
             "mcp_server_tools",
             "mcp_servers",
             "memberships",
@@ -894,6 +904,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "secret_shares",
             "secret_versions",
             "secrets",
+            "setup_progress",
             "sign_in_passes",
             "workload_identities",
             "workspace_holds"

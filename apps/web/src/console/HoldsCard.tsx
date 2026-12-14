@@ -82,7 +82,7 @@ export function HoldsCard({
           <SettingRow
             key={h.key}
             title={h.reason}
-            about={`Placed ${localDateTime(Date.parse(h.placed_at) / 1000)}`}
+            about={`Placed ${localDateTime(h.placed_at, { zone: true })}`}
             badge={
               <span className="inline-flex flex-wrap gap-1">
                 {h.stops.map((s) => (

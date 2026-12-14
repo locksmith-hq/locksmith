@@ -628,6 +628,17 @@ pub fn is_private(ip: IpAddr) -> bool {
     }
 }
 
+/// The one outbound-address rule (the gateway's egress, sync runs, the control plane's issuer
+/// and MCP registry fetches): never cloud metadata, multicast or unspecified; a private address
+/// only when `allow_private`.
+pub fn address_allowed(ip: IpAddr, allow_private: bool) -> bool {
+    let ip = ip.to_canonical();
+    if is_metadata(ip) || ip.is_multicast() || ip.is_unspecified() {
+        return false;
+    }
+    allow_private || !is_private(ip)
+}
+
 /// Name resolution, injectable for tests (a rebinding stub).
 pub type Resolve<'a> = &'a dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>>;
 

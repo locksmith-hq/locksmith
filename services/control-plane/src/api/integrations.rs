@@ -34,7 +34,7 @@ use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors, Write
 use super::{created, utc};
 use crate::app::AppState;
 use crate::audit::{self, IntegrationFacts, RunCounts};
-use crate::auth::{OrgBinding, OrgRole, ServiceOrgBinding};
+use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::db::Database;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::policy;
@@ -50,6 +50,8 @@ const MAX_AFFIX_CHARS: usize = 64;
 pub(crate) const RUN_WINDOW_SECS: f64 = 120.0;
 /// Most entries a sync's report keeps by name.
 const MAX_REPORT_NAMES: usize = 200;
+/// Most connections or syncs one list returns.
+const MAX_LIST: i64 = 500;
 
 // ---- providers ----
 
@@ -351,13 +353,13 @@ async fn require_manager(
     access: &Access,
     project_id: Uuid,
 ) -> Result<(), ApiError> {
-    let reach = access.require_open(c, project_id).await?;
-    if !policy::manages_production(&access.caller(), &reach.scope, project_id) {
-        return Err(ApiError::new(
+    policy::require_project_manager(c, access, project_id, |_| {
+        ApiError::new(
             Kind::PolicyDenied,
             "Only the workspace owner or admins, or the project's admins, manage its integrations.",
-        ));
-    }
+        )
+    })
+    .await?;
     Ok(())
 }
 
@@ -459,6 +461,8 @@ pub struct Connection {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ConnectionList {
     pub items: Vec<Connection>,
+    /// More exist than one answer lists (at most 500).
+    pub truncated: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -550,31 +554,31 @@ pub async fn list_connections(
     ApiPath(project_id): ApiPath<Uuid>,
 ) -> Result<Json<ConnectionList>, ApiError> {
     let access = state.access(org);
-    let items = state
+    let (items, truncated) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 require_manager(c, &access, project_id).await?;
-                let rows = sql::query(AssertSqlSafe(format!(
-                    "SELECT {CONNECTION_COLS} WHERE c.project_id = $1 ORDER BY lower(c.name), c.id"
+                let mut rows = sql::query(AssertSqlSafe(format!(
+                    "SELECT {CONNECTION_COLS} WHERE c.project_id = $1 ORDER BY lower(c.name), c.id LIMIT $2"
                 )))
                 .bind(project_id)
+                .bind(MAX_LIST + 1)
                 .fetch_all(&mut *c)
                 .await?;
-                rows.iter()
-                    .map(connection_row)
-                    .collect::<sql::Result<Vec<_>>>()
-                    .map_err(ApiError::from)
+                let truncated = super::cap(&mut rows, MAX_LIST);
+                let items = rows.iter().map(connection_row).collect::<sql::Result<Vec<_>>>()?;
+                Ok::<_, ApiError>((items, truncated))
             })
         })
         .await?;
-    Ok(Json(ConnectionList { items }))
+    Ok(Json(ConnectionList { items, truncated }))
 }
 
 /// Whether this caller decides where secrets go: an owner or admin of the workspace (or the dev
 /// header, which stands for one).
 fn decides_targets(org: OrgBinding) -> bool {
-    org.user.is_none() || matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin))
+    org.is_owner_or_admin()
 }
 
 #[utoipa::path(
@@ -851,6 +855,8 @@ pub struct Sync {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SyncList {
     pub items: Vec<Sync>,
+    /// More exist than one answer lists (at most 500).
+    pub truncated: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -1005,25 +1011,25 @@ pub async fn list_syncs(
     ApiPath(project_id): ApiPath<Uuid>,
 ) -> Result<Json<SyncList>, ApiError> {
     let access = state.access(org);
-    let items = state
+    let (items, truncated) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 require_manager(c, &access, project_id).await?;
-                let rows = sql::query(AssertSqlSafe(format!(
-                    "SELECT {SYNC_COLS} WHERE y.project_id = $1 ORDER BY lower(y.name), y.id"
+                let mut rows = sql::query(AssertSqlSafe(format!(
+                    "SELECT {SYNC_COLS} WHERE y.project_id = $1 ORDER BY lower(y.name), y.id LIMIT $2"
                 )))
                 .bind(project_id)
+                .bind(MAX_LIST + 1)
                 .fetch_all(&mut *c)
                 .await?;
-                rows.iter()
-                    .map(sync_row)
-                    .collect::<sql::Result<Vec<_>>>()
-                    .map_err(ApiError::from)
+                let truncated = super::cap(&mut rows, MAX_LIST);
+                let items = rows.iter().map(sync_row).collect::<sql::Result<Vec<_>>>()?;
+                Ok::<_, ApiError>((items, truncated))
             })
         })
         .await?;
-    Ok(Json(SyncList { items }))
+    Ok(Json(SyncList { items, truncated }))
 }
 
 #[utoipa::path(
@@ -1284,11 +1290,16 @@ pub async fn run_sync(
         })
         .await?;
 
-    // 2. The gateway runs it (it reads the spec back from us).
-    let outcome = runner.run(org_id, sync_id).await;
-
-    // 3. Record the result.
-    let sync = finish_run(state.db(), org_id, sync_id, actor, facts, outcome).await?;
+    // 2. The gateway runs it (it reads the spec back from us), and 3. the result is recorded. Both run in their own
+    // task, so a person who closes the page (or a timeout that drops this request) never leaves the sync marked
+    // running with no result. The route has its own longer timeout ([`crate::app::SYNC_RUN_TIMEOUT`]).
+    let db = state.db().clone();
+    let sync = tokio::spawn(async move {
+        let outcome = runner.run(org_id, sync_id).await;
+        finish_run(&db, org_id, sync_id, actor, facts, outcome).await
+    })
+    .await
+    .map_err(|_| ApiError::bare(Kind::Internal))??;
     Ok(Json(sync))
 }
 

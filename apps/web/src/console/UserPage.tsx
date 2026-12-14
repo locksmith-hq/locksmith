@@ -3,6 +3,7 @@
 // details, the projects they can open with their role on each, their groups, and their agents with the agents' recent
 // sessions. Connected, the groups and projects come from `GET /v1/orgs/current/members/{user_id}`, which answers with
 // the reach the API enforces for that user. Groups are listed on every plan; changing them is the Team plan's.
+import { formatMoment, localDateTime, zoneLabel } from "./time";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Search } from "lucide-react";
@@ -26,7 +27,7 @@ import type { Agent, Member, ProjectRole, Session, UserProject } from "./data";
 import * as seed from "./data";
 import { Crumbs, Head, ago } from "./kit";
 import { emailOfUser, isLive, remote, userIdOf } from "./live";
-import { offersUpgrade, useLocked } from "./plans";
+import { offersUpgrade, planFor, useLocked } from "./plans";
 import { selfHosted } from "./runtimeSettings";
 import { personOf } from "./Sessions";
 
@@ -57,15 +58,12 @@ export interface UserPageProps {
 /** What the API says about the user: undefined while it is asked, null when it refused (another user, as a member). */
 type Detail = { groups: string[]; projects: UserProject[] } | null | undefined;
 
-function date(ts: number) {
-  return new Date(ts * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-}
+const date = (ts: number) => localDateTime(ts, { zone: true });
 
 /** A card of the page: a title, one line under it, and its content. */
 /** When a pass given now ends, as the console shows it. */
-function until(iso: string) {
-  return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
-}
+const until = (iso: string) =>
+  `${formatMoment(iso, { weekday: "short", hour: "numeric", minute: "2-digit" })} ${zoneLabel(iso)}`;
 
 /**
  * For a member who cannot reach their email: an owner or admin lets them into this workspace without the emailed
@@ -319,7 +317,10 @@ function Groups({ groups }: { groups: string[] }) {
       {groups.length === 0 ? (
         <EmptyState kind="first-use" size="compact" title="This user is in no group">
           {locked ? (
-            <>Groups are part of the Team plan. {offersUpgrade() && <a href="#/upgrade">See the plans</a>}</>
+            <>
+              Groups are part of the {planFor("groups")} plan.{" "}
+              {offersUpgrade() && <a href="#/upgrade">See the plans</a>}
+            </>
           ) : (
             <>
               Add them to a group on the <a href="#/members/groups">Groups</a> tab.
@@ -427,7 +428,7 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
   // Connected, the projects are the API's answer (null when it refused); on sample data they come from the sample.
   const projects = live ? (detail === undefined ? undefined : (detail?.projects ?? null)) : sampleProjects(u, pm);
   const theirs = agents.filter((a) => a.profile?.type === "person" && personOf(a) === u.email);
-  const owner = seed.members[0]?.email === u.email && u.role === "Owner";
+  const owner = seed.viewer()?.email === u.email && u.role === "Owner";
   const status = u.invited ? (
     <Badge variant="secondary">Invited</Badge>
   ) : u.agentsBlock ? (
@@ -453,8 +454,8 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
     { label: "Status", value: status },
   );
   if (u.joined) facts.push({ label: "Joined", value: date(u.joined) });
-  else if (!u.invited) facts.push({ label: "Last active", value: ago(u.seen) });
-  if (seed.account.login.name && u.email === seed.members[0]?.email && live)
+  else if (!u.invited && u.seen !== undefined) facts.push({ label: "Last active", value: ago(u.seen) });
+  if (seed.account.login.name && u.email === seed.viewer()?.email && live)
     facts.push({ label: "Sign-in method", value: seed.account.login.name });
 
   return (

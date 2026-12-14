@@ -161,6 +161,7 @@
 /* Dialog: a plate that lands with a small overshoot, over a dimmed page; its footer is a strip. */
 [data-slot="dialog-overlay"] { background: rgba(20, 18, 15, 0.46); backdrop-filter: none; }
 [data-slot="dialog-content"] { gap: 6px; width: min(440px, calc(100% - 32px)); max-width: none; padding: 20px; border: 1px solid var(--input); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-md); }
+[data-slot="dialog-content"][data-size="wide"] { width: min(640px, calc(100% - 32px)); }
 [data-slot="dialog-title"] { font-size: var(--font-size-lg); line-height: 22px; font-weight: 600; }
 [data-slot="dialog-description"] { font-size: var(--font-size-md); color: var(--muted-foreground); }
 [data-slot="dialog-footer"] { flex-direction: row; justify-content: flex-end; gap: 8px; margin: 14px -20px -20px; padding: 12px 20px; border-top: 1px solid var(--border); border-radius: 0 0 6px 6px; background: var(--secondary); }
@@ -188,13 +189,13 @@
 
 /* Switch: a deadbolt. A squared bolt carrying the mark's keyhole throws across a recessed track; the
    keyhole turns spruce when locked. The bolt is always white, so its keyhole colours are fixed. */
-[data-slot="switch"] { width: 44px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-xl); background: var(--input); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.25); }
+[data-slot="switch"] { width: 46px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-xl); background: var(--input); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.25); }
 [data-slot="switch"][data-state="checked"] { background: var(--brand); }
 [data-slot="switch-thumb"] { --keyhole: #8a857b; width: 20px; height: 18px; border-radius: var(--radius-md); background-color: #fff; box-shadow: inset 0 -2px 0 rgba(30, 25, 15, 0.16), 0 1px 1px rgba(30, 25, 15, 0.2);
   background-image: radial-gradient(circle at 50% 38%, var(--keyhole) 0 2.3px, transparent 2.8px), linear-gradient(var(--keyhole), var(--keyhole));
   background-size: 100% 100%, 2.4px 5px; background-position: 0 0, 50% 72%; background-repeat: no-repeat;
-  translate: 3px 0; transform: none; transition: translate var(--duration-base) var(--ease-bolt); }
-[data-slot="switch"][data-state="checked"] [data-slot="switch-thumb"] { --keyhole: #007a73; translate: 21px 0; }
+  translate: 4px 0; transform: none; transition: translate var(--duration-base) var(--ease-bolt); }
+[data-slot="switch"][data-state="checked"] [data-slot="switch-thumb"] { --keyhole: #007a73; translate: 22px 0; }
 /* `data-plain` on the Switch leaves the keyhole off the bolt, for dense lists of switches. */
 [data-slot="switch"][data-plain] [data-slot="switch-thumb"] { background-image: none; }
 

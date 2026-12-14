@@ -27,6 +27,22 @@ export function agentAddresses(
   };
 }
 
+/**
+ * The install's two MCP addresses: the Hub MCP (the server's `/mcp`, `LOCKSMITH_MCP_RESOURCE_URL`) and the Agent MCP
+ * (the gateway's `/mcp`). `undefined` when this install has not set that one up, so the console never shows an
+ * address that serves nothing.
+ */
+export function mcpAddresses(
+  here: string = location.href,
+  read: (name: "VITE_API_URL" | "VITE_GATEWAY_URL" | "VITE_HUB_MCP_URL") => string | undefined = setting,
+): { hub: string | undefined; agent: string | undefined } {
+  const { gateway } = agentAddresses(here, read);
+  return {
+    hub: absolute(read("VITE_HUB_MCP_URL"), here),
+    agent: gateway === GATEWAY_PLACEHOLDER ? undefined : `${gateway}/mcp`,
+  };
+}
+
 /** `smith login --agent` for these addresses, one flag per line. */
 export const agentLoginCommand = ({ controlPlane, gateway }: { controlPlane: string; gateway: string }) =>
   ["smith login --agent", `  --control-plane-url ${controlPlane}`, `  --gateway-url ${gateway}`].join(" \\\n");

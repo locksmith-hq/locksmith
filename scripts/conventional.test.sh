@@ -29,6 +29,7 @@ notes() {
 ### Security
 * fix(api): reset links end with their giver's rights by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1030
 ### Everything else
+* feat(ee): seat count on the licence page by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1040
 * feat(console): import secrets from .env by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1014
 * docs: support the latest beta in SECURITY.md by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1029
 * test(e2e-web): find the member row by email by @tomer555 in https://github.com/locksmith-hq/locksmith/pull/1028
@@ -61,6 +62,10 @@ want=$(cat <<'W'
 ### Security
 
 * **api:** reset links end with their giver's rights ([#1030](https://github.com/locksmith-hq/locksmith/pull/1030))
+
+### Team and Enterprise
+
+* **ee:** seat count on the licence page ([#1040](https://github.com/locksmith-hq/locksmith/pull/1040))
 
 ### Features
 

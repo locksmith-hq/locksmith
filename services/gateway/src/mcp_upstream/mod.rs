@@ -24,7 +24,8 @@
 //! per-upstream [`catalogue::Catalogue`] cached in a `TtlCell` (at most `MAX_CACHE_TTL`).
 //! `tools/list` shows the catalogue minus `hide`; `tools/call` for a name outside the catalogue
 //! or decided `hide` is one `unknown_tool` error, `deny` is `tool_denied`, `hold` is
-//! `approval_required` (no approver until M3) and only `allow` reaches the upstream. A failed
+//! `approval_required` (a final deny: this gateway has no approver, so a held call is refused at
+//! once, never left waiting) and only `allow` reaches the upstream. A failed
 //! catalogue fetch is a fixed hop error, never a stale list.
 
 //! Group 4 (design decision 8): every `tools/call` is audited ([`audit`]): `mcp.upstream_call`
@@ -282,6 +283,19 @@ async fn reaches(
         .is_ok_and(|d| d.reachable)
 }
 
+/// A `hold` (`approve`) call: a final deny. The code stays `approval_required`; `data` says the
+/// call was refused, not queued, because no approver is available to this gateway.
+fn approval_unavailable() -> McpError {
+    McpError::invalid_request(
+        "approval_required",
+        Some(serde_json::json!({
+            "denied": true,
+            "reason": "approval_unavailable",
+            "detail": "This tool call needs an approval and no approver is available, so it was denied.",
+        })),
+    )
+}
+
 /// The one error for a name outside the catalogue and for a `hide` tool.
 fn unknown_tool() -> McpError {
     McpError::invalid_params("unknown_tool", None)
@@ -324,16 +338,41 @@ impl UpstreamMcp {
             .ok_or_else(|| McpError::invalid_request("unauthenticated", None))
     }
 
-    /// The current catalogue: cached for at most `MAX_CACHE_TTL`; an error is never cached.
+    /// The current catalogue: cached for at most `MAX_CACHE_TTL`; an error is never cached. A server that cannot be
+    /// reached is told to the policy ([`Self::link`]).
     async fn catalogue(&self, agent: AgentIdentity) -> Result<Arc<Catalogue>, McpError> {
-        self.catalogue
+        let fetched = self
+            .catalogue
             .get_or_fetch(|| async {
                 catalogue::fetch(&self.deps(), &self.upstream, agent)
                     .await
                     .map(Arc::new)
             })
-            .await
-            .map_err(Self::hop_error)
+            .await;
+        match fetched {
+            Ok(c) => Ok(c),
+            Err(e) => {
+                if let Some(reason) = link_failure(e) {
+                    self.link(agent, Some(reason)).await;
+                }
+                Err(Self::hop_error(e))
+            }
+        }
+    }
+
+    /// Tells the policy how the agent's exchange with this upstream went: `Some(reason)` when the server could not be
+    /// reached ([`link_failure`]), `None` when a call worked. The policy counts them: one failure alerts nobody, and
+    /// for an org's server the control plane disconnects it and alerts its owners and admins only when calls keep
+    /// failing ([`rules`]).
+    async fn link(&self, agent: AgentIdentity, failure: Option<&'static str>) {
+        self.policy
+            .link_outcome(
+                &agent.org_id.to_string(),
+                &agent.agent_id.to_string(),
+                &self.upstream.name,
+                failure,
+            )
+            .await;
     }
 
     /// The policy's decision for every catalogue tool; a tool it does not name is hidden. An
@@ -475,8 +514,9 @@ impl ServerHandler for UpstreamMcp {
                 audit
                     .refused(&tool, ToolDecision::Hold, McpUpstreamReason::Hold)
                     .await;
-                // No approver until M3: fail closed.
-                return Err(McpError::invalid_request("approval_required", None));
+                // This gateway has no approver: the call is denied now (fail closed), never
+                // parked waiting for an approval nothing here can give.
+                return Err(approval_unavailable());
             }
             Some(ToolDecision::Hide) | None => {
                 audit
@@ -497,7 +537,36 @@ impl ServerHandler for UpstreamMcp {
         audit
             .finish(&tool, attempt, result.as_ref().map(|_| ()).map_err(|e| *e))
             .await;
+        match &result {
+            Ok(_) => self.link(agent, None).await,
+            Err(e) => {
+                if let Some(reason) = link_failure(*e) {
+                    self.link(agent, Some(reason)).await;
+                }
+            }
+        }
         Ok(CallToolResponse::Complete(result.map_err(Self::hop_error)?))
+    }
+}
+
+/// The slug the control plane takes for a hop error that says the server cannot be reached, else `None`: the
+/// connection failed or timed out, or the server answered HTTP 499 or above. A tool's own error, a refused
+/// credential, an OAuth server, a blocked address, a missing or unusable secret, a redaction and the gateway's own
+/// faults do not count: the server answered, or the fault is not the server's.
+pub(crate) fn link_failure(e: hop::HopError) -> Option<&'static str> {
+    use hop::HopError;
+    match e {
+        HopError::Unreachable | HopError::Timeout | HopError::Unavailable => Some(e.slug()),
+        HopError::Denied
+        | HopError::DeniedAddress
+        | HopError::SecretUnavailable
+        | HopError::SecretUnusable
+        | HopError::Upstream
+        | HopError::Unauthorized
+        | HopError::OauthRequired
+        | HopError::Unsupported
+        | HopError::RedactionFailed
+        | HopError::Internal => None,
     }
 }
 

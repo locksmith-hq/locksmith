@@ -1,8 +1,10 @@
-// MCP servers: the remote MCP servers agents use through the gateway. The gateway signs in to each with one secret, so
+// Smith MCP > MCP servers: the remote MCP servers agents use through the gateway. The gateway signs in to each with one secret, so
 // no agent ever holds the credential. A person reviews each tool's risk, and access rules say which agents may call
-// which tools: allow, allow after a person approves the call, or deny. No rule means no access.
+// which tools: each server's default access covers reviewed tools, and exceptions allow, ask approval or deny beyond it.
 // Addresses: #/access/mcp-servers, and #/access/mcp-servers/<id>/<tab> for one server.
-import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
+import { pickedDate } from "../time";
+import { DocsLink } from "../docs";
+import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
@@ -11,30 +13,31 @@ import { DatePicker } from "@locksmith-hq/ui/date-picker";
 import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@locksmith-hq/ui/input-group";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@locksmith-hq/ui/item";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@locksmith-hq/ui/item";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
+import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
-import {
-  Sheet,
-  SheetBody,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@locksmith-hq/ui/sheet";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { AvatarUpload } from "@locksmith-hq/ui/avatar-upload";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@locksmith-hq/ui/card";
 import type {
   McpAccessCheck,
+  McpAccessPreview,
+  McpAccessPreviewRequest,
   McpCatalogEntry,
+  McpDefaultAccess,
+  McpDefaultEffect,
+  McpProbe,
+  McpRegistryServer,
   McpRule,
   McpServer,
   McpServerTool,
   McpToolRisk,
+  NewMcpRule,
 } from "@locksmith/control-plane-client";
 import { ExternalLink } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -59,22 +62,30 @@ import {
 } from "../kit";
 import { paid } from "../paid";
 import { GateBadge, Locked, useLocked } from "../plans";
-import { sessions } from "../data";
+import { sessions, viewer } from "../data";
 import { useBindings } from "./bindings-data";
 import { useSecrets, type Secret } from "./gateway-data";
 import {
+  CALLER_KINDS,
+  DEFAULT_EFFECTS,
   EFFECTS,
   GRANT_MAX,
   GRANT_MAX_ABOUT,
+  HIDE_ALL,
   PLAN_FEATURE,
+  KIND_CHOICES,
   RISKS,
   SAMPLE_CATALOG,
   SUBJECTS,
   blankRule,
   decisionLabel,
+  defaultEffectLabel,
+  defaultsSummary,
   effectLabel,
   expired,
   formFromCatalog,
+  formFromProbe,
+  formFromRegistry,
   formFromServer,
   formProblems,
   grantMaxLabel,
@@ -82,20 +93,28 @@ import {
   localDay,
   newRuleBody,
   newServerBody,
+  previewSummary,
   problemOf,
+  REVIEWED_RISKS,
   reasonLabel,
+  serverIssues,
+  STATUS_LABEL,
   riskLabel,
   ruleLabel,
   ruleProblems,
   rulesBySubject,
   sampleCheck,
+  samplePreview,
+  sameDefaults,
   sampleState,
   serverPatch,
+  slugify,
   subjectInText,
   subjectLabel,
   toolNotices,
   toolsInReviewOrder,
   changedSinceReview,
+  disconnectedSince,
   toolsLabel,
   type Effect,
   type RuleForm,
@@ -107,9 +126,74 @@ import {
 import { sampleAgentAccess, sampleCallEvents, sampleMap, sampleRulesNaming } from "./mcp-access-data";
 import { SecretPicker } from "./secret-picker";
 import { ServerLogo } from "./mcp-logo";
+import { McpDirectory } from "./mcp-directory";
 
 const BASE = "#/access/mcp-servers";
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+const STATUS = STATUS_LABEL;
+
+/**
+ * What is wrong with a server, each line with its fix. The status stays one word; this says why, and the server goes
+ * back to Active by itself once the fix lands.
+ */
+function Issues({
+  server,
+  admin,
+  checking,
+  onCheck,
+}: {
+  server: McpServer;
+  admin: boolean;
+  checking: boolean;
+  onCheck: () => void;
+}) {
+  const issues = serverIssues(server);
+  if (!issues.length) return null;
+  const [label] = STATUS[server.status];
+  return (
+    <Alert variant={issues.every((i) => i.id === "disabled") ? "default" : "destructive"} className="mb-4">
+      <AlertTitle>
+        {server.enabled ? label : "Disabled"}:{" "}
+        {issues.length === 1 ? "1 thing to fix" : `${issues.length} things to fix`}
+      </AlertTitle>
+      <AlertDescription>
+        <ul className="mt-1 grid w-full gap-2">
+          {issues.map((i) => (
+            <li key={i.id} className="flex flex-wrap items-center justify-between gap-3">
+              <span>{i.text}</span>
+              {admin &&
+                (i.fix === "check" ? (
+                  <Button type="button" variant="outline" size="sm" disabled={checking} onClick={onCheck}>
+                    {checking && <Spinner />}
+                    {i.fixLabel}
+                  </Button>
+                ) : (
+                  <Button asChild variant="outline" size="sm">
+                    <a href={`${BASE}/${server.id}/settings`}>{i.fixLabel}</a>
+                  </Button>
+                ))}
+            </li>
+          ))}
+        </ul>
+        {!admin && <p className="mt-2">An admin can fix this.</p>}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** The server's status, with when it was last checked and what went wrong on hover. */
+function StatusPill({ server }: { server: McpServer }) {
+  const [label, tone] = STATUS[server.status];
+  const when = server.checked_at ? `Checked ${ago(secs(server.checked_at))}` : "Never checked";
+  const base = server.check_problem ? `${when}: ${server.check_problem}` : when;
+  const title = server.disconnected_at ? `${disconnectedSince(server.disconnected_at)} ${base}` : base;
+  return (
+    <Pill tone={tone} title={title}>
+      {label}
+    </Pill>
+  );
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Calls: the control plane when the console has one, else the sample rows below, changed in place.
@@ -117,10 +201,13 @@ const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 type Api = Pick<
   typeof remote,
   | "listMcpCatalog"
+  | "listMcpRegistry"
   | "listMcpServers"
   | "getMcpServer"
   | "createMcpServer"
   | "updateMcpServer"
+  | "checkMcpServerConnection"
+  | "probeMcpServer"
   | "setMcpServerIcon"
   | "deleteMcpServer"
   | "listMcpServerTools"
@@ -129,6 +216,7 @@ type Api = Pick<
   | "createMcpRule"
   | "deleteMcpRule"
   | "checkMcpAccess"
+  | "previewMcpAccess"
   | "getAgentMcpAccess"
   | "getMcpAccessMap"
   | "listMcpRulesNaming"
@@ -142,6 +230,7 @@ const now = () => new Date().toISOString();
 
 const sampleApi: Api = {
   listMcpCatalog: async () => SAMPLE_CATALOG,
+  listMcpRegistry: async () => [],
   listMcpServers: async () => [...sampleRows().servers],
   getMcpServer: async (id) => sampleRows().servers.find((s) => s.id === id) ?? notFound(),
   createMcpServer: async (body) => {
@@ -159,9 +248,15 @@ const sampleApi: Api = {
       require_secret_grant: false,
       enabled: body.enabled ?? true,
       project_grant_max: body.project_grant_max ?? "read",
+      default_access: body.default_access ?? HIDE_ALL,
       steward_group_id: null,
       icon: body.icon ?? null,
-      created_by: members[0]?.email ?? null,
+      status: "active",
+      checked_at: now(),
+      check_problem: null,
+      disconnected_at: null,
+      credential_hidden: false,
+      created_by: viewer()?.email ?? null,
       created_at: now(),
       updated_at: now(),
     };
@@ -179,8 +274,9 @@ const sampleApi: Api = {
     Object.assign(s, {
       ...(p.display_name != null ? { display_name: p.display_name } : {}),
       ...(p.url != null ? { url: p.url } : {}),
-      ...(p.enabled != null ? { enabled: p.enabled } : {}),
+      ...(p.enabled != null ? { enabled: p.enabled, status: p.enabled ? "active" : "paused" } : {}),
       ...(p.project_grant_max != null ? { project_grant_max: p.project_grant_max } : {}),
+      ...(p.default_access != null ? { default_access: p.default_access } : {}),
       ...(c
         ? {
             auth: c.auth,
@@ -193,6 +289,30 @@ const sampleApi: Api = {
       updated_at: now(),
     });
     return { ...s };
+  },
+  checkMcpServerConnection: async (id) => {
+    const s = sampleRows().servers.find((x) => x.id === id);
+    if (!s) return notFound();
+    Object.assign(s, {
+      status: s.enabled ? "active" : "paused",
+      checked_at: now(),
+      check_problem: null,
+      disconnected_at: null,
+    });
+    return { ...s };
+  },
+  probeMcpServer: async (url) => {
+    const host = new URL(url).hostname.split(".").find((l) => !["mcp", "www", "api", "app"].includes(l)) ?? "server";
+    const name = host.charAt(0).toUpperCase() + host.slice(1);
+    return {
+      url,
+      sign_in: "key",
+      tools: [],
+      catalog_key: SAMPLE_CATALOG.find((e) => e.url.replace(/\/$/, "") === url.replace(/\/$/, ""))?.catalog_key ?? null,
+      registry: null,
+      display_name: name,
+      slug: host,
+    };
   },
   setMcpServerIcon: async (id, icon) => {
     const s = sampleRows().servers.find((x) => x.id === id);
@@ -209,7 +329,7 @@ const sampleApi: Api = {
   reviewMcpTool: async (id, name, risk) => {
     const t = sampleRows().tools[id]?.find((x) => x.name === name);
     if (!t) return Promise.reject(new Error("No such tool."));
-    Object.assign(t, { risk, reviewed_by: members[0]?.email ?? null, reviewed_at: now(), changed_at: null });
+    Object.assign(t, { risk, reviewed_by: viewer()?.email ?? null, reviewed_at: now(), changed_at: null });
     return { ...t };
   },
   listMcpRules: async (id) => [...(sampleRows().rules[id] ?? [])],
@@ -218,20 +338,7 @@ const sampleApi: Api = {
       return Promise.reject(
         Object.assign(new Error("Rules for a group are part of the Team plan."), { problem: { type: PLAN_FEATURE } }),
       );
-    const r: McpRule = {
-      id: `rule-${Date.now()}`,
-      server_id: id,
-      subject_kind: body.subject_kind,
-      subject_id: body.subject_id ?? null,
-      tools: body.tools,
-      risk_max: body.risk_max ?? null,
-      tool_names: body.tool_names ?? [],
-      effect: body.effect,
-      expires_at: body.expires_at ?? null,
-      reason: body.reason ?? null,
-      created_by: members[0]?.email ?? null,
-      created_at: now(),
-    };
+    const r = sampleRule(id, body, `rule-${Date.now()}`);
     (sampleRows().rules[id] ??= []).push(r);
     return r;
   },
@@ -244,6 +351,22 @@ const sampleApi: Api = {
     const s = rows.servers.find((x) => x.id === id);
     if (!s) return notFound();
     return sampleCheck(s, rows.tools[id] ?? [], rows.rules[id] ?? [], agent);
+  },
+  previewMcpAccess: async (id, body) => {
+    const rows = sampleRows();
+    const s = rows.servers.find((x) => x.id === id);
+    if (!s) return notFound();
+    return samplePreview(
+      s,
+      rows.tools[id] ?? [],
+      rows.rules[id] ?? [],
+      agents.map((a) => a.name),
+      {
+        default_access: body.default_access ?? null,
+        add_rule: body.add_rule ? sampleRule(id, body.add_rule, "rule-preview") : null,
+        remove_rule_id: body.remove_rule_id ?? null,
+      },
+    );
   },
   getAgentMcpAccess: async (agent) => sampleAgentAccess(sampleRows(), agent),
   getMcpAccessMap: async (scope) =>
@@ -258,10 +381,28 @@ const sampleApi: Api = {
   listMcpRulesNaming: async (scope) =>
     sampleRulesNaming(sampleRows(), {
       projectId: scope.projectId,
-      mine: [members[0]?.email ?? "", ...agents.map((a) => a.name)],
+      mine: [viewer()?.email ?? "", ...agents.map((a) => a.name)],
     }),
   mcpCallEvents: async () => ({ items: sampleCallEvents(), next: null }),
 };
+
+function sampleRule(serverId: string, body: NewMcpRule, id: string): McpRule {
+  return {
+    id,
+    server_id: serverId,
+    subject_kind: body.subject_kind,
+    subject_id: body.subject_id ?? null,
+    tools: body.tools,
+    risk_max: body.risk_max ?? null,
+    tool_names: body.tool_names ?? [],
+    effect: body.effect,
+    guardrail: body.effect === "deny" && body.guardrail !== false,
+    expires_at: body.expires_at ?? null,
+    reason: body.reason ?? null,
+    created_by: viewer()?.email ?? null,
+    created_at: now(),
+  };
+}
 
 /** One call: the API's answer, or the sample's. Rejects with the message to show, the problem type kept on it. */
 export function call<T>(f: (r: Api) => Promise<T>): Promise<T> {
@@ -272,17 +413,26 @@ export function call<T>(f: (r: Api) => Promise<T>): Promise<T> {
 // Who the viewer is, and names for the ids the API answers with.
 
 /** Owners and admins change servers and tools; anyone may add the narrower rules the API lets them. */
-export const viewerIsAdmin = () => members[0]?.role === "Owner" || members[0]?.role === "Admin";
+export const viewerIsAdmin = () => viewer()?.role === "Owner" || viewer()?.role === "Admin";
 
-const subjectApiKind = (k: SubjectKind) => (k === "user" ? "member" : k === "agent" ? "agent" : "project");
-/** What the console shows for a subject's id: an agent's name, a person's email, a project's name. */
-export const subjectName = (kind: SubjectKind, id: string) =>
-  kind === "group" ? id : (apiNameOf(subjectApiKind(kind), id) ?? id);
+const subjectApiKind = (k: SubjectKind) =>
+  k === "user" ? "member" : k === "agent" ? "agent" : k === "group" ? "group" : "project";
+/** A member's name for their email, when the members list gives one. */
+const memberName = (email: string) => members.find((m) => m.email === email)?.name || email;
+/**
+ * What the console shows for a subject's id: an agent's name, a person's name (their email when they have none),
+ * a group's or a project's name. An id the console does not know stays as it is.
+ */
+export const subjectName = (kind: SubjectKind, id: string) => {
+  const key = apiNameOf(subjectApiKind(kind), id);
+  if (!key) return id;
+  return kind === "user" ? memberName(key) : key;
+};
 /** The API's id for what the form picked (on sample data, the name itself). */
 const subjectId = (kind: SubjectKind, key: string) =>
   kind === "group" ? key : (apiIdOf(subjectApiKind(kind), key) ?? key);
-/** A person's email for a user id the API answers with. */
-const personName = (id: string | null) => (id ? (apiNameOf("member", id) ?? id) : "someone");
+/** A person's name (or email) for a user id the API answers with. */
+const personName = (id: string | null) => (id ? subjectName("user", id) : "someone");
 
 /** Secrets the gateway may sign in with: not bound already, and not used by another server. */
 function useCredentialSecrets(servers: readonly McpServer[], except?: string) {
@@ -465,31 +615,81 @@ function GrantMaxField({
 // ---------------------------------------------------------------------------------------------------------------
 // Connect
 
-/** Connect a catalog server (`entry`) or a custom one (`entry` null). */
-function ConnectSheet({
+/** An API detail as a sentence: capital first letter, full stop. */
+function sentence(text: string): string {
+  const t = text.trim();
+  if (!t) return t;
+  const s = t.charAt(0).toUpperCase() + t.slice(1);
+  return /[.!?]$/.test(s) ? s : `${s}.`;
+}
+
+/** Connect a catalog server (`entry`) or a custom one (`entry` null). The API saves it only after the gateway
+ * signed in and listed its tools. */
+/** What trying the address found, above the form it filled in. */
+function ProbeFound({ probe }: { probe: McpProbe }) {
+  const names = probe.tools.map((t) => t.title || t.name);
+  return (
+    <Alert>
+      <AlertDescription>
+        {probe.sign_in === "none"
+          ? `It answered with no sign-in and offers ${names.length} ${names.length === 1 ? "tool" : "tools"}${
+              names.length ? `: ${names.slice(0, 6).join(", ")}${names.length > 6 ? ", and more" : ""}` : ""
+            }.`
+          : `It asks for a key. Pick the secret that holds it${
+              probe.registry?.header_hint ? ` (the MCP Registry says: ${probe.registry.header_hint})` : ""
+            }.`}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+function ConnectModal({
   entry,
+  registry,
+  probed,
   servers,
   onDone,
   onClose,
 }: {
   entry: McpCatalogEntry | null;
+  /** A server from the MCP Registry: a custom server, filled in from it. */
+  registry?: McpRegistryServer;
+  /** An address the gateway tried: a custom server, filled in with what it found. */
+  probed?: McpProbe;
   servers: readonly McpServer[];
   onDone: (s: McpServer) => void;
   onClose: () => void;
 }) {
   const [f, setF] = useState(() =>
-    formFromCatalog(
-      entry,
-      servers.map((s) => s.slug),
-    ),
+    probed
+      ? formFromProbe(
+          probed,
+          servers.map((s) => s.slug),
+        )
+      : registry
+        ? formFromRegistry(
+            registry,
+            servers.map((s) => s.slug),
+          )
+        : formFromCatalog(
+            entry,
+            servers.map((s) => s.slug),
+          ),
   );
   const [tried, setTried] = useState(false);
+  const [slugEdited, setSlugEdited] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   const { all, offered } = useCredentialSecrets(servers);
   const set = (p: Partial<ServerForm>) => setF((x) => ({ ...x, ...p }));
   const errs = tried ? formProblems(f) : {};
-  const title = entry ? `Connect ${entry.display_name}` : "Add a custom server";
+  const title = entry
+    ? `Connect ${entry.display_name}`
+    : probed
+      ? `Connect ${probed.display_name}`
+      : registry
+        ? `Connect ${registry.title}`
+        : "Add a custom server";
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
@@ -508,110 +708,137 @@ function ConnectSheet({
     );
   };
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        <form className="flex h-full min-h-0 flex-col" onSubmit={submit} aria-label={title} noValidate>
-          <SheetHeader>
-            <SheetTitle className="flex items-center gap-2">
-              {entry && <ServerLogo catalogKey={entry.catalog_key} name={entry.display_name} size={24} />}
-              {title}
-            </SheetTitle>
-            <SheetDescription>
-              Agents reach it through the gateway, which signs in for them. Nobody can use it until you add a rule.
-            </SheetDescription>
-          </SheetHeader>
-          <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-            {!entry && (
-              <Field>
-                <FieldLabel>Logo</FieldLabel>
-                <AvatarUpload
-                  name={f.displayName.trim()}
-                  src={f.icon}
-                  shape="square"
-                  hint="Optional. Your company's or the tool's logo, shown beside the server's name."
-                  onChange={(icon) => set({ icon })}
-                  onRemove={() => set({ icon: null })}
-                />
-              </Field>
-            )}
-            <TextField
-              id="mcp-name"
-              label="Name"
-              mono={false}
-              value={f.displayName}
-              error={errs.displayName}
-              onChange={(displayName) => set({ displayName })}
-            />
-            {entry ? (
-              <Field>
-                <FieldLabel>Address</FieldLabel>
-                <p className="mono text-sm">{entry.url}</p>
-                <FieldDescription>
-                  <a href={entry.docs_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1">
-                    {entry.display_name} documentation <ExternalLink className="size-3" aria-hidden />
-                  </a>
-                </FieldDescription>
-              </Field>
-            ) : (
-              <TextField
-                id="mcp-url"
-                label="Address"
-                placeholder="https://mcp.example.com/mcp"
-                value={f.url}
-                error={errs.url}
-                hint="The server's https address."
-                onChange={(url) => set({ url })}
+    <Modal wide onClose={onClose} label={title}>
+      <form className="contents" onSubmit={submit} aria-label={title} noValidate>
+        <ModalHeader>
+          <ModalTitle className="flex items-center gap-2">
+            {entry && <ServerLogo catalogKey={entry.catalog_key} name={entry.display_name} size={24} />}
+            {title}
+          </ModalTitle>
+          <ModalDescription>
+            The gateway signs in and lists the server's tools first; it is saved only if that works. Agents reach it
+            through the gateway and get what its default access gives, once someone reviews each tool.
+          </ModalDescription>
+          <DocsLink topic="mcp" />
+        </ModalHeader>
+        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+          {probed && <ProbeFound probe={probed} />}
+          {!entry && (
+            <Field>
+              <FieldLabel>Logo</FieldLabel>
+              <AvatarUpload
+                name={f.displayName.trim()}
+                src={f.icon}
+                shape="square"
+                hint="Optional. Your company's or the tool's logo, shown beside the server's name."
+                onChange={(icon) => set({ icon })}
+                onRemove={() => set({ icon: null })}
               />
-            )}
-            <Field data-invalid={!!errs.slug || undefined}>
-              <FieldLabel htmlFor="mcp-slug">Address on the gateway</FieldLabel>
-              <InputGroup>
-                <InputGroupAddon>
-                  <InputGroupText>/mcp/upstream/</InputGroupText>
-                </InputGroupAddon>
-                <InputGroupInput
-                  id="mcp-slug"
-                  className="mono"
-                  value={f.slug}
-                  spellCheck={false}
-                  autoComplete="off"
-                  aria-invalid={!!errs.slug || undefined}
-                  onChange={(e) => set({ slug: e.target.value })}
-                />
-              </InputGroup>
-              {errs.slug ? (
-                <FieldError>{errs.slug}</FieldError>
-              ) : (
-                <FieldDescription>Where agents find it. It cannot change later.</FieldDescription>
-              )}
             </Field>
-            <CredentialFields
-              f={f}
-              set={set}
-              errs={errs}
-              secrets={all}
-              offered={offered}
-              hint={entry?.credential_hint}
-              fixedAuth={!!entry}
+          )}
+          <TextField
+            id="mcp-name"
+            label="Name"
+            mono={false}
+            value={f.displayName}
+            error={errs.displayName}
+            onChange={(displayName) =>
+              // A custom server's gateway address follows its name until someone edits the address itself
+              // (self-host trial 8). A catalog server's address comes from the catalog.
+              set(
+                entry || slugEdited
+                  ? { displayName }
+                  : {
+                      displayName,
+                      slug: slugify(
+                        displayName,
+                        servers.map((x) => x.slug),
+                      ),
+                    },
+              )
+            }
+          />
+          {entry ? (
+            <Field>
+              <FieldLabel>Address</FieldLabel>
+              <p className="mono text-sm">{entry.url}</p>
+              <FieldDescription>
+                <a href={entry.docs_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1">
+                  {entry.display_name} documentation <ExternalLink className="size-3" aria-hidden />
+                </a>
+              </FieldDescription>
+            </Field>
+          ) : (
+            <TextField
+              id="mcp-url"
+              label="Address"
+              placeholder="https://mcp.example.com/mcp"
+              value={f.url}
+              error={errs.url}
+              hint="The server's https address."
+              onChange={(url) => set({ url })}
             />
-            <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
-            {failed && (
-              <Alert variant="destructive">
-                <AlertDescription>{failed}</AlertDescription>
-              </Alert>
+          )}
+          <Field data-invalid={!!errs.slug || undefined}>
+            <FieldLabel htmlFor="mcp-slug">Address on the gateway</FieldLabel>
+            <InputGroup>
+              <InputGroupAddon>
+                <InputGroupText>/mcp/upstream/</InputGroupText>
+              </InputGroupAddon>
+              <InputGroupInput
+                id="mcp-slug"
+                className="mono"
+                value={f.slug}
+                spellCheck={false}
+                autoComplete="off"
+                aria-invalid={!!errs.slug || undefined}
+                onChange={(e) => {
+                  setSlugEdited(true);
+                  set({ slug: e.target.value });
+                }}
+              />
+            </InputGroup>
+            {errs.slug ? (
+              <FieldError>{errs.slug}</FieldError>
+            ) : (
+              <FieldDescription>Where agents find it. It cannot change later.</FieldDescription>
             )}
-          </SheetBody>
-          <SheetFooter className="flex-row border-t">
-            <Button type="submit" disabled={busy}>
-              {entry ? "Connect" : "Add server"}
-            </Button>
-            <Button variant="outline" type="button" onClick={onClose}>
-              Cancel
-            </Button>
-          </SheetFooter>
-        </form>
-      </SheetContent>
-    </Sheet>
+          </Field>
+          <CredentialFields
+            f={f}
+            set={set}
+            errs={errs}
+            secrets={all}
+            offered={offered}
+            hint={entry?.credential_hint}
+            fixedAuth={!!entry}
+          />
+          <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
+          <FieldSet>
+            <FieldLegend variant="label">Default access</FieldLegend>
+            <FieldDescription>
+              What agents get on a reviewed tool when no exception covers it. You can change it later.
+            </FieldDescription>
+            <DefaultsGrid value={f.defaults} onChange={(defaults) => set({ defaults })} />
+          </FieldSet>
+          {failed && (
+            <Alert variant="destructive">
+              <AlertTitle>Couldn't connect</AlertTitle>
+              <AlertDescription>{sentence(failed)}</AlertDescription>
+            </Alert>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button type="submit" disabled={busy}>
+            {busy ? <Spinner /> : null}
+            {busy ? "Checking…" : entry ? "Connect" : "Add server"}
+          </Button>
+          <Button variant="outline" type="button" onClick={onClose}>
+            Cancel
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 
@@ -626,6 +853,11 @@ function ServerList({ say }: { say: (note: string) => void }) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState("");
   const [connecting, setConnecting] = useState<McpCatalogEntry | null | undefined>(undefined);
+  const [browsing, setBrowsing] = useState(false);
+  const [fromRegistry, setFromRegistry] = useState<McpRegistryServer | null>(null);
+  const [probed, setProbed] = useState<McpProbe | null>(null);
+  const searchRegistry = useCallback((q: string) => call((r) => r.listMcpRegistry(q)), []);
+  const probe = useCallback((url: string) => call((r) => r.probeMcpServer(url)), []);
   const [secs] = useSecrets();
 
   useEffect(() => {
@@ -664,60 +896,63 @@ function ServerList({ say }: { say: (note: string) => void }) {
     <section>
       <Head
         title="MCP servers"
-        sub="Remote MCP servers your agents use through the gateway. The gateway signs in with the server's secret, so agents never hold it. No rule means no access."
+        sub="Remote MCP servers your agents use through the gateway. The gateway signs in with the server's secret, so agents never hold it. Each server's default access decides what agents get, and exceptions cover the rest."
       >
         {admin && (
-          <Button type="button" onClick={() => setConnecting(null)}>
+          <Button type="button" onClick={() => setBrowsing(true)}>
             <Icon name="plus" />
-            Add custom server
+            Add server
           </Button>
         )}
       </Head>
       <Problem message={failed} />
-      {connecting !== undefined && (
-        <ConnectSheet
-          entry={connecting}
+      {browsing && (
+        <McpDirectory
+          catalog={catalog}
           servers={servers}
-          onClose={() => setConnecting(undefined)}
-          onDone={(s) => {
-            setConnecting(undefined);
-            setServers((l) => [...l, s]);
-            say(`Connected ${s.display_name}. Add a rule so agents can use it.`);
-            location.hash = `${BASE}/${s.id}/rules`;
+          onClose={() => setBrowsing(false)}
+          onCustom={() => {
+            setBrowsing(false);
+            setConnecting(null);
+          }}
+          onConnect={(e) => {
+            setBrowsing(false);
+            setConnecting(e);
+          }}
+          searchRegistry={searchRegistry}
+          onConnectRegistry={(e) => {
+            setBrowsing(false);
+            setFromRegistry(e);
+            setConnecting(null);
+          }}
+          probe={probe}
+          onConnectProbed={(p) => {
+            setBrowsing(false);
+            setProbed(p);
+            setConnecting(null);
           }}
         />
       )}
-      {admin && catalog.length > 0 && (
-        <>
-          <SectionHead>
-            <h2>Connect a server</h2>
-          </SectionHead>
-          <ul className="mb-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Servers you can connect">
-            {catalog.map((e) => {
-              const n = servers.filter((s) => s.catalog_key === e.catalog_key).length;
-              return (
-                <li key={e.catalog_key}>
-                  <Item asChild variant="outline" size="sm">
-                    <button type="button" onClick={() => setConnecting(e)} aria-label={`Connect ${e.display_name}`}>
-                      <ItemMedia>
-                        <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={24} />
-                      </ItemMedia>
-                      <ItemContent>
-                        <ItemTitle>{e.display_name}</ItemTitle>
-                        <ItemDescription>{e.credential_hint}</ItemDescription>
-                      </ItemContent>
-                      {n > 0 && (
-                        <ItemActions>
-                          <Badge variant="secondary">Connected</Badge>
-                        </ItemActions>
-                      )}
-                    </button>
-                  </Item>
-                </li>
-              );
-            })}
-          </ul>
-        </>
+      {connecting !== undefined && (
+        <ConnectModal
+          entry={connecting}
+          registry={fromRegistry ?? undefined}
+          probed={probed ?? undefined}
+          servers={servers}
+          onClose={() => {
+            setConnecting(undefined);
+            setFromRegistry(null);
+            setProbed(null);
+          }}
+          onDone={(s) => {
+            setConnecting(undefined);
+            setFromRegistry(null);
+            setProbed(null);
+            setServers((l) => [...l, s]);
+            say(`Connected ${s.display_name}. ${defaultsSummary(s.default_access)}`);
+            location.hash = `${BASE}/${s.id}/rules`;
+          }}
+        />
       )}
       <SectionHead>
         <h2>Connected</h2>
@@ -727,7 +962,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
         <Loader />
       ) : servers.length === 0 ? (
         <Empty icon="s_terminal">
-          No MCP servers yet. {admin ? "Connect one above, or add a custom server." : "Owners and admins connect them."}
+          No MCP servers yet. {admin ? "Add one from Smith MCP, or by its address." : "Owners and admins add them."}
         </Empty>
       ) : (
         <div className="table-wrap">
@@ -735,6 +970,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
             <TableHeader>
               <TableRow>
                 <TableHead>Server</TableHead>
+                <TableHead>Status</TableHead>
                 <TableHead>Sign-in</TableHead>
                 <TableHead className="num">Tools</TableHead>
                 <TableHead>On</TableHead>
@@ -757,9 +993,14 @@ function ServerList({ say }: { say: (note: string) => void }) {
                       </span>
                     </a>
                   </TableCell>
+                  <TableCell>
+                    <StatusPill server={s} />
+                  </TableCell>
                   <TableCell className="small text-muted-foreground">
                     {s.auth === "none" ? (
                       "None"
+                    ) : s.credential_hidden ? (
+                      "Set by an admin"
                     ) : s.secret_id ? (
                       <span className="mono">{secretName(s.secret_id)}</span>
                     ) : (
@@ -826,7 +1067,11 @@ function ToolsTab({
     call((r) => r.reviewMcpTool(server.id, t.name, risk)).then(
       (next) => {
         setTools((l) => l.map((x) => (x.name === t.name ? next : x)));
-        say(`${t.name} is now ${riskLabel(risk).toLowerCase()}`);
+        say(
+          risk === "unreviewed"
+            ? `${t.name} is back to not reviewed`
+            : `${t.name} is now a ${riskLabel(risk).toLowerCase()} tool`,
+        );
       },
       (e: Error) => warn(e.message),
     );
@@ -949,7 +1194,7 @@ function DescriptionChange({ before, now }: { before: string | null; now: string
 }
 
 /** The rule sheet's form; a plain box when the group form inside it submits itself, since a form may not hold another. */
-function SheetForm({
+function ModalForm({
   plain,
   className,
   onSubmit,
@@ -973,8 +1218,14 @@ function SheetForm({
   );
 }
 
+/** Whether the named agent works for a person (so an exception on it only narrows what the person gets). */
+const agentIsPersons = (name: string) => {
+  const a = agents.find((x) => x.name === name);
+  return !!a?.profile && (a.profile.type !== "service" || !!a.profile.person);
+};
+
 /** The add-rule panel. Non-admins see the rules they may add: for a project, or narrowing an agent. */
-function RuleSheet({
+function RuleModal({
   server,
   tools,
   onDone,
@@ -1002,6 +1253,11 @@ function RuleSheet({
   const GroupRule = paid.pages["mcp/group-rule"];
   const groupForm = f.subjectKind === "group" && !groupBlocked && !!GroupRule;
   const tomorrow = localDay(new Date(Date.now() + 86400_000));
+  const previewable = Object.keys(ruleProblems(f)).length === 0;
+  const { preview, failed: previewFailed } = usePreview(
+    server.id,
+    admin && previewable && !groupForm ? { add_rule: newRuleBody(f, subjectId) } : null,
+  );
 
   const pickKind = (subjectKind: SubjectKind) => {
     setPlanLocked(false);
@@ -1031,262 +1287,547 @@ function RuleSheet({
   };
 
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        <SheetForm plain={groupForm} className="flex h-full min-h-0 flex-col" onSubmit={submit} label="Add a rule">
-          <SheetHeader>
-            <SheetTitle>Add a rule</SheetTitle>
-            <SheetDescription>
-              Say who may call which of {server.display_name}'s tools. A deny wins over everything; otherwise the most
-              specific rule decides.
-            </SheetDescription>
-          </SheetHeader>
-          <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-            <Field data-invalid={!!errs.subject || undefined}>
-              <FieldLabel htmlFor="rule-subject-kind">For</FieldLabel>
-              <Dropdown id="rule-subject-kind" value={f.subjectKind} onChange={(v) => pickKind(v as SubjectKind)}>
-                {kinds.map((k) => (
-                  <Option key={k.id} value={k.id}>
-                    {k.label}
-                    {k.id === "group" && <GateBadge feature="groups" />}
+    <Modal wide onClose={onClose} label="Add an exception">
+      <ModalForm plain={groupForm} className="contents" onSubmit={submit} label="Add an exception">
+        <ModalHeader>
+          <ModalTitle>Add an exception</ModalTitle>
+          <ModalDescription>
+            Give some agents something other than the default access to {server.display_name}'s tools. The most specific
+            exception decides, and it keeps its answer when the defaults change.
+          </ModalDescription>
+          <DocsLink topic="mcp" />
+        </ModalHeader>
+        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+          <Field data-invalid={!!errs.subject || undefined}>
+            <FieldLabel htmlFor="rule-subject-kind">For</FieldLabel>
+            <Dropdown id="rule-subject-kind" value={f.subjectKind} onChange={(v) => pickKind(v as SubjectKind)}>
+              {kinds.map((k) => (
+                <Option key={k.id} value={k.id}>
+                  {k.label}
+                  {k.id === "group" && <GateBadge feature="groups" />}
+                </Option>
+              ))}
+            </Dropdown>
+            {f.subjectKind === "agent" && (
+              <Dropdown
+                aria-label="Agent"
+                value={f.subjectId || undefined}
+                onChange={(subjectId) => set({ subjectId })}
+              >
+                {agents.map((a) => (
+                  <Option key={a.name} value={a.name}>
+                    {a.name}
                   </Option>
                 ))}
               </Dropdown>
-              {f.subjectKind === "agent" && (
-                <Dropdown
-                  aria-label="Agent"
-                  value={f.subjectId || undefined}
-                  onChange={(subjectId) => set({ subjectId })}
-                >
-                  {agents.map((a) => (
-                    <Option key={a.name} value={a.name}>
-                      {a.name}
+            )}
+            {f.subjectKind === "user" && (
+              <Dropdown aria-label="User" value={f.subjectId || undefined} onChange={(subjectId) => set({ subjectId })}>
+                {members
+                  .filter((m) => m.email)
+                  .map((m) => (
+                    <Option key={m.email} value={m.email}>
+                      {m.name} ({m.email})
                     </Option>
                   ))}
-                </Dropdown>
-              )}
-              {f.subjectKind === "user" && (
-                <Dropdown
-                  aria-label="User"
-                  value={f.subjectId || undefined}
-                  onChange={(subjectId) => set({ subjectId })}
-                >
-                  {members
-                    .filter((m) => m.email)
-                    .map((m) => (
-                      <Option key={m.email} value={m.email}>
-                        {m.name} ({m.email})
-                      </Option>
-                    ))}
-                </Dropdown>
-              )}
-              {f.subjectKind === "project" && (
-                <Dropdown
-                  aria-label="Project"
-                  value={f.subjectId || undefined}
-                  onChange={(subjectId) => set({ subjectId })}
-                >
-                  {projects.map((p) => (
-                    <Option key={p.id} value={p.id}>
-                      {p.id}
-                    </Option>
-                  ))}
-                </Dropdown>
-              )}
-              {f.subjectKind === "group" && !groupBlocked && !groupForm && (
-                <Input
-                  aria-label="Group id"
-                  className="mono"
-                  value={f.subjectId}
-                  placeholder="Group id"
-                  onChange={(e) => set({ subjectId: e.target.value })}
-                />
-              )}
-              {errs.subject ? (
-                <FieldError>{errs.subject}</FieldError>
-              ) : (
-                f.subjectKind === "project" &&
-                !admin && (
-                  <FieldDescription>
-                    For your project's agents, up to {grantMaxLabel(server.project_grant_max).toLowerCase()}.
-                  </FieldDescription>
-                )
-              )}
-            </Field>
-            {groupBlocked ? (
-              <Locked feature="groups" size="compact" />
-            ) : groupForm && GroupRule ? (
-              <GroupRule serverId={server.id} onAdded={onDone} />
+              </Dropdown>
+            )}
+            {f.subjectKind === "project" && (
+              <Dropdown
+                aria-label="Project"
+                value={f.subjectId || undefined}
+                onChange={(subjectId) => set({ subjectId })}
+              >
+                {projects.map((p) => (
+                  <Option key={p.id} value={p.id}>
+                    {p.id}
+                  </Option>
+                ))}
+              </Dropdown>
+            )}
+            {f.subjectKind === "group" && !groupBlocked && !groupForm && (
+              <Input
+                aria-label="Group id"
+                className="mono"
+                value={f.subjectId}
+                placeholder="Group id"
+                onChange={(e) => set({ subjectId: e.target.value })}
+              />
+            )}
+            {errs.subject ? (
+              <FieldError>{errs.subject}</FieldError>
             ) : (
-              <>
-                <FieldSet>
-                  <FieldLegend variant="label">Tools</FieldLegend>
-                  <ToggleGroup
-                    type="single"
-                    variant="outline"
-                    size="sm"
-                    value={f.tools}
-                    onValueChange={(v) => v && set({ tools: v as ToolsKind })}
-                    aria-label="Which tools"
-                  >
-                    <ToggleGroupItem value="risk">Up to a risk</ToggleGroupItem>
-                    <ToggleGroupItem value="named">Named tools</ToggleGroupItem>
-                    <ToggleGroupItem value="all">All tools</ToggleGroupItem>
-                  </ToggleGroup>
-                  {f.tools === "risk" && (
-                    <Field>
-                      <Dropdown
-                        aria-label="Highest risk"
-                        value={f.riskMax}
-                        onChange={(v) => set({ riskMax: v as RuleRisk })}
-                      >
-                        {RISKS.filter((r) => r.id !== "unreviewed").map((r) => (
-                          <Option key={r.id} value={r.id}>
-                            {`Up to ${r.label.toLowerCase()}`}
-                          </Option>
-                        ))}
-                      </Dropdown>
-                      <FieldDescription>Tools nobody reviewed are never covered by risk.</FieldDescription>
+              f.subjectKind === "project" &&
+              !admin && (
+                <FieldDescription>
+                  For your project's agents, at most: {grantMaxLabel(server.project_grant_max).toLowerCase()}.
+                </FieldDescription>
+              )
+            )}
+          </Field>
+          {groupBlocked ? (
+            <Locked feature="groups" size="compact" />
+          ) : groupForm && GroupRule ? (
+            <GroupRule serverId={server.id} onAdded={onDone} />
+          ) : (
+            <>
+              <FieldSet>
+                <FieldLegend variant="label">Tools</FieldLegend>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  value={f.tools}
+                  onValueChange={(v) => v && set({ tools: v as ToolsKind })}
+                  aria-label="Which tools"
+                >
+                  <ToggleGroupItem value="risk">By kind</ToggleGroupItem>
+                  <ToggleGroupItem value="named">Specific tools</ToggleGroupItem>
+                  <ToggleGroupItem value="all">All tools</ToggleGroupItem>
+                </ToggleGroup>
+                {f.tools === "risk" && (
+                  <Field>
+                    <Dropdown
+                      aria-label="Kind of tools"
+                      value={f.riskMax}
+                      onChange={(v) => set({ riskMax: v as RuleRisk })}
+                    >
+                      {KIND_CHOICES.map((r) => (
+                        <Option key={r.id} value={r.id}>
+                          {r.label}
+                        </Option>
+                      ))}
+                    </Dropdown>
+                    <FieldDescription>
+                      A tool's kind starts from the server's own read-only and destructive hints, and a reviewer
+                      confirms it. Tools nobody reviewed are never covered.
+                    </FieldDescription>
+                  </Field>
+                )}
+                {f.tools === "named" &&
+                  (tools.length === 0 ? (
+                    <FieldDescription>No tools seen yet: they appear once an agent lists them.</FieldDescription>
+                  ) : (
+                    <Field data-invalid={!!errs.tools || undefined}>
+                      <ul className="grid max-h-60 gap-2 overflow-auto rounded-md border p-3" aria-label="Tools">
+                        {[...tools]
+                          .sort((a, b) => a.name.localeCompare(b.name))
+                          .map((t) => {
+                            const on = f.toolNames.includes(t.name);
+                            return (
+                              <li key={t.name} className="flex items-center gap-2">
+                                <Checkbox
+                                  id={`rule-tool-${t.name}`}
+                                  checked={on}
+                                  onCheckedChange={(c) =>
+                                    set({
+                                      toolNames: c ? [...f.toolNames, t.name] : f.toolNames.filter((n) => n !== t.name),
+                                    })
+                                  }
+                                />
+                                <label htmlFor={`rule-tool-${t.name}`} className="mono text-sm">
+                                  {t.name}
+                                </label>
+                                <span className="ml-auto">
+                                  <RiskBadge risk={t.risk} />
+                                </span>
+                              </li>
+                            );
+                          })}
+                      </ul>
+                      {errs.tools && <FieldError>{errs.tools}</FieldError>}
                     </Field>
-                  )}
-                  {f.tools === "named" &&
-                    (tools.length === 0 ? (
-                      <FieldDescription>No tools seen yet: they appear once an agent lists them.</FieldDescription>
-                    ) : (
-                      <Field data-invalid={!!errs.tools || undefined}>
-                        <ul className="grid max-h-60 gap-2 overflow-auto rounded-md border p-3" aria-label="Tools">
-                          {[...tools]
-                            .sort((a, b) => a.name.localeCompare(b.name))
-                            .map((t) => {
-                              const on = f.toolNames.includes(t.name);
-                              return (
-                                <li key={t.name} className="flex items-center gap-2">
-                                  <Checkbox
-                                    id={`rule-tool-${t.name}`}
-                                    checked={on}
-                                    onCheckedChange={(c) =>
-                                      set({
-                                        toolNames: c
-                                          ? [...f.toolNames, t.name]
-                                          : f.toolNames.filter((n) => n !== t.name),
-                                      })
-                                    }
-                                  />
-                                  <label htmlFor={`rule-tool-${t.name}`} className="mono text-sm">
-                                    {t.name}
-                                  </label>
-                                  <span className="ml-auto">
-                                    <RiskBadge risk={t.risk} />
-                                  </span>
-                                </li>
-                              );
-                            })}
-                        </ul>
-                        {errs.tools && <FieldError>{errs.tools}</FieldError>}
-                      </Field>
-                    ))}
-                  {f.tools === "all" && (
-                    <FieldDescription>Every tool, reviewed or not, and any the server adds later.</FieldDescription>
-                  )}
-                </FieldSet>
-                <FieldSet>
-                  <FieldLegend variant="label">Effect</FieldLegend>
-                  <ToggleGroup
-                    type="single"
-                    variant="outline"
-                    size="sm"
-                    value={f.effect}
-                    onValueChange={(v) => v && set({ effect: v as Effect })}
-                    aria-label="Effect"
-                  >
-                    {effects.map((e) => (
-                      <ToggleGroupItem key={e.id} value={e.id}>
-                        {e.label}
-                      </ToggleGroupItem>
-                    ))}
-                  </ToggleGroup>
-                  <FieldDescription>{EFFECTS.find((e) => e.id === f.effect)?.about}</FieldDescription>
-                </FieldSet>
-                <DatePicker
-                  label="Expires (optional)"
-                  value={f.expires}
-                  min={tomorrow}
-                  presets={[7, 30, 90]}
-                  error={errs.expires}
-                  help="Leave empty to keep it until someone deletes it."
-                  onChange={(expires) => set({ expires })}
-                />
-                <TextField
-                  id="rule-reason"
-                  label="Reason (optional)"
-                  mono={false}
-                  value={f.reason}
-                  placeholder="Why this rule exists"
-                  onChange={(reason) => set({ reason })}
-                />
-              </>
-            )}
-            {failed && (
-              <Alert variant="destructive">
-                <AlertDescription>{failed}</AlertDescription>
-              </Alert>
-            )}
-          </SheetBody>
-          <SheetFooter className="flex-row border-t">
-            {!groupForm && (
-              <Button type="submit" disabled={busy || groupBlocked}>
-                Add rule
-              </Button>
-            )}
-            <Button variant="outline" type="button" onClick={onClose}>
-              Cancel
+                  ))}
+                {f.tools === "all" && (
+                  <FieldDescription>Every tool, reviewed or not, and any the server adds later.</FieldDescription>
+                )}
+              </FieldSet>
+              <FieldSet>
+                <FieldLegend variant="label">Effect</FieldLegend>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  value={f.effect}
+                  onValueChange={(v) => v && set({ effect: v as Effect })}
+                  aria-label="Effect"
+                >
+                  {effects.map((e) => (
+                    <ToggleGroupItem key={e.id} value={e.id}>
+                      {e.label}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+                <FieldDescription>{EFFECTS.find((e) => e.id === f.effect)?.about}</FieldDescription>
+                {admin && f.effect === "deny" && (
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="rule-guardrail"
+                      checked={f.guardrail}
+                      onCheckedChange={(c) => set({ guardrail: c === true })}
+                    />
+                    <FieldLabel htmlFor="rule-guardrail" className="font-normal">
+                      Always deny, even where a more specific exception allows
+                    </FieldLabel>
+                  </Field>
+                )}
+                {admin && f.effect === "deny" && !f.guardrail && (
+                  <FieldDescription>
+                    A more specific exception, for a user or an agent, can still allow some of these tools.
+                  </FieldDescription>
+                )}
+              </FieldSet>
+              <DatePicker
+                label="Expires (optional)"
+                value={f.expires}
+                min={tomorrow}
+                presets={[7, 30, 90]}
+                error={errs.expires}
+                help="Leave empty to keep it until someone deletes it."
+                onChange={(expires) => set({ expires })}
+              />
+              <TextField
+                id="rule-reason"
+                label="Reason (optional)"
+                mono={false}
+                value={f.reason}
+                placeholder="Why this rule exists"
+                onChange={(reason) => set({ reason })}
+              />
+            </>
+          )}
+          {admin && !groupForm && !groupBlocked && previewable && (
+            <PreviewPanel
+              preview={preview}
+              failed={previewFailed}
+              empty={
+                f.subjectKind === "agent" && f.effect === "allow" && agentIsPersons(f.subjectId)
+                  ? "This changes nothing: an exception for one user's agent can only narrow what its user gets. Make it for the user instead."
+                  : "This changes nothing today: agents already get the same."
+              }
+            />
+          )}
+          {failed && (
+            <Alert variant="destructive">
+              <AlertDescription>{failed}</AlertDescription>
+            </Alert>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          {!groupForm && (
+            <Button type="submit" disabled={busy || groupBlocked}>
+              Add exception
             </Button>
-          </SheetFooter>
-        </SheetForm>
-      </SheetContent>
-    </Sheet>
+          )}
+          <Button variant="outline" type="button" onClick={onClose}>
+            Cancel
+          </Button>
+        </ModalFooter>
+      </ModalForm>
+    </Modal>
+  );
+}
+
+/** What a change would do, worked out by the control plane a moment after the form settles. Null for no change. */
+function usePreview(serverId: string, change: McpAccessPreviewRequest | null) {
+  const [preview, setPreview] = useState<McpAccessPreview | null>(null);
+  const [failed, setFailed] = useState("");
+  const key = change ? JSON.stringify(change) : "";
+  useEffect(() => {
+    setPreview(null);
+    setFailed("");
+    if (!key) return;
+    let live = true;
+    const t = setTimeout(() => {
+      call((r) => r.previewMcpAccess(serverId, JSON.parse(key) as McpAccessPreviewRequest)).then(
+        (p) => live && setPreview(p),
+        (e: Error) => live && setFailed(e.message),
+      );
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [serverId, key]);
+  return { preview, failed };
+}
+
+/** The preview, in a sentence and the first few answers that move. */
+function PreviewPanel({
+  preview,
+  failed,
+  empty,
+}: {
+  preview: McpAccessPreview | null;
+  failed: string;
+  /** What to say when nothing moves, if a plain "no change" would mislead. */
+  empty?: string;
+}) {
+  const shown = preview?.changes.slice(0, 6) ?? [];
+  return (
+    <section
+      aria-label="What changes"
+      aria-live="polite"
+      className="grid gap-2 rounded-lg border bg-muted/40 p-3 text-sm"
+    >
+      <div className="font-medium">What changes</div>
+      {failed ? (
+        <p className="m-0 text-muted-foreground">{failed}</p>
+      ) : !preview ? (
+        <p className="m-0 flex items-center gap-2 text-muted-foreground">
+          <Spinner /> Checking every agent…
+        </p>
+      ) : (
+        <>
+          <p className="m-0">{preview.changes.length === 0 && empty ? empty : previewSummary(preview)}</p>
+          {shown.length > 0 && (
+            <ul className="m-0 grid list-none gap-1 p-0">
+              {shown.map((c) => (
+                <li key={`${c.agent_id}:${c.tool}`} className="flex flex-wrap items-center gap-2">
+                  <span>{c.agent_name}</span>
+                  <span className="mono text-xs text-muted-foreground">{c.tool}</span>
+                  <span className="ml-auto flex items-center gap-1.5">
+                    <DecisionBadge decision={c.before} />
+                    <Icon name="arrow" />
+                    <DecisionBadge decision={c.after} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {preview.changes.length > shown.length && (
+            <p className="m-0 text-muted-foreground">And {preview.changes.length - shown.length} more.</p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function DecisionBadge({ decision }: { decision: McpAccessCheck["tools"][number]["decision"] }) {
+  return (
+    <Badge variant={decision === "hide" ? "outline" : decision === "approve" ? "secondary" : "default"}>
+      {decisionLabel(decision)}
+    </Badge>
+  );
+}
+
+function DefaultBadge({ effect }: { effect: McpDefaultEffect }) {
+  return (
+    <Badge variant={effect === "hide" ? "outline" : effect === "approve" ? "secondary" : "default"}>
+      {defaultEffectLabel(effect)}
+    </Badge>
+  );
+}
+
+/** The defaults as a small grid: kinds of agent down, tool risks across. */
+function DefaultsGrid({ value, onChange }: { value: McpDefaultAccess; onChange?: (v: McpDefaultAccess) => void }) {
+  return (
+    <div className="table-wrap">
+      <Table aria-label="Default access">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Agents</TableHead>
+            {REVIEWED_RISKS.map((r) => (
+              <TableHead key={r.id}>{r.label}</TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {CALLER_KINDS.map((k) => (
+            <TableRow key={k.id}>
+              <TableCell>
+                <div className="font-medium">{k.label}</div>
+                {!onChange && <div className="small text-muted-foreground">{k.about}</div>}
+              </TableCell>
+              {REVIEWED_RISKS.map((r) => (
+                <TableCell key={r.id}>
+                  {onChange ? (
+                    <Dropdown
+                      aria-label={`${k.label}, ${r.label.toLowerCase()}`}
+                      value={value[k.id][r.id]}
+                      onChange={(e) =>
+                        onChange({ ...value, [k.id]: { ...value[k.id], [r.id]: e as McpDefaultEffect } })
+                      }
+                    >
+                      {DEFAULT_EFFECTS.map((d) => (
+                        <Option key={d.id} value={d.id}>
+                          {d.label}
+                        </Option>
+                      ))}
+                    </Dropdown>
+                  ) : (
+                    <DefaultBadge effect={value[k.id][r.id]} />
+                  )}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+/** Change the defaults: a centered form that shows, before saving, which agents gain or lose which tools. */
+function DefaultsModal({
+  server,
+  onDone,
+  onClose,
+}: {
+  server: McpServer;
+  onDone: (s: McpServer) => void;
+  onClose: () => void;
+}) {
+  const [value, setValue] = useState<McpDefaultAccess>(server.default_access);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState("");
+  const changed = !sameDefaults(value, server.default_access);
+  const { preview, failed: previewFailed } = usePreview(server.id, changed ? { default_access: value } : null);
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setFailed("");
+    call((r) => r.updateMcpServer(server.id, { default_access: value })).then(
+      (s) => {
+        setBusy(false);
+        onDone(s);
+      },
+      (err: Error) => {
+        setBusy(false);
+        setFailed(problemOf(err) === PLAN_FEATURE ? "Needs approval is part of the Enterprise plan." : err.message);
+      },
+    );
+  };
+  return (
+    <Modal wide onClose={onClose} label="Default access">
+      <form className="contents" onSubmit={save} aria-label="Default access" noValidate>
+        <ModalHeader>
+          <ModalTitle>Default access</ModalTitle>
+          <ModalDescription>
+            What agents get on a reviewed tool of {server.display_name} that no exception covers. Exceptions keep their
+            answer whatever you pick here.
+          </ModalDescription>
+        </ModalHeader>
+        <ModalBody className="grid content-start gap-4">
+          <DefaultsGrid value={value} onChange={setValue} />
+          <p className="small m-0 text-muted-foreground">
+            Tools nobody reviewed stay hidden until someone reviews them, whatever the defaults say.
+          </p>
+          {changed && <PreviewPanel preview={preview} failed={previewFailed} />}
+          {failed && (
+            <Alert variant="destructive">
+              <AlertDescription>{failed}</AlertDescription>
+            </Alert>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button type="submit" disabled={busy || !changed}>
+            Save defaults
+          </Button>
+          <Button variant="outline" type="button" onClick={onClose}>
+            Cancel
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 
 function RulesTab({
   server,
+  setServer,
   tools,
   rules,
   setRules,
   say,
 }: {
   server: McpServer;
+  setServer: (s: McpServer) => void;
   tools: McpServerTool[];
   rules: McpRule[];
   setRules: (f: (r: McpRule[]) => McpRule[]) => void;
   say: (note: string) => void;
 }) {
+  const admin = viewerIsAdmin();
   const [adding, setAdding] = useState(false);
+  const [editingDefaults, setEditingDefaults] = useState(false);
   const [removing, setRemoving] = useState<McpRule | null>(null);
+  // Which exceptions change nothing today: worth a look, never removed by themselves. Owners and admins only.
+  const [idle, setIdle] = useState<string[]>([]);
+  const ruleKey = rules.map((r) => r.id).join(",");
+  const defaultsKey = JSON.stringify(server.default_access);
+  useEffect(() => {
+    if (!admin || !ruleKey) {
+      setIdle([]);
+      return;
+    }
+    let live = true;
+    call((r) => r.previewMcpAccess(server.id, {})).then(
+      (p) => live && setIdle(p.unchanged_by ?? []),
+      () => live && setIdle([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [admin, server.id, ruleKey, defaultsKey]);
   const remove = (r: McpRule) =>
     call((x) => x.deleteMcpRule(server.id, r.id)).then(
       () => {
         setRules((l) => l.filter((x) => x.id !== r.id));
-        say("Rule deleted. The gateway applies it within seconds.");
+        say("Exception deleted. The gateway applies it within seconds.");
       },
       (e: Error) => {
         warn(e.message);
         throw e;
       },
     );
+  const sorted = rulesBySubject(rules).flatMap((g) => g.rules);
   return (
     <>
       <Head
         title="Access rules"
-        sub="Who may call which tools. No rule means no access, for owners and admins too. A deny wins over everything; otherwise the most specific rule decides."
-      >
-        <Button type="button" onClick={() => setAdding(true)}>
+        sub="Defaults give every agent the same access to reviewed tools. Exceptions cover the agents, users, groups and projects that need something else."
+      />
+      <Card className="mb-8">
+        <CardHeader>
+          <CardTitle>Default access</CardTitle>
+          <CardDescription>
+            For any reviewed tool no exception covers. Changing it never changes an exception.
+          </CardDescription>
+          {admin && (
+            <CardAction>
+              <Button type="button" variant="outline" size="sm" onClick={() => setEditingDefaults(true)}>
+                Change defaults
+              </Button>
+            </CardAction>
+          )}
+        </CardHeader>
+        <CardContent>
+          <DefaultsGrid value={server.default_access} />
+        </CardContent>
+      </Card>
+      {editingDefaults && (
+        <DefaultsModal
+          server={server}
+          onClose={() => setEditingDefaults(false)}
+          onDone={(s) => {
+            setEditingDefaults(false);
+            setServer(s);
+            say(`Defaults saved. ${defaultsSummary(s.default_access)}`);
+          }}
+        />
+      )}
+      <SectionHead>
+        <h3 className="m-0 text-sm font-semibold">Exceptions</h3>
+        <span className="n">{rules.length}</span>
+        <Button type="button" size="sm" className="ml-auto" onClick={() => setAdding(true)}>
           <Icon name="plus" />
-          Add a rule
+          Add an exception
         </Button>
-      </Head>
+      </SectionHead>
       {adding && (
-        <RuleSheet
+        <RuleModal
           server={server}
           tools={tools}
           onClose={() => setAdding(false)}
@@ -1302,59 +1843,78 @@ function RulesTab({
         open={!!removing}
         onClose={() => setRemoving(null)}
         onConfirm={() => (removing ? remove(removing) : undefined)}
-        title="Delete this rule?"
+        title="Delete this exception?"
         confirmLabel="Delete"
       >
-        {removing ? `${ruleLabel(removing)}, for ${subjectInText(removing, subjectName)}.` : ""} Agents it let in lose
-        those tools within seconds, unless another rule covers them.
+        {removing ? `${ruleLabel(removing)}, for ${subjectInText(removing, subjectName)}.` : ""} Those agents go back to
+        the default access within seconds, unless another exception covers them.
       </ConfirmDialog>
       {rules.length === 0 ? (
-        <Empty icon="shield">No rules yet. Until you add one, no agent can see or call this server's tools.</Empty>
+        <Empty icon="shield">No exceptions. Every agent follows the default access.</Empty>
       ) : (
-        rulesBySubject(rules).map((g) => (
-          <section
-            key={g.key}
-            className="mb-6"
-            aria-label={subjectLabel({ subject_kind: g.kind, subject_id: g.id }, subjectName)}
-          >
-            <SectionHead>
-              <h3 className="m-0 text-sm font-semibold">
-                {subjectLabel({ subject_kind: g.kind, subject_id: g.id }, subjectName)}
-              </h3>
-              <span className="n">{plural(g.rules.length, "rule")}</span>
-            </SectionHead>
-            <ul className="grid gap-2">
-              {g.rules.map((r) => (
-                <li key={r.id}>
-                  <Item variant="outline" className="flex-nowrap items-start gap-3 px-3 py-2.5">
-                    <ItemContent>
-                      <ItemTitle className="flex flex-wrap items-center gap-2">
-                        <EffectBadge effect={r.effect} />
-                        <span>{toolsLabel(r)}</span>
-                        {expired(r) && <Pill tone="danger">Expired</Pill>}
-                      </ItemTitle>
-                      <ItemDescription>
-                        {[
-                          r.reason,
-                          r.expires_at && !expired(r) ? `Ends ${new Date(r.expires_at).toLocaleDateString()}` : null,
-                          `Added by ${personName(r.created_by)} ${ago(secs(r.created_at))}`,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </ItemDescription>
-                    </ItemContent>
-                    <ItemActions>
-                      <RowActions
-                        name={ruleLabel(r)}
-                        actions={[{ label: "Delete", danger: true, run: () => setRemoving(r) }]}
-                      />
-                    </ItemActions>
-                  </Item>
-                </li>
+        <div className="table-wrap">
+          <Table aria-label="Exceptions">
+            <TableHeader>
+              <TableRow>
+                <TableHead>For</TableHead>
+                <TableHead>Access</TableHead>
+                <TableHead>Tools</TableHead>
+                <TableHead>Until</TableHead>
+                <TableHead>Why</TableHead>
+                <TableHead>
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {sorted.map((r) => (
+                <TableRow key={r.id}>
+                  <TableCell className="font-medium">
+                    {subjectLabel({ subject_kind: r.subject_kind, subject_id: r.subject_id }, subjectName)}
+                  </TableCell>
+                  <TableCell>
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <EffectBadge effect={r.effect} />
+                      {r.effect === "deny" && r.guardrail && (
+                        <Pill tone="danger" title="Wins over every other rule">
+                          Always
+                        </Pill>
+                      )}
+                      {/* A guardrail that changes nothing today still guards against a later change to the defaults. */}
+                      {idle.includes(r.id) && !(r.effect === "deny" && r.guardrail) && (
+                        <Pill title="Agents get the same without it: the defaults or a broader exception already give it">
+                          Changes nothing
+                        </Pill>
+                      )}
+                    </span>
+                  </TableCell>
+                  <TableCell>{toolsLabel(r)}</TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    {expired(r) ? (
+                      <Pill tone="danger">Expired</Pill>
+                    ) : r.expires_at ? (
+                      pickedDate(r.expires_at)
+                    ) : (
+                      <span className="text-muted-foreground">No end</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <div>{r.reason ?? <span className="text-muted-foreground">No reason given</span>}</div>
+                    <div className="small text-muted-foreground">
+                      {personName(r.created_by)}, {ago(secs(r.created_at))}
+                    </div>
+                  </TableCell>
+                  <TableCell className="w-10 text-right">
+                    <RowActions
+                      name={ruleLabel(r)}
+                      actions={[{ label: "Delete", danger: true, run: () => setRemoving(r) }]}
+                    />
+                  </TableCell>
+                </TableRow>
               ))}
-            </ul>
-          </section>
-        ))
+            </TableBody>
+          </Table>
+        </div>
       )}
     </>
   );
@@ -1373,10 +1933,14 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
         setBusy(false);
         setResult(c);
       },
-      (e: Error) => {
+      (e: Error & { status?: number }) => {
         setBusy(false);
         setResult(null);
-        setFailed(e.message);
+        setFailed(
+          e.status === 404
+            ? "You can check your own agents and the agents of your projects. Ask an owner or admin to check this one."
+            : e.message,
+        );
       },
     );
   };
@@ -1389,7 +1953,7 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
     <>
       <Head
         title="Check access"
-        sub="Pick an agent to see what it gets on each tool now, and the rule that decided. Nothing is called."
+        sub="Pick an agent to see what it gets on each tool now, and the rule that decided. Nothing is called. Owners and admins check any agent; anyone else, their own agents and their projects' agents."
       />
       {agents.length === 0 ? (
         <Empty icon="s_claude">No agents yet. Connect one under Agents first.</Empty>
@@ -1677,6 +2241,21 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
   useEffect(load, [load]);
   const tabs = TABS.filter(([k]) => k !== "settings" || admin);
   const at: Tab = tabs.some(([k]) => k === tab) ? tab : "tools";
+  const [checking, setChecking] = useState(false);
+  const checkNow = () => {
+    if (!server) return;
+    setChecking(true);
+    call((r) => r.checkMcpServerConnection(server.id))
+      .then(
+        (s) => {
+          setServer(s);
+          say(s.status === "active" ? `${s.display_name} answered` : `${s.display_name}: ${STATUS[s.status][0]}`);
+          call((r) => r.listMcpServerTools(s.id)).then(setTools, () => undefined);
+        },
+        (e: Error) => say(e.message),
+      )
+      .finally(() => setChecking(false));
+  };
 
   if (failed)
     return (
@@ -1685,23 +2264,34 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
         <Problem message={failed} />
       </section>
     );
-  if (!server) return <Loader />;
+  if (!server)
+    return (
+      <section>
+        <Crumbs trail={[["MCP servers", BASE], [""]]} />
+        <Loader />
+      </section>
+    );
   return (
     <section>
       <Crumbs trail={[["MCP servers", BASE], [server.display_name]]} />
       <Head
         title={server.display_name}
+        icon={<ServerLogo catalogKey={server.catalog_key} icon={server.icon} name={server.display_name} size={28} />}
         sub={
-          <span className="flex items-center gap-2">
-            <ServerLogo catalogKey={server.catalog_key} icon={server.icon} name={server.display_name} size={24} />
-            <span className="mono text-xs">
-              /mcp/upstream/{server.slug} → {server.url}
-            </span>
+          <span className="mono text-xs">
+            /mcp/upstream/{server.slug} → {server.url}
           </span>
         }
       >
-        {!server.enabled && <Pill>Off</Pill>}
+        <StatusPill server={server} />
+        {admin && (
+          <Button type="button" variant="outline" size="sm" disabled={checking} onClick={checkNow}>
+            {checking && <Spinner />}
+            {checking ? "Checking…" : "Check now"}
+          </Button>
+        )}
       </Head>
+      <Issues server={server} admin={admin} checking={checking} onCheck={checkNow} />
       <PageTabs
         label={server.display_name}
         current={at}
@@ -1720,13 +2310,6 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
           ),
         }))}
       />
-      {server.auth === "secret_header" && !server.secret_id && (
-        <Alert variant="destructive" className="mb-4">
-          <AlertDescription>
-            Its secret was deleted, so the gateway serves nothing. {admin ? "Pick another in Settings." : ""}
-          </AlertDescription>
-        </Alert>
-      )}
       {server.require_secret_grant && (
         <Alert className="mb-4">
           <AlertDescription>Moved from a gateway binding: an agent also needs a grant on its secret.</AlertDescription>
@@ -1734,7 +2317,9 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
       )}
       <Problem message={part} />
       {at === "tools" && <ToolsTab server={server} tools={tools} setTools={setTools} say={say} />}
-      {at === "rules" && <RulesTab server={server} tools={tools} rules={rules} setRules={setRules} say={say} />}
+      {at === "rules" && (
+        <RulesTab server={server} setServer={setServer} tools={tools} rules={rules} setRules={setRules} say={say} />
+      )}
       {at === "check" && <CheckTab server={server} rules={rules} />}
       {at === "settings" && <SettingsTab key={server.updated_at} server={server} setServer={setServer} say={say} />}
     </section>
@@ -1754,6 +2339,15 @@ export function McpServers({ sub, say }: PageProps) {
  */
 export function McpRequests(props: PageProps) {
   const Inbox = paid.pages["mcp/requests"];
+  // A build with the inbox on a plan without requests: say which plan has them, rather than forms the API refuses.
+  const locked = useLocked("mcpRequests");
+  if (Inbox && locked)
+    return (
+      <section>
+        <Head title="Requests" sub="Requests for a new MCP server or for access to one." />
+        <Locked feature="mcpRequests" />
+      </section>
+    );
   if (Inbox) return <Inbox {...props} />;
   return (
     <section>

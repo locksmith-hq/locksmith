@@ -3,6 +3,35 @@
 Every release, newest first. The Cut release workflow (.github/workflows/cut-release.yml) writes each entry from
 the pull requests merged since the previous release.
 
+## v0.1.1 (2026-12-13)
+
+### Features
+
+* **console:** setup checklist on Home for owners and admins ([#1080](https://github.com/locksmith-hq/locksmith/pull/1080))
+* **console:** folded sidebar shows tooltips and each product's pages ([#1086](https://github.com/locksmith-hq/locksmith/pull/1086))
+* **console:** Settings tabs and a ⌘K page search ([#1089](https://github.com/locksmith-hq/locksmith/pull/1089))
+* **console:** Integrations gets its own sidebar item under Notifications ([#1091](https://github.com/locksmith-hq/locksmith/pull/1091))
+
+### Fixes
+
+* **console:** open projects whose names have spaces ([#1079](https://github.com/locksmith-hq/locksmith/pull/1079))
+* **console:** empty Sessions page shows one action ([#1076](https://github.com/locksmith-hq/locksmith/pull/1076))
+* **console:** invite-only sign-in copy, require-SSO page and self-host roles ([#1078](https://github.com/locksmith-hq/locksmith/pull/1078))
+* **console:** Activity rows name the environment, project or user ([#1082](https://github.com/locksmith-hq/locksmith/pull/1082))
+* **security:** count every decoy touch and link a password account at its first single sign-on ([#1087](https://github.com/locksmith-hq/locksmith/pull/1087))
+* **console:** tell held changed MCP tools apart, show the old description, fit tabs on a phone ([#1084](https://github.com/locksmith-hq/locksmith/pull/1084))
+* **gateway:** public key ids in MCP tools and clearer agent refusals ([#1085](https://github.com/locksmith-hq/locksmith/pull/1085))
+* **api:** leave a removed member's agents out of the agent, session and client lists ([#1083](https://github.com/locksmith-hq/locksmith/pull/1083))
+* **self-host:** MCP behind a proxy, ship locksmith-audit, release names and upgrade notes ([#1081](https://github.com/locksmith-hq/locksmith/pull/1081))
+* **console:** empty Agents page shows one New agent action ([#1088](https://github.com/locksmith-hq/locksmith/pull/1088))
+* **console:** trial 7 and UX review fixes ([#1090](https://github.com/locksmith-hq/locksmith/pull/1090))
+
+### Documentation
+
+* audit streaming, signing seed and locksmith-audit downloads ([#1077](https://github.com/locksmith-hq/locksmith/pull/1077))
+
+**Full Changelog**: https://github.com/locksmith-hq/locksmith/compare/v0.1.0...v0.1.1
+
 ## v0.1.0 (2026-12-12)
 
 ### Breaking changes

@@ -422,6 +422,61 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_tool_previous_description",
         include_str!("../migrations/0084_mcp_tool_previous_description.sql"),
     ),
+    (
+        85,
+        "setup_progress",
+        include_str!("../migrations/0085_setup_progress.sql"),
+    ),
+    (
+        86,
+        "mcp_server_checks",
+        include_str!("../migrations/0086_mcp_server_checks.sql"),
+    ),
+    (
+        87,
+        "mcp_registry",
+        include_str!("../migrations/0087_mcp_registry.sql"),
+    ),
+    (
+        88,
+        "mcp_server_status",
+        include_str!("../migrations/0088_mcp_server_status.sql"),
+    ),
+    (
+        89,
+        "invite_access",
+        include_str!("../migrations/0089_invite_access.sql"),
+    ),
+    (
+        90,
+        "invite_candidates",
+        include_str!("../migrations/0090_invite_candidates.sql"),
+    ),
+    (
+        91,
+        "invite_open_unique",
+        include_str!("../migrations/0091_invite_open_unique.sql"),
+    ),
+    (
+        92,
+        "certificate_and_quarantine_notifications",
+        include_str!("../migrations/0092_certificate_and_quarantine_notifications.sql"),
+    ),
+    (
+        93,
+        "mcp_defaults_guardrails",
+        include_str!("../migrations/0093_mcp_defaults_guardrails.sql"),
+    ),
+    (
+        94,
+        "mcp_server_attention_notifications",
+        include_str!("../migrations/0094_mcp_server_attention_notifications.sql"),
+    ),
+    (
+        95,
+        "mcp_server_disconnects",
+        include_str!("../migrations/0095_mcp_server_disconnects.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

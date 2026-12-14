@@ -3,6 +3,7 @@
 // A link holds a key after `#` that no server sees. A pasted value is sealed to it in this browser. A saved secret is
 // shared as it is stored: the gateway seals its data key to the link, so the value never comes to this page either.
 // The person who opens the link gets the value in their own browser (SharedLinkPage).
+import { localDateTime } from "./time";
 import { useEffect, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -36,6 +37,7 @@ import { Dropdown, Option } from "../Dropdown";
 import * as seed from "./data";
 import { Head, Icon, NOW, ago, inTime } from "./kit";
 import { isLive, linkFor, openSharedLink, send } from "./live";
+import { DocsLink } from "./docs";
 
 const TTLS = [
   [3600, "1 hour"],
@@ -137,7 +139,7 @@ export function ShareSheet({
         const share: seed.Share = r?.share ?? {
           id: `shr_new${NOW}${Math.random().toString(36).slice(2, 6)}`,
           label,
-          by: seed.members[0]?.name ?? "You",
+          by: seed.viewer()?.name ?? "You",
           created: NOW,
           expires: NOW + Number(ttl),
           views: 0,
@@ -196,6 +198,7 @@ export function ShareSheet({
               <SheetDescription>
                 Create an expiring, view-limited link for someone outside this workspace. Agents cannot use share links.
               </SheetDescription>
+              <DocsLink topic="share" />
             </SheetHeader>
             <SheetBody className="grid content-start gap-5 pb-2">
               {!secret && (
@@ -521,7 +524,7 @@ export function SharedLinkPage({ client, linkKey }: { client?: Client; linkKey: 
               <p className="m-0 text-[13px] text-muted-foreground">
                 {state.viewsLeft === 0
                   ? "This was the last view. The link no longer works."
-                  : `${state.viewsLeft} ${state.viewsLeft === 1 ? "view" : "views"} remaining. Expires ${new Date(state.expires * 1000).toLocaleString()}.`}
+                  : `${state.viewsLeft} ${state.viewsLeft === 1 ? "view" : "views"} remaining. Expires ${localDateTime(state.expires, { zone: true })}.`}
               </p>
             </div>
             <SecretValue value={state.value} label={state.label} className="w-full" defaultRevealed />

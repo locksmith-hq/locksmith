@@ -13,15 +13,9 @@
 .lc-route svg { width: 14px; height: 14px; color: var(--muted-foreground); }
 .lc-sub { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 24px 0 8px; }
 .lc-sub h2 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; }
-.panel.form .add.lc-add { grid-template-columns: repeat(auto-fit, minmax(160px, max-content)); }
-.panel.form .add.lc-add .field input { width: 100%; min-width: 160px; }
 
 @media (max-width: 600px) {
-  .list .lc-row { grid-template-columns: 32px minmax(0, 1fr); }
+  .list .lc-row { grid-template-columns: 32px minmax(0, 1fr); align-items: start; }
   .list .lc-row .meta { grid-column: 2; justify-content: flex-start; }
   .lc-sub { flex-wrap: wrap; }
 }
-
-.lc-ask { display: block; margin: 10px 0 14px; font-weight: 500; }
-.lc-ask p { margin: 0 0 8px; }
-.lc-ask p:last-child { margin: 0; }

@@ -16,7 +16,6 @@ import { WorkspaceIcon } from "./WorkspaceIcon";
 import { parseProviders } from "./auth";
 import { selfHosted, setting } from "./runtimeSettings";
 import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
-import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
 import { paid } from "./paid";
 import { HoldsCard } from "./HoldsCard";
 import { DocsLink } from "./docs";
@@ -53,7 +52,8 @@ export function Paid({ feature, action }: { feature: Feature; action: string }) 
       <a href={sales}>Talk to us</a>
     </Button>
   ) : (
-    <PlanBadge plan={f.plan} />
+    // The title's badge already names the plan; repeating it here would say it twice.
+    <span className="text-muted-foreground text-sm">Not in your plan</span>
   );
 }
 
@@ -171,7 +171,7 @@ export function Settings({
   const noSignIn = !s.password && !s.google && !s.github;
   // Why Save is off, said in the save bar, which shows on every tab (the field may be on another one).
   const blocked = noSignIn
-    ? "Every sign-in method is off. Turn one on under Sign-in."
+    ? "Every sign-in method is off. Turn one on under Authentication."
     : !s.name.trim()
       ? "The workspace needs a name."
       : "";
@@ -347,8 +347,8 @@ export function Settings({
 
       {tab === "sso" && (
         <>
-          <Head title="Single sign-on" sub={FEATURES.sso.about} />
-          <Card variant="panel" className="panel block" role="region" aria-label="Single sign-on">
+          <Head title="Single sign-on (SSO)" sub={FEATURES.sso.about} />
+          <Card variant="panel" className="panel block" role="region" aria-label="Single sign-on (SSO)">
             <SettingRow
               title="Identity provider"
               about="An OpenID Connect (OIDC) provider, such as Okta, Microsoft Entra ID or Google Workspace."

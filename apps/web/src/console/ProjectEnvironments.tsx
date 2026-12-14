@@ -2,10 +2,10 @@
 // when the project was made, then added, removed and tagged here. Any environment can be tagged
 // production; production ones are marked wherever the console names them.
 import { part } from "./page-key";
-import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Input } from "@locksmith-hq/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@locksmith-hq/ui/select";
 import { useEffect, useState } from "react";
@@ -86,104 +86,97 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
 
   const Wrap = embedded ? "div" : "section";
   return (
-    <Wrap className={embedded ? "mb-4 grid gap-4" : undefined}>
+    <Wrap className={embedded ? "mb-4" : undefined}>
       {!embedded && (
         <Head
           title="Environments"
           sub={`What ${p.id} can keep secrets in. It started with the workspace's default environments; changes here are ${p.id}'s alone.`}
         />
       )}
-      <Card variant="panel" className="panel form">
-        <h2>Environments</h2>
-        <p className="muted">
-          Each environment holds its own set of secrets. Tag the ones that are production: they are marked everywhere,
-          and members and their agents reach them only with production access.
-        </p>
-        <ul className="plain my-4 flex flex-col gap-2.5 [&>li]:flex [&>li]:items-center [&>li]:gap-2.5">
-          {p.envs.map((e) => {
-            const prod = p.prod.includes(e);
-            return (
-              <li key={e}>
-                <a className="mono ls-link" href={`#/secrets/${part(p.id)}/secrets/${part(e)}`}>
-                  {e}
-                </a>
-                {prod && <Badge className="tag-prod">Production</Badge>}
-                <span className="ml-auto" />
-                <RowActions
-                  name={e}
-                  actions={[
-                    {
-                      label: "Open secrets",
-                      run: () => (location.hash = `#/secrets/${part(p.id)}/secrets/${part(e)}`),
-                    },
-                    ...(!managesProduction
-                      ? []
-                      : prod
-                        ? [{ label: "Remove production tag", run: () => setUntag(e) }]
-                        : [{ label: "Tag as production", run: () => tag(e, true) }]),
-                    ...(p.envs.length > 1 && (managesProduction || !prod)
-                      ? [{ label: "Remove", danger: true, run: () => setGone(e) }]
-                      : []),
-                  ]}
-                />
-              </li>
-            );
-          })}
-        </ul>
-        {untag && (
-          <Alert>
-            <AlertDescription>
-              Take the production tag off {untag}? It stops being marked as production, and members and their agents can
-              then use and change its secrets without production access.
-              <Button size="sm" type="button" style={{ marginLeft: "auto" }} onClick={() => tag(untag, false)}>
-                Remove tag
-              </Button>
-              <Button variant="ghost" size="sm" type="button" onClick={() => setUntag(null)}>
-                Keep it production
-              </Button>
-            </AlertDescription>
-          </Alert>
-        )}
-        {gone && (
-          <Alert variant="destructive">
-            <AlertDescription>
-              Removing {gone} deletes every secret in it and the access agents have to them.
-              <Button
-                variant="destructive"
-                size="sm"
-                type="button"
-                style={{ marginLeft: "auto" }}
-                onClick={() => remove(gone)}
-              >
-                Remove {gone}
-              </Button>
-              <Button variant="ghost" size="sm" type="button" onClick={() => setGone(null)}>
-                Keep
-              </Button>
-            </AlertDescription>
-          </Alert>
-        )}
-        <div className="flex flex-wrap items-center gap-2 [&_[data-slot=input]]:max-w-xs">
-          <Input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                add();
-              }
-            }}
-            aria-label="New environment name"
-            placeholder="preview"
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <Button variant="outline" size="sm" type="button" onClick={add}>
-            Add environment
-          </Button>
-        </div>
-      </Card>
-      {p.prod.length > 0 && <ProductionAccess p={p} list={access} setList={setAccess} />}
+      <div className="grid gap-4">
+        <Card variant="panel" className="panel form">
+          <h2>Environments</h2>
+          <p className="muted">
+            Each environment holds its own set of secrets. Tag the ones that are production: they are marked everywhere,
+            and members and their agents reach them only with production access.
+          </p>
+          <ul className="plain my-4 flex flex-col gap-2.5 [&>li]:flex [&>li]:items-center [&>li]:gap-2.5">
+            {p.envs.map((e) => {
+              const prod = p.prod.includes(e);
+              return (
+                <li key={e}>
+                  <a className="mono ls-link min-w-0 wrap-anywhere" href={`#/secrets/${part(p.id)}/secrets/${part(e)}`}>
+                    {e}
+                  </a>
+                  {prod && <Badge className="tag-prod">Production</Badge>}
+                  <span className="ml-auto" />
+                  <RowActions
+                    name={e}
+                    actions={[
+                      {
+                        label: "Open secrets",
+                        run: () => (location.hash = `#/secrets/${part(p.id)}/secrets/${part(e)}`),
+                      },
+                      ...(!managesProduction
+                        ? []
+                        : prod
+                          ? [{ label: "Remove production tag", run: () => setUntag(e) }]
+                          : [{ label: "Tag as production", run: () => tag(e, true) }]),
+                      ...(p.envs.length > 1 && (managesProduction || !prod)
+                        ? [{ label: "Remove", danger: true, run: () => setGone(e) }]
+                        : []),
+                    ]}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap items-center gap-2 [&_[data-slot=input]]:max-w-xs">
+            <Input
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  add();
+                }
+              }}
+              aria-label="New environment name"
+              placeholder="preview"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <Button variant="outline" size="sm" type="button" onClick={add}>
+              Add environment
+            </Button>
+          </div>
+        </Card>
+        {p.prod.length > 0 && <ProductionAccess p={p} list={access} setList={setAccess} />}
+      </div>
+      {untag && (
+        <ConfirmDialog
+          open
+          title={`Remove the production tag from ${untag}?`}
+          confirmLabel="Remove tag"
+          onClose={() => setUntag(null)}
+          onConfirm={() => tag(untag, false)}
+        >
+          It stops being marked as production, and members and their agents can then use and change its secrets without
+          production access.
+        </ConfirmDialog>
+      )}
+      {gone && (
+        <ConfirmDialog
+          open
+          danger
+          title={`Remove ${gone}?`}
+          confirmLabel={`Remove ${gone}`}
+          onClose={() => setGone(null)}
+          onConfirm={() => remove(gone)}
+        >
+          Removing {gone} deletes every secret in it and the access agents have to them.
+        </ConfirmDialog>
+      )}
     </Wrap>
   );
 }
@@ -230,7 +223,7 @@ function ProductionAccess({
       warn,
     );
   return (
-    <Card variant="panel" className="panel form mt-5" role="region" aria-labelledby="prod-access">
+    <Card variant="panel" className="panel form" role="region" aria-labelledby="prod-access">
       <h2 id="prod-access">Production access</h2>
       <p className="muted">
         {protecting

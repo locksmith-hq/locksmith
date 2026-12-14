@@ -11,15 +11,7 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
-import {
-  Sheet,
-  SheetBody,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@locksmith-hq/ui/sheet";
+import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { Switch } from "@locksmith-hq/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import type { Connection, IntegrationProvider, Sync } from "@locksmith/control-plane-client";
@@ -30,6 +22,7 @@ import { pollingAllowed, send } from "../live";
 import { viewer } from "../data";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 
 type LiveSync = Sync & { env: string };
 type ProviderField = IntegrationProvider["config"][number];
@@ -149,7 +142,7 @@ const valuesOf = (form: FormData, fields: ProviderField[], prefix: string) =>
       .filter(([, v]) => v !== ""),
   );
 
-function ConnectSheet({
+function ConnectModal({
   project,
   providers,
   onClose,
@@ -197,115 +190,113 @@ function ConnectSheet({
     );
   };
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        <form className="flex h-full min-h-0 flex-col" onSubmit={submit} aria-label="Connect a system">
-          <SheetHeader>
-            <SheetTitle>Connect a system</SheetTitle>
-            <SheetDescription>
-              Locksmith signs in with a secret you already keep in {project}. You never paste the key here.
-            </SheetDescription>
-            <DocsLink topic="integrations" />
-          </SheetHeader>
-          <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+    <Modal onClose={onClose}>
+      <form className="contents" onSubmit={submit} aria-label="Connect a system">
+        <ModalHeader>
+          <ModalTitle>Connect a system</ModalTitle>
+          <ModalDescription>
+            Locksmith signs in with a secret you already keep in {project}. You never paste the key here.
+          </ModalDescription>
+          <DocsLink topic="integrations" />
+        </ModalHeader>
+        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+          <Field>
+            <FieldLabel>System</FieldLabel>
+            <Dropdown
+              value={providerId}
+              aria-label="System"
+              onChange={(v) => {
+                setProviderId(v);
+                setMethod(usable.find((p) => p.id === v)?.auth[0]?.method ?? "");
+              }}
+            >
+              {usable.map((p) => (
+                <Option key={p.id} value={p.id}>
+                  <span className="flex items-center gap-2">
+                    <ProviderMark id={p.id} />
+                    {p.name}
+                  </span>
+                </Option>
+              ))}
+            </Dropdown>
+            {provider?.docs && (
+              <FieldDescription>
+                <a href={provider.docs} target="_blank" rel="noreferrer">
+                  {provider.name} API documentation
+                </a>
+              </FieldDescription>
+            )}
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="connection-name">Name</FieldLabel>
+            <Input
+              id="connection-name"
+              name="name"
+              required
+              maxLength={100}
+              defaultValue={provider ? `${provider.name} for ${project}` : ""}
+              key={providerId}
+              autoComplete="off"
+            />
+          </Field>
+          {provider && provider.auth.length > 1 && (
             <Field>
-              <FieldLabel>System</FieldLabel>
-              <Dropdown
-                value={providerId}
-                aria-label="System"
-                onChange={(v) => {
-                  setProviderId(v);
-                  setMethod(usable.find((p) => p.id === v)?.auth[0]?.method ?? "");
-                }}
-              >
-                {usable.map((p) => (
-                  <Option key={p.id} value={p.id}>
-                    <span className="flex items-center gap-2">
-                      <ProviderMark id={p.id} />
-                      {p.name}
-                    </span>
+              <FieldLabel>Sign in with</FieldLabel>
+              <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
+                {provider.auth.map((a) => (
+                  <Option key={a.method} value={a.method}>
+                    {a.label ?? a.method}
                   </Option>
                 ))}
               </Dropdown>
-              {provider?.docs && (
+            </Field>
+          )}
+          {auth?.fields.map((f) =>
+            f.sealed ? (
+              <Field key={`${providerId}.${f.name}`}>
+                <FieldLabel>{f.label}</FieldLabel>
+                {own.length === 0 ? (
+                  <FieldError>Add the {f.label.toLowerCase()} to this project as a secret first.</FieldError>
+                ) : (
+                  <Dropdown name={`auth.${f.name}`} aria-label={f.label}>
+                    {own.map((s) => (
+                      <Option key={s.id} value={s.id}>
+                        {s.env} / {s.name}
+                      </Option>
+                    ))}
+                  </Dropdown>
+                )}
                 <FieldDescription>
-                  <a href={provider.docs} target="_blank" rel="noreferrer">
-                    {provider.name} API documentation
-                  </a>
+                  {f.help ? `${f.help} ` : ""}The secret that holds it. It is not copied by this connection's syncs.
                 </FieldDescription>
-              )}
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="connection-name">Name</FieldLabel>
-              <Input
-                id="connection-name"
-                name="name"
-                required
-                maxLength={100}
-                defaultValue={provider ? `${provider.name} for ${project}` : ""}
-                key={providerId}
-                autoComplete="off"
-              />
-            </Field>
-            {provider && provider.auth.length > 1 && (
-              <Field>
-                <FieldLabel>Sign in with</FieldLabel>
-                <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
-                  {provider.auth.map((a) => (
-                    <Option key={a.method} value={a.method}>
-                      {a.label ?? a.method}
-                    </Option>
-                  ))}
-                </Dropdown>
               </Field>
-            )}
-            {auth?.fields.map((f) =>
-              f.sealed ? (
-                <Field key={`${providerId}.${f.name}`}>
-                  <FieldLabel>{f.label}</FieldLabel>
-                  {own.length === 0 ? (
-                    <FieldError>Add the {f.label.toLowerCase()} to this project as a secret first.</FieldError>
-                  ) : (
-                    <Dropdown name={`auth.${f.name}`} aria-label={f.label}>
-                      {own.map((s) => (
-                        <Option key={s.id} value={s.id}>
-                          {s.env} / {s.name}
-                        </Option>
-                      ))}
-                    </Dropdown>
-                  )}
-                  <FieldDescription>
-                    {f.help ? `${f.help} ` : ""}The secret that holds it. It is not copied by this connection's syncs.
-                  </FieldDescription>
-                </Field>
-              ) : (
-                <PlainField key={`${providerId}.${f.name}`} f={f} prefix="auth" />
-              ),
-            )}
-            {provider?.config.map((f) => (
-              <PlainField key={`${providerId}.${f.name}`} f={f} prefix="config" />
-            ))}
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-          </SheetBody>
-          <SheetFooter>
-            <Button type="submit" disabled={busy || !provider}>
-              Connect
-            </Button>
-            <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-          </SheetFooter>
-        </form>
-      </SheetContent>
-    </Sheet>
+            ) : (
+              <PlainField key={`${providerId}.${f.name}`} f={f} prefix="auth" />
+            ),
+          )}
+          {provider?.config.map((f) => (
+            <PlainField key={`${providerId}.${f.name}`} f={f} prefix="config" />
+          ))}
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button type="submit" disabled={busy || !provider}>
+            Connect
+          </Button>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 
-function SyncSheet({
+function SyncModal({
   project,
   connections,
   providers,
@@ -355,87 +346,85 @@ function SyncSheet({
     );
   };
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        <form className="flex h-full min-h-0 flex-col" onSubmit={submit} aria-label="Add a sync">
-          <SheetHeader>
-            <SheetTitle>Add a sync</SheetTitle>
-            <SheetDescription>
-              Copy one environment to a place in a connected system. Locksmith reads the values there only to skip the
-              ones that did not change; they stay in the gateway and are never stored.
-            </SheetDescription>
-            <DocsLink topic="integrations" />
-          </SheetHeader>
-          <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-            <Field>
-              <FieldLabel>Environment</FieldLabel>
-              <Dropdown name="env" aria-label="Environment">
-                {envs.map((e) => (
-                  <Option key={e}>{e}</Option>
-                ))}
-              </Dropdown>
-            </Field>
-            <Field>
-              <FieldLabel>Connection</FieldLabel>
-              <Dropdown value={connId} onChange={setConnId} aria-label="Connection">
-                {connections.map((c) => (
-                  <Option key={c.id} value={c.id}>
-                    {c.name}
-                  </Option>
-                ))}
-              </Dropdown>
-            </Field>
-            {provider?.scope.map((f) => (
-              <PlainField key={`${connId}.${f.name}`} f={f} prefix="scope" />
-            ))}
-            <Field>
-              <FieldLabel htmlFor="sync-name">Name</FieldLabel>
-              <Input
-                id="sync-name"
-                name="name"
-                required
-                maxLength={100}
-                key={connId}
-                defaultValue={conn ? `${conn.name} sync` : ""}
-                autoComplete="off"
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="sync-prefix">
-                Name prefix <span className="text-muted-foreground">(optional)</span>
-              </FieldLabel>
-              <Input id="sync-prefix" name="prefix" maxLength={64} placeholder="APP_" autoComplete="off" />
-              <FieldDescription>
-                Put before every key name. <code>{"{env}"}</code> and <code>{"{project}"}</code> become the names.
-              </FieldDescription>
-            </Field>
-            <Field orientation="horizontal">
-              <Switch data-plain="" id="sync-keep" checked={keep} onCheckedChange={setKeep} />
-              <FieldLabel htmlFor="sync-keep">Keep keys there when they are removed here</FieldLabel>
-            </Field>
-            <FieldDescription>Keys already there that this sync did not write are left alone.</FieldDescription>
-            <Field orientation="horizontal">
-              <Switch id="sync-auto" checked={auto} onCheckedChange={setAuto} />
-              <FieldLabel htmlFor="sync-auto">Sync by itself when a secret changes</FieldLabel>
-            </Field>
-            <FieldDescription>Off: nothing is sent until someone presses Run now.</FieldDescription>
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-          </SheetBody>
-          <SheetFooter>
-            <Button type="submit" disabled={busy || !conn}>
-              Add sync
-            </Button>
-            <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-          </SheetFooter>
-        </form>
-      </SheetContent>
-    </Sheet>
+    <Modal onClose={onClose}>
+      <form className="contents" onSubmit={submit} aria-label="Add a sync">
+        <ModalHeader>
+          <ModalTitle>Add a sync</ModalTitle>
+          <ModalDescription>
+            Copy one environment to a place in a connected system. Locksmith reads the values there only to skip the
+            ones that did not change; they stay in the gateway and are never stored.
+          </ModalDescription>
+          <DocsLink topic="integrations" />
+        </ModalHeader>
+        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+          <Field>
+            <FieldLabel>Environment</FieldLabel>
+            <Dropdown name="env" aria-label="Environment">
+              {envs.map((e) => (
+                <Option key={e}>{e}</Option>
+              ))}
+            </Dropdown>
+          </Field>
+          <Field>
+            <FieldLabel>Connection</FieldLabel>
+            <Dropdown value={connId} onChange={setConnId} aria-label="Connection">
+              {connections.map((c) => (
+                <Option key={c.id} value={c.id}>
+                  {c.name}
+                </Option>
+              ))}
+            </Dropdown>
+          </Field>
+          {provider?.scope.map((f) => (
+            <PlainField key={`${connId}.${f.name}`} f={f} prefix="scope" />
+          ))}
+          <Field>
+            <FieldLabel htmlFor="sync-name">Name</FieldLabel>
+            <Input
+              id="sync-name"
+              name="name"
+              required
+              maxLength={100}
+              key={connId}
+              defaultValue={conn ? `${conn.name} sync` : ""}
+              autoComplete="off"
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="sync-prefix">
+              Name prefix <span className="text-muted-foreground">(optional)</span>
+            </FieldLabel>
+            <Input id="sync-prefix" name="prefix" maxLength={64} placeholder="APP_" autoComplete="off" />
+            <FieldDescription>
+              Put before every key name. <code>{"{env}"}</code> and <code>{"{project}"}</code> become the names.
+            </FieldDescription>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch data-plain="" id="sync-keep" checked={keep} onCheckedChange={setKeep} />
+            <FieldLabel htmlFor="sync-keep">Keep keys there when they are removed here</FieldLabel>
+          </Field>
+          <FieldDescription>Keys already there that this sync did not write are left alone.</FieldDescription>
+          <Field orientation="horizontal">
+            <Switch id="sync-auto" checked={auto} onCheckedChange={setAuto} />
+            <FieldLabel htmlFor="sync-auto">Sync by itself when a secret changes</FieldLabel>
+          </Field>
+          <FieldDescription>Off: nothing is sent until someone presses Run now.</FieldDescription>
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button type="submit" disabled={busy || !conn}>
+            Add sync
+          </Button>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 
@@ -568,7 +557,7 @@ export function LiveSyncs({ project, say }: PageProps) {
           <AlertDescription>{failed}</AlertDescription>
         </Alert>
       )}
-      {loaded && syncs.length === 0 ? (
+      {loaded && !failed && syncs.length === 0 ? (
         <Empty icon="relay">
           <b>No syncs in {p}.</b>{" "}
           {connections.length === 0
@@ -588,6 +577,13 @@ export function LiveSyncs({ project, say }: PageProps) {
             </TableRow>
           </TableHeader>
           <TableBody>
+            {!loaded && (
+              <TableRow>
+                <TableCell colSpan={4} aria-label="Loading syncs">
+                  <Skeleton className="h-5 w-2/3" />
+                </TableCell>
+              </TableRow>
+            )}
             {syncs.map((y) => {
               const st = STATE[y.state] ?? STATE.pending!;
               const report = y.last_report as {
@@ -726,7 +722,7 @@ export function LiveSyncs({ project, say }: PageProps) {
       )}
 
       {sheet === "connect" && (
-        <ConnectSheet
+        <ConnectModal
           project={p}
           providers={providers}
           onClose={() => setSheet(null)}
@@ -738,7 +734,7 @@ export function LiveSyncs({ project, say }: PageProps) {
         />
       )}
       {sheet === "sync" && (
-        <SyncSheet
+        <SyncModal
           project={p}
           connections={connections}
           providers={providers}

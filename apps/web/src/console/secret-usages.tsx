@@ -95,7 +95,7 @@ export function SecretUsages({ project, env, secretId }: { project: string; env:
   if (state === null) return null;
   if (state === "loading")
     return (
-      <div aria-label="Checking what uses this secret" className="grid gap-2">
+      <div role="status" aria-label="Checking what uses this secret" className="grid gap-2">
         <Skeleton className="h-4 w-2/3" />
         <Skeleton className="h-4 w-1/2" />
       </div>

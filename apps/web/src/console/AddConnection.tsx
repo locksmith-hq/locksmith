@@ -1,4 +1,4 @@
-// Add connection: a side panel that lists every system Locksmith syncs secrets to, by category, with each company's
+// Add connection: a dialog that lists every system Locksmith syncs secrets to, by category, with each company's
 // mark; picking one opens that company's own dialog. A built provider's dialog asks for exactly the fields its
 // manifest declares (from the API's provider list). A planned one says it is not available yet. Secret sign-in fields
 // name a secret the project already keeps, so no key is ever typed here.
@@ -19,12 +19,12 @@ import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
-import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@locksmith-hq/ui/sheet";
 import type { IntegrationProvider, NewConnection } from "@locksmith/control-plane-client";
 import { SYNC_CATALOG, SYNC_CATEGORIES, providerIcon, type SyncTarget } from "@locksmith/integrations";
 import { useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../Dropdown";
 import { Icon, secrets } from "./kit";
+import { Modal, ModalBody, ModalDescription, ModalHeader, ModalTitle } from "./Modal";
 
 type ProviderField = IntegrationProvider["config"][number];
 
@@ -94,14 +94,14 @@ export function AddConnection({
   );
   return (
     <>
-      <Sheet open={!picked} onOpenChange={(o) => !o && onClose()}>
-        <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
-          <SheetHeader>
-            <SheetTitle>Add a connection</SheetTitle>
-            <SheetDescription>Pick the system to sync secrets to.</SheetDescription>
+      {!picked && (
+        <Modal onClose={onClose}>
+          <ModalHeader>
+            <ModalTitle>Add a connection</ModalTitle>
+            <ModalDescription>Pick the system to sync secrets to.</ModalDescription>
             <DocsLink topic="integrations" />
-          </SheetHeader>
-          <SheetBody className="grid content-start gap-5">
+          </ModalHeader>
+          <ModalBody className="grid content-start gap-5">
             <InputGroup>
               <InputGroupAddon>
                 <Icon name="search" />
@@ -149,9 +149,9 @@ export function AddConnection({
                 </section>
               );
             })}
-          </SheetBody>
-        </SheetContent>
-      </Sheet>
+          </ModalBody>
+        </Modal>
+      )}
       {picked && (
         <ConnectDialog
           entry={picked}

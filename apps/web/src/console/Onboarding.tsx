@@ -83,6 +83,12 @@ export function onboardingState(workspace: string): OnboardingState {
   if (hidden.includes(workspace)) return "off";
   return read<Record<string, OnboardingState>>(KEY, {})[workspace] ?? "open";
 }
+/** On a phone the open panel would cover the page, so it starts as its pill there; tapping the pill opens it. */
+function shownState(workspace: string): OnboardingState {
+  const s = onboardingState(workspace);
+  const phone = typeof matchMedia === "function" && matchMedia("(max-width: 640px)").matches;
+  return s === "open" && phone ? "folded" : s;
+}
 function setOnboardingState(workspace: string, state: OnboardingState) {
   keep(KEY, { ...read<Record<string, OnboardingState>>(KEY, {}), [workspace]: state });
   saveSetup({ panel: state });
@@ -341,7 +347,7 @@ export function Onboarding({
 }) {
   const [state, setState] = useState<OnboardingState>(() => {
     hydrate(workspace, track);
-    return onboardingState(workspace);
+    return shownState(workspace);
   });
   // "leaving" plays the way out before the state changes: folding into the ring, or going for good.
   const [leaving, setLeaving] = useState<OnboardingState | null>(null);
@@ -381,7 +387,7 @@ export function Onboarding({
 
   useEffect(() => {
     hydrate(workspace, track);
-    setState(onboardingState(workspace));
+    setState(shownState(workspace));
     setPicked(read<Record<string, number>>(CHAPTER, {})[workspace]);
     seen.current = new Set(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []);
   }, [workspace]);

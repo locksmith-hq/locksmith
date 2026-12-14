@@ -1,8 +1,7 @@
 // Lifecycle pages inside one Secret Management project: dynamic secrets, history, rotation, syncs. Sample data only.
 // All four read one store per project (lifecycleStore), so a change on one page shows on the others.
 import { Badge } from "@locksmith-hq/ui/badge";
-import { Label } from "@locksmith-hq/ui/label";
-import { Card } from "@locksmith-hq/ui/card";
+import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
@@ -30,6 +29,7 @@ import {
 import { RollbackAsk } from "./lifecycleUi";
 import { LiveSyncs } from "./syncs";
 import { isLive } from "../live";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import "./lifecycle.css";
 
 /* ---------- History ---------- */
@@ -138,9 +138,9 @@ function History({ project, say }: PageProps) {
                           variant="outline"
                           size="sm"
                           type="button"
-                          aria-expanded={asking === e.id}
+                          aria-haspopup="dialog"
                           aria-label={`Roll back ${e.name} in ${e.env} to here`}
-                          onClick={() => setAsking(asking === e.id ? null : e.id)}
+                          onClick={() => setAsking(e.id)}
                         >
                           Roll back to here
                         </Button>
@@ -192,49 +192,54 @@ function Syncs({ project, say }: PageProps) {
         title="Syncs"
         sub={`Keep copies of ${p} secrets where your apps run. Locksmith pushes again each time a secret changes.`}
       >
-        <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
+        <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add sync
         </Button>
       </Head>
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={() => setAdding(false)}>
           <form className="contents" onSubmit={add} aria-label="Add sync">
-            <h2>Add a sync</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 lc-add">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Copy from
-                <Dropdown name="env">
+            <ModalHeader>
+              <ModalTitle>Add a sync</ModalTitle>
+              <ModalDescription>
+                The first push happens now. The destination then holds real values, so anyone who can read it can read
+                them. Locksmith reads them only to skip the ones that did not change, and never stores them.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
+              <Field>
+                <FieldLabel>Copy from</FieldLabel>
+                <Dropdown name="env" aria-label="Copy from">
                   {envs.map((e) => (
                     <Option key={e}>{e}</Option>
                   ))}
                 </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                To connection
-                <Dropdown name="conn">
+              </Field>
+              <Field>
+                <FieldLabel>To connection</FieldLabel>
+                <Dropdown name="conn" aria-label="To connection">
                   {syncTargets.map((c) => (
                     <Option key={c.id} value={c.id}>
                       {c.name} ({dest(c)})
                     </Option>
                   ))}
                 </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Target
-                <Input name="target" required placeholder="acme/api-service" autoComplete="off" />
-              </Label>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="sync-target">Target</FieldLabel>
+                <Input id="sync-target" name="target" required placeholder="acme/api-service" autoComplete="off" />
+                <FieldDescription>The repository, project or path the secrets are written to.</FieldDescription>
+              </Field>
+            </ModalBody>
+            <ModalFooter>
               <Button type="submit">Add and sync</Button>
               <Button variant="ghost" type="button" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
-            </div>
-            <p className="hint">
-              The first push happens now. The destination then holds real values, so anyone who can read it can read
-              them. Locksmith reads them only to skip the ones that did not change, and never stores them.
-            </p>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
       {s.syncs.length === 0 ? (
         <Empty icon="relay">

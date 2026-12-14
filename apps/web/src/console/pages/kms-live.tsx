@@ -7,7 +7,6 @@
 // pages and filters cover what has been read, and "Show older activity" reads the next 100 from the API's cursor.
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { Label } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
@@ -21,6 +20,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { AuditEvent, KmsGrant, KmsKey, KmsKeyVersion } from "@locksmith/control-plane-client";
 import { Dropdown, Option } from "../../Dropdown";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import {
   Crumbs,
   Empty,
@@ -281,6 +283,11 @@ export function LiveKeys({ say, sub }: PageProps) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [spec, setSpec] = useState<string>(DEFAULT_SPEC);
+  const close = () => {
+    if (busy) return;
+    setAdding(false);
+    setErr("");
+  };
   const usage = useUsage();
   const uses = useUses();
   const f = useListFilter();
@@ -364,7 +371,7 @@ export function LiveKeys({ say, sub }: PageProps) {
   return (
     <section className="kms-page">
       <Head title="Keys" sub={KEYS_SUB}>
-        <Button type="button" disabled={adding || projectNames.length === 0} onClick={() => setAdding(true)}>
+        <Button type="button" disabled={projectNames.length === 0} onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Create key
         </Button>
@@ -388,24 +395,39 @@ export function LiveKeys({ say, sub }: PageProps) {
         />
       )}
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={close}>
           <form className="contents" onSubmit={create} aria-label="Create key">
-            <h2>Create a key</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Name
-                <Input name="name" required autoFocus placeholder="order-data" autoComplete="off" spellCheck={false} />
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Project
+            <ModalHeader>
+              <ModalTitle>Create a key</ModalTitle>
+              <ModalDescription>
+                The key is made inside Locksmith. You will never see it. Next, give an agent access to it.
+                {usage?.keysLimit != null &&
+                  ` Your plan allows ${plural(usage.keysLimit, "key")}; you have ${usage.keys}.`}
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
+              <Field>
+                <FieldLabel htmlFor="kms-key-name">Name</FieldLabel>
+                <Input
+                  id="kms-key-name"
+                  name="name"
+                  required
+                  autoFocus
+                  placeholder="order-data"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </Field>
+              <Field>
+                <FieldLabel>Project</FieldLabel>
                 <Dropdown name="project" aria-label="Project">
                   {projectNames.map((p) => (
                     <Option key={p}>{p}</Option>
                   ))}
                 </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Key type
+              </Field>
+              <Field>
+                <FieldLabel>Key type</FieldLabel>
                 <Dropdown aria-label="Key type" value={spec} onChange={setSpec}>
                   {SPECS.map((s) => (
                     <Option key={s.spec} value={s.spec}>
@@ -413,9 +435,10 @@ export function LiveKeys({ say, sub }: PageProps) {
                     </Option>
                   ))}
                 </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Rotation
+                <FieldDescription>{picked.about}</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel>Rotation</FieldLabel>
                 <Dropdown name="rotation" aria-label="Rotation" defaultValue="0">
                   {ROTATIONS.map(([n, t]) => (
                     <Option key={n} value={String(n)}>
@@ -423,36 +446,23 @@ export function LiveKeys({ say, sub }: PageProps) {
                     </Option>
                   ))}
                 </Dropdown>
-              </Label>
+              </Field>
+              {err && (
+                <p className="kms-warn" role="alert">
+                  {err}
+                </p>
+              )}
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="outline" type="button" onClick={close} disabled={busy}>
+                Cancel
+              </Button>
               <Button type="submit" disabled={busy}>
                 Create key
               </Button>
-              <Button
-                variant="ghost"
-                type="button"
-                onClick={() => {
-                  setAdding(false);
-                  setErr("");
-                }}
-              >
-                Cancel
-              </Button>
-            </div>
-            <p className="hint flex flex-wrap items-center gap-2">
-              <span>{picked.about}</span>
-            </p>
-            {err && (
-              <p className="kms-warn" role="alert">
-                {err}
-              </p>
-            )}
-            <p className="hint">
-              The key is made inside Locksmith. You will never see it. Next, give an agent access to it.
-              {usage?.keysLimit != null &&
-                ` Your plan allows ${plural(usage.keysLimit, "key")}; you have ${usage.keys}.`}
-            </p>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
       {loaded && keys.length > 0 && (
         <ListFilters state={f} filters={keyFilters(all)} label="Search keys" placeholder="Key name, type or project" />
@@ -573,10 +583,14 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
   const { rows: logRows, links } = logOf(log.events, [k]);
   const mine = logRows.filter((r) => r.keyId === k.id).length;
 
+  // The version being retired, when the retire dialog is open; retiring it also retires every older one still readable.
+  const retiring = typeof asking === "number" ? asking : null;
+  const older = retiring !== null && retiring > k.min_version;
+
   /** Runs a change to the key; the answer is the key as it stands now. */
   const change = (what: string, call: Parameters<typeof send<KmsKey>>[0], note: (k: KmsKey) => string) => {
     setBusy(what);
-    send(call).then(
+    return send(call).then(
       (next) => {
         setBusy("");
         setAsking(null);
@@ -776,33 +790,6 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                     <Button variant="outline" size="sm" type="button" disabled={!!busy} onClick={cancel}>
                       Cancel deletion
                     </Button>
-                  ) : asking === "delete" ? (
-                    <span className="kms-acts">
-                      <Sel
-                        label="Wait before deletion"
-                        value={wait}
-                        onChange={setWait}
-                        options={WAITS.map((n): [string, string] => [String(n), `In ${days(n)}`])}
-                      />
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        type="button"
-                        disabled={!!busy}
-                        onClick={() =>
-                          change(
-                            "delete",
-                            (r) => r.scheduleKmsKeyDeletion(k.id, Number(wait)),
-                            (x) => `Scheduled ${x.name} for deletion in ${days(Number(wait))}`,
-                          )
-                        }
-                      >
-                        Schedule deletion
-                      </Button>
-                      <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(null)}>
-                        Keep it
-                      </Button>
-                    </span>
                   ) : (
                     <Button
                       variant="outline"
@@ -816,6 +803,30 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                   )}
                 </SettingRow>
               </HazardPanel>
+              <ConfirmDialog
+                danger
+                open={asking === "delete"}
+                onClose={() => setAsking(null)}
+                onConfirm={() =>
+                  change(
+                    "delete",
+                    (r) => r.scheduleKmsKeyDeletion(k.id, Number(wait)),
+                    (x) => `Scheduled ${x.name} for deletion in ${days(Number(wait))}`,
+                  )
+                }
+                title={`Schedule ${k.name} for deletion?`}
+                confirmLabel="Schedule deletion"
+              >
+                <span className="grid gap-3">
+                  <span>The key is disabled while it waits, and you can cancel until then.</span>
+                  <Sel
+                    label="Wait before deletion"
+                    value={wait}
+                    onChange={setWait}
+                    options={WAITS.map((n): [string, string] => [String(n), `In ${days(n)}`])}
+                  />
+                </span>
+              </ConfirmDialog>
             </div>
           </div>
         </TabsContent>
@@ -841,31 +852,6 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                       "Current: new data uses this version."
                     ) : x.retired ? (
                       "Retired: data it protected can no longer be read."
-                    ) : asking === x.version ? (
-                      <span className="kms-acts">
-                        <span className="kms-warn">
-                          Data made with v{x.version}
-                          {x.version > k.min_version ? ` or older` : ""} can never be read again.
-                        </span>
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          type="button"
-                          disabled={!!busy}
-                          onClick={() =>
-                            change(
-                              "retire",
-                              (r) => r.updateKmsKey(k.id, { min_version: x.version + 1 }),
-                              (y) => `Retired versions of ${y.name} below v${y.min_version}`,
-                            )
-                          }
-                        >
-                          Retire
-                        </Button>
-                        <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(null)}>
-                          Keep
-                        </Button>
-                      </span>
                     ) : (
                       <span className="kms-acts">
                         {OLD_VERSION[usage]}
@@ -880,6 +866,26 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                 );
               })}
             </Timeline>
+            {/* Mounted only while a version is picked, so the closing dialog never reads "Retire vnull?". */}
+            {retiring !== null && (
+              <ConfirmDialog
+                danger
+                open
+                onClose={() => setAsking(null)}
+                onConfirm={() =>
+                  change(
+                    "retire",
+                    (r) => r.updateKmsKey(k.id, { min_version: retiring + 1 }),
+                    (y) => `Retired versions of ${y.name} below v${y.min_version}`,
+                  )
+                }
+                title={`Retire v${retiring}${older ? " and older" : ""}?`}
+                confirmLabel="Retire"
+              >
+                Data made with v{retiring}
+                {older ? " or older" : ""} can never be read again.
+              </ConfirmDialog>
+            )}
           </Card>
         </TabsContent>
 
@@ -1110,7 +1116,7 @@ function LiveClientDetail({
   };
   const removeAll = () => {
     setBusy("all");
-    Promise.all(mine.map((g) => send((r) => r.removeKmsGrant(g.key_id, g.id)))).then(
+    return Promise.all(mine.map((g) => send((r) => r.removeKmsGrant(g.key_id, g.id)))).then(
       () => {
         setBusy("");
         setRemoving(false);
@@ -1260,33 +1266,28 @@ function LiveClientDetail({
         <HazardPanel title="Remove">
           <SettingRow
             title="Remove key access"
-            about={
-              removing
-                ? `${name} loses access to ${plural(mine.length, "key")} right away. The agent itself stays.`
-                : "Takes away every key this agent may use. Past activity stays in the log."
-            }
+            about="Takes away every key this agent may use. Past activity stays in the log."
           >
-            {removing ? (
-              <span className="kms-acts">
-                <Button variant="destructive" size="sm" type="button" disabled={!!busy} onClick={removeAll}>
-                  Remove access
-                </Button>
-                <Button variant="ghost" size="sm" type="button" onClick={() => setRemoving(false)}>
-                  Keep it
-                </Button>
-              </span>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                className="text-(--destructive-text)"
-                type="button"
-                onClick={() => setRemoving(true)}
-              >
-                Remove access to every key
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-(--destructive-text)"
+              type="button"
+              onClick={() => setRemoving(true)}
+            >
+              Remove access to every key
+            </Button>
           </SettingRow>
+          <ConfirmDialog
+            danger
+            open={removing}
+            onClose={() => setRemoving(false)}
+            onConfirm={removeAll}
+            title={`Remove ${name}'s key access?`}
+            confirmLabel="Remove access"
+          >
+            {name} loses access to {plural(mine.length, "key")} right away. The agent itself stays.
+          </ConfirmDialog>
         </HazardPanel>
       )}
     </section>

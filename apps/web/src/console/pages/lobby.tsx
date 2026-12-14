@@ -23,6 +23,7 @@ import { useSecrets, type Secret } from "./gateway-data";
 import { counted } from "../data";
 import "./lobby.css";
 import { SecretUsages } from "../secret-usages";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 
 type Kind = "stale" | "noexpiry" | "unused";
 const KINDS: Record<Kind, { label: string; why: (s: Secret) => string }> = {
@@ -58,6 +59,7 @@ function Overview({ say }: PageProps) {
   const [secs, setSecs] = useSecrets();
   const [confirm, setConfirm] = useState<string | null>(null);
   const open = attentionOf(counted(secs));
+  const doomed = open.find((a) => a.id === confirm);
   const edit = (id: string, f: (s: Secret) => Secret) => setSecs((ss) => ss.map((s) => (s.id === id ? f(s) : s)));
   const rows = projects.map((p) => {
     const ss = counted(secs).filter((s) => s.project === p.id);
@@ -166,42 +168,46 @@ function Overview({ say }: PageProps) {
                 <p>
                   <span className="text-(--warning-text)">{KINDS[a.kind].label}.</span> {KINDS[a.kind].why(a.s)}
                 </p>
-                {confirm === a.id && (
-                  <div className="mt-2 max-w-xl">
-                    <SecretUsages project={a.s.project} env={a.s.env} secretId={a.s.id} />
-                  </div>
-                )}
-                {confirm === a.id && (
-                  <p className="lb-confirm" role="alert">
-                    Delete {a.s.name} from {a.s.project}/{a.s.env}? Its versions go with it and this cannot be undone.
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      type="button"
-                      onClick={() =>
-                        write(
-                          (r) => r.deleteSecret(a.s.project, a.s.env, a.s.id),
-                          () => {
-                            setSecs((ss) => ss.filter((x) => x.id !== a.s.id));
-                            setConfirm(null);
-                            say(`Deleted ${a.s.name}`);
-                          },
-                          warn,
-                        )
-                      }
-                    >
-                      Delete secret
-                    </Button>
-                    <Button variant="ghost" size="sm" type="button" onClick={() => setConfirm(null)}>
-                      Keep it
-                    </Button>
-                  </p>
-                )}
               </div>
-              <span className="meta">{confirm !== a.id && fix(a)}</span>
+              <span className="meta">{fix(a)}</span>
             </li>
           ))}
         </ul>
+      )}
+      {doomed && (
+        <Modal onClose={() => setConfirm(null)}>
+          <ModalHeader>
+            <ModalTitle>Delete {doomed.s.name}?</ModalTitle>
+            <ModalDescription>
+              From {doomed.s.project}/{doomed.s.env}. Its versions go with it and this cannot be undone.
+            </ModalDescription>
+          </ModalHeader>
+          <ModalBody>
+            <SecretUsages project={doomed.s.project} env={doomed.s.env} secretId={doomed.s.id} />
+          </ModalBody>
+          <ModalFooter>
+            <Button
+              variant="destructive"
+              type="button"
+              onClick={() =>
+                write(
+                  (r) => r.deleteSecret(doomed.s.project, doomed.s.env, doomed.s.id),
+                  () => {
+                    setSecs((ss) => ss.filter((x) => x.id !== doomed.s.id));
+                    setConfirm(null);
+                    say(`Deleted ${doomed.s.name}`);
+                  },
+                  warn,
+                )
+              }
+            >
+              Delete secret
+            </Button>
+            <Button variant="ghost" type="button" onClick={() => setConfirm(null)}>
+              Keep it
+            </Button>
+          </ModalFooter>
+        </Modal>
       )}
       <SectionHead top={28}>
         <h2>Projects</h2>

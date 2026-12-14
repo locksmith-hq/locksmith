@@ -319,13 +319,17 @@ export function KmsStats({
         label="Enabled"
         value={summary.enabled}
         tone={summary.total && summary.enabled === summary.total ? "live" : undefined}
-        note={`${summary.total - summary.enabled} disabled or scheduled for deletion`}
+        note={
+          summary.total === summary.enabled
+            ? "None disabled or scheduled for deletion"
+            : `${summary.total - summary.enabled} disabled or scheduled for deletion`
+        }
       />
       <Stat
         label="Rotation overdue"
         value={summary.overdue}
         tone={summary.overdue ? "danger" : summary.soon ? "warning" : undefined}
-        note={summary.soon ? `${summary.soon} more due within 14 days` : "none due within 14 days"}
+        note={summary.soon ? `${summary.soon} more due within 14 days` : "None due within 14 days"}
       />
       <Stat
         label="Operations this month"

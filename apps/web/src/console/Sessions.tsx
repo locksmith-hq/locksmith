@@ -156,7 +156,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
               <LeaseTimer expiresAt={r.s.expires * 1000} total={TOKEN_MS} label={`${r.s.agent} token`} />
             </span>
           ) : (
-            `${r.s.state} ${clock(r.s.endedAt ?? r.s.expires)}`
+            `${capital(r.s.state)} ${clock(r.s.endedAt ?? r.s.expires)}`
           )
         }
         selected={selected?.s.id === r.s.id}
@@ -273,7 +273,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
             : "Connect a coding tool or chat app. It opens a session when it signs in or asks for a secret it has access to."}
         </EmptyState>
       ) : (
-        <div className="grid items-start gap-5 min-[960px]:grid-cols-[minmax(320px,400px)_minmax(0,1fr)]">
+        <div className="grid items-start gap-5 min-[960px]:grid-cols-[minmax(340px,440px)_minmax(0,1fr)]">
           <div className="min-w-0">
             <SectionHead inset>
               <h2>Sessions</h2>
@@ -332,7 +332,11 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
   );
 }
 
+/** "revoked" -> "Revoked", for a session state shown as a value. */
+export const capital = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+
 function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
+  const [asking, setAsking] = useState(false);
   const p = r.agent?.profile;
   const block = blockOf(r.agent);
   const s = r.s;
@@ -361,7 +365,10 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
   add("Started", `${clock(s.started)}, ${ago(s.started)}`);
   add("Last call", s.lastSeen ? ago(s.lastSeen) : null);
   add("Calls", s.calls !== undefined ? s.calls.toLocaleString() : null);
-  add(r.live ? "Token expires" : "Ended", r.live ? clock(s.expires) : `${s.state} ${clock(s.endedAt ?? s.expires)}`);
+  add(
+    r.live ? "Token expires" : "Ended",
+    r.live ? clock(s.expires) : `${capital(s.state)} ${clock(s.endedAt ?? s.expires)}`,
+  );
   add("Address", s.ip && <span className="mono">{s.ip}</span>);
   add("User-Agent", s.userAgent && <span className="mono wrap-anywhere">{s.userAgent}</span>);
   add(
@@ -380,7 +387,8 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
 
   return (
     <Card variant="panel" className="min-w-0 p-5" aria-label={`Session of ${s.agent}`}>
-      <div className="mb-4 flex items-start gap-3">
+      {/* The actions sit on their own row under the name, so they never squeeze it: the name is what the panel is about. */}
+      <div className="mb-4 flex flex-wrap items-start gap-3">
         <AgentLogo logo={r.logo} type={r.type} size={40} />
         <div className="min-w-0 flex-1">
           <h2 className="m-0 flex min-w-0 items-center gap-2 text-lg font-semibold">
@@ -404,7 +412,7 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
               .join(" · ")}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
+        <div className="flex basis-full flex-wrap gap-2 min-[480px]:pl-[52px]">
           {r.live && (
             <Button
               variant="outline"
@@ -412,7 +420,7 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
               className="text-(--destructive-text)"
               type="button"
               title="Stops this session's token within 10 seconds. The agent keeps its sign-in."
-              onClick={onRevoke}
+              onClick={() => setAsking(true)}
             >
               Revoke session
             </Button>
@@ -430,6 +438,17 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
           </Button>
         </div>
       </div>
+      <ConfirmDialog
+        danger
+        open={asking}
+        onClose={() => setAsking(false)}
+        onConfirm={onRevoke}
+        title="Revoke this session?"
+        confirmLabel="Revoke session"
+      >
+        The agent loses this token within 10 seconds. It keeps its sign-in and grants, so if it calls again it opens a
+        new session. To keep it out, block the agent.
+      </ConfirmDialog>
       <Facts items={items} />
       {!seed.live.on || p ? null : (
         <p className="m-0 mt-3 text-xs text-muted-foreground">

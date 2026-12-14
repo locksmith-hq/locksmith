@@ -50,6 +50,7 @@ import {
   Icon,
   SectionHead,
   Switch,
+  UnderTabs,
   agents,
   ago,
   members,
@@ -1819,7 +1820,7 @@ function RulesTab({
         />
       )}
       <SectionHead>
-        <h3 className="m-0 text-sm font-semibold">Exceptions</h3>
+        <h2>Exceptions</h2>
         <span className="n">{rules.length}</span>
         <Button type="button" size="sm" className="ml-auto" onClick={() => setAdding(true)}>
           <Icon name="plus" />
@@ -2316,12 +2317,15 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
         </Alert>
       )}
       <Problem message={part} />
-      {at === "tools" && <ToolsTab server={server} tools={tools} setTools={setTools} say={say} />}
-      {at === "rules" && (
-        <RulesTab server={server} setServer={setServer} tools={tools} rules={rules} setRules={setRules} say={say} />
-      )}
-      {at === "check" && <CheckTab server={server} rules={rules} />}
-      {at === "settings" && <SettingsTab key={server.updated_at} server={server} setServer={setServer} say={say} />}
+      {/* The server's name is the page title: each tab's header is level 2 and drops a title that repeats its tab. */}
+      <UnderTabs.Provider value={[server.display_name, ...tabs.map(([, label]) => label)]}>
+        {at === "tools" && <ToolsTab server={server} tools={tools} setTools={setTools} say={say} />}
+        {at === "rules" && (
+          <RulesTab server={server} setServer={setServer} tools={tools} rules={rules} setRules={setRules} say={say} />
+        )}
+        {at === "check" && <CheckTab server={server} rules={rules} />}
+        {at === "settings" && <SettingsTab key={server.updated_at} server={server} setServer={setServer} say={say} />}
+      </UnderTabs.Provider>
     </section>
   );
 }
@@ -2352,7 +2356,9 @@ export function McpRequests(props: PageProps) {
   return (
     <section>
       <Head title="Requests" sub="Requests for a new MCP server or for access to one." />
-      <Empty icon="token">This build has no requests inbox. Owners and admins connect servers and write rules.</Empty>
+      <Empty icon="token">
+        Requests are not part of this build. Ask an owner or admin to connect a server or change its access rules.
+      </Empty>
     </section>
   );
 }

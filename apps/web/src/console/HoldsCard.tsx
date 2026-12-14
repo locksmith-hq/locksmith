@@ -128,7 +128,7 @@ export function HoldsCard({
           <div className="set-form flex flex-wrap items-center gap-2">
             <Input
               aria-label="Reason"
-              placeholder="Reason, such as an incident under review"
+              placeholder="Reason for the hold"
               value={reason}
               maxLength={REASON_MAX}
               onChange={(e) => setReason(e.target.value)}

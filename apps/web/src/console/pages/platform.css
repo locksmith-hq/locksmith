@@ -8,12 +8,12 @@
 .pf-day { margin: 20px 0 8px; font-size: 14px; font-weight: 600; }
 .pf-h { margin: 24px 0 6px; font-size: 16px; font-weight: 600; }
 .pf-h .n { margin-left: 6px; color: var(--muted-foreground); font-size: 13px; font-weight: 500; }
-.pf-lead { margin: 0 0 12px; max-width: 80ch; color: var(--muted-foreground); font-size: 13px; }
+.pf-lead { margin: 0 0 12px; max-width: 80ch; color: var(--muted-foreground); font-size: 13px; text-wrap: pretty; }
 .pf-lead b { color: var(--foreground); font-weight: 600; }
 
 /* Inbox and channel rows */
 .list .pf-row { align-items: start; }
-.pf-row > div { min-width: 0; overflow-wrap: anywhere; }
+.pf-row > div { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .pf-title { color: var(--foreground); font-weight: 500; text-decoration: none; }
 .pf-title:hover { text-decoration: underline; }
 .pf-row[data-unread="true"] .pf-title { font-weight: 700; }
@@ -87,17 +87,21 @@
 .mc-way h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
 .mc-docs { display: inline-flex; align-items: center; gap: 4px; margin-top: 16px; font-size: 13px; }
 .mc-docs svg { width: 14px; height: 14px; }
-.mc-list ul { margin: 0 0 10px; padding: 0; list-style: none; }
+.panel.mc-list ul { margin: 0 0 10px; padding: 0; list-style: none; }
 .mc-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto 90px; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
 .mc-list li:last-child { border-bottom: 0; }
-.mc-who { display: inline-flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.mc-who { min-width: 0; overflow-wrap: anywhere; }
 .mc-layers { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
 .mc-layer { height: 100%; }
 .mc-layer-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mc-layer h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .mc-layer p { margin: 6px 0; font-size: 13.5px; }
+/* Narrow: the name on one line, who and when together under it. */
 @media (max-width: 640px) {
-  .mc-list li { grid-template-columns: 24px minmax(0, 1fr); }
-  .mc-list li > span:nth-child(n + 3) { grid-column: 2; }
+  .mc-list li { grid-template-columns: 24px minmax(0, 1fr) auto; row-gap: 2px; }
+  .mc-list li > :first-child { grid-row: span 2; align-self: start; }
+  .mc-list .mc-who { grid-column: 2 / -1; }
+  .mc-list li > span:nth-child(3) { grid-column: 2; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+  .mc-list li > span:nth-child(4) { grid-column: 3; text-align: right; font-size: 13px; }
 }
 .mc-after { margin-top: 8px !important; }

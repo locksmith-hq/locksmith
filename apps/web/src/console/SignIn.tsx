@@ -142,7 +142,10 @@ function SingleSignOn({
           required
           placeholder="you@company.com"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            setError(undefined);
+          }}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? "sso-email-error" : undefined}
         />

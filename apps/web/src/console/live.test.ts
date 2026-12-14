@@ -1169,3 +1169,9 @@ test("the first load's fan-out runs a few reads at a time and keeps their order"
   ).rejects.toThrow("refused");
   expect(started).toBe(2);
 });
+
+test("targetName keeps free-text targets as they are", () => {
+  expect(targetName("acme-api/production/OPENAI_API_KEY → api.openai.com")).toBe(
+    "acme-api/production/OPENAI_API_KEY → api.openai.com",
+  );
+});

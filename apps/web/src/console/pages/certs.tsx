@@ -3,6 +3,7 @@
 // to one, and sample rows otherwise (./certs-data). Expiry alerts (Team) and outside roots (Enterprise) are paid pages.
 import { localDate, localDateTime } from "../time";
 import { DocsLink } from "../docs";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
@@ -197,7 +198,7 @@ function Pager({
   );
 }
 
-// Overview: counts, what ends when, which keys are in use, and what needs someone.
+// Overview: counts, what needs someone (first, so it is seen without scrolling), what ends when, which keys are in use.
 
 const one = (label: string): ChartConfig => ({
   count: { label, color: "var(--chart-1)" },
@@ -206,12 +207,15 @@ const axis = { tickLine: false, axisLine: false, fontSize: 12 } as const;
 
 function HBars({ rows, label, empty }: { rows: { name: string; count: number }[]; label: string; empty: string }) {
   if (rows.length === 0) return <p className="text-muted-foreground small m-0">{empty}</p>;
+  // shortcut: ~7.5px a character at the 12px tick size; measure the text if the chart font changes.
+  const labelWidth = Math.min(220, 16 + 7.5 * Math.max(...rows.map((r) => r.name.length)));
   return (
     <ChartContainer config={one(label)} className="w-full" style={{ height: Math.max(120, rows.length * 34 + 24) }}>
       <BarChart data={rows} layout="vertical" margin={{ left: 0, right: 12 }}>
         <CartesianGrid horizontal={false} />
         <XAxis type="number" allowDecimals={false} {...axis} />
-        <YAxis type="category" dataKey="name" width={170} {...axis} />
+        {/* Wide enough for the longest name, so a hybrid key such as "ML-DSA-65 + ECDSA P-256" is not cut. */}
+        <YAxis type="category" dataKey="name" width={labelWidth} {...axis} />
         <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
         <Bar dataKey="count" fill="var(--color-count)" radius={4} maxBarSize={20} />
       </BarChart>
@@ -268,6 +272,48 @@ function Overview({ say }: PageProps) {
         </EmptyState>
       ) : (
         <div className="ct-grid">
+          <Card variant="panel" className="panel block ct-wide" role="region" aria-labelledby="ov-need">
+            <h2 id="ov-need" className="ct-card-h">
+              Needs attention
+            </h2>
+            {soon.length + pending.length === 0 ? (
+              <p className="text-muted-foreground small m-0">
+                Nothing ends within 30 days, and no authority is waiting.
+              </p>
+            ) : (
+              <ul className="ct-need">
+                {soon.slice(0, 5).map((c) => (
+                  <li key={c.id}>
+                    <Status s="Ends soon" />
+                    <span>
+                      <a className="ct-link mono" href={href("certificates", c.id)}>
+                        {mainName(c)}
+                      </a>{" "}
+                      <span className="text-muted-foreground small">ends {until(c.not_after)}</span>
+                    </span>
+                  </li>
+                ))}
+                {soon.length > 5 && (
+                  <li>
+                    <a className="ct-link ct-more small" href={href("certificates")}>
+                      {plural(soon.length - 5, "more certificate")} end within 30 days
+                    </a>
+                  </li>
+                )}
+                {pending.map((a) => (
+                  <li key={a.id}>
+                    <Status s="Waiting for certificate" />
+                    <span>
+                      <a className="ct-link" href={href("authorities", a.id)}>
+                        {a.name}
+                      </a>{" "}
+                      <span className="text-muted-foreground small">needs its certificate from the outside root</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
           <Card variant="panel" className="panel block ct-wide" role="region" aria-labelledby="ov-weeks">
             <h2 id="ov-weeks" className="ct-card-h">
               Ending in the next 13 weeks
@@ -295,44 +341,6 @@ function Overview({ say }: PageProps) {
               Issued by
             </h2>
             <HBars rows={s.issuedBy} label="Certificates" empty="No authority has a certificate in use." />
-          </Card>
-          <Card variant="panel" className="panel block ct-wide" role="region" aria-labelledby="ov-need">
-            <h2 id="ov-need" className="ct-card-h">
-              Needs attention
-            </h2>
-            {soon.length + pending.length === 0 ? (
-              <p className="text-muted-foreground small m-0">
-                Nothing ends within 30 days, and no authority is waiting.
-              </p>
-            ) : (
-              <ul className="ct-need">
-                {soon.slice(0, 5).map((c) => (
-                  <li key={c.id}>
-                    <Status s="Ends soon" />
-                    <a className="ct-link mono" href={href("certificates", c.id)}>
-                      {mainName(c)}
-                    </a>
-                    <span className="text-muted-foreground small">ends {until(c.not_after)}</span>
-                  </li>
-                ))}
-                {soon.length > 5 && (
-                  <li>
-                    <a className="ct-link small" href={href("certificates")}>
-                      {plural(soon.length - 5, "more certificate")} end within 30 days
-                    </a>
-                  </li>
-                )}
-                {pending.map((a) => (
-                  <li key={a.id}>
-                    <Status s="Waiting for certificate" />
-                    <a className="ct-link" href={href("authorities", a.id)}>
-                      {a.name}
-                    </a>
-                    <span className="text-muted-foreground small">needs its certificate from the outside root</span>
-                  </li>
-                ))}
-              </ul>
-            )}
           </Card>
         </div>
       )}
@@ -746,18 +754,19 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
       },
     );
   };
+  if (!open) return null;
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="ct-dialog">
-        <form className="grid gap-4" onSubmit={submit} noValidate>
-          <DialogHeader>
-            <DialogTitle>Issue a certificate</DialogTitle>
-            <DialogDescription>
-              Paste a certificate request made where the key lives. Locksmith signs it, and the private key never leaves
-              that machine.
-            </DialogDescription>
-            <DocsLink topic="certificates" />
-          </DialogHeader>
+    <Modal wide onClose={close}>
+      <form className="contents" onSubmit={submit} noValidate>
+        <ModalHeader>
+          <ModalTitle>Issue a certificate</ModalTitle>
+          <ModalDescription>
+            Paste a certificate request made where the key lives. Locksmith signs it, and the private key never leaves
+            that machine.
+          </ModalDescription>
+          <DocsLink topic="certificates" />
+        </ModalHeader>
+        <ModalBody className="grid content-start gap-4 ct-form">
           {usable.length === 0 ? (
             <Alert>
               <AlertDescription>
@@ -825,7 +834,7 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
                     aria-invalid={tried && !!daysProblem}
                   />
                   <span className={tried && daysProblem ? "field-err" : "text-muted-foreground small"}>
-                    {tried && daysProblem ? daysProblem : "90 is usual; at most 398."}
+                    {tried && daysProblem ? daysProblem : `90 is usual; at most ${max}.`}
                   </span>
                 </Label>
               </div>
@@ -836,17 +845,17 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
-            <Button variant="outline" type="button" onClick={close} disabled={busy}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || usable.length === 0}>
-              Issue
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="outline" type="button" onClick={close} disabled={busy}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy || usable.length === 0}>
+            Issue
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 
@@ -1009,18 +1018,19 @@ function AuthorityDialog({
     );
   };
   const algo = ALGORITHMS.find(([id]) => id === algorithm);
+  if (!open) return null;
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="ct-dialog">
-        <form className="grid gap-4" onSubmit={submit} noValidate>
-          <DialogHeader>
-            <DialogTitle>New authority</DialogTitle>
-            <DialogDescription>
-              Locksmith makes its key and keeps it wrapped. Only the gateway can unwrap it, to sign, and nobody can
-              export it.
-            </DialogDescription>
-            <DocsLink topic="certificates" />
-          </DialogHeader>
+    <Modal wide onClose={close}>
+      <form className="contents" onSubmit={submit} noValidate>
+        <ModalHeader>
+          <ModalTitle>New authority</ModalTitle>
+          <ModalDescription>
+            Locksmith makes its key and keeps it wrapped. Only the gateway can unwrap it, to sign, and nobody can export
+            it.
+          </ModalDescription>
+          <DocsLink topic="certificates" />
+        </ModalHeader>
+        <ModalBody className="grid content-start gap-4 ct-form">
           <ToggleGroup
             type="single"
             variant="outline"
@@ -1168,17 +1178,17 @@ function AuthorityDialog({
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
-            <Button variant="outline" type="button" onClick={close} disabled={busy}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy}>
-              {root ? "Make root" : "Make intermediate"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="outline" type="button" onClick={close} disabled={busy}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>
+            {root ? "Make root" : "Make intermediate"}
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 

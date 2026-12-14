@@ -17,15 +17,6 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Secret as SecretValue } from "@locksmith-hq/ui/secret";
-import {
-  Sheet,
-  SheetBody,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@locksmith-hq/ui/sheet";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
@@ -38,6 +29,7 @@ import * as seed from "./data";
 import { Head, Icon, NOW, ago, inTime } from "./kit";
 import { isLive, linkFor, openSharedLink, send } from "./live";
 import { DocsLink } from "./docs";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
 const TTLS = [
   [3600, "1 hour"],
@@ -162,173 +154,172 @@ export function ShareSheet({
     );
   };
 
+  if (!open) return null;
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && !busy && close()}>
-      <SheetContent className="data-[side=right]:sm:max-w-md">
-        {link ? (
-          <div className="flex h-full min-h-0 flex-col">
-            <SheetHeader>
-              <SheetTitle>Share link created</SheetTitle>
-              <SheetDescription>
-                Copy the link now. It is shown only once and is not stored by Locksmith. Anyone with the link can view
-                the secret until it expires or reaches its view limit.
-              </SheetDescription>
-            </SheetHeader>
-            <SheetBody className="grid content-start gap-4">
-              <InputGroup>
-                <InputGroupInput readOnly value={link} aria-label="Share link" className="font-mono text-xs" />
-                <InputGroupAddon align="inline-end">
-                  <CopyButton value={link} label="link" />
-                </InputGroupAddon>
-              </InputGroup>
-              {!isLive() && (
-                <p className="m-0 text-[13px] text-muted-foreground">Sample data: this link is not functional.</p>
-              )}
-            </SheetBody>
-            <SheetFooter>
-              <Button type="button" onClick={close}>
-                Done
-              </Button>
-            </SheetFooter>
-          </div>
-        ) : (
-          <form className="flex h-full min-h-0 flex-col" onSubmit={submit} aria-label="Share a secret" aria-busy={busy}>
-            <SheetHeader>
-              <SheetTitle>{secret ? `Share ${secret.name}` : "Share a secret"}</SheetTitle>
-              <SheetDescription>
-                Create an expiring, view-limited link for someone outside this workspace. Agents cannot use share links.
-              </SheetDescription>
-              <DocsLink topic="share" />
-            </SheetHeader>
-            <SheetBody className="grid content-start gap-5 pb-2">
-              {!secret && (
-                <Field>
-                  <FieldLabel id="share-what">Source</FieldLabel>
-                  <ToggleGroup
-                    type="single"
-                    value={what}
-                    onValueChange={(v) => v && setWhat(v as typeof what)}
-                    aria-labelledby="share-what"
-                    size="sm"
-                    className="w-fit"
-                  >
-                    <ToggleGroupItem value="secret" disabled={!secrets.length}>
-                      Saved secret
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="value">New value</ToggleGroupItem>
-                  </ToggleGroup>
-                </Field>
-              )}
-              {secret ? (
-                <Card variant="panel" className="gap-1 p-4">
-                  <span className="mono text-[13px] font-semibold">{secret.name}</span>
-                  <span className="text-[13px] text-muted-foreground">
-                    v{secret.version} in {secret.project} / {secret.env}
-                  </span>
-                </Card>
-              ) : what === "secret" ? (
-                <Field>
-                  <FieldLabel htmlFor="share-secret">Secret</FieldLabel>
-                  <Dropdown id="share-secret" value={picked} onChange={setPicked} aria-label="Secret">
-                    {secrets.map((x) => (
-                      <Option key={x.id} value={x.id}>
-                        {ref(x)}
-                      </Option>
-                    ))}
-                  </Dropdown>
-                  <FieldDescription>Shares the current version.</FieldDescription>
-                </Field>
-              ) : (
-                <PasswordField
-                  label="Value"
-                  name="value"
-                  required
-                  disabled={busy}
-                  placeholder="Paste the value"
-                  autoComplete="off"
-                  help="Encrypted in your browser. Locksmith cannot read it."
-                />
-              )}
+    <Modal onClose={() => !busy && close()}>
+      {link ? (
+        <>
+          <ModalHeader>
+            <ModalTitle>Share link created</ModalTitle>
+            <ModalDescription>
+              Copy the link now. It is shown only once and is not stored by Locksmith. Anyone with the link can view the
+              secret until it expires or reaches its view limit.
+            </ModalDescription>
+          </ModalHeader>
+          <ModalBody className="grid content-start gap-4">
+            <InputGroup>
+              <InputGroupInput readOnly value={link} aria-label="Share link" className="font-mono text-xs" />
+              <InputGroupAddon align="inline-end">
+                <CopyButton value={link} label="link" />
+              </InputGroupAddon>
+            </InputGroup>
+            {!isLive() && (
+              <p className="m-0 text-[13px] text-muted-foreground">Sample data: this link is not functional.</p>
+            )}
+          </ModalBody>
+          <ModalFooter>
+            <Button type="button" onClick={close}>
+              Done
+            </Button>
+          </ModalFooter>
+        </>
+      ) : (
+        <form className="contents" onSubmit={submit} aria-label="Share a secret" aria-busy={busy}>
+          <ModalHeader>
+            <ModalTitle>{secret ? `Share ${secret.name}` : "Share a secret"}</ModalTitle>
+            <ModalDescription>
+              Create an expiring, view-limited link for someone outside this workspace. Agents cannot use share links.
+            </ModalDescription>
+            <DocsLink topic="share" />
+          </ModalHeader>
+          <ModalBody className="grid content-start gap-5 pb-2">
+            {!secret && (
               <Field>
-                <FieldLabel htmlFor="share-label">Name</FieldLabel>
-                <Input
-                  id="share-label"
-                  name="label"
-                  required
-                  autoComplete="off"
-                  maxLength={200}
-                  disabled={busy}
-                  placeholder={s ? `${s.name} for the agency` : "Staging database password"}
-                  key={s?.id ?? what}
-                  defaultValue={s ? `${s.name} from ${s.env}` : ""}
-                />
-                <FieldDescription>Shown in the share list and to the recipient.</FieldDescription>
+                <FieldLabel id="share-what">Source</FieldLabel>
+                <ToggleGroup
+                  type="single"
+                  value={what}
+                  onValueChange={(v) => v && setWhat(v as typeof what)}
+                  aria-labelledby="share-what"
+                  size="sm"
+                  className="w-fit"
+                >
+                  <ToggleGroupItem value="secret" disabled={!secrets.length}>
+                    Saved secret
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="value">New value</ToggleGroupItem>
+                </ToggleGroup>
               </Field>
-              <div className="grid grid-cols-2 gap-4">
-                <Field>
-                  <FieldLabel htmlFor="share-ttl">Expiration</FieldLabel>
-                  <Dropdown id="share-ttl" value={ttl} onChange={setTtl} disabled={busy}>
-                    {TTLS.map(([v, l]) => (
-                      <Option key={v} value={v}>
-                        {l}
-                      </Option>
-                    ))}
-                  </Dropdown>
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="share-views">Maximum views</FieldLabel>
-                  <Dropdown id="share-views" value={views} onChange={setViews} disabled={busy}>
-                    {VIEWS.map(([v, l]) => (
-                      <Option key={v} value={v}>
-                        {l}
-                      </Option>
-                    ))}
-                  </Dropdown>
-                </Field>
-              </div>
-              {s && prod && (
-                <Alert className="*:[svg]:text-(--warning-text)">
-                  <Icon name="alert" />
-                  <AlertTitle>Production secret</AlertTitle>
-                  <AlertDescription>
-                    <p className="m-0">The recipient will have a production credential. Type {s.name} to confirm.</p>
-                    <Input
-                      aria-label={`Type ${s.name} to confirm`}
-                      value={typed}
-                      onChange={(e) => setTyped(e.target.value)}
-                      autoComplete="off"
-                      spellCheck={false}
-                      className="mono mt-2"
-                      placeholder={s.name}
-                    />
-                  </AlertDescription>
-                </Alert>
-              )}
-              {error && (
-                <Alert variant="destructive">
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              )}
-              <p className="m-0 flex gap-2 text-[13px] text-muted-foreground">
-                <Icon name="lock" />
-                {s
-                  ? "End-to-end encrypted: the value is never sent to this page, and only the link can decrypt it."
-                  : "End-to-end encrypted: the decryption key exists only in the link."}
-              </p>
-            </SheetBody>
-            <SheetFooter className="flex-row gap-2">
-              <Button type="submit" disabled={busy || (!!s && prod && typed !== s.name)}>
-                {busy && <Spinner />}
-                {busy ? "Creating link…" : "Create link"}
-              </Button>
-              <Button variant="ghost" type="button" disabled={busy} onClick={close}>
-                Cancel
-              </Button>
-            </SheetFooter>
-          </form>
-        )}
-      </SheetContent>
-    </Sheet>
+            )}
+            {secret ? (
+              <Card variant="panel" className="gap-1 p-4">
+                <span className="mono text-[13px] font-semibold">{secret.name}</span>
+                <span className="text-[13px] text-muted-foreground">
+                  v{secret.version} in {secret.project} / {secret.env}
+                </span>
+              </Card>
+            ) : what === "secret" ? (
+              <Field>
+                <FieldLabel htmlFor="share-secret">Secret</FieldLabel>
+                <Dropdown id="share-secret" value={picked} onChange={setPicked} aria-label="Secret">
+                  {secrets.map((x) => (
+                    <Option key={x.id} value={x.id}>
+                      {ref(x)}
+                    </Option>
+                  ))}
+                </Dropdown>
+                <FieldDescription>Shares the current version.</FieldDescription>
+              </Field>
+            ) : (
+              <PasswordField
+                label="Value"
+                name="value"
+                required
+                disabled={busy}
+                placeholder="Paste the value"
+                autoComplete="off"
+                help="Encrypted in your browser. Locksmith cannot read it."
+              />
+            )}
+            <Field>
+              <FieldLabel htmlFor="share-label">Name</FieldLabel>
+              <Input
+                id="share-label"
+                name="label"
+                required
+                autoComplete="off"
+                maxLength={200}
+                disabled={busy}
+                placeholder={s ? `${s.name} for the agency` : "Staging database password"}
+                key={s?.id ?? what}
+                defaultValue={s ? `${s.name} from ${s.env}` : ""}
+              />
+              <FieldDescription>Shown in the share list and to the recipient.</FieldDescription>
+            </Field>
+            <div className="grid grid-cols-2 gap-4">
+              <Field>
+                <FieldLabel htmlFor="share-ttl">Expiration</FieldLabel>
+                <Dropdown id="share-ttl" value={ttl} onChange={setTtl} disabled={busy}>
+                  {TTLS.map(([v, l]) => (
+                    <Option key={v} value={v}>
+                      {l}
+                    </Option>
+                  ))}
+                </Dropdown>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="share-views">Maximum views</FieldLabel>
+                <Dropdown id="share-views" value={views} onChange={setViews} disabled={busy}>
+                  {VIEWS.map(([v, l]) => (
+                    <Option key={v} value={v}>
+                      {l}
+                    </Option>
+                  ))}
+                </Dropdown>
+              </Field>
+            </div>
+            {s && prod && (
+              <Alert variant="warning">
+                <Icon name="alert" />
+                <AlertTitle>Production secret</AlertTitle>
+                <AlertDescription>
+                  <p className="m-0">The recipient will have a production credential. Type {s.name} to confirm.</p>
+                  <Input
+                    aria-label={`Type ${s.name} to confirm`}
+                    value={typed}
+                    onChange={(e) => setTyped(e.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="mono mt-2"
+                    placeholder={s.name}
+                  />
+                </AlertDescription>
+              </Alert>
+            )}
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            <p className="m-0 flex gap-2 text-[13px] text-muted-foreground">
+              <Icon name="lock" />
+              {s
+                ? "End-to-end encrypted: the value is never sent to this page, and only the link can decrypt it."
+                : "End-to-end encrypted: the decryption key exists only in the link."}
+            </p>
+          </ModalBody>
+          <ModalFooter>
+            <Button type="submit" disabled={busy || (!!s && prod && typed !== s.name)}>
+              {busy && <Spinner />}
+              {busy ? "Creating link…" : "Create link"}
+            </Button>
+            <Button variant="ghost" type="button" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
+          </ModalFooter>
+        </form>
+      )}
+    </Modal>
   );
 }
 
@@ -447,7 +438,7 @@ export function Sharing({ secrets, project }: { secrets: seed.Secret[]; project?
                     <TableCell className={state === "active" ? undefined : "text-muted-foreground"}>
                       {state === "active" ? inTime(s.expires) : state === "used" ? "Used up" : ago(s.expires)}
                     </TableCell>
-                    <TableCell className="mono">
+                    <TableCell className="tabular-nums">
                       {s.views} of {s.maxViews}
                     </TableCell>
                     <TableCell>

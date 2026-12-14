@@ -8,8 +8,11 @@
 .ct-card-h { margin: 0 0 4px; font-size: 15px; line-height: 22px; font-weight: 600; }
 .ct-card-sub { margin: 0 0 12px; }
 .ct-need { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
-.ct-need li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.ct-need li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 4px 10px; font-size: 13px; overflow-wrap: anywhere; }
+.ct-need li > :only-child { grid-column: 1 / -1; }
+.ct-more { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border); }
 .ct-name, .ct-ends { display: inline-flex; flex-direction: column; gap: 2px; }
+.ct-name { overflow-wrap: anywhere; }
 .ct-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
 .ct-pager-btns { display: inline-flex; align-items: center; gap: 10px; }
 .ct-pem pre { max-height: 260px; overflow: auto; }
@@ -24,7 +27,6 @@
 .ct-cols { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .ct-col { display: grid; gap: 16px; min-width: 0; }
 .ct-gap { margin-top: 12px; }
-.ct-dialog { max-width: 640px; max-height: calc(100vh - 48px); overflow-y: auto; }
 .ct-row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
 .ct-csr { min-height: 140px; font-size: 12px; }
 .ct-kind { justify-self: start; }
@@ -39,3 +41,5 @@
 @media (max-width: 600px) {
   .ct-row2 { grid-template-columns: minmax(0, 1fr); }
 }
+/* A field's hint sits inside its label: keep it at body weight, not the label's. */
+.ct-form label .small { font-weight: 400; }

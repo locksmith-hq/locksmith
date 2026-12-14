@@ -36,7 +36,7 @@ const SETTINGS: { tab: string; title: string; keywords: string[] }[] = [
   },
   {
     tab: "sso",
-    title: "Single sign-on",
+    title: "Single sign-on (SSO)",
     keywords: ["sso", "saml", "oidc", "okta", "entra", "identity provider", "idp", "domain"],
   },
   {

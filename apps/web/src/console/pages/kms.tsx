@@ -4,7 +4,6 @@
 // Both draw with the same pieces (./kms-parts.tsx) and filter and page the same way (./kms-view.ts).
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { Label } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
@@ -16,6 +15,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs"
 import { Timeline, TimelineItem } from "@locksmith-hq/ui/timeline";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Dropdown, Option } from "../../Dropdown";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { useState } from "react";
 import {
   Crumbs,
@@ -475,6 +477,10 @@ function Keys({ say, sub }: PageProps) {
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState("");
   const [spec, setSpec] = useState<Spec>(DEFAULT_SPEC);
+  const close = () => {
+    setAdding(false);
+    setErr("");
+  };
   const f = useListFilter();
   const all = [...kms.keys].sort((x, y) => x.name.localeCompare(y.name)).map(viewOf);
   const shown = filterKeys(all, f.q, f.picks);
@@ -528,7 +534,7 @@ function Keys({ say, sub }: PageProps) {
   return (
     <section className="kms-page">
       <Head title="Keys" sub="The encryption and signing keys Locksmith holds for your apps.">
-        <Button type="button" disabled={adding} onClick={() => setAdding(true)}>
+        <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Create key
         </Button>
@@ -547,16 +553,30 @@ function Keys({ say, sub }: PageProps) {
         perDay={dailyOps(kms.rows, NOW, 14).map((d) => d.ok + d.refused)}
       />
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={close}>
           <form className="contents" onSubmit={create} aria-label="Create key">
-            <h2>Create a key</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Name
-                <Input name="name" required autoFocus placeholder="order-data" autoComplete="off" spellCheck={false} />
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Key type
+            <ModalHeader>
+              <ModalTitle>Create a key</ModalTitle>
+              <ModalDescription>
+                The key is made inside Locksmith. You will never see it. Next, allow a client to use it. The default
+                rotation comes from Settings.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
+              <Field>
+                <FieldLabel htmlFor="kms-key-name">Name</FieldLabel>
+                <Input
+                  id="kms-key-name"
+                  name="name"
+                  required
+                  autoFocus
+                  placeholder="order-data"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </Field>
+              <Field>
+                <FieldLabel>Key type</FieldLabel>
                 <Dropdown aria-label="Key type" value={spec} onChange={(x) => setSpec(x as Spec)}>
                   {SPECS.map((x) => (
                     <Option key={x.spec} value={x.spec}>
@@ -564,33 +584,22 @@ function Keys({ say, sub }: PageProps) {
                     </Option>
                   ))}
                 </Dropdown>
-              </Label>
-              <Button type="submit">Create key</Button>
-              <Button
-                variant="ghost"
-                type="button"
-                onClick={() => {
-                  setAdding(false);
-                  setErr("");
-                }}
-              >
+                <FieldDescription>{specInfo(spec).about}</FieldDescription>
+              </Field>
+              {err && (
+                <p className="kms-warn" role="alert">
+                  {err}
+                </p>
+              )}
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="outline" type="button" onClick={close}>
                 Cancel
               </Button>
-            </div>
-            <p className="hint flex flex-wrap items-center gap-2">
-              <span>{specInfo(spec).about}</span>
-            </p>
-            {err && (
-              <p className="kms-warn" role="alert">
-                {err}
-              </p>
-            )}
-            <p className="hint">
-              The key is made inside Locksmith. You will never see it. Next, allow a client to use it. The default
-              rotation comes from Settings.
-            </p>
+              <Button type="submit">Create key</Button>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
       <ListFilters state={f} filters={keyFilters(all)} label="Search keys" placeholder="Key name or type" />
       {kms.keys.length === 0 ? (
@@ -769,23 +778,6 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
                     <Button variant="outline" size="sm" type="button" onClick={() => kms.cancelDelete(k)}>
                       Cancel deletion
                     </Button>
-                  ) : asking ? (
-                    <span className="kms-acts">
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        type="button"
-                        onClick={() => {
-                          kms.scheduleDelete(k);
-                          setAsking(false);
-                        }}
-                      >
-                        Schedule deletion
-                      </Button>
-                      <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(false)}>
-                        Keep it
-                      </Button>
-                    </span>
                   ) : (
                     <Button
                       variant="outline"
@@ -799,6 +791,17 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
                   )}
                 </SettingRow>
               </HazardPanel>
+              <ConfirmDialog
+                danger
+                open={asking}
+                onClose={() => setAsking(false)}
+                onConfirm={() => kms.scheduleDelete(k)}
+                title={`Schedule ${k.name} for deletion?`}
+                confirmLabel="Schedule deletion"
+              >
+                The key is disabled now and deleted in {days(kms.cfg.wait)}. Until then you can cancel. After that, data
+                it protects cannot be read.
+              </ConfirmDialog>
             </div>
           </div>
         </TabsContent>
@@ -978,44 +981,32 @@ function ClientDetail({ name, say }: { name: string; say: (n: string) => void })
         )}
       </div>
       <HazardPanel title="Remove">
-        <SettingRow
-          title="Remove client"
-          about={
-            removing
-              ? `${c.name} stops working on ${plural(count, "key")} right away. Its requests will be denied.`
-              : "Its permissions are deleted. Past activity stays in the log."
-          }
-        >
-          {removing ? (
-            <span className="kms-acts">
-              <Button
-                variant="destructive"
-                size="sm"
-                type="button"
-                onClick={() => {
-                  kms.removeClient(c.name);
-                  location.hash = back;
-                }}
-              >
-                Remove {c.name}
-              </Button>
-              <Button variant="ghost" size="sm" type="button" onClick={() => setRemoving(false)}>
-                Keep it
-              </Button>
-            </span>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              className="text-(--destructive-text)"
-              type="button"
-              onClick={() => setRemoving(true)}
-            >
-              Remove client
-            </Button>
-          )}
+        <SettingRow title="Remove client" about="Its permissions are deleted. Past activity stays in the log.">
+          <Button
+            variant="outline"
+            size="sm"
+            className="text-(--destructive-text)"
+            type="button"
+            onClick={() => setRemoving(true)}
+          >
+            Remove client
+          </Button>
         </SettingRow>
       </HazardPanel>
+      <ConfirmDialog
+        danger
+        open={removing}
+        onClose={() => setRemoving(false)}
+        onConfirm={() => {
+          kms.removeClient(c.name);
+          location.hash = back;
+        }}
+        title={`Remove ${c.name}?`}
+        confirmLabel={`Remove ${c.name}`}
+      >
+        It stops working on {plural(count, "key")} right away. Its requests will be denied. Past activity stays in the
+        log.
+      </ConfirmDialog>
     </section>
   );
 }
@@ -1025,6 +1016,10 @@ function Clients({ say, sub }: PageProps) {
   const kms = useKms(say);
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState("");
+  const close = () => {
+    setAdding(false);
+    setErr("");
+  };
   const f = useListFilter();
   const all = kms.clients.map((c) => ({ name: c.name, kind: c.kind, keys: keysOf(c), about: c.about, c }));
   const shown = filterClients(all, f.q, f.picks);
@@ -1071,19 +1066,25 @@ function Clients({ say, sub }: PageProps) {
   return (
     <section className="kms-page">
       <Head title="Clients" sub="The apps, jobs and agents that may use keys, and what each one may do with them.">
-        <Button type="button" disabled={adding} onClick={() => setAdding(true)}>
+        <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add client
         </Button>
       </Head>
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={close}>
           <form className="contents" onSubmit={add} aria-label="Add client">
-            <h2>Add a client</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Name
+            <ModalHeader>
+              <ModalTitle>Add a client</ModalTitle>
+              <ModalDescription>
+                A new client can use no keys. Tick the operations it needs on its page.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
+              <Field>
+                <FieldLabel htmlFor="kms-client-name">Name</FieldLabel>
                 <Input
+                  id="kms-client-name"
                   name="name"
                   required
                   autoFocus
@@ -1091,35 +1092,29 @@ function Clients({ say, sub }: PageProps) {
                   autoComplete="off"
                   spellCheck={false}
                 />
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Kind
-                <Dropdown name="kind">
+              </Field>
+              <Field>
+                <FieldLabel>Kind</FieldLabel>
+                <Dropdown name="kind" aria-label="Kind">
                   <Option>Service</Option>
                   <Option>CI job</Option>
                   <Option>AI agent</Option>
                 </Dropdown>
-              </Label>
-              <Button type="submit">Add client</Button>
-              <Button
-                variant="ghost"
-                type="button"
-                onClick={() => {
-                  setAdding(false);
-                  setErr("");
-                }}
-              >
+              </Field>
+              {err && (
+                <p className="kms-warn" role="alert">
+                  {err}
+                </p>
+              )}
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="outline" type="button" onClick={close}>
                 Cancel
               </Button>
-            </div>
-            {err && (
-              <p className="kms-warn" role="alert">
-                {err}
-              </p>
-            )}
-            <p className="hint">A new client can use no keys. Tick the operations it needs on its page.</p>
+              <Button type="submit">Add client</Button>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
       <ListFilters state={f} filters={clientFilters(all)} label="Search clients" placeholder="Client name" />
       {kms.clients.length === 0 ? (

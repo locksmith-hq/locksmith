@@ -1,5 +1,9 @@
 /* Secret Management lobby pages. Class names start with lb- so nothing leaks. */
 .lb-row { align-items: start; }
 .lb-row .meta { flex-wrap: wrap; justify-content: flex-end; }
-.lb-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--destructive-text) !important; font-weight: 500; }
-@media (max-width: 860px) { .lb-row .meta { justify-content: flex-start; } }
+/* On a phone the fix goes under the text, so a long secret name keeps the full width. */
+@media (max-width: 600px) {
+  .list .lb-row { grid-template-columns: 32px minmax(0, 1fr); }
+  .list .lb-row .meta { grid-column: 2; justify-content: flex-start; }
+  .list .lb-row .meta:empty { display: none; }
+}

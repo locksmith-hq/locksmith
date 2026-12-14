@@ -256,6 +256,7 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
         sub="What needs your attention across every product, newest first. Open one to see who else was told."
       >
         <Button
+          variant="outline"
           type="button"
           disabled={unread === 0}
           onClick={() =>
@@ -277,7 +278,7 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
         <ToggleGroup type="single" value={String(view)} aria-label="Show">
           {(
             [
-              ["inbox", "Inbox", unread],
+              ["inbox", "Unread", unread],
               ["action", "Needs action", notices.filter((x) => !x.read && needsAction(x)).length],
               ["read", "Read", notices.length - unread],
             ] as const

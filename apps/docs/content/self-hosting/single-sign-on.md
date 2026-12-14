@@ -1,6 +1,6 @@
 ---
 description: Let your company's users sign in to a self-hosted install through your own identity provider.
-nav: Single sign-on
+nav: Single sign-on (SSO)
 plans: [enterprise]
 runs: [self-hosted]
 ---

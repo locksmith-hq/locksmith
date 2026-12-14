@@ -16,12 +16,16 @@ import { searchIndexUrl, rank, type Entry } from "../search-index";
 import { href } from "../site";
 
 let loading: Promise<Entry[]> | null = null;
+// A failed load is an error, not an empty index: the dialog says so and offers a retry.
 const load = () =>
   (loading ??= fetch(searchIndexUrl())
-    .then((r) => (r.ok ? (r.json() as Promise<Entry[]>) : []))
-    .catch(() => {
+    .then((r) => {
+      if (!r.ok) throw new Error(`search index: ${r.status}`);
+      return r.json() as Promise<Entry[]>;
+    })
+    .catch((e: unknown) => {
       loading = null;
-      return [];
+      throw e;
     }));
 
 /** Search every page, in the browser: ⌘K or Ctrl K (or /) opens it. The index is a file the build writes. */
@@ -29,6 +33,7 @@ export function Search() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [mac, setMac] = useState(true);
 
   useEffect(() => {
@@ -45,8 +50,8 @@ export function Search() {
   }, []);
 
   useEffect(() => {
-    if (open && !entries) void load().then(setEntries);
-  }, [open, entries]);
+    if (open && !entries && !failed) load().then(setEntries, () => setFailed(true));
+  }, [open, entries, failed]);
 
   const results = useMemo(() => (entries ? rank(entries, query) : []), [entries, query]);
 
@@ -75,14 +80,31 @@ export function Search() {
         open={open}
         onOpenChange={setOpen}
         title="Search the docs"
-        description="Search every page of the docs"
-        className="sm:max-w-xl"
+        description="Type to search page titles, headings and text."
+        className="sm:max-w-xl max-sm:top-3 max-sm:translate-y-0"
       >
         <Command shouldFilter={false}>
           <CommandInput placeholder="Search the docs" value={query} onValueChange={setQuery} />
-          <CommandList className="max-h-[min(60vh,420px)]">
-            {query.trim() && entries ? <CommandEmpty>No pages match “{query.trim()}”.</CommandEmpty> : null}
-            {!entries && open ? <div className="py-6 text-center text-sm text-muted-foreground">Loading</div> : null}
+          <CommandList className="max-h-[min(60vh,420px)] max-sm:max-h-[45svh]">
+            {query.trim() && entries ? (
+              <CommandEmpty>No pages match “{query.trim()}”. Try fewer or different words.</CommandEmpty>
+            ) : null}
+            {!entries && !failed && open ? (
+              <div className="py-6 text-center text-sm text-muted-foreground" role="status">
+                Loading search…
+              </div>
+            ) : null}
+            {failed ? (
+              <div className="doc-search-state" role="alert">
+                <p>Search could not load. Check your connection, then try again.</p>
+                <Button variant="outline" size="sm" onClick={() => setFailed(false)}>
+                  Try again
+                </Button>
+              </div>
+            ) : null}
+            {entries && !query.trim() ? (
+              <div className="doc-search-state">Type a word from any page: a command, a setting or a topic.</div>
+            ) : null}
             {results.length ? (
               <CommandGroup>
                 {results.map((e) => (
@@ -112,6 +134,23 @@ export function Search() {
               </CommandGroup>
             ) : null}
           </CommandList>
+          <div className="doc-search-hints" aria-hidden>
+            <span>
+              <KbdGroup>
+                <Kbd>↑</Kbd>
+                <Kbd>↓</Kbd>
+              </KbdGroup>
+              Move
+            </span>
+            <span>
+              <Kbd>↵</Kbd>
+              Open
+            </span>
+            <span>
+              <Kbd>Esc</Kbd>
+              Close
+            </span>
+          </div>
         </Command>
       </CommandDialog>
     </>

@@ -22,12 +22,12 @@ export function Code({ code, language, title }: { code: string; language: string
         <CodeBlockHeader>
           <CodeBlockTitle>{label}</CodeBlockTitle>
           <CodeBlockActions>
-            <CodeBlockCopyButton value={code} />
+            <CodeBlockCopyButton value={code} aria-label={`Copy ${label} code`} />
           </CodeBlockActions>
         </CodeBlockHeader>
       ) : (
         <CodeBlockActions>
-          <CodeBlockCopyButton value={code} />
+          <CodeBlockCopyButton value={code} aria-label="Copy code" />
         </CodeBlockActions>
       )}
       <CodeBlockContent language={lang || undefined}>{code}</CodeBlockContent>
@@ -79,7 +79,7 @@ export function CodeTabs({ tabs }: { tabs: CodeTab[] }) {
   const value = tabs.some((t) => t.label === chosen[key]) ? chosen[key]! : tabs[0]!.label;
   return (
     <Tabs value={value} onValueChange={(v) => choose(key, v)} className="doc-code-tabs">
-      <TabsList variant="line" aria-label="Choose one">
+      <TabsList variant="line" aria-label="Show this code for">
         {tabs.map((t) => (
           <TabsTrigger key={t.label} value={t.label}>
             {t.label}
@@ -87,7 +87,7 @@ export function CodeTabs({ tabs }: { tabs: CodeTab[] }) {
         ))}
       </TabsList>
       {tabs.map((t) => (
-        <TabsContent key={t.label} value={t.label} className="mt-0">
+        <TabsContent key={t.label} value={t.label} className="mt-0" forceMount data-label={t.label}>
           <Code code={t.code} language={t.language} title={t.title} />
         </TabsContent>
       ))}

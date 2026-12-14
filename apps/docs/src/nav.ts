@@ -138,7 +138,7 @@ export const SECTIONS: NavSection[] = [
   {
     id: "security",
     title: "Security",
-    blurb: "How secrets stay sealed, post-quantum keys, sign-in codes and how to report a problem.",
+    blurb: "How secrets stay sealed, post-quantum keys, two-factor authentication (2FA) and how to report a problem.",
     groups: [
       {
         title: "Security",

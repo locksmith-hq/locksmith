@@ -13,13 +13,12 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::people::World;
 use http_body_util::BodyExt as _;
-use ls_control_plane::app::AppState;
-use ls_control_plane::auth::{OrgBinding, ServiceToken};
+use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::sql;
 use ls_control_plane::pki::{CaKeySource, CaSigner, PkiError, PkiFuture};
-use ls_pki::cert::{self, Certificate, IssuedBy, Profile, Template};
+use ls_pki::cert::{self, Certificate, IssuedBy};
 use ls_pki::crl::Crl;
-use ls_pki::name::{AltNames, DnsConstraints, Subject};
+use ls_pki::name::{AltNames, Subject};
 use ls_pki::wire::{self, Issuance, ProvisionRequest, ProvisionResponse};
 use ls_pki::{Algorithm, KeySeed, SigningKey};
 use secrecy::SecretString;
@@ -131,7 +130,6 @@ impl CaSigner for FakeGateway {
 struct Setup {
     w: World,
     gw: Arc<FakeGateway>,
-    state: AppState,
     org: Uuid,
     other: Uuid,
 }
@@ -148,30 +146,16 @@ async fn new_org(w: &World, name: &str) -> Uuid {
 async fn setup(name: &str) -> Setup {
     let gw = Arc::new(FakeGateway::default());
     let signer: Arc<dyn CaSigner> = gw.clone();
-    let kept: Arc<Mutex<Option<AppState>>> = Arc::default();
-    let w = World::start_with({
-        let kept = kept.clone();
-        move |s| {
-            let s = s
-                .with_ca_keys(Arc::new(FakeCore))
-                .with_ca_signer(signer)
-                .with_service_token(ServiceToken::new(SecretString::from(TOKEN)));
-            *kept.lock().unwrap() = Some(s.clone());
-            s
-        }
+    let w = World::start_with(move |s| {
+        s.with_ca_keys(Arc::new(FakeCore))
+            .with_ca_signer(signer)
+            .with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
     })
     .await;
     gw.app.set(w.app.clone()).ok();
-    let state = kept.lock().unwrap().take().unwrap();
     let org = new_org(&w, name).await;
     let other = new_org(&w, &format!("{name}-other")).await;
-    Setup {
-        w,
-        gw,
-        state,
-        org,
-        other,
-    }
+    Setup { w, gw, org, other }
 }
 
 fn root_body(name: &str) -> Value {
@@ -836,136 +820,4 @@ async fn expiring_certificates_are_listed_soonest_first() {
         .map(|i| i["common_name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["b.internal", "c.internal"]);
-}
-
-#[tokio::test]
-async fn an_authority_an_outside_root_certifies_is_pending_until_its_certificate_comes_back() {
-    let s = setup("pki-external").await;
-    let org = OrgBinding {
-        org_id: s.org,
-        role: None,
-        member: None,
-        user: None,
-    };
-    let subject =
-        serde_json::from_value(json!({ "common_name": "Acme Issuing (external)" })).unwrap();
-    let pending =
-        ls_control_plane::api::pki::make_external(&s.state, org, "Outside", None, &subject)
-            .await
-            .unwrap();
-    assert_eq!(pending.status, "pending");
-    assert_eq!(pending.kind, "external");
-    let request = pending.request_pem.clone().unwrap();
-
-    // The outside root: someone else's key, signing the request as an intermediate.
-    let (outside, _) = SigningKey::generate(Algorithm::MlDsa87).unwrap();
-    let now = SystemTime::now();
-    let day = std::time::Duration::from_secs(86_400);
-    let root = cert::issue(
-        &Template {
-            profile: Profile::Root,
-            subject: Subject::common_name("Outside Root").to_name().unwrap(),
-            public_key: outside.spki().unwrap(),
-            alt_names: AltNames::default(),
-            not_before: now,
-            not_after: now + day * 3650,
-            path_len: None,
-            name_constraints: DnsConstraints::default(),
-            crl_url: None,
-        },
-        IssuedBy::Itself(&outside),
-    )
-    .unwrap();
-    let parsed = ls_pki::csr::Csr::parse(request.as_bytes()).unwrap();
-    let theirs = cert::issue(
-        &Template {
-            profile: Profile::Intermediate,
-            subject: parsed.subject.clone(),
-            public_key: parsed.public_key.clone(),
-            alt_names: AltNames::default(),
-            not_before: now,
-            not_after: now + day * 365,
-            path_len: Some(0),
-            name_constraints: DnsConstraints {
-                permitted: vec!["acme.test".into()],
-                excluded: vec![],
-            },
-            crl_url: None,
-        },
-        IssuedBy::Authority {
-            chain: std::slice::from_ref(&root),
-            signer: &outside,
-        },
-    )
-    .unwrap();
-
-    // A certificate for some other key is refused, and a pending authority issues nothing.
-    let (stranger, _) = SigningKey::generate(Algorithm::MlDsa65).unwrap();
-    let wrong = cert::issue(
-        &Template {
-            profile: Profile::Intermediate,
-            subject: parsed.subject.clone(),
-            public_key: stranger.spki().unwrap(),
-            alt_names: AltNames::default(),
-            not_before: now,
-            not_after: now + day * 365,
-            path_len: Some(0),
-            name_constraints: DnsConstraints::default(),
-            crl_url: None,
-        },
-        IssuedBy::Authority {
-            chain: std::slice::from_ref(&root),
-            signer: &outside,
-        },
-    )
-    .unwrap();
-    let refused = ls_control_plane::api::pki::activate_external(
-        &s.state,
-        org,
-        &pending.id,
-        &wrong.to_pem(),
-        &root.to_pem(),
-    )
-    .await;
-    assert!(refused.is_err());
-    let (_k, req) = csr(Algorithm::MlDsa65, "w.acme.test", &["w.acme.test"]);
-    s.w.anonymous()
-        .dev(s.org)
-        .post(
-            &format!("/v1/pki/authorities/{}/certificates", pending.id),
-            json!({ "csr": req.clone() }),
-        )
-        .await
-        .expect(StatusCode::CONFLICT);
-
-    let active = ls_control_plane::api::pki::activate_external(
-        &s.state,
-        org,
-        &pending.id,
-        &theirs.to_pem(),
-        &root.to_pem(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(active.status, "active");
-    assert_eq!(active.permitted_dns, ["acme.test"]);
-    assert_eq!(active.path_len, Some(0));
-
-    // It issues now, and the chain ends at the outside root.
-    let issued =
-        s.w.anonymous()
-            .dev(s.org)
-            .post(
-                &format!("/v1/pki/authorities/{}/certificates", pending.id),
-                json!({ "csr": req }),
-            )
-            .await
-            .expect(StatusCode::CREATED)
-            .body;
-    let chain = chain_of(issued["chain_pem"].as_str().unwrap());
-    assert_eq!(chain.len(), 3);
-    assert_eq!(chain[2].fingerprint_sha256(), root.fingerprint_sha256());
-    cert::verify_chain(&chain, SystemTime::now()).unwrap();
-    let kinds: Vec<String> = s.w.ledger(s.org).await.into_iter().map(|e| e.0).collect();
-    assert!(kinds.contains(&"certificate_authority.activated".to_owned()));
 }

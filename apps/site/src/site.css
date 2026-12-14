@@ -114,6 +114,15 @@
   }
   /* Why: the pictures sit centred in frames of one height, and the people list keeps each person on one line. */
   #why .tier-picture { display: grid; align-content: center; min-height: 200px; }
+  /* The empty access log: a header, three blank rows drawn as faint bars, and the verdict over them. */
+  .why-log { display: grid; gap: 10px; font-size: 13px; line-height: 20px; }
+  .why-log-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--foreground); font-weight: 500; }
+  .why-log-head code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); }
+  .why-log-cols, .why-log-rows p { display: grid; grid-template-columns: 1fr 1.2fr 0.8fr; gap: 12px; }
+  .why-log-cols { padding-bottom: 8px; border-bottom: 1px solid var(--border); color: var(--ink-soft); }
+  .why-log-rows { position: relative; display: grid; gap: 14px; padding-top: 6px; }
+  .why-log-rows p span { height: 8px; border-radius: 4px; background: color-mix(in oklab, var(--foreground) 7%, transparent); }
+  .why-log-rows strong { position: absolute; inset: 0; width: fit-content; height: fit-content; margin: auto; padding: 2px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--background); color: var(--warning-text); font-weight: 500; }
   .why-people .prod-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 46px; padding-block: 8px; }
   .why-people .prod-row:first-child { border-top: 0; }
   .why-people .agent-name { min-width: 0; white-space: nowrap; }

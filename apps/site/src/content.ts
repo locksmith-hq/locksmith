@@ -61,9 +61,9 @@ export const WHY = {
   lead: "Locksmith gives each agent only the access you scope for it, and the key never sits on the agent's machine or the laptop that started it.",
   reasons: [
     {
-      name: "No proof an agent left the key alone",
-      text: "A key in an agent's environment can be read, logged or sent on, and nothing records whether it was.",
-      answer: "The agent never holds the key, and every use is on the record.",
+      name: "No record of who read a secret",
+      text: "Once a key sits in an agent's environment, it can be read, copied or sent on, and no log shows who saw it or when.",
+      answer: "Every use goes into the tamper-evident audit ledger: who, which agent, which secret and when.",
     },
     {
       name: "Which people, which agents, which resources",

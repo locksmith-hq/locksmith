@@ -11,18 +11,37 @@ const PEOPLE = [
   { who: "Olivia", agent: "Codex", where: "billing", scopes: ["db"] },
 ] as const;
 
+// A key's access log with nothing in it: the agent read the key, and no row says who, which agent or when.
+function EmptyLog() {
+  return (
+    <div className="why-log">
+      <p className="why-log-head">
+        <span>Access log</span>
+        <code>STRIPE_SECRET_KEY</code>
+      </p>
+      <p className="why-log-cols">
+        <span>Who</span>
+        <span>Agent</span>
+        <span>When</span>
+      </p>
+      <div className="why-log-rows">
+        {[0, 1, 2].map((i) => (
+          <p key={i}>
+            <span />
+            <span />
+            <span />
+          </p>
+        ))}
+        <strong>No entries</strong>
+      </div>
+    </div>
+  );
+}
+
 // One picture for each reason: an agent reading a key with nothing on record, people whose agents reach only
 // what they were given, and an agent at work inside a product.
 function Picture({ at }: { at: number }) {
-  if (at === 0)
-    return (
-      <pre className="tier-term">
-        <span>agent$ printenv STRIPE_SECRET_KEY</span>
-        <span className="tier-hit">sk_live_51H8…</span>
-        <span> </span>
-        <span className="tier-dim"># no record that it happened</span>
-      </pre>
-    );
+  if (at === 0) return <EmptyLog />;
   if (at === 1)
     return (
       <div className="prod-console why-people">

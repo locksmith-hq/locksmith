@@ -233,8 +233,15 @@ impl Relay {
         };
         match clients.revoked().await {
             Ok(set) if set.contains(&agent_id) => {
-                let dropped = self.short_lived.drop_agent(agent_id);
-                tracing::info!(agent.id = %agent_id, dropped, "revoked MCP agent: short-lived credentials dropped");
+                match self.short_lived.drop_agent(agent_id).await {
+                    Ok(dropped) => {
+                        tracing::info!(agent.id = %agent_id, dropped, "revoked MCP agent: short-lived credentials dropped")
+                    }
+                    // Still refused: every use checks the registry first.
+                    Err(e) => {
+                        tracing::warn!(agent.id = %agent_id, ?e, "revoked MCP agent: short-lived credentials not dropped")
+                    }
+                }
                 true
             }
             Ok(_) => false,
@@ -591,13 +598,27 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| ls_service::auth::bearer(v.as_bytes()))
         .and_then(|t| std::str::from_utf8(t).ok())
-        .filter(|t| t.starts_with(crate::short_lived::PREFIX))
-        .map(|t| {
-            relay
-                .short_lived
-                .resolve(t, time::OffsetDateTime::now_utc())
-        });
-    if let Some(scope) = short_lived {
+        .filter(|t| t.starts_with(crate::short_lived::PREFIX));
+    if let Some(token) = short_lived {
+        let scope = match relay
+            .short_lived
+            .resolve(token, time::OffsetDateTime::now_utc())
+            .await
+        {
+            Ok(s) => s,
+            // Fail closed: a credential that cannot be looked up is not honoured.
+            Err(e) => {
+                tracing::warn!(
+                    ?e,
+                    "relay credential refused: the shared credential store did not answer"
+                );
+                return error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "short_lived_unavailable",
+                    &request_id,
+                );
+            }
+        };
         return match scope.filter(|s| s.org_id == relay.bindings.org_id) {
             Some(s) if relay.short_lived_agent_revoked(s.agent_id).await => {
                 tracing::info!(

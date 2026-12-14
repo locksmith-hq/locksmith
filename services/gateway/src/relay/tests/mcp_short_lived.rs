@@ -83,8 +83,11 @@ async fn mcp_short_lived_off_by_default_is_unlisted_and_refused() {
     assert!(msg["error"].is_object(), "{msg}");
     assert!(h.audit.events().is_empty());
     assert_eq!(
-        h.relay.short_lived().live(time::OffsetDateTime::now_utc()),
-        0
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(0)
     );
     assert_eq!(h.kms_calls().await, 0);
     // Switched off explicitly: the same.
@@ -279,8 +282,11 @@ async fn mcp_short_lived_credential_expires_with_the_grant_and_is_destroyed() {
     let (status, _) = h.call(Some(&token), body).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(
-        h.relay.short_lived().live(time::OffsetDateTime::now_utc()),
-        0
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(0)
     );
 }
 
@@ -312,8 +318,11 @@ async fn mcp_short_lived_refusals_issue_nothing() {
     }
     assert!(h.audit.events().is_empty());
     assert_eq!(
-        h.relay.short_lived().live(time::OffsetDateTime::now_utc()),
-        0
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(0)
     );
 
     // Per-agent limit: the 17th live credential is refused.
@@ -337,8 +346,11 @@ async fn mcp_short_lived_refusals_issue_nothing() {
     assert_eq!(structured(&msg)["error"]["code"], "audit_unavailable");
     assert!(structured(&msg).get("credential").is_none());
     assert_eq!(
-        h.relay.short_lived().live(time::OffsetDateTime::now_utc()),
-        0
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(0)
     );
 }
 

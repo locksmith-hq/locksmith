@@ -55,11 +55,11 @@ Each server shows a status in the list and on its page:
 
 | Status | Meaning |
 |---|---|
-| Active | The last check reached the server, signed in and listed its tools. |
-| Needs sign-in | The server refused the credential or wants an OAuth sign-in, or the credential's secret was deleted or cannot be opened: set another on the Settings tab. |
-| Failing | The last check could not reach the server, sign in or list its tools. Its page says why. |
-| Paused | The server is off, so agents get none of its tools. |
-| Not checked | Connected before checks were kept, and not checked since. |
+| Connected | The last check reached the server, signed in and listed its tools. |
+| Reconnect required | The server refused the credential or wants an OAuth sign-in, or the credential's secret was deleted or cannot be opened: set another on the Settings tab. |
+| Needs attention | The last check could not reach the server, sign in or list its tools. Its page says why. |
+| Disabled | The server is off, so agents get none of its tools. |
+| Not checked | Added before checks were kept, and not checked since. |
 
 The gateway checks every server that is on once a day. An agent listing a server's tools through the gateway also
 counts as a check that worked. Owners, admins and the server's stewards can choose **Check now** on its page to update

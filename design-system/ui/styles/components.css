@@ -158,6 +158,11 @@
 .ls-secret:has(> span:first-child:not(.ls-sealed)) { height: auto; min-height: 30px; padding-block: 4px; }
 .ls-secret > span:first-child:not(.ls-sealed) { white-space: normal; overflow-wrap: anywhere; animation: ls-unseal var(--duration-slow) var(--ease-out); }
 
+/* Clamped text: a few lines, then Show more. The text keeps the caller's font; the toggle (sized by utilities, which beat this layer) sits under it, left-aligned. */
+.ls-clamp { display: grid; justify-items: start; gap: 2px; min-width: 0; }
+.ls-clamp-text { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.ls-clamp-text[data-clamped] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ls-clamp-lines, 3); line-clamp: var(--ls-clamp-lines, 3); overflow: hidden; }
+
 /* Facts and setting rows */
 .ls-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 24px; margin: 0; font-size: var(--font-size-sm); }
 .ls-facts dt { color: var(--muted-foreground); }

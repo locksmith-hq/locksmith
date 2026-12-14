@@ -85,6 +85,7 @@ const GROUPS: [string, string[]][] = [
       "filter-bar",
       "action-bar",
       "facts",
+      "clamped-text",
       "stat",
       "meter",
       "timeline",

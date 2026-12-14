@@ -1716,7 +1716,7 @@ const CONNECTION_STATUS: Record<
   seed.ConnectionStatus,
   [label: string, tone: "live" | "warning" | "danger" | undefined]
 > = {
-  active: ["Active", "live"],
+  active: ["Connected", "live"],
   reconnect: ["Needs reconnect", "warning"],
   failing: ["Failing", "danger"],
   paused: ["Paused", undefined],

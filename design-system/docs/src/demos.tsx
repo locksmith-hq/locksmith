@@ -108,6 +108,7 @@ import { SlideToUnlock } from "@locksmith-hq/ui/slide-to-unlock";
 import { LeaseTimer } from "@locksmith-hq/ui/lease-timer";
 import { RelayPath } from "@locksmith-hq/ui/relay-path";
 import { Facts } from "@locksmith-hq/ui/facts";
+import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@locksmith-hq/ui/field";
 import { FileUpload } from "@locksmith-hq/ui/file-upload";
 import { AvatarUpload, PictureAvatar } from "@locksmith-hq/ui/avatar-upload";
@@ -1273,6 +1274,18 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   "action-bar": [
     "Appears with a selection: how many, what can be done to all of them, and a way out.",
     <ActionBarDemo />,
+  ],
+  "clamped-text": [
+    "Text of unknown length, such as a tool description from another server: a few lines, then Show more to read the rest in place. Short text shows no button.",
+    <div className="grid max-w-md gap-4 text-xs text-muted-foreground">
+      <ClampedText>
+        Retrieves up-to-date documentation and code examples for a library. Call the resolve tool first to get the
+        library id, unless the user gave one in the form /org/project or /org/project/version. Do not call this tool
+        more than three times per question. If you know the programming language, pass it so the results match the
+        setup. If the project names a version of the library, pass it as the version.
+      </ClampedText>
+      <ClampedText>Lists the open issues in a repository.</ClampedText>
+    </div>,
   ],
   facts: [
     "What is known about one thing, as label and value.",

@@ -8,6 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
+import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { DatePicker } from "@locksmith-hq/ui/date-picker";
 import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from "@locksmith-hq/ui/field";
@@ -136,7 +137,7 @@ const STATUS = STATUS_LABEL;
 
 /**
  * What is wrong with a server, each line with its fix. The status stays one word; this says why, and the server goes
- * back to Active by itself once the fix lands.
+ * back to Connected by itself once the fix lands.
  */
 function Issues({
   server,
@@ -1125,9 +1126,9 @@ function ToolsTab({
                         </>
                       ) : (
                         t.description && (
-                          <span className="max-w-prose text-xs text-muted-foreground wrap-anywhere">
+                          <ClampedText className="max-w-prose text-xs text-muted-foreground">
                             {t.description}
-                          </span>
+                          </ClampedText>
                         )
                       )}
                     </span>
@@ -1178,9 +1179,11 @@ function DescriptionChange({ before, now }: { before: string | null; now: string
   const line = (label: string, text: string | null, none: string) => (
     <span className="grid gap-0.5">
       <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</span>
-      <span className="max-w-prose text-xs wrap-anywhere">
-        {text ?? <span className="text-muted-foreground">{none}</span>}
-      </span>
+      {text == null ? (
+        <span className="text-xs text-muted-foreground">{none}</span>
+      ) : (
+        <ClampedText className="max-w-prose text-xs">{text}</ClampedText>
+      )}
     </span>
   );
   return (

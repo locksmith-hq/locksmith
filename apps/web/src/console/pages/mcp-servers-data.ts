@@ -953,14 +953,14 @@ export function samplePreview(
 
 /**
  * A server's status in the console's words. The API keeps its own codes; the console shows four that say what to do:
- * Active, Reconnect required (it can't sign in), Needs attention (it fails for another reason) and Disabled (an admin
+ * Connected, Reconnect required (it can't sign in), Needs attention (it fails for another reason) and Disabled (an admin
  * turned it off). A server nobody has checked yet says so.
  */
 export const STATUS_LABEL: Record<
   McpServer["status"],
   [label: string, tone: "live" | "warning" | "danger" | undefined]
 > = {
-  active: ["Active", "live"],
+  active: ["Connected", "live"],
   needs_sign_in: ["Reconnect required", "warning"],
   failing: ["Needs attention", "danger"],
   paused: ["Disabled", undefined],
@@ -991,7 +991,7 @@ const asSentence = (text: string) => {
 
 /**
  * What is wrong with a server, each with its fix. Several can hold at once; the status stays one of the four, and the
- * server is Active again by itself once a fix lands (a new secret or a check that answers).
+ * server is Connected again by itself once a fix lands (a new secret or a check that answers).
  */
 export function serverIssues(
   s: Pick<McpServer, "status" | "enabled" | "auth" | "secret_id" | "credential_hidden" | "check_problem"> &

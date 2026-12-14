@@ -207,3 +207,74 @@ async fn a_queue_message_checks_one_due_org() {
         .unwrap();
     assert_eq!((again.orgs, again.checked), (0, 0));
 }
+
+/// An agent's tool list through the gateway also ends a disconnect, and they hear it is back. A server that keeps
+/// dropping out is told about at most once every six hours, and a disconnect that was not told has no reconnect note.
+#[tokio::test]
+async fn a_tool_list_ends_a_disconnect_and_a_flapping_server_is_told_about_once_in_six_hours() {
+    let check = Arc::new(FakeCheck::default());
+    let w = world_checked(check.clone()).await;
+    let x = workspace(&w, "flapping").await;
+    let [s1, _, _] = x.secrets;
+    check.lists(&["get_issue"]);
+    let server = connect(&w, x.id, custom("linear", s1)).await;
+    let ci = agent(&w, x.id, "ci", None).await;
+    let job = Recheck::new(
+        w.pg.app_db(PoolSettings::default()),
+        check.clone() as Arc<dyn ls_control_plane::mcp_check::McpCheck>,
+    );
+    let read = || async {
+        as_in(&w, "olga", x.id)
+            .get(&format!("{SERVERS}/{server}"))
+            .await
+            .expect(StatusCode::OK)
+            .body
+    };
+    let drop_out = || async {
+        check.fails("upstream_unreachable");
+        later(&w, x.id, 15).await;
+        assert_eq!(job.run_pass().await.checked, 1);
+        later(&w, x.id, 2).await;
+        assert_eq!(job.run_pass().await.checked, 1);
+        assert_ne!(read().await["disconnected_at"], Value::Null);
+    };
+    let w = &w;
+    let count = |kind: &'static str| async move { told(w, "olga", x.id, kind).await.len() };
+
+    drop_out().await;
+    assert_eq!(count("mcp.server_needs_attention").await, 1);
+
+    // An agent lists the server's tools through the gateway: it works, so it is connected and they hear it.
+    decisions(
+        w,
+        x.id,
+        server,
+        ci,
+        serde_json::json!([seen("get_issue", 'a')]),
+    )
+    .await;
+    let r = read().await;
+    assert_eq!(r["status"], "active");
+    assert_eq!(r["disconnected_at"], Value::Null);
+    assert_eq!(count("mcp.server_reconnected").await, 1);
+
+    // It drops out again within six hours, and comes back: no second alert, and no reconnect note for it.
+    drop_out().await;
+    check.lists(&["get_issue"]);
+    later(w, x.id, 15).await;
+    assert_eq!(job.run_pass().await.checked, 1);
+    assert_eq!(read().await["disconnected_at"], Value::Null);
+    assert_eq!(count("mcp.server_needs_attention").await, 1);
+    assert_eq!(count("mcp.server_reconnected").await, 1);
+
+    // Six hours after the last alert, a new disconnect is told again.
+    let mut c = w.pg.admin().await;
+    sql::query("UPDATE mcp_servers SET disconnect_alerted_at = disconnect_alerted_at - interval '7 hours' WHERE id = $1")
+        .bind(server)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    drop(c);
+    drop_out().await;
+    assert_eq!(count("mcp.server_needs_attention").await, 2);
+}

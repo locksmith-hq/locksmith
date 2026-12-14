@@ -422,8 +422,10 @@ pub fn mcp_server_reconnected(actor: Actor, org_id: Uuid, server_id: Uuid) -> Ev
     }
 }
 
-/// Writes `mcp.server_needs_attention` (disconnected) or `mcp.server_reconnected` when a status write moved a server
-/// across the line: `before` and `after` are its `disconnected_at` around the write (migration 0095 keeps it).
+/// Writes `mcp.server_needs_attention` (reason `disconnected`) when the server went from connected to disconnected and
+/// `mcp.server_reconnected` when it came back, from its `disconnected_at` before and after a write. The caller holds
+/// the server's row lock and read `before` under it. A server that keeps dropping out is told about at most once every
+/// six hours (`disconnect_alerted_at`, migration 0095), and its reconnect only when that disconnect was told.
 pub async fn mcp_server_link_changed(
     c: &mut PgConnection,
     actor: Actor,
@@ -433,8 +435,33 @@ pub async fn mcp_server_link_changed(
     after: Option<OffsetDateTime>,
 ) -> Result<(), sql::Error> {
     let event = match (before, after) {
-        (None, Some(_)) => mcp_server_disconnected(actor, org_id, server_id),
-        (Some(_), None) => mcp_server_reconnected(actor, org_id, server_id),
+        (None, Some(_)) => {
+            let told = sql::query(
+                "UPDATE mcp_servers SET disconnect_alerted_at = now() WHERE id = $1 \
+                 AND (disconnect_alerted_at IS NULL OR disconnect_alerted_at < now() - interval '6 hours')",
+            )
+            .bind(server_id)
+            .execute(&mut *c)
+            .await?;
+            if told.rows_affected() == 0 {
+                return Ok(());
+            }
+            mcp_server_disconnected(actor, org_id, server_id)
+        }
+        (Some(since), None) => {
+            let told: Option<bool> = sql::query_scalar(
+                "SELECT disconnect_alerted_at >= $2 FROM mcp_servers WHERE id = $1",
+            )
+            .bind(server_id)
+            .bind(since)
+            .fetch_optional(&mut *c)
+            .await?
+            .flatten();
+            if told != Some(true) {
+                return Ok(());
+            }
+            mcp_server_reconnected(actor, org_id, server_id)
+        }
         _ => return Ok(()),
     };
     append(c, org_id, &event).await?;

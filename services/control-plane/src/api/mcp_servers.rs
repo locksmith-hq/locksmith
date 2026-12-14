@@ -3188,22 +3188,29 @@ pub async fn decisions(
                 let listed = !input.tools.is_empty();
                 let tools = record_tools(c, org_id, server_id, input.tools).await?;
                 if listed {
-                    // The server answered the gateway with its tools: it works. At most once a minute.
-                    let written = sql::query(
-                        "UPDATE mcp_servers SET check_outcome = 'ok', checked_at = now() WHERE id = $1 \
-                         AND (check_outcome IS DISTINCT FROM 'ok' OR checked_at IS NULL \
-                              OR checked_at < now() - interval '1 minute')",
+                    // The server answered the gateway with its tools: it works. At most once a minute. The old
+                    // `disconnected_at` comes from the row the update locks, so a check that disconnected the server
+                    // a moment ago is seen and its reconnect is written.
+                    let written: Option<Option<OffsetDateTime>> = sql::query_scalar(
+                        "UPDATE mcp_servers m SET check_outcome = 'ok', checked_at = now() \
+                         FROM (SELECT id, disconnected_at FROM mcp_servers WHERE id = $1 FOR UPDATE) old \
+                         WHERE m.id = old.id AND (m.check_outcome IS DISTINCT FROM 'ok' OR m.checked_at IS NULL \
+                              OR m.checked_at < now() - interval '1 minute') \
+                         RETURNING old.disconnected_at",
                     )
                     .bind(server_id)
-                    .execute(&mut *c)
+                    .fetch_optional(&mut *c)
                     .await?;
-                    if written.rows_affected() == 1 && server.disconnected_at.is_some() {
-                        let event = audit::mcp_server_reconnected(
+                    if let Some(before) = written {
+                        audit::mcp_server_link_changed(
+                            c,
                             ls_audit::Actor::Service(ls_audit::service::GATEWAY),
                             org_id,
                             server_id,
-                        );
-                        audit::append(c, org_id, &event).await?;
+                            before,
+                            None,
+                        )
+                        .await?;
                     }
                 }
                 let answers = tools

@@ -8,6 +8,10 @@
 -- writer can leave a stale streak. A server whose secret is gone (`secret_unavailable`) is not called disconnected:
 -- deleting the secret already told owners and admins (migration 0094).
 --
+-- `disconnect_alerted_at` is when owners and admins were last told this server disconnected. A server that keeps
+-- dropping out is told about at most once every six hours (`audit::mcp_server_link_changed`), and its reconnect only
+-- when that disconnect was told, so a flapping server does not send an urgent email every half hour.
+--
 -- `mcp.server_reconnected` is the ledger kind written when a disconnected server works again. It reaches owners and
 -- admins in the inbox by default (no email: the fix is done). Replaces the defaults function from 0094, keeping
 -- every row it wrote. The disconnect itself is the `mcp.server_needs_attention` kind of 0094, with reason
@@ -16,7 +20,8 @@ SET LOCAL ROLE locksmith_owner;
 
 ALTER TABLE mcp_servers
     ADD COLUMN check_failures  smallint    NOT NULL DEFAULT 0 CHECK (check_failures >= 0),
-    ADD COLUMN disconnected_at timestamptz;
+    ADD COLUMN disconnected_at timestamptz,
+    ADD COLUMN disconnect_alerted_at timestamptz;
 
 CREATE FUNCTION mcp_server_check_streak() RETURNS trigger
     LANGUAGE plpgsql SECURITY INVOKER

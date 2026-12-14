@@ -68,7 +68,8 @@ server's stewards can choose **Check now** on its page. Each check is in the aud
 
 When a check fails, the gateway tries again two minutes later. When that fails too, the server is **disconnected**:
 its page says since when, in your time zone, and what the last check found, and owners and admins are told in the
-inbox and by email. When a later check gets an answer, they are told it is connected again.
+inbox and by email. When a later check or an agent's tool list gets an answer, they are told it is connected again.
+A server that keeps dropping out sends at most one disconnect alert every six hours.
 
 On a self-hosted install the server runs these checks itself, every `LOCKSMITH_MCP_CHECK_MINUTES` (see
 [Settings](../self-hosting/settings.md)). On Locksmith Cloud a schedule and a queue run them, with the same timing.

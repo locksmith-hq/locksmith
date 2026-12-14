@@ -55,8 +55,8 @@ test("a disconnected server says since when, in the viewer's time zone, before w
     disconnected_at: "2026-12-14T07:05:00Z",
   });
   expect(i).toMatchObject({ id: "failing", fix: "check" });
-  expect(i.text).toMatch(/^Disconnected since .+\. The server did not answer in time\.$/);
-  expect(i.text).toContain(localDateTime("2026-12-14T07:05:00Z"));
+  expect(i?.text).toMatch(/^Disconnected since .+\. The server did not answer in time\.$/);
+  expect(i?.text).toContain(localDateTime("2026-12-14T07:05:00Z"));
   // One failed check is not a disconnect yet: no time.
-  expect(serverIssues({ ...base, status: "failing" })[0].text).toBe("The last check didn't get an answer.");
+  expect(serverIssues({ ...base, status: "failing" })[0]?.text).toBe("The last check didn't get an answer.");
 });

@@ -43,8 +43,6 @@ const BATCH: i64 = 5;
 const BUSY_SECS: i64 = 30;
 /// Orgs claimed per loop pass.
 const ORGS_PER_PASS: usize = 20;
-/// How long [`Recheck::run_org`] keeps claiming batches of one org before it leaves the rest to the next message.
-const ORG_BUDGET: Duration = Duration::from_secs(4 * 60);
 
 /// What a pass did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -147,14 +145,16 @@ impl Recheck {
             .await
     }
 
-    /// Checks one org's due servers (one queue message), batch after batch for up to [`ORG_BUDGET`]. An org that is
-    /// not due, or that another process holds, does nothing. Servers left over keep the org due, so the next schedule
-    /// sends it again.
-    pub async fn run_org(&self, org_id: Uuid) -> Result<Pass, ApiError> {
+    /// Checks one org's due servers (one queue message), batch after batch. It starts no check once `budget` has
+    /// passed (a check takes at most the gateway's 25 s, so a caller with a hard time limit passes that limit less
+    /// 30 s). An org that is not due, or that another process holds, does nothing. Servers it did not reach keep the
+    /// org due, so the next schedule sends it again.
+    pub async fn run_org(&self, org_id: Uuid, budget: Duration) -> Result<Pass, ApiError> {
         let started = Instant::now();
+        let deadline = started + budget;
         let mut pass = Pass::default();
         let mut first = true;
-        while started.elapsed() < ORG_BUDGET {
+        while Instant::now() < deadline {
             // The first claim needs the org to be due; later batches of the same message take it whenever it is free.
             let Some((_, servers)) = self.claim(Some((org_id, first))).await? else {
                 break;
@@ -167,7 +167,21 @@ impl Recheck {
             if servers.is_empty() {
                 break;
             }
-            self.check(org_id, servers, &mut pass).await;
+            let left = self
+                .check_until(org_id, servers, &mut pass, Some(deadline))
+                .await;
+            if left > 0 {
+                // Claimed but not reached: due again at once, not after the full interval.
+                self.db
+                    .with_org(org_id, move |c| {
+                        Box::pin(async move {
+                            due_within(c, org_id, Duration::ZERO).await?;
+                            Ok::<_, ApiError>(())
+                        })
+                    })
+                    .await?;
+                break;
+            }
             if !full {
                 break;
             }
@@ -183,7 +197,22 @@ impl Recheck {
     }
 
     async fn check(&self, org_id: Uuid, servers: Vec<Uuid>, pass: &mut Pass) {
-        for server_id in servers {
+        self.check_until(org_id, servers, pass, None).await;
+    }
+
+    /// Checks `servers` in turn, starting none after `deadline`; returns how many it did not reach.
+    async fn check_until(
+        &self,
+        org_id: Uuid,
+        servers: Vec<Uuid>,
+        pass: &mut Pass,
+        deadline: Option<Instant>,
+    ) -> usize {
+        let total = servers.len();
+        for (done, server_id) in servers.into_iter().enumerate() {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                return total - done;
+            }
             let actor = ls_audit::Actor::Service(ls_audit::service::CONTROL_PLANE);
             match check_saved(
                 &self.db,
@@ -199,6 +228,7 @@ impl Recheck {
                 Err(_) => pass.failed += 1,
             }
         }
+        0
     }
 
     /// Claims a due org, or only `only.0` (and, when `only.1`, only if it is due): picks its servers that are on and

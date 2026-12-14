@@ -184,11 +184,26 @@ async fn a_queue_message_checks_one_due_org() {
 
     later(&w, x.id, 20).await;
     assert!(job.due_orgs(100).await.unwrap().contains(&x.id));
-    let pass = job.run_org(x.id).await.unwrap();
+    let pass = job
+        .run_org(x.id, std::time::Duration::from_secs(30))
+        .await
+        .unwrap();
     assert_eq!((pass.orgs, pass.checked, pass.failed), (1, 2, 0));
+
+    // A message whose time is up checks nothing and leaves the org due.
+    later(&w, x.id, 20).await;
+    let none = job.run_org(x.id, std::time::Duration::ZERO).await.unwrap();
+    assert_eq!((none.orgs, none.checked), (0, 0));
+    assert!(job.due_orgs(100).await.unwrap().contains(&x.id));
+    job.run_org(x.id, std::time::Duration::from_secs(30))
+        .await
+        .unwrap();
 
     // Checked: no longer due, and the same message again does nothing.
     assert!(!job.due_orgs(100).await.unwrap().contains(&x.id));
-    let again = job.run_org(x.id).await.unwrap();
+    let again = job
+        .run_org(x.id, std::time::Duration::from_secs(30))
+        .await
+        .unwrap();
     assert_eq!((again.orgs, again.checked), (0, 0));
 }

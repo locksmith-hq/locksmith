@@ -1625,6 +1625,8 @@ mod tests {
         secret_binding: Option<fn(String, String) -> Binding>,
         /// The install's internal hosts (`LOCKSMITH_GATEWAY_INTERNAL_HOSTS`); none by default.
         internal_hosts: &'static str,
+        /// A shared short-lived credential store (as on Lambda); none: this process's memory.
+        short_lived: Option<Arc<dyn crate::short_lived::TokenBackend>>,
     }
 
     impl Default for Setup {
@@ -1643,6 +1645,7 @@ mod tests {
                 pinner: None,
                 secret_binding: None,
                 internal_hosts: "",
+                short_lived: None,
                 options: RelayOptions {
                     connect_timeout: Duration::from_secs(2),
                     timeout: Duration::from_millis(1500),
@@ -1811,6 +1814,11 @@ mod tests {
         }
         if let Some(pinner) = setup.pinner {
             relay = relay.with_pinner(pinner);
+        }
+        if let Some(backend) = setup.short_lived {
+            relay = relay.with_short_lived(
+                crate::short_lived::ShortLivedStore::for_deployment(true).with_backend(backend),
+            );
         }
         relay = relay.with_internal_hosts(Arc::new(
             InternalHosts::parse(setup.internal_hosts).unwrap(),

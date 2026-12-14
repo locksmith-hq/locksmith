@@ -228,7 +228,9 @@ pub struct RedisTokens {
     target: Target,
     tls: Option<Arc<rustls::ClientConfig>>,
     key: Zeroizing<Vec<u8>>,
-    conn: Mutex<Option<MultiplexedConnection>>,
+    /// The process's connection and its generation: a failed call clears the slot only while it
+    /// still holds the connection that failed, never one another caller opened since.
+    conn: Mutex<(u64, Option<MultiplexedConnection>)>,
     /// Until when calls fail at once after a failed connection ([`RECONNECT_BACKOFF`]).
     down_until: std::sync::Mutex<Option<std::time::Instant>>,
     insert: Script,
@@ -258,7 +260,7 @@ impl RedisTokens {
             target,
             tls,
             key: Zeroizing::new(settings.key.expose_secret().as_bytes().to_vec()),
-            conn: Mutex::new(None),
+            conn: Mutex::new((0, None)),
             down_until: std::sync::Mutex::new(None),
             insert: Script::new(INSERT_LUA),
             drop_agent: Script::new(DROP_LUA),
@@ -354,13 +356,13 @@ impl RedisTokens {
 
     /// The process's connection, opened if there is none. Right after a failed connection, fails
     /// at once ([`RECONNECT_BACKOFF`]), so callers queued behind it do not each wait in turn.
-    async fn connection(&self) -> Result<MultiplexedConnection, StoreError> {
+    async fn connection(&self) -> Result<(u64, MultiplexedConnection), StoreError> {
         if self.backing_off() {
             return Err(StoreError::Unavailable);
         }
         let mut slot = self.conn.lock().await;
-        if let Some(c) = slot.as_ref() {
-            return Ok(c.clone());
+        if let Some(c) = slot.1.as_ref() {
+            return Ok((slot.0, c.clone()));
         }
         if self.backing_off() {
             return Err(StoreError::Unavailable);
@@ -370,8 +372,17 @@ impl RedisTokens {
             Ok(Err(e)) => return Err(self.connect_failed(e)),
             Err(_) => return Err(self.connect_failed(StoreError::Unavailable)),
         };
-        *slot = Some(c.clone());
-        Ok(c)
+        slot.0 += 1;
+        slot.1 = Some(c.clone());
+        Ok((slot.0, c))
+    }
+
+    /// Forget connection `generation`, if it is still the current one.
+    async fn forget(&self, generation: u64) {
+        let mut slot = self.conn.lock().await;
+        if slot.0 == generation {
+            slot.1 = None;
+        }
     }
 
     fn connect_failed(&self, e: StoreError) -> StoreError {
@@ -389,18 +400,20 @@ impl RedisTokens {
         F: Fn(MultiplexedConnection) -> Fut,
         Fut: Future<Output = redis::RedisResult<T>>,
     {
+        let used = std::sync::atomic::AtomicU64::new(0);
         let attempts = async {
             for attempt in 0..2 {
-                let conn = self.connection().await?;
+                let (generation, conn) = self.connection().await?;
+                used.store(generation, std::sync::atomic::Ordering::SeqCst);
                 match op(conn).await {
                     Ok(v) => return Ok(v),
                     Err(e) if attempt == 0 && (e.is_io_error() || e.is_connection_dropped()) => {
-                        *self.conn.lock().await = None;
+                        self.forget(generation).await;
                     }
                     Err(e) => {
                         tracing::warn!(kind = ?e.kind(), "short-lived credential store: command failed");
                         if e.is_io_error() || e.is_connection_dropped() || e.is_timeout() {
-                            *self.conn.lock().await = None;
+                            self.forget(generation).await;
                         }
                         return Err(StoreError::Unavailable);
                     }
@@ -413,8 +426,12 @@ impl RedisTokens {
             Err(_) => {
                 tracing::warn!("short-lived credential store: no answer in time");
                 // The connection may be stuck mid-reply; the next call opens a new one.
-                if let Ok(mut slot) = self.conn.try_lock() {
-                    *slot = None;
+                let generation = used.load(std::sync::atomic::Ordering::SeqCst);
+                if let Ok(mut slot) = self.conn.try_lock()
+                    && generation != 0
+                    && slot.0 == generation
+                {
+                    slot.1 = None;
                 }
                 Err(StoreError::Unavailable)
             }

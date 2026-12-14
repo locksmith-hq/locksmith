@@ -329,6 +329,68 @@ pub fn expiry(
     }
 }
 
+/// Tests only: the in-memory store standing in for one every instance shares. `down` makes every
+/// call fail; `insert_fails` only the store after the audit event.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Switchable {
+    inner: InMemoryTokens,
+    pub(crate) down: std::sync::atomic::AtomicBool,
+    pub(crate) insert_fails: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(test)]
+impl Switchable {
+    fn up(&self) -> Result<(), StoreError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            Err(StoreError::Unavailable)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+#[async_trait::async_trait]
+impl TokenBackend for Switchable {
+    fn shared(&self) -> bool {
+        true
+    }
+    async fn held_by(&self, a: Uuid, now: OffsetDateTime) -> Result<usize, StoreError> {
+        self.up()?;
+        self.inner.held_by(a, now).await
+    }
+    async fn insert_limited(
+        &self,
+        h: [u8; 32],
+        s: Scope,
+        max: usize,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        self.up()?;
+        if self.insert_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(StoreError::Unavailable);
+        }
+        self.inner.insert_limited(h, s, max, now).await
+    }
+    async fn resolve(
+        &self,
+        h: &[u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Option<Scope>, StoreError> {
+        self.up()?;
+        self.inner.resolve(h, now).await
+    }
+    async fn drop_agent(&self, a: Uuid, now: OffsetDateTime) -> Result<usize, StoreError> {
+        self.up()?;
+        self.inner.drop_agent(a, now).await
+    }
+    async fn live(&self, now: OffsetDateTime) -> Result<usize, StoreError> {
+        self.up()?;
+        self.inner.live(now).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,60 +518,6 @@ mod tests {
         }
     }
 
-    /// The in-memory store standing in for one every instance shares; `down` makes it fail.
-    #[derive(Default)]
-    struct Shared {
-        inner: InMemoryTokens,
-        down: std::sync::atomic::AtomicBool,
-    }
-
-    impl Shared {
-        fn up(&self) -> Result<(), StoreError> {
-            if self.down.load(std::sync::atomic::Ordering::SeqCst) {
-                Err(StoreError::Unavailable)
-            } else {
-                Ok(())
-            }
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl TokenBackend for Shared {
-        fn shared(&self) -> bool {
-            true
-        }
-        async fn held_by(&self, a: Uuid, now: OffsetDateTime) -> Result<usize, StoreError> {
-            self.up()?;
-            self.inner.held_by(a, now).await
-        }
-        async fn insert_limited(
-            &self,
-            h: [u8; 32],
-            s: Scope,
-            max: usize,
-            now: OffsetDateTime,
-        ) -> Result<(), StoreError> {
-            self.up()?;
-            self.inner.insert_limited(h, s, max, now).await
-        }
-        async fn resolve(
-            &self,
-            h: &[u8; 32],
-            now: OffsetDateTime,
-        ) -> Result<Option<Scope>, StoreError> {
-            self.up()?;
-            self.inner.resolve(h, now).await
-        }
-        async fn drop_agent(&self, a: Uuid, now: OffsetDateTime) -> Result<usize, StoreError> {
-            self.up()?;
-            self.inner.drop_agent(a, now).await
-        }
-        async fn live(&self, now: OffsetDateTime) -> Result<usize, StoreError> {
-            self.up()?;
-            self.inner.live(now).await
-        }
-    }
-
     #[tokio::test]
     async fn multi_instance_gateway_refuses_to_mint_without_a_shared_backend() {
         let t = now();
@@ -523,7 +531,8 @@ mod tests {
         );
         assert_eq!(store.live(t).await, Ok(0));
 
-        let store = ShortLivedStore::for_deployment(true).with_backend(Arc::new(Shared::default()));
+        let store =
+            ShortLivedStore::for_deployment(true).with_backend(Arc::new(Switchable::default()));
         let m = store
             .mint(A, ORG, S, t + Duration::minutes(5), t)
             .await
@@ -538,7 +547,7 @@ mod tests {
     #[tokio::test]
     async fn an_unreachable_shared_backend_fails_closed() {
         let t = now();
-        let backend = Arc::new(Shared::default());
+        let backend = Arc::new(Switchable::default());
         let store = ShortLivedStore::for_deployment(true).with_backend(backend.clone());
         let m = store
             .mint(A, ORG, S, t + Duration::minutes(5), t)

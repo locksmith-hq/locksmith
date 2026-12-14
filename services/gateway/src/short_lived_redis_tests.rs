@@ -317,7 +317,7 @@ async fn valkey_keeps_no_token_and_refuses_a_forged_entry() {
     one.insert(&m, t).await.unwrap();
     let token = m.token().expose_secret().to_owned();
     // Read everything the store holds: neither the token nor its SHA-256 is in it.
-    let mut c = raw.connection().await.unwrap();
+    let (_, mut c) = raw.connection().await.unwrap();
     let keys: Vec<String> = redis::cmd("KEYS")
         .arg("*")
         .query_async(&mut c)
@@ -402,7 +402,7 @@ async fn valkey_refuses_a_copied_back_entry_after_a_revoke() {
     one.insert(&m, t).await.unwrap();
     let token = m.token().expose_secret().to_owned();
     let raw = v.backend();
-    let mut c = raw.connection().await.unwrap();
+    let (_, mut c) = raw.connection().await.unwrap();
     let keys: Vec<String> = redis::cmd("KEYS")
         .arg("*:c:*")
         .query_async(&mut c)
@@ -496,5 +496,5 @@ async fn a_dropped_connection_is_replaced() {
 }
 
 async fn one_connection(v: &Valkey) -> MultiplexedConnection {
-    v.backend().connection().await.unwrap()
+    v.backend().connection().await.unwrap().1
 }

@@ -2423,7 +2423,7 @@ function MemberActions({
       >
         {u.invited
           ? "Their invite link stops working. You can invite them again later."
-          : "They lose access to every project here at once, and their agents with them. You can invite them again later."}
+          : "They lose access to every project here at once. The agents they connected are deleted, with their sessions and access. You can invite them again later, and they connect their agents again."}
       </ConfirmDialog>
     </>
   );

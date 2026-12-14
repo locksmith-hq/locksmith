@@ -24838,6 +24838,7 @@
     },
     "/v1/orgs/current/members/{user_id}": {
       "delete": {
+        "description": "Also deletes the agents the person connected in this workspace, with their sessions and grants. Service agents they registered stay with the workspace.",
         "operationId": "remove_member",
         "parameters": [
           {

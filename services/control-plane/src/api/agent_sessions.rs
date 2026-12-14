@@ -338,14 +338,35 @@ pub async fn access(
                      ORDER BY a.id",
                 )
                 .bind(org_id)
-                .fetch_all(c)
+                .fetch_all(&mut *c)
                 .await?;
-                let removed_agents = blocked
+                // Agents deleted because their person's membership ended are gone from `agents`,
+                // but a token minted before stays valid for up to 15 minutes: keep refusing them
+                // as removed for the same hour as a revoked `jti`, from their `agent.deleted` event.
+                let deleted: Vec<Uuid> = sql::query_scalar(
+                    "SELECT DISTINCT substr(target, 7)::uuid FROM audit_events \
+                     WHERE org_id = $1 AND at > now() - interval '1 hour' \
+                       AND kind = 'agent.deleted' AND target LIKE 'agent:%' \
+                       AND attrs ? 'member_id'",
+                )
+                .bind(org_id)
+                .fetch_all(&mut *c)
+                .await?;
+                let mut removed_agents: Vec<Uuid> = blocked
                     .iter()
                     .filter(|(_, removed)| *removed)
                     .map(|(id, _)| *id)
+                    .chain(deleted.iter().copied())
                     .collect();
-                let blocked_agents = blocked.into_iter().map(|(id, _)| id).collect();
+                removed_agents.sort_unstable();
+                removed_agents.dedup();
+                let mut blocked_agents: Vec<Uuid> = blocked
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .chain(deleted)
+                    .collect();
+                blocked_agents.sort_unstable();
+                blocked_agents.dedup();
                 Ok::<_, ApiError>(AgentAccess {
                     agents_paused,
                     holds: holds

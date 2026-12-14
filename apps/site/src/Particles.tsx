@@ -233,13 +233,14 @@ export function Particles({ open, anchor }: { open: boolean; anchor: RefObject<H
         d.y += d.vy * k;
       }
       // A faint shimmer, so the settled mark still breathes.
-      // On a light page the points are stronger and the bolts take the darker brand text colour, so the mark
-      // keeps its contrast on the pale ground.
-      ctx.globalAlpha = colors.dark
-        ? 0.72 + 0.28 * Math.sin(t * 2 + d.seed * 3)
-        : 0.9 + 0.1 * Math.sin(t * 2 + d.seed * 3);
+      const shimmer = Math.sin(t * 2 + d.seed * 3);
+      // On a light page a point is pale while it floats, so the scatter stays quiet behind the words, and grows
+      // strong as it reaches its place in the mark; the bolts take the darker brand text colour for contrast.
+      const near = colors.dark ? 1 : Math.max(0, 1 - Math.hypot(d.x - d.t.x, d.y - d.t.y) / 8);
+      ctx.globalAlpha = colors.dark ? 0.72 + 0.28 * shimmer : 0.24 + 0.66 * near + 0.1 * near * shimmer;
       ctx.fillStyle = d.t.bolt ? (colors.dark ? colors.brand : colors.accent) : colors.ink;
-      ctx.fillRect(offX + d.x * unit - size / 2, offY + d.y * unit - size / 2, size, size);
+      const z = size * (0.65 + 0.35 * near);
+      ctx.fillRect(offX + d.x * unit - z / 2, offY + d.y * unit - z / 2, z, z);
     }
   });
   return <canvas ref={ref} className="vault-dots" aria-hidden="true" />;
@@ -253,9 +254,8 @@ export function HeroDust() {
     for (const d of DUST) {
       const fx = across(d.fx, w, 0.5) + 0.01 * Math.sin(t * 0.2 + d.seed); // it drifts up, not across
       const fy = (d.fy - t * d.speed * 0.6 + 1) % 1;
-      ctx.globalAlpha = (colors.dark ? 0.32 : 0.5) + 0.16 * Math.sin(t * 1.3 + d.seed);
-      const z = colors.dark ? d.size : d.size + 0.4;
-      ctx.fillRect(fx * w, fy * h + Math.sin(t * 0.7 + d.seed) * 6, z, z);
+      ctx.globalAlpha = 0.32 + 0.16 * Math.sin(t * 1.3 + d.seed);
+      ctx.fillRect(fx * w, fy * h + Math.sin(t * 0.7 + d.seed) * 6, d.size, d.size);
     }
   });
   return <canvas ref={ref} className="hero-dust" aria-hidden="true" />;

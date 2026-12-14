@@ -14,7 +14,7 @@ export const ACTION = "Join the waiting list";
 export const HERO = {
   title: "Secret management, built for AI agents",
   // The count is the agent plugins in integrations/.
-  lead: "Secrets and agent governance in one console, from one developer to a whole organization. Decide what each agent can reach, see what it did, and stop it in one step.",
+  lead: "Secrets management and agent governance in one platform. Least-privilege access for every person and every agent, with each action recorded in a tamper-evident audit ledger.",
   note: "We email you when Locksmith Cloud opens. Nothing else, and you can unsubscribe any time.",
   /** AGENTS.md: anything that touches plaintext secrets, keys or proxies is Rust, secrets in zeroizing types. */
   rust: {
@@ -55,13 +55,15 @@ export const AGENTS = [
  * (workload identity, OPEN.phases "Delegation beyond HTTP"). Names and keys in the pictures are made up.
  */
 export const WHY = {
-  title: "Agents hold more of your keys every day",
-  lead: "People trust agents with work that needs secrets: pushing code, calling APIs, touching production. Today nothing shows what an agent did with a key, or proves it never read it.",
+  title: "Agents do more of the work every day.",
+  /** The title's second line, set quieter: the stake behind the first. */
+  stake: "Your data has to stay safe.",
+  lead: "Locksmith gives each agent only the access you scope for it, and the key never sits on the agent's machine or the laptop that started it.",
   reasons: [
     {
-      name: "No proof an agent left the key alone",
-      text: "A key in an agent's environment can be read, logged or sent on, and nothing records whether it was.",
-      answer: "The agent never holds the key, and every use is on the record.",
+      name: "No record of who read a secret",
+      text: "Once a key sits in an agent's environment, it can be read, copied or sent on, and no log shows who saw it or when.",
+      answer: "Every use goes into the tamper-evident audit ledger: who, which agent, which secret and when.",
     },
     {
       name: "Which people, which agents, which resources",

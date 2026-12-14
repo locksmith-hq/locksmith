@@ -241,7 +241,11 @@ export const READERS = {
       text: "They hold only encrypted values and cannot decrypt the key that opens them.",
     },
     { who: "A Locksmith employee", can: false, text: "Not through the API or database, for the same reason." },
-    { who: "The gateway", can: true, text: "Only in memory, while it relays one request." },
+    {
+      who: "The gateway",
+      can: false,
+      text: "It decrypts a key in memory to make one call, and never stores or logs it.",
+    },
     { who: "You", can: true, text: "By running an export on your own machine." },
   ],
   /** Every protection is named for what it really does. */

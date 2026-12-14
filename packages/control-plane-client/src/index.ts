@@ -188,6 +188,10 @@ export type McpRule = components["schemas"]["McpRule"];
 export type NewMcpRule = components["schemas"]["NewMcpRuleBody"];
 /** What one agent gets on each of a server's tools. */
 export type McpAccessCheck = components["schemas"]["AccessCheck"];
+export type McpDefaultAccess = components["schemas"]["McpDefaultAccess"];
+export type McpDefaultEffect = components["schemas"]["McpDefaultEffect"];
+export type McpAccessPreviewRequest = components["schemas"]["AccessPreviewRequest"];
+export type McpAccessPreview = components["schemas"]["AccessPreview"];
 /** One tool's answer in an access check: allow, approve (held for a person) or hide. */
 export type McpToolAnswer = components["schemas"]["ToolAnswer"];
 /** What one agent gets on every MCP server. */
@@ -536,6 +540,8 @@ export interface Client {
   deleteMcpRule(serverId: string, ruleId: string): Promise<void>;
   /** What one agent would get on each of the server's tools now. */
   checkMcpAccess(serverId: string, agentId: string): Promise<McpAccessCheck>;
+  /** What a change to a server's defaults or exceptions would do to every agent, before it is saved. */
+  previewMcpAccess(serverId: string, body: McpAccessPreviewRequest): Promise<McpAccessPreview>;
   /** What one agent gets on every server: its own people, a project's people and admins may look. */
   getAgentMcpAccess(agentId: string): Promise<AgentMcpAccess>;
   /** Agents by servers, for every agent (owners and admins), a project's agents, or the caller's own. */
@@ -940,6 +946,8 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       (await run(
         c.GET("/v1/mcp-servers/{server_id}/check", { params: { path: { server_id }, query: { agent_id } } }),
       )) as McpAccessCheck,
+    previewMcpAccess: (server_id, body) =>
+      run(c.POST("/v1/mcp-servers/{server_id}/access-preview", { params: { path: { server_id } }, body })),
     getAgentMcpAccess: (agent_id) => run(c.GET("/v1/mcp-access/agents/{agent_id}", { params: { path: { agent_id } } })),
     getMcpAccessMap: ({ projectId, mine } = {}) =>
       run(

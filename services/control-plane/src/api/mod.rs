@@ -164,6 +164,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_servers::rules, mcp_servers::create_rule))
         .routes(routes!(mcp_servers::delete_rule))
         .routes(routes!(mcp_servers::check))
+        .routes(routes!(mcp_servers::preview))
         .routes(routes!(mcp_servers::agent_access))
         .routes(routes!(mcp_servers::access_map))
         .routes(routes!(mcp_servers::rules_across))

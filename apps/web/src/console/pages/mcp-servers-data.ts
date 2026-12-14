@@ -5,7 +5,10 @@ import type {
   McpProbe,
   McpRegistryServer,
   McpAccessCheck,
+  McpAccessPreview,
   McpCatalogEntry,
+  McpDefaultAccess,
+  McpDefaultEffect,
   McpGrantMax,
   McpRule,
   McpServer,
@@ -30,17 +33,24 @@ export const problemOf = (e: unknown): string | undefined =>
 
 export const RISKS: { id: McpToolRisk; label: string; about: string }[] = [
   { id: "unreviewed", label: "Not reviewed", about: "No rule that goes by risk covers it." },
-  { id: "read", label: "Read", about: "Only reads." },
-  { id: "write", label: "Write", about: "Creates or changes things." },
-  { id: "destructive", label: "Destructive", about: "Deletes, or cannot be undone." },
+  { id: "read", label: "Query", about: "Only looks things up." },
+  { id: "write", label: "Change", about: "Creates or changes things." },
+  { id: "destructive", label: "Delete", about: "Deletes things, or can't be undone." },
 ];
 export const riskLabel = (r: McpToolRisk) => RISKS.find((x) => x.id === r)?.label ?? r;
 
+/** The kinds a rule can cover, in plain words: MCP's own hints tell queries from changes, and a reviewer confirms. */
+export const KIND_CHOICES: { id: Exclude<McpToolRisk, "unreviewed">; label: string }[] = [
+  { id: "read", label: "Queries only" },
+  { id: "write", label: "Queries and changes" },
+  { id: "destructive", label: "Everything, including deletes" },
+];
+
 export const GRANT_MAX: { id: McpGrantMax; label: string }[] = [
   { id: "none", label: "Nothing" },
-  { id: "read", label: "Read tools" },
-  { id: "write", label: "Read and write tools" },
-  { id: "destructive", label: "Every reviewed tool" },
+  { id: "read", label: "Queries only" },
+  { id: "write", label: "Queries and changes" },
+  { id: "destructive", label: "Everything, including deletes" },
 ];
 export const grantMaxLabel = (g: McpGrantMax) => GRANT_MAX.find((x) => x.id === g)?.label ?? g;
 export const GRANT_MAX_ABOUT =
@@ -48,10 +58,80 @@ export const GRANT_MAX_ABOUT =
 
 export const EFFECTS: { id: Effect; label: string; about: string }[] = [
   { id: "allow", label: "Allow", about: "Agents can call these tools." },
-  { id: "approve", label: "Needs approval", about: "Each call waits for a user to approve it." },
-  { id: "deny", label: "Deny", about: "Hidden and refused, whatever other rules say." },
+  {
+    id: "approve",
+    label: "Needs approval",
+    about: "Agents see these tools, but each call is refused: approving a single call is not available yet.",
+  },
+  { id: "deny", label: "Deny", about: "Hidden and refused." },
 ];
 export const effectLabel = (e: Effect) => EFFECTS.find((x) => x.id === e)?.label ?? e;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Default access: what agents get on a tool no exception covers.
+
+export const DEFAULT_EFFECTS: { id: McpDefaultEffect; label: string }[] = [
+  { id: "allow", label: "Allowed" },
+  { id: "approve", label: "Needs approval" },
+  { id: "hide", label: "Hidden" },
+];
+export const defaultEffectLabel = (e: McpDefaultEffect) => DEFAULT_EFFECTS.find((x) => x.id === e)?.label ?? e;
+
+export type CallerKind = keyof McpDefaultAccess;
+export type ReviewedRisk = keyof McpDefaultAccess["user_agents"];
+export const CALLER_KINDS: { id: CallerKind; label: string; about: string }[] = [
+  { id: "user_agents", label: "Users' agents", about: "Agents a user connected, like Claude Code or Cursor." },
+  {
+    id: "service_agents",
+    label: "Service agents",
+    about: "Agents that run for the workspace with no user behind them.",
+  },
+];
+export const REVIEWED_RISKS: { id: ReviewedRisk; label: string }[] = [
+  { id: "read", label: "Queries" },
+  { id: "write", label: "Changes" },
+  { id: "destructive", label: "Deletes" },
+];
+
+/** Nothing open: how a server starts when nobody chose defaults. */
+export const HIDE_ALL: McpDefaultAccess = {
+  user_agents: { read: "hide", write: "hide", destructive: "hide" },
+  service_agents: { read: "hide", write: "hide", destructive: "hide" },
+};
+
+/** What the connect form suggests: people's agents may read; everything else waits for an exception. */
+export const SUGGESTED_DEFAULTS: McpDefaultAccess = {
+  user_agents: { read: "allow", write: "hide", destructive: "hide" },
+  service_agents: { read: "hide", write: "hide", destructive: "hide" },
+};
+
+export const sameDefaults = (a: McpDefaultAccess, b: McpDefaultAccess) =>
+  CALLER_KINDS.every((k) => REVIEWED_RISKS.every((r) => a[k.id][r.id] === b[k.id][r.id]));
+
+/** The defaults in one line, for a card or a confirmation: "Users' agents: read allowed. Service agents: nothing." */
+export function defaultsSummary(d: McpDefaultAccess): string {
+  return CALLER_KINDS.map((k) => {
+    const open = REVIEWED_RISKS.filter((r) => d[k.id][r.id] !== "hide").map(
+      (r) => `${r.label.toLowerCase()} ${d[k.id][r.id] === "allow" ? "allowed" : "with approval"}`,
+    );
+    return `${k.label}: ${open.length ? open.join(", ") : "nothing"}.`;
+  }).join(" ");
+}
+
+/** What a preview found, in a sentence. */
+export function previewSummary(p: McpAccessPreview): string {
+  if (p.changes.length === 0) return "No agent gains or loses a tool.";
+  const gains = p.changes.filter((c) => c.after !== "hide" && c.before === "hide").length;
+  const losses = p.changes.filter((c) => c.after === "hide" && c.before !== "hide").length;
+  const other = p.changes.length - gains - losses;
+  const parts = [
+    gains ? `${gains} ${gains === 1 ? "tool opens" : "tools open"}` : "",
+    losses ? `${losses} ${losses === 1 ? "tool closes" : "tools close"}` : "",
+    other ? `${other} ${other === 1 ? "tool changes" : "tools change"} between allowed and needs approval` : "",
+  ].filter(Boolean);
+  const who = p.agents_changed === 1 ? "1 agent" : `${p.agents_changed} agents`;
+  return `${who}: ${parts.join(", ")}${p.truncated ? " (more than listed)" : ""}.`;
+}
 
 /** Who a rule is for, most specific first: the order in which the gateway lets one level decide. */
 export const SUBJECTS: { id: SubjectKind; label: string; named: boolean }[] = [
@@ -92,7 +172,7 @@ export function subjectLabel(
 /** Which tools a rule covers, in words. */
 export function toolsLabel(r: Pick<McpRule, "tools" | "risk_max" | "tool_names">): string {
   if (r.tools === "all") return "All tools";
-  if (r.tools === "risk") return `Reviewed tools up to ${riskLabel(r.risk_max ?? "read").toLowerCase()}`;
+  if (r.tools === "risk") return KIND_CHOICES.find((k) => k.id === (r.risk_max ?? "read"))?.label ?? "Queries only";
   const n = r.tool_names.length;
   if (n <= 3) return r.tool_names.join(", ");
   return `${r.tool_names.slice(0, 2).join(", ")} and ${n - 2} more`;
@@ -187,7 +267,8 @@ export function toolsInReviewOrder(tools: readonly McpServerTool[]): McpServerTo
 /** Why a tool is hidden, in words. */
 export function reasonLabel(reason: string | null): string {
   if (reason === "server_off") return "The server is turned off.";
-  if (reason === "no_rule") return "No rule covers it.";
+  if (reason === "default") return "The server's default access.";
+  if (reason === "no_rule") return "No exception covers it, and the default hides it.";
   if (reason === "denied") return "A deny rule hides it.";
   return reason ?? "";
 }
@@ -243,6 +324,8 @@ export interface ServerForm {
   header: string;
   template: string;
   grantMax: McpGrantMax;
+  /** What agents get on a tool no exception covers. */
+  defaults: McpDefaultAccess;
   /** A custom server's uploaded logo, as a data URL. A catalog server's logo comes with the console. */
   icon: string | null;
 }
@@ -258,6 +341,7 @@ export const formFromCatalog = (e: McpCatalogEntry | null, taken: readonly strin
   header: e?.header ?? "Authorization",
   template: e?.template ?? "Bearer {secret}",
   grantMax: "read",
+  defaults: SUGGESTED_DEFAULTS,
   icon: null,
 });
 
@@ -296,6 +380,7 @@ export const formFromServer = (s: McpServer): ServerForm => ({
   header: s.header ?? "Authorization",
   template: s.template ?? "Bearer {secret}",
   grantMax: s.project_grant_max,
+  defaults: s.default_access,
   icon: s.icon,
 });
 
@@ -338,6 +423,7 @@ export const newServerBody = (f: ServerForm): NewMcpServer => ({
   ...(f.catalogKey ? { catalog_key: f.catalogKey } : { url: f.url.trim(), ...(f.icon ? { icon: f.icon } : {}) }),
   credential: credentialOf(f),
   project_grant_max: f.grantMax,
+  default_access: f.defaults,
 });
 
 /** Only what changed. The credential goes whole, or not at all. */
@@ -346,6 +432,7 @@ export function serverPatch(old: McpServer, f: ServerForm): McpServerPatch {
   if (f.displayName.trim() !== old.display_name) p.display_name = f.displayName.trim();
   if (!old.catalog_key && f.url.trim() !== old.url) p.url = f.url.trim();
   if (f.grantMax !== old.project_grant_max) p.project_grant_max = f.grantMax;
+  if (!sameDefaults(f.defaults, old.default_access)) p.default_access = f.defaults;
   const was = formFromServer(old);
   const credChanged =
     f.auth !== old.auth ||
@@ -366,6 +453,8 @@ export interface RuleForm {
   riskMax: RuleRisk;
   toolNames: string[];
   effect: Effect;
+  /** A deny that wins over every other rule. Off makes it an exception a more specific allow can carve tools out of. */
+  guardrail: boolean;
   /** `YYYY-MM-DD`, or empty for no expiry. */
   expires: string;
   reason: string;
@@ -378,6 +467,7 @@ export const blankRule = (): RuleForm => ({
   riskMax: "read",
   toolNames: [],
   effect: "allow",
+  guardrail: true,
   expires: "",
   reason: "",
 });
@@ -410,6 +500,7 @@ export function newRuleBody(f: RuleForm, idOf: (kind: SubjectKind, key: string) 
     ...(f.tools === "risk" ? { risk_max: f.riskMax } : {}),
     ...(f.tools === "named" ? { tool_names: f.toolNames } : {}),
     effect: f.effect,
+    ...(f.effect === "deny" && !f.guardrail ? { guardrail: false } : {}),
     ...(f.expires ? { expires_at: endOfLocalDay(f.expires) } : {}),
     ...(f.reason.trim() ? { reason: f.reason.trim() } : {}),
   };
@@ -672,6 +763,7 @@ export function sampleState(secretId: string | null = null): SampleState {
     require_secret_grant: false,
     enabled: true,
     project_grant_max: "read",
+    default_access: SUGGESTED_DEFAULTS,
     steward_group_id: null,
     icon: null,
     status: "active",
@@ -709,14 +801,15 @@ export function sampleState(secretId: string | null = null): SampleState {
         {
           id: "rule-1",
           server_id: github.id,
-          subject_kind: "everyone",
-          subject_id: null,
-          tools: "risk",
-          risk_max: "read",
-          tool_names: [],
+          subject_kind: "agent",
+          subject_id: "ci-deploy",
+          tools: "named",
+          risk_max: null,
+          tool_names: ["create_issue", "list_pull_requests"],
           effect: "allow",
+          guardrail: false,
           expires_at: null,
-          reason: "Reading is fine for every agent.",
+          reason: "The deploy pipeline files an issue when a release fails.",
           created_by: "tomer@acme.example",
           created_at: T0,
         },
@@ -729,8 +822,9 @@ export function sampleState(secretId: string | null = null): SampleState {
           risk_max: null,
           tool_names: ["delete_repository"],
           effect: "deny",
+          guardrail: true,
           expires_at: null,
-          reason: null,
+          reason: "Nobody deletes a repository through an agent.",
           created_by: "tomer@acme.example",
           created_at: T0,
         },
@@ -750,9 +844,10 @@ function covers(r: McpRule, t: McpServerTool): boolean {
 
 /**
  * The sample console's check for an agent: rules for that agent and every rule that names no one apply, so the page
- * can show how a check reads. The control plane answers the real one, with people, groups and projects too.
- * Sample data only: connected, the pages ask `GET /v1/mcp-servers/{id}/check` and the access endpoints, and never
- * call this; it is not a copy of the server's decision to keep in step, only enough to make the sample read right.
+ * can show how a check reads. Every sample agent is a person's agent. The control plane answers the real one, with
+ * people, groups and projects too. Sample data only: connected, the pages ask `GET /v1/mcp-servers/{id}/check` and the
+ * access endpoints, and never call this; it is not a copy of the server's decision to keep in step, only enough to make
+ * the sample read right.
  */
 export function sampleCheck(
   server: McpServer,
@@ -760,6 +855,7 @@ export function sampleCheck(
   rules: readonly McpRule[],
   agent: string,
   nowMs = Date.now(),
+  defaults: McpDefaultAccess = server.default_access,
 ): McpAccessCheck {
   const level = (r: McpRule) => (r.subject_kind === "agent" ? 0 : r.subject_kind === "everyone" ? 2 : 1);
   const applies = rules.filter(
@@ -769,17 +865,28 @@ export function sampleCheck(
         r.subject_kind === "everyone" ||
         r.subject_kind === "user_agents"),
   );
+  const strict = (e: Effect) => (e === "deny" ? 2 : e === "approve" ? 1 : 0);
   const answers = tools.map((t) => {
     if (!server.enabled) return { name: t.name, decision: "hide" as const, rule_id: null, reason: "server_off" };
     const hit = applies.filter((r) => covers(r, t));
-    const deny = hit.find((r) => r.effect === "deny");
-    if (deny) return { name: t.name, decision: "hide" as const, rule_id: deny.id, reason: "denied" };
-    if (!hit.length) return { name: t.name, decision: "hide" as const, rule_id: null, reason: "no_rule" };
+    const guard = hit.find((r) => r.effect === "deny" && r.guardrail);
+    if (guard) return { name: t.name, decision: "hide" as const, rule_id: guard.id, reason: "denied" };
+    if (!hit.length) {
+      const d = t.risk === "unreviewed" ? "hide" : defaults.user_agents[t.risk];
+      if (d === "hide") return { name: t.name, decision: "hide" as const, rule_id: null, reason: "no_rule" };
+      return {
+        name: t.name,
+        decision: d === "approve" || changedSinceReview(t) ? ("approve" as const) : ("allow" as const),
+        rule_id: null,
+        reason: "default",
+      };
+    }
     const top = Math.min(...hit.map(level));
     const sel = (r: McpRule) => (r.tools === "named" ? 0 : r.tools === "risk" ? 1 : 2);
     const best = hit
       .filter((r) => level(r) === top)
-      .sort((a, b) => sel(a) - sel(b) || (a.effect === "approve" ? -1 : 0) - (b.effect === "approve" ? -1 : 0))[0]!;
+      .sort((a, b) => sel(a) - sel(b) || strict(b.effect) - strict(a.effect))[0]!;
+    if (best.effect === "deny") return { name: t.name, decision: "hide" as const, rule_id: best.id, reason: "denied" };
     // A tool that changed since its review waits for a person even where a rule allows it.
     return {
       name: t.name,
@@ -789,4 +896,55 @@ export function sampleCheck(
     };
   });
   return { reachable: server.enabled && answers.some((a) => a.decision !== "hide"), tools: answers };
+}
+
+/** The sample console's preview: every sample agent on every tool, before and after the change. */
+export function samplePreview(
+  server: McpServer,
+  tools: readonly McpServerTool[],
+  rules: readonly McpRule[],
+  agentNames: readonly string[],
+  change: { default_access?: McpDefaultAccess | null; add_rule?: McpRule | null; remove_rule_id?: string | null },
+  nowMs = Date.now(),
+): McpAccessPreview {
+  const after = [...rules.filter((r) => r.id !== change.remove_rule_id), ...(change.add_rule ? [change.add_rule] : [])];
+  const afterDefaults = change.default_access ?? server.default_access;
+  const decisions = (rs: readonly McpRule[], d: McpDefaultAccess, agent: string) =>
+    sampleCheck(server, tools, rs, agent, nowMs, d).tools;
+  const changes: McpAccessPreview["changes"] = [];
+  let agentsChanged = 0;
+  for (const agent of agentNames) {
+    const before = decisions(rules, server.default_access, agent);
+    const now = decisions(after, afterDefaults, agent);
+    let moved = false;
+    before.forEach((b, i) => {
+      const a = now[i]!;
+      if (a.decision !== b.decision) {
+        moved = true;
+        changes.push({ agent_id: agent, agent_name: agent, tool: b.name, before: b.decision, after: a.decision });
+      }
+    });
+    if (moved) agentsChanged++;
+  }
+  const unchangedBy = after
+    .filter((r) => r.id !== change.add_rule?.id)
+    .filter((r) =>
+      agentNames.every((agent) => {
+        const withIt = decisions(after, afterDefaults, agent);
+        const without = decisions(
+          after.filter((o) => o.id !== r.id),
+          afterDefaults,
+          agent,
+        );
+        return withIt.every((w, i) => w.decision === without[i]!.decision);
+      }),
+    )
+    .map((r) => r.id);
+  return {
+    changes,
+    agents_changed: agentsChanged,
+    agents_checked: agentNames.length,
+    truncated: false,
+    unchanged_by: unchangedBy,
+  };
 }

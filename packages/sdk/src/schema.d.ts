@@ -1531,6 +1531,23 @@ export interface paths {
         patch: operations["update_mcp_server"];
         trace?: never;
     };
+    "/v1/mcp-servers/{server_id}/access-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview what a change to a server's access would do */
+        post: operations["preview_mcp_access"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-servers/{server_id}/check": {
         parameters: {
             query?: never;
@@ -3135,6 +3152,14 @@ export interface components {
             org_id: string;
             role: components["schemas"]["OrgRole"];
         };
+        /** @description One agent's answer on one tool that the change would move. */
+        AccessChange: {
+            after: components["schemas"]["McpToolDecision"];
+            agent_id: string;
+            agent_name: string;
+            before: components["schemas"]["McpToolDecision"];
+            tool: string;
+        };
         AccessCheck: {
             /** @description Whether the agent sees the server at all. */
             reachable: boolean;
@@ -3189,6 +3214,31 @@ export interface components {
             key: string;
             reason: string;
             stops: string[];
+        };
+        AccessPreview: {
+            /** @description How many agents would gain or lose anything. */
+            agents_changed: number;
+            /** @description How many agents were checked. */
+            agents_checked: number;
+            /** @description The answers that would move, agents by name then tools by name; at most 500. */
+            changes: components["schemas"]["AccessChange"][];
+            /** @description The workspace has more agents, or more changes, than were checked or listed. */
+            truncated: boolean;
+            /**
+             * @description Exceptions that, after the change, decide nothing differently from what agents would get without them: the
+             *     defaults or a broader exception already give the same. Worth a look, never removed by themselves. `null` when
+             *     the server has too many rules, tools and agents to work it out in one answer.
+             */
+            unchanged_by: string[] | null;
+        };
+        /**
+         * @description A change to try before saving it: new defaults, an exception to add, an exception to remove, or any mix. Leave all
+         *     out to see only which exceptions change nothing today.
+         */
+        AccessPreviewRequest: {
+            add_rule?: components["schemas"]["NewMcpRuleBody"] | null;
+            default_access?: components["schemas"]["McpDefaultAccess"] | null;
+            remove_rule_id?: string | null;
         };
         /** @description One unexpired grant, as the gateway needs it. Ids, a name and a mode: never a value. */
         ActiveGrant: {
@@ -4523,6 +4573,21 @@ export interface components {
             revoked_at?: string | null;
         };
         /**
+         * @description A server's defaults: what user agents and service agents get on a tool no exception covers. `Defaults::default()`
+         *     hides everything: no access until an admin opens it.
+         */
+        McpDefaultAccess: {
+            /** @description Agents that run for the workspace with no person behind them. */
+            service_agents: components["schemas"]["McpTierDefaults"];
+            /** @description Agents a person connected (Claude Code, Cursor and the like). */
+            user_agents: components["schemas"]["McpTierDefaults"];
+        };
+        /**
+         * @description What a server's default gives a tool no exception covers.
+         * @enum {string}
+         */
+        McpDefaultEffect: "allow" | "approve" | "hide";
+        /**
          * @description Which MCP server a tool or client belongs to.
          * @enum {string}
          */
@@ -4619,6 +4684,11 @@ export interface components {
             effect: components["schemas"]["RuleEffect"];
             /** Format: date-time */
             expires_at: string | null;
+            /**
+             * @description A deny that wins over every other rule. A deny that is not one is an exception like any other: a more specific
+             *     allow carves tools out of it.
+             */
+            guardrail: boolean;
             id: string;
             reason: string | null;
             risk_max: components["schemas"]["RuleRisk"] | null;
@@ -4651,6 +4721,11 @@ export interface components {
              *     neither an owner, an admin nor one of the server's stewards, so they only see what the server offers.
              */
             credential_hidden: boolean;
+            /**
+             * @description What agents get on a tool no exception covers, by kind of agent and tool risk. Exceptions (the server's rules)
+             *     are absolute: changing a default never changes what an exception gives.
+             */
+            default_access: components["schemas"]["McpDefaultAccess"];
             display_name: string;
             enabled: boolean;
             header: string | null;
@@ -4716,6 +4791,7 @@ export interface components {
         /** @description Fields to change. The URL and the credential are for owners and admins; a steward may change `enabled`. */
         McpServerPatch: {
             credential?: components["schemas"]["ServerCredential"] | null;
+            default_access?: components["schemas"]["McpDefaultAccess"] | null;
             display_name?: string | null;
             enabled?: boolean | null;
             project_grant_max?: components["schemas"]["GrantMax"] | null;
@@ -4738,6 +4814,12 @@ export interface components {
          * @enum {string}
          */
         McpSignIn: "none" | "key" | "oauth";
+        /** @description A default for each reviewed risk. A tool nobody reviewed is always hidden by default. */
+        McpTierDefaults: {
+            destructive: components["schemas"]["McpDefaultEffect"];
+            read: components["schemas"]["McpDefaultEffect"];
+            write: components["schemas"]["McpDefaultEffect"];
+        };
         McpTool: {
             /**
              * Format: date-time
@@ -5173,6 +5255,12 @@ export interface components {
             effect: components["schemas"]["RuleEffect"];
             /** Format: date-time */
             expires_at?: string | null;
+            /**
+             * @description For a `deny` only, and `true` when left out: the deny wins over every other rule. `false` makes it an exception
+             *     like any other, so a more specific allow can carve a tool out of it; only owners, admins and the server's
+             *     stewards write such a deny.
+             */
+            guardrail?: boolean | null;
             reason?: string | null;
             risk_max?: components["schemas"]["RuleRisk"] | null;
             /** @description Required for `user`, `group`, `project` and `agent`: the person, group, project or agent's id. */
@@ -5186,6 +5274,7 @@ export interface components {
             /** @description A catalog entry: its URL and credential shape are used. Leave out for a custom server. */
             catalog_key?: string | null;
             credential: components["schemas"]["ServerCredential"];
+            default_access?: components["schemas"]["McpDefaultAccess"] | null;
             display_name: string;
             /** @description Defaults to `true`. */
             enabled?: boolean | null;
@@ -6813,7 +6902,10 @@ export interface components {
         ToolAnswer: {
             decision: components["schemas"]["McpToolDecision"];
             name: string;
-            /** @description Why a tool is hidden: `server_off`, `no_rule` or `denied`. */
+            /**
+             * @description Why: `default` when the server's default access decided an allowed or approved tool; for a hidden tool,
+             *     `server_off`, `no_rule` (no exception covers it and the default hides it) or `denied`.
+             */
             reason: string | null;
             /** @description The rule that decided; `null` when none did. */
             rule_id: string | null;
@@ -13680,6 +13772,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    preview_mcp_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPreview"];
                 };
             };
             /** @description Invalid request */

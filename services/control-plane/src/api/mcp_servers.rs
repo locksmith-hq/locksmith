@@ -40,7 +40,9 @@ use crate::audit;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::db::sql::{self, PgRow, Row};
 use crate::gateway_binding_spec as spec;
-use crate::mcp_access::{self, Effect, Risk, Subject, Tools};
+use crate::mcp_access::{
+    self, DefaultEffect, Defaults, Effect, Risk, Subject, TierDefaults, Tools,
+};
 use crate::mcp_catalog;
 use crate::mcp_check;
 use crate::policy;
@@ -140,6 +142,9 @@ pub struct McpServer {
     pub require_secret_grant: bool,
     pub enabled: bool,
     pub project_grant_max: GrantMax,
+    /// What agents get on a tool no exception covers, by kind of agent and tool risk. Exceptions (the server's rules)
+    /// are absolute: changing a default never changes what an exception gives.
+    pub default_access: Defaults,
     /// The group whose members run this server day to day (paid build).
     #[schema(required = true)]
     pub steward_group_id: Option<Uuid>,
@@ -246,6 +251,8 @@ pub struct NewMcpServer {
     pub enabled: Option<bool>,
     /// Defaults to `read`.
     pub project_grant_max: Option<GrantMax>,
+    /// Defaults to hiding every tool until someone opens it. `approve` is part of the Enterprise plan.
+    pub default_access: Option<Defaults>,
     /// A custom server's logo: a base64 PNG, JPEG or WebP data URL of at most 64 KB. Not for a catalog server.
     pub icon: Option<String>,
 }
@@ -268,13 +275,16 @@ pub struct McpServerPatch {
     pub credential: Option<ServerCredential>,
     pub enabled: Option<bool>,
     pub project_grant_max: Option<GrantMax>,
+    /// Owners, admins and the server's stewards change it. Exceptions keep their answer.
+    pub default_access: Option<Defaults>,
 }
 
 macro_rules! server_columns {
     () => {
         "id, slug, display_name, catalog_key, url, auth, secret_id, secret_version, header, template, \
          require_secret_grant, enabled, project_grant_max, steward_group_id, icon, check_outcome, checked_at, \
-         created_by, created_at, updated_at"
+         created_by, created_at, updated_at, default_user_read, default_user_write, default_user_destructive, \
+         default_service_read, default_service_write, default_service_destructive"
     };
 }
 
@@ -303,6 +313,7 @@ fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
         require_secret_grant: r.try_get("require_secret_grant")?,
         enabled,
         project_grant_max: GrantMax::parse(&max).ok_or_else(|| ApiError::bare(Kind::Internal))?,
+        default_access: defaults_from_row(r)?,
         steward_group_id: r.try_get("steward_group_id")?,
         icon: r.try_get("icon")?,
         status: status_of(enabled, auth, secret_id, outcome.as_deref()),
@@ -316,6 +327,42 @@ fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
     })
+}
+
+/// The six default columns as the evaluator reads them.
+fn defaults_from_row(r: &PgRow) -> Result<Defaults, ApiError> {
+    let one = |col: &str| -> Result<DefaultEffect, ApiError> {
+        let v: String = r.try_get(col)?;
+        DefaultEffect::parse(&v).ok_or_else(|| ApiError::bare(Kind::Internal))
+    };
+    Ok(Defaults {
+        user_agents: TierDefaults {
+            read: one("default_user_read")?,
+            write: one("default_user_write")?,
+            destructive: one("default_user_destructive")?,
+        },
+        service_agents: TierDefaults {
+            read: one("default_service_read")?,
+            write: one("default_service_write")?,
+            destructive: one("default_service_destructive")?,
+        },
+    })
+}
+
+/// The defaults as the six columns, in the order the insert and update statements bind them.
+fn default_columns(d: &Defaults) -> [&'static str; 6] {
+    [
+        d.user_agents.read.as_str(),
+        d.user_agents.write.as_str(),
+        d.user_agents.destructive.as_str(),
+        d.service_agents.read.as_str(),
+        d.service_agents.write.as_str(),
+        d.service_agents.destructive.as_str(),
+    ]
+}
+
+fn defaults_use_approve(d: &Defaults) -> bool {
+    default_columns(d).contains(&"approve")
 }
 
 /// A logo the console can show as an `<img>`: the same rule as a project's picture.
@@ -729,6 +776,11 @@ pub async fn create(
     let cred = credential(input.credential, entry)?;
     let source = if entry.is_some() { "catalog" } else { "custom" };
     let max = input.project_grant_max.unwrap_or(GrantMax::Read);
+    let defaults = default_columns(&input.default_access.unwrap_or_default());
+    let wants_approve = input
+        .default_access
+        .as_ref()
+        .is_some_and(defaults_use_approve);
     // Connect means verified (CV-1): the gateway reaches the server and lists its tools before it is saved.
     let checker = state.mcp_check().cloned().ok_or_else(|| {
         ApiError::new(
@@ -748,6 +800,9 @@ pub async fn create(
                 Box::pin(async move {
                     if let Some(secret_id) = secret_id {
                         require_free_secret(c, secret_id, None).await?;
+                    }
+                    if wants_approve && !approvals_on(c, org.org_id).await? {
+                        return Err(plan_approvals());
                     }
                     let count: i64 = sql::query_scalar("SELECT count(*) FROM mcp_servers")
                         .fetch_one(&mut *c)
@@ -839,8 +894,10 @@ pub async fn create(
                 let row = sql::query(concat!(
                     "INSERT INTO mcp_servers (org_id, slug, display_name, source, catalog_key, url, auth, \
                      secret_id, secret_version, header, template, enabled, project_grant_max, icon, created_by, \
-                     check_outcome, checked_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'ok', now()) \
+                     check_outcome, checked_at, default_user_read, default_user_write, default_user_destructive, \
+                     default_service_read, default_service_write, default_service_destructive) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'ok', now(), \
+                     $16, $17, $18, $19, $20, $21) \
                      ON CONFLICT DO NOTHING RETURNING ",
                     server_columns!()
                 ))
@@ -859,6 +916,12 @@ pub async fn create(
                 .bind(max.as_str())
                 .bind(input.icon)
                 .bind(org.user)
+                .bind(defaults[0])
+                .bind(defaults[1])
+                .bind(defaults[2])
+                .bind(defaults[3])
+                .bind(defaults[4])
+                .bind(defaults[5])
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(|| ApiError::conflict("an MCP server with that slug exists"))?;
@@ -1198,6 +1261,11 @@ pub async fn update(
                 if !allowed {
                     return Err(ApiError::forbidden());
                 }
+                if input.default_access.as_ref().is_some_and(defaults_use_approve)
+                    && !approvals_on(c, org.org_id).await?
+                {
+                    return Err(plan_approvals());
+                }
                 if let Some(url) = &input.url {
                     if current.catalog_key.is_some() {
                         return Err(ApiError::validation(
@@ -1214,6 +1282,7 @@ pub async fn update(
                 if let Some(secret_id) = cred.as_ref().and_then(|c| c.secret_id) {
                     require_free_secret(c, secret_id, Some(server_id)).await?;
                 }
+                let new_defaults = input.default_access.as_ref().map(default_columns);
                 // A new credential ends the bridge from an old binding: from now on the server's rules decide.
                 let row = sql::query(concat!(
                     "UPDATE mcp_servers SET \
@@ -1229,6 +1298,12 @@ pub async fn update(
                      require_secret_grant = CASE WHEN $6 THEN false ELSE require_secret_grant END, \
                      check_outcome = CASE WHEN $6 OR $3 IS NOT NULL THEN 'ok' ELSE check_outcome END, \
                      checked_at = CASE WHEN $6 OR $3 IS NOT NULL THEN now() ELSE checked_at END, \
+                     default_user_read = coalesce($12, default_user_read), \
+                     default_user_write = coalesce($13, default_user_write), \
+                     default_user_destructive = coalesce($14, default_user_destructive), \
+                     default_service_read = coalesce($15, default_service_read), \
+                     default_service_write = coalesce($16, default_service_write), \
+                     default_service_destructive = coalesce($17, default_service_destructive), \
                      updated_at = now() \
                      WHERE id = $1 RETURNING ",
                     server_columns!()
@@ -1244,6 +1319,12 @@ pub async fn update(
                 .bind(cred.as_ref().and_then(|c| c.secret_version))
                 .bind(cred.as_ref().and_then(|c| c.header.clone()))
                 .bind(cred.as_ref().and_then(|c| c.template.clone()))
+                .bind(new_defaults.map(|d| d[0]))
+                .bind(new_defaults.map(|d| d[1]))
+                .bind(new_defaults.map(|d| d[2]))
+                .bind(new_defaults.map(|d| d[3]))
+                .bind(new_defaults.map(|d| d[4]))
+                .bind(new_defaults.map(|d| d[5]))
                 .fetch_one(&mut *c)
                 .await?;
                 if let Some((check_id, secret_id, seen)) = checked {
@@ -1717,6 +1798,9 @@ pub struct McpRule {
     pub risk_max: Option<RuleRisk>,
     pub tool_names: Vec<String>,
     pub effect: RuleEffect,
+    /// A deny that wins over every other rule. A deny that is not one is an exception like any other: a more specific
+    /// allow carves tools out of it.
+    pub guardrail: bool,
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub expires_at: Option<OffsetDateTime>,
@@ -1746,6 +1830,10 @@ pub struct NewMcpRule {
     /// Required for `tools: named`: 1 to 200 tool names.
     pub tool_names: Option<Vec<String>>,
     pub effect: RuleEffect,
+    /// For a `deny` only, and `true` when left out: the deny wins over every other rule. `false` makes it an exception
+    /// like any other, so a more specific allow can carve a tool out of it; only owners, admins and the server's
+    /// stewards write such a deny.
+    pub guardrail: Option<bool>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub expires_at: Option<OffsetDateTime>,
@@ -1765,6 +1853,10 @@ pub struct NewMcpRuleBody {
     /// Required for `tools: named`: 1 to 200 tool names.
     pub tool_names: Option<Vec<String>>,
     pub effect: RuleEffect,
+    /// For a `deny` only, and `true` when left out: the deny wins over every other rule. `false` makes it an exception
+    /// like any other, so a more specific allow can carve a tool out of it; only owners, admins and the server's
+    /// stewards write such a deny.
+    pub guardrail: Option<bool>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub expires_at: Option<OffsetDateTime>,
@@ -1795,6 +1887,7 @@ impl NewMcpRuleBody {
             risk_max: self.risk_max,
             tool_names: self.tool_names,
             effect: self.effect,
+            guardrail: self.guardrail,
             expires_at: self.expires_at,
             reason: self.reason,
         })
@@ -1811,7 +1904,7 @@ macro_rules! changed_sql {
 macro_rules! rule_columns {
     () => {
         "id, server_id, subject_kind, user_id, group_id, project_id, agent_id, tools, risk_max, tool_names, \
-         effect, expires_at, reason, capped, created_by, created_at"
+         effect, guardrail, expires_at, reason, capped, created_by, created_at"
     };
 }
 
@@ -1856,6 +1949,7 @@ fn rule_from_row(r: &PgRow) -> Result<McpRule, ApiError> {
             "deny" => RuleEffect::Deny,
             _ => return Err(internal()),
         },
+        guardrail: r.try_get("guardrail")?,
         expires_at: r.try_get("expires_at")?,
         // Stored as `''` when none was given (the column is `NOT NULL`).
         reason: r
@@ -1871,6 +1965,15 @@ fn rule_from_row(r: &PgRow) -> Result<McpRule, ApiError> {
 fn eval_rule(r: &PgRow, ceiling: GrantMax) -> Result<mcp_access::Rule, ApiError> {
     let rule = rule_from_row(r)?;
     let capped: bool = r.try_get("capped")?;
+    // A ceiling of none leaves the rule only its denies: `Unreviewed` covers no reviewed tool.
+    eval_of(
+        &rule,
+        capped.then(|| ceiling.risk().unwrap_or(Risk::Unreviewed)),
+    )
+}
+
+/// A rule as the evaluator reads it, with the cap [`eval_rule`] worked out.
+fn eval_of(rule: &McpRule, cap: Option<Risk>) -> Result<mcp_access::Rule, ApiError> {
     let id = || {
         rule.subject_id
             .ok_or_else(|| ApiError::bare(Kind::Internal))
@@ -1891,16 +1994,16 @@ fn eval_rule(r: &PgRow, ceiling: GrantMax) -> Result<mcp_access::Rule, ApiError>
                 .ok_or_else(|| ApiError::bare(Kind::Internal))?
                 .risk(),
         ),
-        ToolsKind::Named => Tools::Named(rule.tool_names.into_iter().collect()),
+        ToolsKind::Named => Tools::Named(rule.tool_names.iter().cloned().collect()),
     };
     Ok(mcp_access::Rule {
         id: rule.id,
         subject,
         tools,
         effect: rule.effect.effect(),
+        guardrail: rule.guardrail,
         expires_at: rule.expires_at,
-        // A ceiling of none leaves the rule only its denies: `Unreviewed` covers no reviewed tool.
-        cap: capped.then(|| ceiling.risk().unwrap_or(Risk::Unreviewed)),
+        cap,
     })
 }
 
@@ -2113,6 +2216,25 @@ fn effect_text(effect: RuleEffect) -> Result<Text, ApiError> {
     Text::parse(effect.effect().as_str()).map_err(|_| ApiError::bare(Kind::Internal))
 }
 
+fn guardrail_power() -> ApiError {
+    ApiError::new(
+        Kind::PolicyDenied,
+        "Only an owner, an admin or one of this server's stewards writes a deny that a more specific allow can \
+         override: leave `guardrail` out.",
+    )
+}
+
+/// Whether a new rule is a guardrail: a deny is one unless it says `guardrail: false`; nothing else ever is.
+fn guardrail_of(rule: &NewMcpRule) -> Result<bool, ApiError> {
+    match (rule.effect, rule.guardrail) {
+        (RuleEffect::Deny, g) => Ok(g.unwrap_or(true)),
+        (_, Some(true)) => Err(ApiError::validation(
+            "only a `deny` rule can be a `guardrail`",
+        )),
+        (_, _) => Ok(false),
+    }
+}
+
 /// Adds a rule in the caller's transaction, checking who may. `groups` says whether a group may be the subject:
 /// the paid build passes `true` once the plan includes groups.
 pub async fn add_rule(
@@ -2132,6 +2254,13 @@ pub async fn add_rule(
     }
     let server = load_server(c, server_id, true).await?;
     require_subject(c, input.subject_kind, input.subject_id).await?;
+    let guardrail = guardrail_of(&input)?;
+    if input.effect == RuleEffect::Deny
+        && !guardrail
+        && power(c, org, server.steward_group_id).await? < Power::Steward
+    {
+        return Err(guardrail_power());
+    }
     let capped = may_write_rule(c, access, org, &server, &input).await?;
     let count: i64 =
         sql::query_scalar("SELECT count(*) FROM mcp_access_rules WHERE server_id = $1")
@@ -2150,8 +2279,9 @@ pub async fn add_rule(
     };
     let row = sql::query(concat!(
         "INSERT INTO mcp_access_rules (org_id, server_id, subject_kind, user_id, group_id, project_id, agent_id, \
-         tools, risk_max, tool_names, effect, expires_at, reason, capped, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10, '{}'), $11, $12, coalesce($13, ''), $14, $15) \
+         tools, risk_max, tool_names, effect, expires_at, reason, capped, created_by, guardrail) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce($10, '{}'), $11, $12, coalesce($13, ''), $14, $15, \
+         $16) \
          RETURNING ",
         rule_columns!()
     ))
@@ -2174,6 +2304,7 @@ pub async fn add_rule(
     .bind(input.reason.as_deref().map(str::trim).filter(|s| !s.is_empty()))
     .bind(capped)
     .bind(org.user)
+    .bind(guardrail)
     .fetch_one(&mut *c)
     .await?;
     let rule = rule_from_row(&row)?;
@@ -2344,6 +2475,7 @@ pub async fn delete_rule(
                     } else {
                         RuleEffect::Allow
                     },
+                    guardrail: None,
                     expires_at: None,
                     reason: None,
                 };
@@ -2390,7 +2522,8 @@ pub struct ToolAnswer {
     /// The rule that decided; `null` when none did.
     #[schema(required = true)]
     pub rule_id: Option<Uuid>,
-    /// Why a tool is hidden: `server_off`, `no_rule` or `denied`.
+    /// Why: `default` when the server's default access decided an allowed or approved tool; for a hidden tool,
+    /// `server_off`, `no_rule` (no exception covers it and the default hides it) or `denied`.
     #[schema(required = true)]
     pub reason: Option<String>,
 }
@@ -2511,8 +2644,14 @@ async fn eval_rules(
 
 fn answer(name: String, d: mcp_access::Decision) -> ToolAnswer {
     let (decision, reason) = match d {
-        mcp_access::Decision::Allow { .. } => (ToolDecision::Allow, None),
-        mcp_access::Decision::Approve { .. } => (ToolDecision::Approve, None),
+        mcp_access::Decision::Allow { rule } => (
+            ToolDecision::Allow,
+            rule.is_none().then(|| "default".to_owned()),
+        ),
+        mcp_access::Decision::Approve { rule } => (
+            ToolDecision::Approve,
+            rule.is_none().then(|| "default".to_owned()),
+        ),
         mcp_access::Decision::Hide { reason, .. } => {
             (ToolDecision::Hide, Some(reason.as_str().to_owned()))
         }
@@ -2587,13 +2726,239 @@ pub async fn check(
                         risk: risk_of(r, "risk")?,
                         changed: r.try_get("changed")?,
                     };
-                    let d = mcp_access::decide(&caller, enabled, &rules, &tool, now);
+                    let d = mcp_access::decide_with(
+                        &caller,
+                        enabled,
+                        &server.default_access,
+                        &rules,
+                        &tool,
+                        now,
+                    );
                     let d = mcp_access::without_approvals(d, approvals);
                     answers.push(answer(tool.name, d));
                 }
                 Ok::<_, ApiError>(AccessCheck {
-                    reachable: mcp_access::reachable(&caller, enabled, &rules, now),
+                    reachable: mcp_access::reachable_with(
+                        &caller,
+                        enabled,
+                        &server.default_access,
+                        &rules,
+                        now,
+                    ),
                     tools: answers,
+                })
+            })
+        })
+        .await?;
+    Ok(Json(out))
+}
+
+/// A change to try before saving it: new defaults, an exception to add, an exception to remove, or any mix. Leave all
+/// out to see only which exceptions change nothing today.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AccessPreviewRequest {
+    pub default_access: Option<Defaults>,
+    pub add_rule: Option<NewMcpRuleBody>,
+    pub remove_rule_id: Option<Uuid>,
+}
+
+/// One agent's answer on one tool that the change would move.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AccessChange {
+    pub agent_id: Uuid,
+    pub agent_name: String,
+    pub tool: String,
+    pub before: ToolDecision,
+    pub after: ToolDecision,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AccessPreview {
+    /// The answers that would move, agents by name then tools by name; at most 500.
+    pub changes: Vec<AccessChange>,
+    /// How many agents would gain or lose anything.
+    pub agents_changed: usize,
+    /// How many agents were checked.
+    pub agents_checked: usize,
+    /// The workspace has more agents, or more changes, than were checked or listed.
+    pub truncated: bool,
+    /// Exceptions that, after the change, decide nothing differently from what agents would get without them: the
+    /// defaults or a broader exception already give the same. Worth a look, never removed by themselves. `null` when
+    /// the server has too many rules, tools and agents to work it out in one answer.
+    #[schema(required = true)]
+    pub unchanged_by: Option<Vec<Uuid>>,
+}
+
+const MAX_PREVIEW_CHANGES: usize = 500;
+/// About how many single decisions one preview may make before it stops checking more agents.
+const PREVIEW_BUDGET: usize = 40_000_000;
+
+/// What a change to the server's defaults or exceptions would do, before anyone saves it: every agent of the workspace
+/// against every known tool, before and after. Owners, admins and the server's stewards only, since it shows every
+/// agent's access.
+#[utoipa::path(
+    post,
+    path = "/v1/mcp-servers/{server_id}/access-preview",
+    operation_id = "preview_mcp_access",
+    tag = "mcp",
+    summary = "Preview what a change to a server's access would do",
+    params(("server_id" = String, Path, description = "Server id")),
+    request_body = AccessPreviewRequest,
+    responses(
+        (status = 200, description = "OK", body = AccessPreview),
+        WriteErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn preview(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<AccessPreviewRequest>,
+) -> Result<Json<AccessPreview>, ApiError> {
+    let out = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let server = load_server(c, server_id, false).await?;
+                if power(c, &org, server.steward_group_id).await? == Power::Member {
+                    return Err(ApiError::forbidden());
+                }
+                let before_rules = eval_rules(c, &server).await?;
+                let mut after_rules = before_rules.clone();
+                if let Some(id) = input.remove_rule_id {
+                    let len = after_rules.len();
+                    after_rules.retain(|r| r.id != id);
+                    if after_rules.len() == len {
+                        return Err(ApiError::validation(
+                            "`remove_rule_id` is not a rule of this server",
+                        ));
+                    }
+                }
+                if let Some(body) = input.add_rule {
+                    let mut rule = body.resolve(c).await?;
+                    checked_shape(&mut rule)?;
+                    let guardrail = guardrail_of(&rule)?;
+                    require_subject(c, rule.subject_kind, rule.subject_id).await?;
+                    let trial = McpRule {
+                        id: Uuid::nil(),
+                        server_id,
+                        subject_kind: rule.subject_kind,
+                        subject_id: rule.subject_id,
+                        tools: rule.tools,
+                        risk_max: rule.risk_max,
+                        tool_names: rule.tool_names.unwrap_or_default(),
+                        effect: rule.effect,
+                        guardrail,
+                        expires_at: rule.expires_at,
+                        reason: None,
+                        created_by: org.user,
+                        created_at: OffsetDateTime::now_utc(),
+                    };
+                    after_rules.push(eval_of(&trial, None)?);
+                }
+                let before_defaults = server.default_access;
+                let after_defaults = input.default_access.unwrap_or(before_defaults);
+                let tools: Vec<mcp_access::Tool> = sql::query(concat!(
+                    "SELECT name, risk, ",
+                    changed_sql!(),
+                    " AS changed FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2"
+                ))
+                .bind(server_id)
+                .bind(MAX_TOOLS as i64)
+                .fetch_all(&mut *c)
+                .await?
+                .iter()
+                .map(|r| {
+                    Ok::<_, ApiError>(mcp_access::Tool {
+                        name: r.try_get("name")?,
+                        risk: risk_of(r, "risk")?,
+                        changed: r.try_get("changed")?,
+                    })
+                })
+                .collect::<Result<_, _>>()?;
+                let per_agent =
+                    tools.len().max(1) * (before_rules.len() + after_rules.len()).max(1);
+                let max_agents = (PREVIEW_BUDGET / per_agent).clamp(1, 5000);
+                let agents: Vec<(Uuid, String)> =
+                    sql::query_as("SELECT id, name FROM agents ORDER BY name, id LIMIT $1")
+                        .bind(max_agents as i64 + 1)
+                        .fetch_all(&mut *c)
+                        .await?;
+                let mut truncated = agents.len() > max_agents;
+                let agents = &agents[..agents.len().min(max_agents)];
+                let ids: Vec<Uuid> = agents.iter().map(|(id, _)| *id).collect();
+                let callers = callers_of(c, &ids).await?;
+                let enabled = server_on(&server);
+                let approvals = approvals_on(c, org.org_id).await?;
+                let now = OffsetDateTime::now_utc();
+                let decision = |caller: &mcp_access::Caller,
+                                defaults: &Defaults,
+                                rules: &[mcp_access::Rule],
+                                tool: &mcp_access::Tool| {
+                    let d = mcp_access::decide_with(caller, enabled, defaults, rules, tool, now);
+                    answer(String::new(), mcp_access::without_approvals(d, approvals)).decision
+                };
+                let mut changes = Vec::new();
+                let mut agents_changed = 0;
+                for (agent_id, agent_name) in agents {
+                    let Some(caller) = callers.get(agent_id) else {
+                        continue;
+                    };
+                    let mut moved = false;
+                    for tool in &tools {
+                        let before = decision(caller, &before_defaults, &before_rules, tool);
+                        let after = decision(caller, &after_defaults, &after_rules, tool);
+                        if before != after {
+                            moved = true;
+                            if changes.len() < MAX_PREVIEW_CHANGES {
+                                changes.push(AccessChange {
+                                    agent_id: *agent_id,
+                                    agent_name: agent_name.clone(),
+                                    tool: tool.name.clone(),
+                                    before,
+                                    after,
+                                });
+                            } else {
+                                truncated = true;
+                            }
+                        }
+                    }
+                    if moved {
+                        agents_changed += 1;
+                    }
+                }
+                // An exception changes nothing when, without it, every checked agent gets the same on every tool.
+                let rule_work = per_agent * after_rules.len() * agents.len();
+                let unchanged_by = (!truncated && rule_work <= PREVIEW_BUDGET).then(|| {
+                    after_rules
+                        .iter()
+                        .filter(|r| !r.id.is_nil())
+                        .filter(|r| {
+                            let without: Vec<mcp_access::Rule> = after_rules
+                                .iter()
+                                .filter(|o| o.id != r.id)
+                                .cloned()
+                                .collect();
+                            agents.iter().all(|(id, _)| {
+                                callers.get(id).is_none_or(|caller| {
+                                    tools.iter().all(|tool| {
+                                        decision(caller, &after_defaults, &after_rules, tool)
+                                            == decision(caller, &after_defaults, &without, tool)
+                                    })
+                                })
+                            })
+                        })
+                        .map(|r| r.id)
+                        .collect()
+                });
+                Ok::<_, ApiError>(AccessPreview {
+                    changes,
+                    agents_changed,
+                    agents_checked: agents.len(),
+                    truncated,
+                    unchanged_by,
                 })
             })
         })
@@ -2802,12 +3167,12 @@ pub async fn decisions(
                 let answers = tools
                     .into_iter()
                     .map(|tool| {
-                        let d = mcp_access::decide(&caller, enabled, &rules, &tool, now);
+                        let d = mcp_access::decide_with(&caller, enabled, &server.default_access, &rules, &tool, now);
                         answer(tool.name, mcp_access::without_approvals(d, approvals))
                     })
                     .collect();
                 Ok::<_, ApiError>(DecisionsAnswer {
-                    reachable: mcp_access::reachable(&caller, enabled, &rules, now),
+                    reachable: mcp_access::reachable_with(&caller, enabled, &server.default_access, &rules, now),
                     tools: answers,
                 })
             })
@@ -3030,7 +3395,14 @@ impl Everything {
                         (
                             t.name.clone(),
                             mcp_access::without_approvals(
-                                mcp_access::decide(caller, on, rules, t, now),
+                                mcp_access::decide_with(
+                                    caller,
+                                    on,
+                                    &server.default_access,
+                                    rules,
+                                    t,
+                                    now,
+                                ),
                                 self.approvals,
                             ),
                         )
@@ -3038,7 +3410,10 @@ impl Everything {
                     .collect()
             })
             .unwrap_or_default();
-        (mcp_access::reachable(caller, on, rules, now), tools)
+        (
+            mcp_access::reachable_with(caller, on, &server.default_access, rules, now),
+            tools,
+        )
     }
 }
 

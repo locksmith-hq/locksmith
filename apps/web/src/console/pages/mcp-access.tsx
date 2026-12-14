@@ -18,6 +18,7 @@ import { Dropdown, Option } from "../../Dropdown";
 import { apiIdOf, apiNameOf, isLive } from "../live";
 import { Empty, Head, agents, ago, plural, projects, type PageProps, type Pages } from "../kit";
 import { paid } from "../paid";
+import { useLocked } from "../plans";
 import {
   callReason,
   callResult,
@@ -229,10 +230,12 @@ export function AccessMapPage(_: PageProps) {
 
 /** Page: the viewer's own agents on every server, and the rules that name them. */
 export function McpMine(_: PageProps) {
+  const locked = useLocked("mcpRequests");
   const { data, failed } = useLoad("mine", () =>
     Promise.all([call((r) => r.getMcpAccessMap({ mine: true })), call((r) => r.listMcpRulesNaming({ mine: true }))]),
   );
-  const ask = paid.pages["mcp/requests"];
+  // The inbox's forms, where the build has them and the plan has requests.
+  const ask = paid.pages["mcp/requests"] && !locked;
   const [map, rules] = data ?? [null, null];
   return (
     <section>

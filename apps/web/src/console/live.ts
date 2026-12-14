@@ -33,6 +33,7 @@ import {
   type McpServerPatch,
   type McpToolRisk,
   type NewMcpRule,
+  type McpAccessPreviewRequest,
   type NewMcpServer,
   type NewGatewayBinding,
   type Notification,
@@ -176,6 +177,8 @@ const ids = {
   member: new Map<string, string>(),
   invite: new Map<string, string>(),
   machine: new Map<string, string>(),
+  // By name: the groups the members list names (paid builds), so a rule for a group can show its name.
+  group: new Map<string, string>(),
 };
 /** The console's name of a project from its API id (`prj_…`), so an address may name a project by either. */
 export const projectNameOf = (id: string): string | undefined => {
@@ -283,8 +286,9 @@ export const auditIds = {
  * The API's id for an agent (by name), a member (by email) or a project (by name), and back. Undefined for one the
  * console does not know, and always on sample data.
  */
-export const apiIdOf = (kind: "agent" | "member" | "project", key: string): string | undefined => ids[kind].get(key);
-export const apiNameOf = (kind: "agent" | "member" | "project", value: string): string | undefined =>
+export const apiIdOf = (kind: "agent" | "member" | "project" | "group", key: string): string | undefined =>
+  ids[kind].get(key);
+export const apiNameOf = (kind: "agent" | "member" | "project" | "group", value: string): string | undefined =>
   [...ids[kind]].find(([, v]) => v === value)?.[0];
 
 /** A user's public id (`usr_...`) by their email, when the console knows them as a member. */
@@ -641,6 +645,9 @@ export const remote = {
   },
   checkMcpAccess(serverId: string, agentId: string) {
     return api!.checkMcpAccess(serverId, agentId);
+  },
+  previewMcpAccess(serverId: string, body: McpAccessPreviewRequest) {
+    return api!.previewMcpAccess(serverId, body);
   },
   /** One agent on every server: what it sees there, and what each tool would get now. */
   getAgentMcpAccess(agentId: string) {
@@ -1202,6 +1209,18 @@ export const remote = {
     seed.holds.items = await api!.placeHold(key, { stops, reason });
     return seed.holds.items;
   },
+  /**
+   * The workspace's live holds, read again. A hold placed or lifted while the page is open (by billing, a quarantine,
+   * another admin) shows up without a reload. Undefined when the API did not answer (an API older than workspace
+   * holds, or a failed read): the console then keeps what it shows, the agents pause included.
+   */
+  async holds(): Promise<WorkspaceHold[] | undefined> {
+    const now = await Promise.resolve()
+      .then(() => api!.listHolds())
+      .catch(() => undefined);
+    if (now) seed.holds.items = now;
+    return now;
+  },
   /** Lifts an admin hold; answers the workspace's live holds. */
   async liftHold(key: string): Promise<WorkspaceHold[]> {
     await api!.liftHold(key);
@@ -1634,7 +1653,10 @@ export async function load(
     viewer && (role === "owner" || role === "admin")
       ? (await api.listInvites()).filter((i) => !i.accepted_at && !i.revoked_at && Date.parse(i.expires_at) > now)
       : [];
-  for (const m of members) if (m.email) ids.member.set(m.email, m.user_id);
+  for (const m of members) {
+    if (m.email) ids.member.set(m.email, m.user_id);
+    for (const g of m.groups ?? []) ids.group.set(g.name, g.id);
+  }
   // Grants to people are not needed to open the console either (and need the members' emails): an API without them shows none.
   put(
     seed.personGrants,

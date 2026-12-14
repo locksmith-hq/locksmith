@@ -24,6 +24,10 @@ const server: McpServer = {
   checked_at: "2026-12-01T00:00:00Z",
   check_problem: null,
   credential_hidden: false,
+  default_access: {
+    user_agents: { read: "hide", write: "hide", destructive: "hide" },
+    service_agents: { read: "hide", write: "hide", destructive: "hide" },
+  },
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
@@ -61,6 +65,7 @@ const rule: McpRule = {
   risk_max: "read",
   tool_names: [],
   effect: "allow",
+  guardrail: false,
   expires_at: null,
   reason: "Reading is fine",
   created_by: null,
@@ -158,6 +163,23 @@ const fake = {
     });
   }),
   deleteMcpRule: vi.fn(async () => undefined),
+  previewMcpAccess: vi.fn(async (_id: string, body: { default_access?: unknown }) => ({
+    changes: body.default_access
+      ? [
+          {
+            agent_id: "a1",
+            agent_name: "Ada's agent",
+            tool: "get_issue",
+            before: "hide" as const,
+            after: "allow" as const,
+          },
+        ]
+      : [],
+    agents_changed: body.default_access ? 1 : 0,
+    agents_checked: 3,
+    truncated: false,
+    unchanged_by: [],
+  })),
   checkMcpAccess: vi.fn(async () => ({
     reachable: true,
     tools: [
@@ -171,16 +193,30 @@ vi.mock("../live", () => ({
   send: (call: (r: typeof fake) => Promise<unknown>) => call(fake),
   isLive: () => true,
   apiIdOf: (_: string, key: string) => `id-${key}`,
-  apiNameOf: () => undefined,
+  // Only the ids the naming test uses are known; every other id stays as the API gave it.
+  apiNameOf: (kind: string, id: string) =>
+    kind === "group" && id === "grp_billing"
+      ? "Billing"
+      : kind === "member" && id === "usr_first"
+        ? members[0]!.email
+        : undefined,
 }));
 
-const { McpServers } = await import("./mcp-servers");
+const { McpServers, subjectName } = await import("./mcp-servers");
 
 const role = members[0]!.role;
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => {
   members[0]!.role = role;
   location.hash = "";
+});
+
+test("a rule's subject reads as a person's or group's name, not an email or a raw id", () => {
+  expect(subjectName("user", "usr_first")).toBe(members[0]!.name);
+  expect(subjectName("group", "grp_billing")).toBe("Billing");
+  // An id the console does not know (a group nobody is in yet) stays as the API gave it.
+  expect(subjectName("group", "grp_unknown")).toBe("grp_unknown");
+  expect(subjectName("user", "usr_gone")).toBe("usr_gone");
 });
 
 test("the list shows connected servers; an admin turns a server off", async () => {
@@ -261,31 +297,61 @@ test("a member sees each tool's risk but cannot change it, and has no Settings t
   expect(within(tabs).queryByRole("link", { name: "Settings" })).toBeNull();
 });
 
-test("the rules tab groups rules by who they are for", async () => {
+test("the access tab shows the default access and the exceptions in one table", async () => {
   render(<McpServers sub="s1/rules" say={vi.fn()} />);
-  const group = await screen.findByRole("region", { name: "Every agent" });
-  expect(within(group).getByText("Allow")).toBeTruthy();
-  expect(within(group).getByText(/Reviewed tools up to read/)).toBeTruthy();
-  expect(within(group).getByText(/Reading is fine/)).toBeTruthy();
+  const defaults = await screen.findByRole("table", { name: "Default access" });
+  expect(within(defaults).getAllByText("Hidden").length).toBe(6);
+  const table = await screen.findByRole("table", { name: "Exceptions" });
+  const row = within(table).getAllByRole("row")[1]!;
+  expect(within(row).getByText("Every agent")).toBeTruthy();
+  expect(within(row).getByText("Allow")).toBeTruthy();
+  expect(within(row).getByText(/Queries only/)).toBeTruthy();
+  expect(within(row).getByText(/Reading is fine/)).toBeTruthy();
+  expect(screen.queryByRole("tablist")).toBeNull();
 });
 
-test("the rule form asks who the rule is for before it calls the API", async () => {
+test("changing the defaults opens a centered form that previews who gains and loses tools", async () => {
   render(<McpServers sub="s1/rules" say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: /Add a rule/ }));
-  const form = await screen.findByRole("form", { name: "Add a rule" });
-  fireEvent.click(within(form).getByRole("button", { name: "Add rule" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Change defaults" }));
+  const form = await screen.findByRole("form", { name: "Default access" });
+  expect(within(form).getByRole("button", { name: "Save defaults" })).toBeDisabled();
+  fireEvent.keyDown(within(form).getByRole("combobox", { name: "Users' agents, queries" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: "Allowed" }));
+  await waitFor(() =>
+    expect(fake.previewMcpAccess).toHaveBeenCalledWith(
+      "s1",
+      expect.objectContaining({
+        default_access: expect.objectContaining({ user_agents: expect.objectContaining({ read: "allow" }) }),
+      }),
+    ),
+  );
+  expect(await within(form).findByText("1 agent: 1 tool opens.")).toBeTruthy();
+  fireEvent.click(within(form).getByRole("button", { name: "Save defaults" }));
+  await waitFor(() =>
+    expect(fake.updateMcpServer).toHaveBeenCalledWith(
+      "s1",
+      expect.objectContaining({ default_access: expect.any(Object) }),
+    ),
+  );
+});
+
+test("the exception form asks who it is for before it calls the API", async () => {
+  render(<McpServers sub="s1/rules" say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add an exception/ }));
+  const form = await screen.findByRole("form", { name: "Add an exception" });
+  fireEvent.click(within(form).getByRole("button", { name: "Add exception" }));
   expect(await within(form).findByText("Choose who the rule is for.")).toBeTruthy();
   expect(fake.createMcpRule).not.toHaveBeenCalled();
 });
 
 test("a group subject shows the Team plan notice instead of the rest of the form", async () => {
   render(<McpServers sub="s1/rules" say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: /Add a rule/ }));
-  const form = await screen.findByRole("form", { name: "Add a rule" });
+  fireEvent.click(await screen.findByRole("button", { name: /Add an exception/ }));
+  const form = await screen.findByRole("form", { name: "Add an exception" });
   fireEvent.keyDown(within(form).getByRole("combobox", { name: "For" }), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: /A group's agents/ }));
   expect(await within(form).findByText("Groups and project roles")).toBeTruthy();
-  expect(within(form).getByRole("button", { name: "Add rule" })).toBeDisabled();
+  expect(within(form).getByRole("button", { name: "Add exception" })).toBeDisabled();
 });
 
 test("check access shows each tool's decision and the rule that decided", async () => {
@@ -295,9 +361,9 @@ test("check access shows each tool's decision and the rule that decided", async 
   expect(fake.checkMcpAccess).toHaveBeenCalledWith("s1", expect.stringMatching(/^id-/));
   const rows = within(table).getAllByRole("row").slice(1);
   expect(within(rows[0]!).getByText("Allowed")).toBeTruthy();
-  expect(within(rows[0]!).getByText(/Allow: reviewed tools up to read, for every agent/)).toBeTruthy();
+  expect(within(rows[0]!).getByText(/Allow: queries only, for every agent/)).toBeTruthy();
   expect(within(rows[1]!).getByText("Hidden")).toBeTruthy();
-  expect(within(rows[1]!).getByText("No rule covers it.")).toBeTruthy();
+  expect(within(rows[1]!).getByText("No exception covers it, and the default hides it.")).toBeTruthy();
 });
 
 test("checking an agent the caller may not see says who can check it", async () => {
@@ -338,18 +404,18 @@ test("a build with group rules shows its own form for a group subject on a plan 
         <McpServers sub="s1/rules" say={vi.fn()} />
       </PlanContext.Provider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: /Add a rule/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Add an exception/ }));
     // The open form until a group is chosen.
-    const form = await screen.findByRole("form", { name: "Add a rule" });
+    const form = await screen.findByRole("form", { name: "Add an exception" });
     fireEvent.keyDown(within(form).getByRole("combobox", { name: "For" }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("option", { name: /A group's agents/ }));
-    const box = await screen.findByRole("group", { name: "Add a rule" });
-    expect(within(box).queryByRole("button", { name: "Add rule" })).toBeNull();
+    const box = await screen.findByRole("group", { name: "Add an exception" });
+    expect(within(box).queryByRole("button", { name: "Add exception" })).toBeNull();
     expect(within(box).queryByRole("textbox", { name: "Group id" })).toBeNull();
     expect(within(box).queryByText("Groups and project roles")).toBeNull();
     expect(seen.at(-1)).toMatchObject({ serverId: "s1" });
     fireEvent.click(within(box).getByRole("button", { name: "Paid group form" }));
-    await waitFor(() => expect(screen.queryByRole("group", { name: "Add a rule" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Add an exception" })).toBeNull());
     expect(fake.createMcpRule).not.toHaveBeenCalled();
   } finally {
     done();
@@ -360,8 +426,8 @@ test("on a plan without groups the group subject stays locked, even in a build w
   const done = registered("mcp/group-rule", () => <p>Paid group form</p>);
   try {
     render(<McpServers sub="s1/rules" say={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("button", { name: /Add a rule/ }));
-    const form = await screen.findByRole("form", { name: "Add a rule" });
+    fireEvent.click(await screen.findByRole("button", { name: /Add an exception/ }));
+    const form = await screen.findByRole("form", { name: "Add an exception" });
     fireEvent.keyDown(within(form).getByRole("combobox", { name: "For" }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("option", { name: /A group's agents/ }));
     expect(await within(form).findByText("Groups and project roles")).toBeTruthy();
@@ -391,9 +457,28 @@ test("the requests page is the paid inbox when a build has it, and says it is no
   unmount();
   const done = registered("mcp/requests", (p) => <p>Paid inbox {String(p.sub ?? "")}</p>);
   try {
-    render(<McpRequests sub="mrq_1" say={vi.fn()} />);
+    render(
+      <PlanContext.Provider value="Enterprise">
+        <McpRequests sub="mrq_1" say={vi.fn()} />
+      </PlanContext.Provider>,
+    );
     expect(screen.getByText("Paid inbox mrq_1")).toBeTruthy();
     expect(screen.queryByText(/This build has no requests inbox/)).toBeNull();
+  } finally {
+    done();
+  }
+});
+
+test("on a plan without requests the inbox says which plan has them, instead of forms the API refuses", async () => {
+  const done = registered("mcp/requests", () => <p>Paid inbox</p>);
+  try {
+    render(
+      <PlanContext.Provider value="Team">
+        <McpRequests say={vi.fn()} />
+      </PlanContext.Provider>,
+    );
+    expect(screen.getByText("MCP access requests")).toBeTruthy();
+    expect(screen.queryByText("Paid inbox")).toBeNull();
   } finally {
     done();
   }

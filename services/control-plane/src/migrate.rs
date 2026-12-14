@@ -462,6 +462,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "certificate_and_quarantine_notifications",
         include_str!("../migrations/0092_certificate_and_quarantine_notifications.sql"),
     ),
+    (
+        93,
+        "mcp_defaults_guardrails",
+        include_str!("../migrations/0093_mcp_defaults_guardrails.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

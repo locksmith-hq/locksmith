@@ -531,6 +531,44 @@ test("write calls the API with the API's ids and changes the page only when the 
   expect(seed.holds.items.map((h) => h.key)).toEqual(["billing.unpaid"]);
   billing = false;
   seed.holds.items = [];
+  // A hold placed while the page is open shows up when the console reads the holds again (another page, the tab
+  // focused again), without a reload; a lifted one goes.
+  freeze = true;
+  let reread: { key: string }[] | undefined;
+  write(
+    (r) => r.holds(),
+    (now) => (reread = now),
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(reread?.map((h) => h.key)).toEqual(["admin.hold"]);
+  freeze = false;
+  write(
+    (r) => r.holds(),
+    (now) => (reread = now),
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(reread).toEqual([]);
+  expect(seed.holds.items).toEqual([]);
+  // An API that cannot list holds answers nothing: the console keeps what it shows rather than an empty list, so a
+  // paused workspace is not shown as running.
+  const listHolds = api.listHolds;
+  (api as { listHolds: () => Promise<unknown> }).listHolds = async () => {
+    throw new Error("404");
+  };
+  seed.holds.items = [{ key: "admin.agents", stops: ["agents"], reason: "", placed_at: at, placed_by: "user" }];
+  let failed: unknown = "unset";
+  write(
+    (r) => r.holds(),
+    (now) => (failed = now),
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(failed).toBeUndefined();
+  expect(seed.holds.items.map((h) => h.key)).toEqual(["admin.agents"]);
+  (api as { listHolds: typeof listHolds }).listHolds = listHolds;
+  seed.holds.items = [];
 
   // The API gives a new project its environments; the console learns them, so a secret can go in at once.
   calls.length = 0;

@@ -1,14 +1,11 @@
 import { useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
 
 import type { Heading } from "../types";
 
 /** On this page: the page's level-2 and level-3 headings; the one being read is marked as you scroll. */
 export function Toc({ headings }: { headings: Heading[] }) {
   const shown = headings.filter((h) => h.depth <= 3);
-  // The first section is current until the reader scrolls.
-  const [active, setActive] = useState<string | null>(shown[0]?.id ?? null);
+  const [active, setActive] = useState<string | null>(null);
   useEffect(() => {
     const targets = shown.map((h) => document.getElementById(h.id)).filter((e): e is HTMLElement => Boolean(e));
     if (!targets.length || typeof IntersectionObserver === "undefined") return;
@@ -42,30 +39,5 @@ export function Toc({ headings }: { headings: Heading[] }) {
         ))}
       </ul>
     </nav>
-  );
-}
-
-/** On this page, folded at the top of the article where the side list does not fit (below 1280px). */
-export function TocInline({ headings }: { headings: Heading[] }) {
-  const shown = headings.filter((h) => h.depth <= 3);
-  if (shown.length < 2) return null;
-  return (
-    <Collapsible className="doc-toc-inline">
-      <CollapsibleTrigger className="doc-toc-inline-trigger">
-        On this page
-        <ChevronDown aria-hidden />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <nav aria-label="On this page">
-          <ul>
-            {shown.map((h) => (
-              <li key={h.id} data-depth={h.depth}>
-                <a href={`#${h.id}`}>{h.text}</a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-      </CollapsibleContent>
-    </Collapsible>
   );
 }

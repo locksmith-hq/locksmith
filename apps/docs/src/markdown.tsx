@@ -30,13 +30,9 @@ function markedFor(file: string) {
         // Marked's own table, in a box that scrolls sideways on a narrow screen.
         const head = token.header.map((c) => `<th>${this.parser.parseInline(c.tokens)}</th>`).join("");
         const rows = token.rows
-          .map(
-            (r) =>
-              `<tr>${r.map((c, i) => `<td>${i ? breakable(this.parser.parseInline(c.tokens)) : this.parser.parseInline(c.tokens)}</td>`).join("")}</tr>`,
-          )
+          .map((r) => `<tr>${r.map((c) => `<td>${this.parser.parseInline(c.tokens)}</td>`).join("")}</tr>`)
           .join("");
-        const name = token.header.map((c) => c.text).join(", ");
-        return `<div class="doc-table" tabindex="0" role="region" aria-label="Table: ${escape(name)}"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+        return `<div class="doc-table" tabindex="0"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
       },
       code({ text, lang }) {
         // A code block inside a list item: plain, with the same look as a top-level one.
@@ -45,13 +41,6 @@ function markedFor(file: string) {
     },
   });
 }
-
-/** In table code past the first column, allow breaks after _ . / : - so long names wrap at a seam, not mid-word. */
-const breakable = (html: string) =>
-  html.replace(
-    /<code>([^<]*)<\/code>/g,
-    (_, s: string) => `<code>${s.replace(/([_./:-])(?=[^\s])/g, "$1<wbr>")}</code>`,
-  );
 
 interface Ctx {
   marked: Marked;
@@ -62,16 +51,8 @@ interface Ctx {
 
 function HeadingWithAnchor({ depth, id, html }: { depth: number; id: string; html: string }) {
   const Tag = `h${Math.min(depth, 6)}` as "h2";
-  // The heading text is the section link, so its name stays the text and the keyboard reaches it; `#` is drawn in
-  // CSS. A heading that already holds a link cannot nest another, so it keeps a separate `#`.
-  if (!html.includes("<a"))
-    return (
-      <Tag id={id} className="scroll-mt-24">
-        <a href={`#${id}`} className="doc-heading-link" dangerouslySetInnerHTML={{ __html: html }} />
-      </Tag>
-    );
   return (
-    <Tag id={id} className="scroll-mt-24">
+    <Tag id={id} className="group/heading scroll-mt-24">
       <span dangerouslySetInnerHTML={{ __html: html }} />
       <a href={`#${id}`} className="doc-anchor" aria-label="Link to this section">
         #

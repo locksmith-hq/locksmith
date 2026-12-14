@@ -126,7 +126,7 @@ describe("Markdown", () => {
 
   test("code blocks have a copy button, also inside a list", () => {
     const out = html("1. Run it:\n\n   ```sh\nls\n   ```\n");
-    expect(out).toContain('aria-label="Copy Shell code"');
+    expect(out).toContain('aria-label="Copy"');
   });
 
   test("the title line is left out and headings get anchors", () => {
@@ -169,6 +169,6 @@ describe("the page frame", () => {
   });
 
   test("an unknown address is the not-found page", () => {
-    expect(renderToString(<App route="/404/" source={null} />)).toContain("Page not found");
+    expect(renderToString(<App route="/404/" source={null} />)).toContain("This page does not exist");
   });
 });

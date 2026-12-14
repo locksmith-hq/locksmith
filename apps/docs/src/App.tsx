@@ -17,10 +17,10 @@ import { Wordmark } from "@locksmith-hq/ui/wordmark";
 
 import { Availability } from "./components/availability";
 import { TabSync } from "./components/code";
-import { Appearance, HeaderTools, Version } from "./components/header-tools";
+import { HeaderTools } from "./components/header-tools";
 import { Home } from "./components/home";
 import { DocsSidebar } from "./components/sidebar";
-import { Toc, TocInline } from "./components/toc";
+import { Toc } from "./components/toc";
 import { Markdown } from "./markdown";
 import { pageAt } from "./pages";
 import { SECTIONS, locate, readingOrder } from "./nav";
@@ -57,7 +57,7 @@ function Header({ route }: { route: string }) {
       <div className="doc-header-inner">
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="xl:hidden" aria-label="Open navigation">
+            <Button variant="ghost" size="icon-sm" className="lg:hidden" aria-label="Open the menu">
               <Menu />
             </Button>
           </SheetTrigger>
@@ -65,16 +65,11 @@ function Header({ route }: { route: string }) {
             <SheetHeader>
               <SheetTitle>
                 <Wordmark size={15} mark="left" />
-                <span className="sr-only">Docs navigation</span>
               </SheetTitle>
             </SheetHeader>
             <SheetBody>
               <TopNav route={route} className="doc-mobile-sections" />
               <DocsSidebar route={route} />
-              <div className="doc-mobile-tools">
-                <Appearance />
-                <Version />
-              </div>
             </SheetBody>
           </SheetContent>
         </Sheet>
@@ -161,7 +156,6 @@ function Article({ page, source }: { page: PageMeta; source: string }) {
         <h1 className="doc-title">{page.title}</h1>
         <p className="doc-lead">{page.description}</p>
         <Availability page={page} />
-        <TocInline headings={page.headings} />
         <div className="doc-prose">
           <Markdown source={source} file={page.file} />
         </div>
@@ -184,22 +178,13 @@ function Article({ page, source }: { page: PageMeta; source: string }) {
 function NotFound() {
   return (
     <article className="doc-article doc-notfound">
-      <h1 className="doc-title">Page not found</h1>
-      <p className="doc-lead">
-        It may have moved when the docs were reorganised. Search the docs from the top of the page, or start from a
-        section.
-      </p>
+      <p className="doc-eyebrow">404</p>
+      <h1 className="doc-title">This page does not exist</h1>
+      <p className="doc-lead">It may have moved when the docs were reorganised. Search, or start from a section.</p>
       <ul className="doc-notfound-links">
-        <li>
-          <Button size="sm" asChild>
-            <a href={href("/")}>Docs home</a>
-          </Button>
-        </li>
         {SECTIONS.map((s) => (
           <li key={s.id}>
-            <Button variant="outline" size="sm" asChild>
-              <a href={href(s.groups[0]!.items[0]!.route)}>{s.title}</a>
-            </Button>
+            <a href={href(s.groups[0]!.items[0]!.route)}>{s.title}</a>
           </li>
         ))}
       </ul>
@@ -227,14 +212,7 @@ function SiteFooter() {
 /** Jumps to the address's #anchor once the page is drawn (a prerendered page does this by itself). */
 function useHashScroll() {
   useEffect(() => {
-    if (location.hash) {
-      // A malformed escape in a shared link must not take the page down.
-      let id = location.hash.slice(1);
-      try {
-        id = decodeURIComponent(id);
-      } catch {}
-      document.getElementById(id)?.scrollIntoView();
-    }
+    if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
   }, []);
 }
 

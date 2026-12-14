@@ -232,8 +232,19 @@ async fn a_server_that_signs_users_in_with_oauth_says_so() {
 }
 
 #[tokio::test]
+async fn a_status_of_499_or_above_is_a_failing_server() {
+    for status in [499, 500, 503] {
+        assert_eq!(
+            refused_with(ResponseTemplate::new(status)).await.as_deref(),
+            Some("upstream_unavailable"),
+            "HTTP {status}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn any_other_failure_is_an_upstream_error() {
-    for answer in [ResponseTemplate::new(500), ResponseTemplate::new(404)] {
+    for answer in [ResponseTemplate::new(404), ResponseTemplate::new(429)] {
         assert!(matches!(
             refused_with(answer).await.as_deref(),
             Some("upstream_error" | "upstream_unsupported")

@@ -866,25 +866,26 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                 );
               })}
             </Timeline>
-            <ConfirmDialog
-              danger
-              open={retiring !== null}
-              onClose={() => setAsking(null)}
-              onConfirm={() =>
-                retiring === null
-                  ? undefined
-                  : change(
-                      "retire",
-                      (r) => r.updateKmsKey(k.id, { min_version: retiring + 1 }),
-                      (y) => `Retired versions of ${y.name} below v${y.min_version}`,
-                    )
-              }
-              title={`Retire v${retiring}${older ? " and older" : ""}?`}
-              confirmLabel="Retire"
-            >
-              Data made with v{retiring}
-              {older ? " or older" : ""} can never be read again.
-            </ConfirmDialog>
+            {/* Mounted only while a version is picked, so the closing dialog never reads "Retire vnull?". */}
+            {retiring !== null && (
+              <ConfirmDialog
+                danger
+                open
+                onClose={() => setAsking(null)}
+                onConfirm={() =>
+                  change(
+                    "retire",
+                    (r) => r.updateKmsKey(k.id, { min_version: retiring + 1 }),
+                    (y) => `Retired versions of ${y.name} below v${y.min_version}`,
+                  )
+                }
+                title={`Retire v${retiring}${older ? " and older" : ""}?`}
+                confirmLabel="Retire"
+              >
+                Data made with v{retiring}
+                {older ? " or older" : ""} can never be read again.
+              </ConfirmDialog>
+            )}
           </Card>
         </TabsContent>
 

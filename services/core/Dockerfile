@@ -1,6 +1,6 @@
 # Local dev image for the core service (build context: the repository root).
 # `docker compose -f infra/compose/compose.yaml build core`
-FROM rust:1.100.0-slim-bookworm AS build
+FROM rust:1.100.1-slim-bookworm AS build
 ENV RUSTUP_TOOLCHAIN=1.100.0
 WORKDIR /src
 COPY . .

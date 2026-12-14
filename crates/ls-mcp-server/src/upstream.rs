@@ -131,6 +131,19 @@ pub trait ToolPolicy: Send + Sync {
             })
         })
     }
+
+    /// Tells the evaluator that `agent` of `org` could not reach `upstream`: the server is down or refuses the
+    /// gateway (`reason`, a fixed slug). An evaluator that keeps the upstream's status records it; the default does
+    /// nothing. Never fails: the agent's answer does not wait on it beyond a short time.
+    fn link_failed<'a>(
+        &'a self,
+        _org: &'a str,
+        _agent: &'a str,
+        _upstream: &'a str,
+        _reason: &'static str,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async {})
+    }
 }
 
 /// The MCP tool-name rule the proxy applies to upstream tools: `[A-Za-z0-9_.-]{1,128}`.

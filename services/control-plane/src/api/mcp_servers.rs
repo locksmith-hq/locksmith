@@ -154,15 +154,17 @@ pub struct McpServer {
     pub icon: Option<String>,
     /// Whether the gateway can serve it now, from the last check and the server's settings.
     pub status: ServerStatus,
-    /// When the gateway last checked it (Connect, Check now, the scheduled re-check, or an agent listing its tools).
+    /// When the gateway last checked it (Connect, Check now, the daily re-check, an agent listing its tools, or an
+    /// agent that could not reach it).
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub checked_at: Option<OffsetDateTime>,
     /// What the last check found wrong, in words for the console; `null` when it worked or never ran.
     #[schema(required = true)]
     pub check_problem: Option<String>,
-    /// When the server became disconnected: the second failed check in a row. `null` while it works, after one
-    /// failure, and when its secret is gone. Owners and admins were told at that time.
+    /// When the server became disconnected: the first failed check, or the first agent with access that could not
+    /// reach it, after it last worked. `null` while it works and when its secret is gone. Owners and admins are told
+    /// at that time.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub disconnected_at: Option<OffsetDateTime>,
@@ -1050,7 +1052,7 @@ pub(crate) fn outcome_slug(reason: &str) -> String {
     if ok { reason } else { "internal" }.to_owned()
 }
 
-/// Has the gateway check a saved server now (Check now and the scheduled re-check) and keeps the answer on the server:
+/// Has the gateway check a saved server now (Check now and the daily re-check) and keeps the answer on the server:
 /// its status, and the tools it listed. A server whose secret was deleted is not tried. If the server's settings
 /// changed while the check ran, the answer is dropped: it described the old settings. A gateway that does not
 /// answer changes nothing and is an error.
@@ -1147,16 +1149,15 @@ pub async fn check_saved(
             if !tools.is_empty() {
                 record_tools(c, org_id, server_id, tools).await?;
             }
-            // The streak and `disconnected_at` follow from the trigger of migration 0095.
+            // `disconnected_at` follows from the trigger of migration 0095.
             let row = sql::query(concat!(
-                "UPDATE mcp_servers SET check_outcome = $2, checked_at = now() WHERE id = $1 RETURNING check_failures, ",
+                "UPDATE mcp_servers SET check_outcome = $2, checked_at = now() WHERE id = $1 RETURNING ",
                 server_columns!()
             ))
             .bind(server_id)
             .bind(&outcome)
             .fetch_one(&mut *c)
             .await?;
-            let failures: i16 = row.try_get("check_failures")?;
             let server = server_from_row(&row)?;
             audit::mcp_server_link_changed(
                 c,
@@ -1167,11 +1168,6 @@ pub async fn check_saved(
                 server.disconnected_at,
             )
             .await?;
-            if failures == 1 {
-                // One failure is not yet a disconnect: check again soon, so a server that is really down is
-                // reported within minutes and a blip is forgotten.
-                crate::mcp_recheck::due_within(c, org_id, crate::mcp_recheck::RETRY).await?;
-            }
             Ok(server)
         })
     })
@@ -3136,6 +3132,44 @@ pub struct DecisionsAnswer {
     pub tools: Vec<ToolAnswer>,
 }
 
+/// Keeps what the gateway just learned about a server: `ok`, or the reason it could not be reached. At most once a
+/// minute for the same answer, and the row is locked only when it changes, so a busy server costs one read per
+/// report. The old `disconnected_at` comes from the locked row, so a disconnect written a moment ago by a check is
+/// seen, and owners and admins are told when the server disconnects or works again
+/// ([`audit::mcp_server_link_changed`]).
+async fn record_link(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    server_id: Uuid,
+    outcome: &str,
+) -> Result<(), ApiError> {
+    let written: Option<(Option<OffsetDateTime>, Option<OffsetDateTime>)> = sql::query_as(
+        "UPDATE mcp_servers m SET check_outcome = $2, checked_at = now() \
+         FROM (SELECT id, disconnected_at FROM mcp_servers WHERE id = $1 \
+               AND (check_outcome IS DISTINCT FROM $2 OR checked_at IS NULL \
+                    OR checked_at < now() - interval '1 minute') \
+               FOR UPDATE) old \
+         WHERE m.id = old.id \
+         RETURNING old.disconnected_at, m.disconnected_at",
+    )
+    .bind(server_id)
+    .bind(outcome)
+    .fetch_optional(&mut *c)
+    .await?;
+    if let Some((before, after)) = written {
+        audit::mcp_server_link_changed(
+            c,
+            ls_audit::Actor::Service(ls_audit::service::GATEWAY),
+            org_id,
+            server_id,
+            before,
+            after,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// The gateway reports the tools a server listed and gets each one's decision for the agent. A tool seen for the
 /// first time is kept unreviewed; a tool whose description changed goes back to unreviewed.
 #[utoipa::path(
@@ -3188,46 +3222,129 @@ pub async fn decisions(
                 let listed = !input.tools.is_empty();
                 let tools = record_tools(c, org_id, server_id, input.tools).await?;
                 if listed {
-                    // The server answered the gateway with its tools: it works. At most once a minute. The old
-                    // `disconnected_at` comes from the row the update locks, so a check that disconnected the server
-                    // a moment ago is seen and its reconnect is written.
-                    let written: Option<Option<OffsetDateTime>> = sql::query_scalar(
-                        "UPDATE mcp_servers m SET check_outcome = 'ok', checked_at = now() \
-                         FROM (SELECT id, disconnected_at FROM mcp_servers WHERE id = $1 FOR UPDATE) old \
-                         WHERE m.id = old.id AND (m.check_outcome IS DISTINCT FROM 'ok' OR m.checked_at IS NULL \
-                              OR m.checked_at < now() - interval '1 minute') \
-                         RETURNING old.disconnected_at",
-                    )
-                    .bind(server_id)
-                    .fetch_optional(&mut *c)
-                    .await?;
-                    if let Some(before) = written {
-                        audit::mcp_server_link_changed(
-                            c,
-                            ls_audit::Actor::Service(ls_audit::service::GATEWAY),
-                            org_id,
-                            server_id,
-                            before,
-                            None,
-                        )
-                        .await?;
-                    }
+                    // The server answered the gateway with its tools: it works.
+                    record_link(c, org_id, server_id, "ok").await?;
                 }
                 let answers = tools
                     .into_iter()
                     .map(|tool| {
-                        let d = mcp_access::decide_with(&caller, enabled, &server.default_access, &rules, &tool, now);
+                        let d = mcp_access::decide_with(
+                            &caller,
+                            enabled,
+                            &server.default_access,
+                            &rules,
+                            &tool,
+                            now,
+                        );
                         answer(tool.name, mcp_access::without_approvals(d, approvals))
                     })
                     .collect();
                 Ok::<_, ApiError>(DecisionsAnswer {
-                    reachable: mcp_access::reachable_with(&caller, enabled, &server.default_access, &rules, now),
+                    reachable: mcp_access::reachable_with(
+                        &caller,
+                        enabled,
+                        &server.default_access,
+                        &rules,
+                        now,
+                    ),
                     tools: answers,
                 })
             })
         })
         .await?;
     Ok(Json(out))
+}
+
+/// Why an agent could not reach a server: the gateway's reasons that say the server is down or refuses the gateway,
+/// never one tool's error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkFailure {
+    /// The host did not resolve, or the connection failed.
+    UpstreamUnreachable,
+    /// The server took longer than the gateway waits.
+    UpstreamTimeout,
+    /// The server refused the credential (HTTP 401 or 403).
+    UpstreamUnauthorized,
+    /// The server wants an OAuth sign-in, which the gateway does not drive.
+    UpstreamOauthRequired,
+    /// The server's address resolves to a private, loopback, link-local or metadata address.
+    DeniedAddress,
+}
+
+impl LinkFailure {
+    fn slug(self) -> &'static str {
+        match self {
+            Self::UpstreamUnreachable => "upstream_unreachable",
+            Self::UpstreamTimeout => "upstream_timeout",
+            Self::UpstreamUnauthorized => "upstream_unauthorized",
+            Self::UpstreamOauthRequired => "upstream_oauth_required",
+            Self::DeniedAddress => "denied_address",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LinkFailureReport {
+    /// The agent whose call or tool list failed.
+    pub agent_id: Uuid,
+    pub reason: LinkFailure,
+}
+
+/// The gateway reports that an agent could not reach a server. When the agent has access to the server (its rules
+/// let it reach it), the server is disconnected now and owners and admins are told, at most once every six hours.
+/// An agent without access, a server that is off and a repeat within a minute change nothing.
+#[utoipa::path(
+    post,
+    path = "/internal/v1/gateway/mcp-servers/{server_id}/link-failures",
+    operation_id = "report_mcp_link_failure",
+    tag = "internal",
+    summary = "Report that an agent could not reach a server (gateway only)",
+    params(
+        ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
+        ("server_id" = Uuid, Path, description = "Server id"),
+    ),
+    request_body = LinkFailureReport,
+    responses(
+        (status = 204, description = "Recorded, or nothing to record"),
+        InternalWriteErrors,
+    ),
+    security(("service_token" = []))
+)]
+pub async fn link_failure(
+    State(state): State<AppState>,
+    org: ServiceOrgBinding,
+    ApiPath(server_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<LinkFailureReport>,
+) -> Result<StatusCode, ApiError> {
+    let org_id = org.org_id;
+    state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                let server = load_server(c, server_id, false).await?;
+                let enabled = server_on(&server);
+                if !enabled {
+                    return Ok::<_, ApiError>(());
+                }
+                let caller = caller_of(c, input.agent_id).await?;
+                let rules = eval_rules(c, &server).await?;
+                let now = OffsetDateTime::now_utc();
+                if !mcp_access::reachable_with(
+                    &caller,
+                    enabled,
+                    &server.default_access,
+                    &rules,
+                    now,
+                ) {
+                    return Ok(());
+                }
+                record_link(c, org_id, server_id, input.reason.slug()).await
+            })
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// How long after it was written the gateway may read a check: it reads it at once.

@@ -189,7 +189,6 @@ pub struct AppState {
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
     mcp_check: Option<Arc<dyn McpCheck>>,
-    mcp_check_every: std::time::Duration,
     ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
     ca_signer: Option<Arc<dyn crate::pki::CaSigner>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
@@ -224,7 +223,6 @@ impl AppState {
             seal_keys: None,
             share_rewrap: None,
             mcp_check: None,
-            mcp_check_every: crate::mcp_recheck::DEFAULT_EVERY,
             ca_keys: None,
             ca_signer: None,
             sync_runner: None,
@@ -435,17 +433,6 @@ impl AppState {
 
     pub fn mcp_check(&self) -> Option<&Arc<dyn McpCheck>> {
         self.mcp_check.as_ref()
-    }
-
-    /// How often each MCP server is checked (`LOCKSMITH_MCP_CHECK_MINUTES`), by the loop here or, where no loop
-    /// runs (a Lambda), by the passes a schedule starts.
-    pub fn with_mcp_check_every(mut self, every: std::time::Duration) -> Self {
-        self.mcp_check_every = every;
-        self
-    }
-
-    pub fn mcp_check_every(&self) -> std::time::Duration {
-        self.mcp_check_every
     }
 
     /// Where certificate authority keys are made (the core). Without one, making an authority answers `503`.

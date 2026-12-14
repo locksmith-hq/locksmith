@@ -17,6 +17,8 @@
 //! by the [`StaticToolPolicy`] of its own table.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -40,11 +42,25 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 pub const MAX_TOOLS_PER_REQUEST: usize = 500;
 /// Largest answer read.
 const MAX_RESPONSE: usize = 512 * 1024;
+/// A server's failure is reported at most this often per reason (the control plane keeps one a minute).
+pub const LINK_REPORT_EVERY: Duration = Duration::from_secs(30);
+/// The longest an agent's failed call waits for its report.
+pub const LINK_REPORT_TIMEOUT: Duration = Duration::from_secs(2);
 /// Most answers kept; past it the expired ones are dropped, then all of them.
 const MAX_ENTRIES: usize = 4096;
 
 fn path(server_id: Uuid) -> String {
     format!("internal/v1/gateway/mcp-servers/{server_id}/decisions")
+}
+
+fn link_path(server_id: Uuid) -> String {
+    format!("internal/v1/gateway/mcp-servers/{server_id}/link-failures")
+}
+
+#[derive(Serialize)]
+struct LinkFailure<'a> {
+    agent_id: Uuid,
+    reason: &'a str,
 }
 
 #[derive(Serialize)]
@@ -120,7 +136,10 @@ pub struct RulesToolPolicy {
     fallback: StaticToolPolicy,
     ttl: Duration,
     timeout: Duration,
+    link_timeout: Duration,
     cache: Mutex<HashMap<Key, (Instant, Decisions)>>,
+    /// When each (server, reason) was last reported.
+    reported: Mutex<HashMap<(Uuid, &'static str), Instant>>,
 }
 
 impl RulesToolPolicy {
@@ -142,7 +161,9 @@ impl RulesToolPolicy {
             fallback: StaticToolPolicy::new(&fixed),
             ttl: CACHE_TTL,
             timeout: TIMEOUT,
+            link_timeout: LINK_REPORT_TIMEOUT,
             cache: Mutex::new(HashMap::new()),
+            reported: Mutex::new(HashMap::new()),
         }
     }
 
@@ -212,6 +233,52 @@ impl RulesToolPolicy {
             tracing::warn!("mcp access rules answer unreadable");
             unavailable()
         })
+    }
+
+    /// Whether `(server, reason)` is due a report now; marks it reported.
+    fn due(&self, server: Uuid, reason: &'static str) -> bool {
+        let Ok(mut reported) = self.reported.lock() else {
+            return false;
+        };
+        let now = Instant::now();
+        if reported
+            .get(&(server, reason))
+            .is_some_and(|at| now.duration_since(*at) < LINK_REPORT_EVERY)
+        {
+            return false;
+        }
+        if reported.len() >= MAX_ENTRIES {
+            reported.retain(|_, at| now.duration_since(*at) < LINK_REPORT_EVERY);
+            if reported.len() >= MAX_ENTRIES {
+                reported.clear();
+            }
+        }
+        reported.insert((server, reason), now);
+        true
+    }
+
+    /// Tells the control plane that `agent` could not reach `server`. The control plane decides whether the agent
+    /// has access and alerts owners and admins; a failed report is logged (the status only) and dropped.
+    async fn report_link_failure(&self, server: Uuid, agent: Uuid, reason: &'static str) {
+        if !self.due(server, reason) {
+            return;
+        }
+        let Ok(body) = serde_json::to_vec(&LinkFailure {
+            agent_id: agent,
+            reason,
+        }) else {
+            return;
+        };
+        let path = link_path(server);
+        let call = self
+            .control_plane
+            .internal_post_json(&path, body, MAX_RESPONSE);
+        match tokio::time::timeout(self.link_timeout, call).await {
+            Ok(Ok((status, _))) if (200..300).contains(&status) => {}
+            Ok(Ok((status, _))) => tracing::warn!(status, "mcp link failure report refused"),
+            Ok(Err(e)) => tracing::warn!(error = ?e, "mcp link failure not reported"),
+            Err(_) => tracing::warn!("mcp link failure report timed out"),
+        }
     }
 
     async fn decide_by_rules(
@@ -311,6 +378,28 @@ impl ToolPolicy for RulesToolPolicy {
             Some(server) => Box::pin(self.decide_by_rules(server, query)),
             None => self.fallback.decide_detailed(query),
         }
+    }
+
+    fn link_failed<'a>(
+        &'a self,
+        org: &'a str,
+        agent: &'a str,
+        upstream: &'a str,
+        reason: &'static str,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            // Only an org server the rules decide, for this client's org, and a known agent.
+            let Some(server) = self.servers.get(upstream).copied() else {
+                return;
+            };
+            if org != self.control_plane.org_id().to_string() {
+                return;
+            }
+            let Ok(agent) = agent.parse::<Uuid>() else {
+                return;
+            };
+            self.report_link_failure(server, agent, reason).await;
+        })
     }
 }
 

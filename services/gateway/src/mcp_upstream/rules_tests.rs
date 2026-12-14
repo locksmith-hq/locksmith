@@ -454,3 +454,105 @@ async fn a_changed_answer_replaces_the_cached_one_after_the_ttl() {
         Some(RULE.to_string().as_str())
     );
 }
+
+#[tokio::test]
+async fn a_failed_link_is_reported_once_per_reason_and_only_for_an_org_server() {
+    let cp = MockServer::start().await;
+    let link = format!("/internal/v1/gateway/mcp-servers/{SERVER}/link-failures");
+    Mock::given(method("POST"))
+        .and(path(link.clone()))
+        .and(header(ORG_HEADER, ORG.to_string().as_str()))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("linear"), fixed("files")]);
+    let (org, agent) = (ORG.to_string(), AGENT.to_string());
+
+    policy
+        .link_failed(&org, &agent, "linear", "upstream_unreachable")
+        .await;
+    // The same reason again soon is not sent; another reason is.
+    policy
+        .link_failed(&org, &agent, "linear", "upstream_unreachable")
+        .await;
+    policy
+        .link_failed(&org, &agent, "linear", "upstream_timeout")
+        .await;
+    // A config-file upstream, another org and a bad agent send nothing.
+    policy
+        .link_failed(&org, &agent, "files", "upstream_unreachable")
+        .await;
+    policy
+        .link_failed(
+            &Uuid::from_u128(9).to_string(),
+            &agent,
+            "linear",
+            "upstream_oauth_required",
+        )
+        .await;
+    policy
+        .link_failed(&org, "not-an-agent", "linear", "upstream_unauthorized")
+        .await;
+
+    let sent: Vec<Value> = cp
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == link)
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect();
+    assert_eq!(
+        sent,
+        vec![
+            json!({ "agent_id": AGENT, "reason": "upstream_unreachable" }),
+            json!({ "agent_id": AGENT, "reason": "upstream_timeout" }),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_control_plane_that_does_not_answer_holds_a_report_for_two_seconds_at_most() {
+    let cp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(204).set_delay(Duration::from_secs(30)))
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("linear")]);
+    let started = std::time::Instant::now();
+    policy
+        .link_failed(
+            &ORG.to_string(),
+            &AGENT.to_string(),
+            "linear",
+            "upstream_unreachable",
+        )
+        .await;
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn only_a_server_that_is_down_or_refuses_the_gateway_is_a_failed_link() {
+    use crate::mcp_upstream::hop::HopError;
+    use crate::mcp_upstream::link_failure;
+    for e in [
+        HopError::Unreachable,
+        HopError::Timeout,
+        HopError::Unauthorized,
+        HopError::OauthRequired,
+        HopError::DeniedAddress,
+    ] {
+        assert_eq!(link_failure(e), Some(e.slug()));
+    }
+    for e in [
+        HopError::Denied,
+        HopError::SecretUnavailable,
+        HopError::SecretUnusable,
+        HopError::Upstream,
+        HopError::Unsupported,
+        HopError::RedactionFailed,
+        HopError::Internal,
+    ] {
+        assert_eq!(link_failure(e), None, "{e:?}");
+    }
+}

@@ -185,10 +185,7 @@ function Issues({
 /** The server's status, with when it was last checked and what went wrong on hover. */
 function StatusPill({ server }: { server: McpServer }) {
   const [label, tone] = STATUS[server.status];
-  // Locksmith checks servers that are on by itself, so the time can be recent even when no agent called it.
-  const when = server.checked_at
-    ? `Checked ${ago(secs(server.checked_at))} (Locksmith checks it on a schedule)`
-    : "Never checked";
+  const when = server.checked_at ? `Checked ${ago(secs(server.checked_at))}` : "Never checked";
   const base = server.check_problem ? `${when}: ${server.check_problem}` : when;
   const title = server.disconnected_at ? `${disconnectedSince(server.disconnected_at)} ${base}` : base;
   return (

@@ -72,7 +72,7 @@ pub enum Kind {
     CertificateExpiring,
     /// An MCP server stopped working and someone must fix it (the ledger's `mcp.server_needs_attention`). Owners and
     /// admins are told. The payload names the server (`object_name`) and why (`reason`: `secret_deleted`, or
-    /// `disconnected` when two scheduled checks in a row failed).
+    /// `disconnected` when an agent with access or a check could not reach it).
     #[serde(rename = "mcp.server_needs_attention")]
     McpServerNeedsAttention,
     /// A disconnected MCP server answers again (the ledger's `mcp.server_reconnected`). Owners and admins are told in

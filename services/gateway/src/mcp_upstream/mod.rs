@@ -338,16 +338,40 @@ impl UpstreamMcp {
             .ok_or_else(|| McpError::invalid_request("unauthenticated", None))
     }
 
-    /// The current catalogue: cached for at most `MAX_CACHE_TTL`; an error is never cached.
+    /// The current catalogue: cached for at most `MAX_CACHE_TTL`; an error is never cached. A server that cannot be
+    /// reached is reported ([`Self::link_failed`]).
     async fn catalogue(&self, agent: AgentIdentity) -> Result<Arc<Catalogue>, McpError> {
-        self.catalogue
+        let fetched = self
+            .catalogue
             .get_or_fetch(|| async {
                 catalogue::fetch(&self.deps(), &self.upstream, agent)
                     .await
                     .map(Arc::new)
             })
-            .await
-            .map_err(Self::hop_error)
+            .await;
+        match fetched {
+            Ok(c) => Ok(c),
+            Err(e) => {
+                self.link_failed(agent, e).await;
+                Err(Self::hop_error(e))
+            }
+        }
+    }
+
+    /// Tells the policy that the agent, which passed this upstream's gate, could not reach it, when `e` says the
+    /// server is down or refuses the gateway; one tool's error, a missing secret and the gateway's own faults are not
+    /// reported. For an org's server the control plane disconnects it and alerts its owners and admins.
+    async fn link_failed(&self, agent: AgentIdentity, e: hop::HopError) {
+        if let Some(reason) = link_failure(e) {
+            self.policy
+                .link_failed(
+                    &agent.org_id.to_string(),
+                    &agent.agent_id.to_string(),
+                    &self.upstream.name,
+                    reason,
+                )
+                .await;
+        }
     }
 
     /// The policy's decision for every catalogue tool; a tool it does not name is hidden. An
@@ -512,7 +536,31 @@ impl ServerHandler for UpstreamMcp {
         audit
             .finish(&tool, attempt, result.as_ref().map(|_| ()).map_err(|e| *e))
             .await;
+        if let Err(e) = &result {
+            self.link_failed(agent, *e).await;
+        }
         Ok(CallToolResponse::Complete(result.map_err(Self::hop_error)?))
+    }
+}
+
+/// The slug the control plane takes for a hop error that says the server is down or refuses the gateway, else
+/// `None`: `upstream_error` is also one tool's error, and a missing or unusable secret, a redaction and the gateway's
+/// own faults are not the server's.
+pub(crate) fn link_failure(e: hop::HopError) -> Option<&'static str> {
+    use hop::HopError;
+    match e {
+        HopError::Unreachable
+        | HopError::Timeout
+        | HopError::Unauthorized
+        | HopError::OauthRequired
+        | HopError::DeniedAddress => Some(e.slug()),
+        HopError::Denied
+        | HopError::SecretUnavailable
+        | HopError::SecretUnusable
+        | HopError::Upstream
+        | HopError::Unsupported
+        | HopError::RedactionFailed
+        | HopError::Internal => None,
     }
 }
 

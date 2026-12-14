@@ -3665,6 +3665,35 @@
         ],
         "type": "object"
       },
+      "LinkFailure": {
+        "description": "Why an agent could not reach a server: the gateway's reasons that say the server is down or refuses the gateway,\nnever one tool's error.",
+        "enum": [
+          "upstream_unreachable",
+          "upstream_timeout",
+          "upstream_unauthorized",
+          "upstream_oauth_required",
+          "denied_address"
+        ],
+        "type": "string"
+      },
+      "LinkFailureReport": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "description": "The agent whose call or tool list failed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/LinkFailure"
+          }
+        },
+        "required": [
+          "agent_id",
+          "reason"
+        ],
+        "type": "object"
+      },
       "LoginMethod": {
         "description": "How the user signed in, for display.",
         "properties": {
@@ -4298,7 +4327,7 @@
             ]
           },
           "checked_at": {
-            "description": "When the gateway last checked it (Connect, Check now, the scheduled re-check, or an agent listing its tools).",
+            "description": "When the gateway last checked it (Connect, Check now, the daily re-check, an agent listing its tools, or an\nagent that could not reach it).",
             "format": "date-time",
             "type": [
               "string",
@@ -4324,7 +4353,7 @@
             "description": "What agents get on a tool no exception covers, by kind of agent and tool risk. Exceptions (the server's rules)\nare absolute: changing a default never changes what an exception gives."
           },
           "disconnected_at": {
-            "description": "When the server became disconnected: the second failed check in a row. `null` while it works, after one\nfailure, and when its secret is gone. Owners and admins were told at that time.",
+            "description": "When the server became disconnected: the first failed check, or the first agent with access that could not\nreach it, after it last worked. `null` while it works and when its secret is gone. Owners and admins are told\nat that time.",
             "format": "date-time",
             "type": [
               "string",
@@ -11817,6 +11846,127 @@
           }
         ],
         "summary": "Decide an agent's access to a server's tools (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/gateway/mcp-servers/{server_id}/link-failures": {
+      "post": {
+        "operationId": "report_mcp_link_failure",
+        "parameters": [
+          {
+            "description": "The agent's org (the token's `org`)",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkFailureReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Recorded, or nothing to record"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Report that an agent could not reach a server (gateway only)",
         "tags": [
           "internal"
         ]

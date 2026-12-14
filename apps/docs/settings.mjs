@@ -352,13 +352,6 @@ export const settings = [
       "`1`: once a day the server reads the public list of servers in the official MCP Registry, and keeps the remote ones for Smith MCP's directory, with their logos. The requests are anonymous `GET`s that send nothing about the install. `0` turns it off; the directory then shows Locksmith's curated servers only.",
   },
   {
-    name: "LOCKSMITH_MCP_CHECK_MINUTES",
-    group: "server",
-    default: "`15`",
-    meaning:
-      "Minutes between the scheduled checks of each MCP server that is on, 5 to 1440. A check reaches the server, signs in and lists its tools, so the console shows a broken server before an agent calls it. A failed check is tried again two minutes later; when that fails too, the server is disconnected and owners and admins are told in the inbox and by email, and told again when it answers.",
-  },
-  {
     name: "LOCKSMITH_SECURITY_HOOK_SEED",
     group: "server",
     default: "unset: batches unsigned",

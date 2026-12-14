@@ -232,6 +232,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/gateway/mcp-servers/{server_id}/link-failures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report that an agent could not reach a server (gateway only) */
+        post: operations["report_mcp_link_failure"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/gateway/org-bindings": {
         parameters: {
             query?: never;
@@ -4517,6 +4534,20 @@ export interface components {
             /** Format: int64 */
             workload_identities: number | null;
         };
+        /**
+         * @description Why an agent could not reach a server: the gateway's reasons that say the server is down or refuses the gateway,
+         *     never one tool's error.
+         * @enum {string}
+         */
+        LinkFailure: "upstream_unreachable" | "upstream_timeout" | "upstream_unauthorized" | "upstream_oauth_required" | "denied_address";
+        LinkFailureReport: {
+            /**
+             * Format: uuid
+             * @description The agent whose call or tool list failed.
+             */
+            agent_id: string;
+            reason: components["schemas"]["LinkFailure"];
+        };
         /** @description How the user signed in, for display. */
         LoginMethod: {
             /**
@@ -4727,7 +4758,8 @@ export interface components {
             check_problem: string | null;
             /**
              * Format: date-time
-             * @description When the gateway last checked it (Connect, Check now, the scheduled re-check, or an agent listing its tools).
+             * @description When the gateway last checked it (Connect, Check now, the daily re-check, an agent listing its tools, or an
+             *     agent that could not reach it).
              */
             checked_at: string | null;
             /** Format: date-time */
@@ -4745,8 +4777,9 @@ export interface components {
             default_access: components["schemas"]["McpDefaultAccess"];
             /**
              * Format: date-time
-             * @description When the server became disconnected: the second failed check in a row. `null` while it works, after one
-             *     failure, and when its secret is gone. Owners and admins were told at that time.
+             * @description When the server became disconnected: the first failed check, or the first agent with access that could not
+             *     reach it, after it last worked. `null` while it works and when its secret is gone. Owners and admins are told
+             *     at that time.
              */
             disconnected_at: string | null;
             display_name: string;
@@ -7739,6 +7772,97 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DecisionsAnswer"];
                 };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    report_mcp_link_failure: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkFailureReport"];
+            };
+        };
+        responses: {
+            /** @description Recorded, or nothing to record */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {

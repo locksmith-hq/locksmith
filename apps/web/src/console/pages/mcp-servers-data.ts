@@ -978,7 +978,7 @@ export interface ServerIssue {
   fixLabel: string;
 }
 
-/** "Disconnected since Dec 14, 2026, 9:05 AM.", in the viewer's time zone: two scheduled checks in a row failed. */
+/** "Disconnected since Dec 14, 2026, 9:05 AM.", in the viewer's time zone: an agent with access or a check failed. */
 export const disconnectedSince = (iso: string) => `Disconnected since ${localDateTime(iso)}.`;
 
 /** An API detail as a sentence: capital first letter, full stop. */

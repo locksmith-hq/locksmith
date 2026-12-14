@@ -1,16 +1,17 @@
--- A broken MCP server shows before anyone calls it (owner request 2026-12-14): servers are checked on a schedule,
--- every 15 minutes by default (LOCKSMITH_MCP_CHECK_MINUTES) instead of once a day, and a server that fails two
--- checks in a row is disconnected: owners and admins are told, and told again when it works.
+-- An MCP server that stops answering is reported at once (owner decisions 2026-12-14): no scheduled checks. The
+-- moment an agent that has access to a server cannot reach it, the gateway tells the control plane, the server is
+-- disconnected and its owners and admins are told in the inbox and by email. Check now in the console, a saved
+-- change and an agent's working tool list update it too, and the first answer that works ends the disconnect.
 --
--- `check_failures` counts the failed checks since the last one that worked. `disconnected_at` is when the second
--- failure in a row made the server disconnected; it clears when a check, a new credential or an agent's tool list
--- works again. The trigger keeps both in step with `check_outcome` and `checked_at`, whoever writes them, so no
--- writer can leave a stale streak. A server whose secret is gone (`secret_unavailable`) is not called disconnected:
--- deleting the secret already told owners and admins (migration 0094).
+-- `disconnected_at` is when a failed check or agent call disconnected a server that worked; it clears when a check,
+-- a new credential or an agent's tool list works again. The trigger keeps it in step with `check_outcome` and
+-- `checked_at`, whoever writes them, so no writer can leave it stale. A server whose secret is gone
+-- (`secret_unavailable`) is not called disconnected: deleting the secret already told owners and admins (migration
+-- 0094).
 --
 -- `disconnect_alerted_at` is when owners and admins were last told this server disconnected. A server that keeps
 -- dropping out is told about at most once every six hours (`audit::mcp_server_link_changed`), and its reconnect only
--- when that disconnect was told, so a flapping server does not send an urgent email every half hour.
+-- when that disconnect was told, so a flapping server does not send an urgent email every few minutes.
 --
 -- `mcp.server_reconnected` is the ledger kind written when a disconnected server works again. It reaches owners and
 -- admins in the inbox by default (no email: the fix is done). Replaces the defaults function from 0094, keeping
@@ -19,11 +20,10 @@
 SET LOCAL ROLE locksmith_owner;
 
 ALTER TABLE mcp_servers
-    ADD COLUMN check_failures  smallint    NOT NULL DEFAULT 0 CHECK (check_failures >= 0),
     ADD COLUMN disconnected_at timestamptz,
     ADD COLUMN disconnect_alerted_at timestamptz;
 
-CREATE FUNCTION mcp_server_check_streak() RETURNS trigger
+CREATE FUNCTION mcp_server_link() RETURNS trigger
     LANGUAGE plpgsql SECURITY INVOKER
     SET search_path = public, pg_temp
     AS $$
@@ -33,35 +33,17 @@ BEGIN
         RETURN NEW;
     END IF;
     IF NEW.check_outcome = 'ok' OR NEW.check_outcome IS NULL THEN
-        NEW.check_failures := 0;
         NEW.disconnected_at := NULL;
-    ELSIF NEW.checked_at IS NOT NULL AND (OLD.checked_at IS NULL OR NEW.checked_at > OLD.checked_at) THEN
-        -- A newer failed check (a timestamp moved back is a repair, not a check). Capped so a server that stays
-        -- down for years never overflows.
-        NEW.check_failures := least(OLD.check_failures + 1, 10000);
-        IF NEW.check_failures >= 2 AND OLD.disconnected_at IS NULL
-           AND NEW.check_outcome <> 'secret_unavailable' THEN
-            NEW.disconnected_at := now();
-        END IF;
+    ELSIF NEW.checked_at IS NOT NULL AND (OLD.checked_at IS NULL OR NEW.checked_at > OLD.checked_at)
+          AND OLD.disconnected_at IS NULL AND NEW.check_outcome <> 'secret_unavailable' THEN
+        -- A newer failure (a timestamp moved back is a repair, not a check).
+        NEW.disconnected_at := now();
     END IF;
     RETURN NEW;
 END
 $$;
-CREATE TRIGGER mcp_server_check_streak BEFORE UPDATE OF check_outcome, checked_at ON mcp_servers
-    FOR EACH ROW EXECUTE FUNCTION mcp_server_check_streak();
-
--- A new server, or one turned back on, is due at once: the pass finds when each of its servers is next due.
-CREATE OR REPLACE FUNCTION mcp_server_check_enqueue() RETURNS trigger
-    LANGUAGE plpgsql SECURITY INVOKER
-    SET search_path = public, pg_temp
-    AS $$
-BEGIN
-    INSERT INTO mcp_server_check_jobs AS j (org_id, due_at)
-        VALUES (NEW.org_id, now())
-        ON CONFLICT (org_id) DO UPDATE SET due_at = least(coalesce(j.due_at, now()), now());
-    RETURN NULL;
-END
-$$;
+CREATE TRIGGER mcp_server_link BEFORE UPDATE OF check_outcome, checked_at ON mcp_servers
+    FOR EACH ROW EXECUTE FUNCTION mcp_server_link();
 
 CREATE OR REPLACE FUNCTION notification_defaults_for_org() RETURNS trigger
     LANGUAGE plpgsql SECURITY INVOKER
@@ -97,5 +79,3 @@ INSERT INTO notification_rules (org_id, kind, channel, audience, enabled)
     FROM orgs o
     CROSS JOIN (VALUES ('inbox'), ('email'), ('slack')) AS c (channel)
     ON CONFLICT (org_id, kind, channel) DO NOTHING;
--- Orgs queued a day ahead under the daily re-check are due now, so the new interval starts at once.
-UPDATE mcp_server_check_jobs SET due_at = now() WHERE due_at IS NOT NULL;

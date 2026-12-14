@@ -119,7 +119,7 @@
   .doc-prose h3 { margin: 32px 0 8px; font-size: 19px; font-weight: 600; line-height: 1.35; }
   .doc-prose h4 { margin: 24px 0 8px; font-size: 16px; font-weight: 600; }
   .doc-prose .doc-heading-link { color: inherit; text-decoration: none; }
-  .doc-heading-link::after { content: "#"; }
+  .doc-heading-link::after { content: "#"; content: "#" / ""; }
   .doc-heading-link::after, .doc-anchor { margin-left: 8px; color: var(--brand-text); text-decoration: none; opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
   .doc-heading-link:hover::after, .doc-heading-link:focus-visible::after, :is(h2, h3, h4):hover > .doc-anchor, .doc-anchor:focus-visible { opacity: 1; }
   @media (hover: none) { .doc-heading-link::after, .doc-anchor { opacity: 1; } }

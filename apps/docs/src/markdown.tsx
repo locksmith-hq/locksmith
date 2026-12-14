@@ -35,7 +35,7 @@ function markedFor(file: string) {
               `<tr>${r.map((c, i) => `<td>${i ? breakable(this.parser.parseInline(c.tokens)) : this.parser.parseInline(c.tokens)}</td>`).join("")}</tr>`,
           )
           .join("");
-        const name = token.header.map((c) => c.text).join(", ");
+        const name = token.header.map((c) => plain(c.text)).join(", ");
         return `<div class="doc-table" tabindex="0" role="region" aria-label="Table: ${escape(name)}"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
       },
       code({ text, lang }) {

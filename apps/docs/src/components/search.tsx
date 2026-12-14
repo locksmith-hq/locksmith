@@ -78,7 +78,11 @@ export function Search() {
       </Button>
       <CommandDialog
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={(o) => {
+          setOpen(o);
+          // The next open tries the index again instead of showing an old failure.
+          if (!o) setFailed(false);
+        }}
         title="Search the docs"
         description="Type to search page titles, headings and text."
         className="sm:max-w-xl max-sm:top-3 max-sm:translate-y-0"

@@ -81,7 +81,7 @@ test("a code block copies its code", async ({ page, context }) => {
 
 test("code tabs switch, and the choice is kept for the next page", async ({ page }) => {
   await page.goto("/get-started/install-the-cli/");
-  const tabs = page.getByRole("tablist", { name: "Choose one" });
+  const tabs = page.getByRole("tablist", { name: "Show this code for" });
   await tabs.getByRole("tab", { name: "Linux (Arm)" }).click();
   await expect(page.getByRole("tabpanel")).toContainText("smith-aarch64-unknown-linux-gnu");
   await page.reload();
@@ -108,7 +108,7 @@ test("the theme toggle switches light and dark, and stays chosen", async ({ page
 test("an address with no page answers 404 with the not-found page", async ({ page }) => {
   const res = await page.goto("/no/such/page/");
   expect(res?.status()).toBe(404);
-  await expect(page.getByRole("heading", { level: 1, name: "This page does not exist" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "Self-hosting" }).click();
   await expect(page).toHaveURL(/\/self-hosting\/$/);
 });
@@ -149,7 +149,7 @@ test.describe("on a phone", () => {
   test("the menu opens the sections and the section's pages", async ({ page }) => {
     await page.goto("/secrets/share-links/");
     await expect(page.getByRole("complementary", { name: "Pages in this section" })).toBeHidden();
-    await page.getByRole("button", { name: "Open the menu" }).click();
+    await page.getByRole("button", { name: "Open navigation" }).click();
     const menu = page.getByRole("dialog");
     await menu.getByRole("link", { name: "Run with secrets" }).click();
     await expect(page).toHaveURL(/\/secrets\/run-with-secrets\/$/);

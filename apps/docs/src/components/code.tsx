@@ -22,12 +22,12 @@ export function Code({ code, language, title }: { code: string; language: string
         <CodeBlockHeader>
           <CodeBlockTitle>{label}</CodeBlockTitle>
           <CodeBlockActions>
-            <CodeBlockCopyButton value={code} aria-label={`Copy ${label} code`} />
+            <CodeBlockCopyButton value={code} />
           </CodeBlockActions>
         </CodeBlockHeader>
       ) : (
         <CodeBlockActions>
-          <CodeBlockCopyButton value={code} aria-label="Copy code" />
+          <CodeBlockCopyButton value={code} />
         </CodeBlockActions>
       )}
       <CodeBlockContent language={lang || undefined}>{code}</CodeBlockContent>

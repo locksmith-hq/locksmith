@@ -1,5 +1,4 @@
 // The hero's picture: the Locksmith vault mark made of points (Particles.tsx), scattering over the whole hero, as large as the screen
-import { useStill } from "./motion";
 // allows. Two pieces of the product stand in a row
 // under it, the agent's terminal and the ledger entry the call leaves, and change every 5.2 s (Git, an HTTP API,
 // AWS). Joining the waiting list leaves the mark open. The mark rests under reduced motion and off screen; the pieces
@@ -7,7 +6,7 @@ import { useStill } from "./motion";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CSSProperties } from "react";
-import { useInView } from "motion/react";
+import { useInView, useReducedMotion } from "motion/react";
 import { Card, CardContent } from "@locksmith-hq/ui/card";
 import { Timeline } from "@locksmith-hq/ui/timeline";
 import { AgentLogo } from "./Agents";
@@ -20,7 +19,7 @@ export function Collage({ unlocked = false }: { unlocked?: boolean }) {
   const [host, setHost] = useState<HTMLElement | null>(null);
   useEffect(() => setHost(root.current?.closest("section") ?? null), []);
   const seen = useInView(root, { amount: 0.3 });
-  const still = useStill();
+  const still = useReducedMotion();
   const [wide, setWide] = useState(false);
   const [at, setAt] = useState(0);
 

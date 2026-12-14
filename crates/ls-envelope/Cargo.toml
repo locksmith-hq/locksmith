@@ -41,7 +41,7 @@ ml-dsa = { version = "0.1.2", default-features = false, features = ["zeroize"] }
 
 [dev-dependencies]
 # Fixed-nonce known-answer path only. As a dev-dependency it cannot reach a production build.
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 hex = "0.4"
 proptest = { workspace = true }
 serde = { workspace = true }

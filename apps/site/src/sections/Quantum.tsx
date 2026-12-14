@@ -1,5 +1,9 @@
+import { useRef, useState } from "react";
+import { useInView, useReducedMotion } from "motion/react";
 import type { CSSProperties } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Pause, Play } from "lucide-react";
+import { Button } from "@locksmith-hq/ui/button";
+import { Mark } from "@locksmith-hq/ui/mark";
 import { QUANTUM } from "../content";
 
 // A field of particles that flicker in and out, like states that are there and not there. Positions come from a
@@ -11,14 +15,19 @@ const seeded = (n: number) => {
 const rnd = seeded(7);
 const DOTS = Array.from({ length: 72 }, () => ({ x: rnd() * 600, y: rnd() * 600, r: 0.8 + rnd() * 1.8, d: rnd() * 6 }));
 
-// Three orbits around the lock, at 0, 60 and 120 degrees, each carrying a pair of particles on opposite sides:
+// Three orbits around the Locksmith mark, at 0, 60 and 120 degrees, each carrying a pair of particles on opposite sides:
 // one post-quantum (brand), one classical (violet). Two locks on every key.
 const ORBITS = [0, 60, 120];
 const ORBIT = "M 80 300 A 220 84 0 1 1 520 300 A 220 84 0 1 1 80 300";
 
 function Field() {
   return (
-    <svg className="pq-field" viewBox="0 0 600 600" role="img" aria-label="A lock at the centre of three orbits">
+    <svg
+      className="pq-field"
+      viewBox="0 0 600 600"
+      role="img"
+      aria-label="The Locksmith mark at the centre of three orbits"
+    >
       <defs>
         <radialGradient id="pq-core" cx="50%" cy="50%" r="50%">
           <stop offset="0%" stopColor="var(--brand)" stopOpacity="0.55" />
@@ -58,30 +67,29 @@ function Field() {
           ))}
         </g>
       ))}
-      <g className="pq-lock" transform="translate(300 300)">
-        <circle r="54" />
-        <path d="M -18 -6 V -18 A 18 18 0 0 1 18 -18 V -6" className="pq-shackle" />
-        <rect x="-26" y="-6" width="52" height="40" rx="8" />
-        <circle cy="10" r="6" className="pq-hole" />
-        <rect x="-2.5" y="12" width="5" height="12" rx="2" className="pq-hole" />
-      </g>
+      <circle className="pq-plate" cx="300" cy="300" r="58" />
+      <Mark size={92} x={254} y={254} className="pq-vault" />
     </svg>
   );
 }
 
-// Post-quantum: the promise on the left with three short reasons, the lock in its orbits on the right.
+// Post-quantum: the promise on the left with three short reasons, the mark in its orbits on the right.
 export function Quantum() {
+  const [paused, setPaused] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+  const seen = useInView(stage, { amount: 0.2 });
+  const still = useReducedMotion();
   return (
     <section id="quantum" className="ground-surface pq" aria-labelledby="quantum-h">
       <div className="wrap cols pq-cols">
         <div className="side pq-words">
+          <h2 id="quantum-h">{QUANTUM.title}</h2>
+          <p className="pq-lead">{QUANTUM.lead}</p>
           <p className="pq-kicker">
             {QUANTUM.algs.map((a) => (
               <code key={a}>{a}</code>
             ))}
           </p>
-          <h2 id="quantum-h">{QUANTUM.title}</h2>
-          <p className="pq-lead">{QUANTUM.lead}</p>
           <dl className="pq-points">
             {QUANTUM.points.map((x) => (
               <div key={x.name}>
@@ -101,8 +109,19 @@ export function Quantum() {
             ))}
           </p>
         </div>
-        <div className="main pq-stage">
+        <div className="main pq-stage" ref={stage} data-paused={paused || !seen || undefined}>
           <Field />
+          {still ? null : (
+            <Button
+              variant="outline"
+              size="icon-sm"
+              className="panel-pause"
+              aria-label={paused ? "Play the animation" : "Pause the animation"}
+              onClick={() => setPaused(!paused)}
+            >
+              {paused ? <Play /> : <Pause />}
+            </Button>
+          )}
         </div>
       </div>
     </section>

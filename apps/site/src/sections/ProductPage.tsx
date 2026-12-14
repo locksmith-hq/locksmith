@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
+import { useInView, useReducedMotion } from "motion/react";
 import type { CSSProperties, ReactNode } from "react";
 import {
   AppWindow,
   ArrowRight,
   Braces,
+  Pause,
+  Play,
   LayoutDashboard,
   Plug,
   Puzzle,
@@ -18,13 +21,15 @@ import { Mark } from "@locksmith-hq/ui/mark";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { AgentLogo } from "../Agents";
 import { ACTION, AGENTS, PRODUCT_PAGES, PRODUCTS } from "../content";
-import { Frame } from "./Frame";
-import { Leak } from "./Leak";
-import { Mcp } from "./Mcp";
-import { Platform } from "./Platform";
 import { Products } from "./Products";
-import { Secrets } from "./Secrets";
-import { Ways } from "./Ways";
+
+// Each page loads only the home sections it shows, so a page without the relay never downloads it.
+const Frame = lazy(() => import("./Frame").then((m) => ({ default: m.Frame })));
+const Leak = lazy(() => import("./Leak").then((m) => ({ default: m.Leak })));
+const Mcp = lazy(() => import("./Mcp").then((m) => ({ default: m.Mcp })));
+const Platform = lazy(() => import("./Platform").then((m) => ({ default: m.Platform })));
+const Secrets = lazy(() => import("./Secrets").then((m) => ({ default: m.Secrets })));
+const Ways = lazy(() => import("./Ways").then((m) => ({ default: m.Ways })));
 
 // The ids are the keys of the pages' own content; content.ts keeps the two lists in step.
 type Id = keyof typeof PRODUCT_PAGES.points;
@@ -62,27 +67,45 @@ const INNER = rose(8, 9, 92, 22);
 // out from it, and the product's own sign on a plate at its corner. The mark plays its one motion on a loop.
 function Emblem({ id }: { id: Id }) {
   const Icon = ICON[id];
+  const root = useRef<HTMLDivElement>(null);
+  const seen = useInView(root, { amount: 0.3 });
+  const still = useReducedMotion();
+  const [paused, setPaused] = useState(false);
+  const run = seen && !still && !paused;
   return (
-    <div className="emblem" aria-hidden="true">
-      <svg className="emblem-rose" viewBox="-200 -200 400 400">
-        <g className="emblem-turn">
-          {OUTER.map((d) => (
-            <path key={d} d={d} />
-          ))}
-        </g>
-        <g className="emblem-turn" data-back>
-          {INNER.map((d) => (
-            <path key={d} d={d} />
-          ))}
-        </g>
-      </svg>
-      <span className="emblem-pulse" />
-      <span className="emblem-plate">
-        <Mark size={200} animated />
-      </span>
-      <span className="emblem-sign">
-        <Icon />
-      </span>
+    <div className="emblem-wrap" ref={root}>
+      <div className="emblem" aria-hidden="true" data-paused={!run || undefined}>
+        <svg className="emblem-rose" viewBox="-200 -200 400 400">
+          <g className="emblem-turn">
+            {OUTER.map((d) => (
+              <path key={d} d={d} />
+            ))}
+          </g>
+          <g className="emblem-turn" data-back>
+            {INNER.map((d) => (
+              <path key={d} d={d} />
+            ))}
+          </g>
+        </svg>
+        <span className="emblem-pulse" />
+        <span className="emblem-plate">
+          <Mark size={200} animated={run} />
+        </span>
+        <span className="emblem-sign">
+          <Icon />
+        </span>
+      </div>
+      {still ? null : (
+        <Button
+          variant="outline"
+          size="icon-sm"
+          className="panel-pause"
+          aria-label={paused ? "Play the animation" : "Pause the animation"}
+          onClick={() => setPaused(!paused)}
+        >
+          {paused ? <Play /> : <Pause />}
+        </Button>
+      )}
     </div>
   );
 }
@@ -272,7 +295,7 @@ export function ProductPage({ id }: { id: string }) {
   return (
     <>
       <ProductHero p={p} />
-      {SHOWS[p.id]()}
+      <Suspense fallback={null}>{SHOWS[p.id]()}</Suspense>
       <section id="more" aria-labelledby="more-h">
         <div className="wrap">
           <div className="head">

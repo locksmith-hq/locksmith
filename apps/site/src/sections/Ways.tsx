@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
-import { useReducedMotion } from "motion/react";
+import { useInView, useReducedMotion } from "motion/react";
 import { Button } from "@locksmith-hq/ui/button";
 import { Facts } from "@locksmith-hq/ui/facts";
 import { RelayPath } from "@locksmith-hq/ui/relay-path";
@@ -14,6 +14,8 @@ export function Ways() {
   const still = useReducedMotion();
   const [at, setAt] = useState(0);
   const [paused, setPaused] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+  const seen = useInView(stage, { amount: 0.2 });
   const way = WAYS.items[at]!;
   return (
     <section id="ways" aria-labelledby="ways-h">
@@ -37,8 +39,14 @@ export function Ways() {
             </li>
           ))}
         </ol>
-        <div className="panel ways-stage" data-ui>
-          <RelayPath key={at} service={way.service} request={way.request} paused={paused} className="ways-path" />
+        <div className="panel ways-stage" data-ui ref={stage}>
+          <RelayPath
+            key={at}
+            service={way.service}
+            request={way.request}
+            paused={paused || !seen}
+            className="ways-path"
+          />
           <div className="ways-foot">
             <Facts
               items={[
@@ -50,7 +58,7 @@ export function Ways() {
               <Button
                 variant="outline"
                 size="icon-sm"
-                aria-label={paused ? "Play the picture" : "Pause the picture"}
+                aria-label={paused ? "Play the animation" : "Pause the animation"}
                 onClick={() => setPaused(!paused)}
               >
                 {paused ? <Play /> : <Pause />}

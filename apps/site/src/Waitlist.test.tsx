@@ -27,7 +27,7 @@ async function submit(answer: unknown, status = 200) {
 it("asks to check the inbox when a confirmation email is on its way", async () => {
   await submit({ ok: true, confirm: true });
   expect(await screen.findByText("Check your inbox.")).toBeVisible();
-  expect(screen.getByText(/We sent a link to dana@example.com/)).toBeVisible();
+  expect(screen.getByText(/We sent a confirmation link to dana@example.com/)).toBeVisible();
 });
 
 it("says the email is on the list when no confirmation is sent", async () => {
@@ -37,6 +37,6 @@ it("says the email is on the list when no confirmation is sent", async () => {
 
 it("shows what went wrong and keeps the form", async () => {
   await submit({ error: "busy" }, 429);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Too many tries");
+  expect(await screen.findByRole("status")).toHaveTextContent("Too many tries");
   expect(screen.getByLabelText("Email address")).toBeVisible();
 });

@@ -1,6 +1,6 @@
 // The waiting list form, shown in the hero and again at the close. Both copies share one answer: join in one and
 // the other shows the confirmation too.
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
 import { Input } from "@locksmith-hq/ui/input";
@@ -11,6 +11,16 @@ import { ACTION, HERO } from "./content";
 import { join, MESSAGES } from "./join";
 
 /** Who joined, and whether they still have to confirm from their inbox. */
+/** The mark on the joined note: it mounts locked and opens a frame later, so the bolts are seen drawing back. */
+function OpeningMark() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const f = requestAnimationFrame(() => setOpen(true));
+    return () => cancelAnimationFrame(f);
+  }, []);
+  return <Mark small size={34} open={open} />;
+}
+
 export interface Joined {
   email: string;
   check: boolean;
@@ -32,21 +42,25 @@ export function Waitlist({ joined, onJoined, field, layout = "row" }: WaitlistPr
   const [trap, setTrap] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
 
   if (joined)
     return (
       <div className="joined" role="status">
-        <Mark small size={34} open />
+        <OpeningMark />
         <p>
           {joined.check ? (
             <>
               <strong>Check your inbox.</strong>
-              <span>We sent a link to {joined.email}. Confirm, and we will email you once, when Locksmith opens.</span>
+              <span>
+                We sent a confirmation link to {joined.email}. Confirm, and we will email you once, when Locksmith Cloud
+                opens.
+              </span>
             </>
           ) : (
             <>
               <strong>You are on the waiting list.</strong>
-              <span>We will email {joined.email} when Locksmith opens, and for nothing else.</span>
+              <span>We will email {joined.email} when Locksmith Cloud opens, and for nothing else.</span>
             </>
           )}
         </p>
@@ -63,10 +77,14 @@ export function Waitlist({ joined, onJoined, field, layout = "row" }: WaitlistPr
         if (busy) return;
         setBusy(true);
         setError(null);
+        setInvalid(false);
         const result = await join(email, trap);
         setBusy(false);
         if (result === "joined" || result === "check") onJoined({ email: email.trim(), check: result === "check" });
-        else setError(MESSAGES[result]);
+        else {
+          setError(MESSAGES[result]);
+          setInvalid(result === "invalid");
+        }
       }}
     >
       <Label htmlFor={id}>Email address</Label>
@@ -80,13 +98,14 @@ export function Waitlist({ joined, onJoined, field, layout = "row" }: WaitlistPr
           placeholder="you@company.com"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          aria-invalid={error ? true : undefined}
+          aria-invalid={invalid || undefined}
+          maxLength={254}
           aria-describedby={`${id}-note`}
           required
           className="h-12 min-w-0 grow text-base"
         />
         <Button type="submit" size="lg" disabled={busy} className="btn">
-          {ACTION}
+          {busy ? "Joining…" : ACTION}
           {busy ? <Spinner /> : <ArrowRight />}
         </Button>
       </div>
@@ -104,7 +123,8 @@ export function Waitlist({ joined, onJoined, field, layout = "row" }: WaitlistPr
       <p
         id={`${id}-note`}
         className="waitlist-note"
-        role={error ? "alert" : "status"}
+        role="status"
+        aria-live="polite"
         data-error={error ? true : undefined}
       >
         {error ?? HERO.note}

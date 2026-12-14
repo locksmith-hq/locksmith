@@ -21,7 +21,7 @@ export function Pricing() {
             return (
               <li key={p.name} className="panel plan" data-paid={i > 0 || undefined}>
                 <div className="plan-head">
-                  <h3>{p.name}</h3>
+                  <h2>{p.name}</h2>
                   <Pill tone={TONE[p.state]}>{p.state}</Pill>
                 </div>
                 <p className="plan-price">{p.price}</p>
@@ -46,7 +46,7 @@ export function Pricing() {
           })}
           <li className="plan plan-never">
             <LockOpen aria-hidden="true" className="plan-never-icon" />
-            <h3>{PRICING.never.name}</h3>
+            <h2>{PRICING.never.name}</h2>
             <p className="tier-text">{PRICING.never.text}</p>
             <ul className="plan-ops">
               {PRICING.never.items.map((x) => (

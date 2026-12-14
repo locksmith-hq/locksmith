@@ -73,7 +73,10 @@ export function Nav() {
                       asChild
                       className="nav-product grid h-auto cursor-pointer items-start gap-0.5 p-3"
                     >
-                      <a href={`/products/${p.id}/`}>
+                      <a
+                        href={`/products/${p.id}/`}
+                        aria-current={window.location.pathname === `/products/${p.id}/` ? "page" : undefined}
+                      >
                         <strong>{p.name}</strong>
                         <span>{p.text}</span>
                       </a>
@@ -93,7 +96,11 @@ export function Nav() {
                 <a
                   href={href}
                   aria-current={
-                    href === `/#${here}` ? "location" : href === window.location.pathname ? "page" : undefined
+                    href === `/#${here}` && window.location.pathname === "/"
+                      ? "location"
+                      : href === window.location.pathname
+                        ? "page"
+                        : undefined
                   }
                 >
                   {label}
@@ -115,6 +122,14 @@ export function Nav() {
               <SheetHeader>
                 <SheetTitle>Menu</SheetTitle>
               </SheetHeader>
+              <SheetClose asChild>
+                <Button asChild className="btn nav-sheet-action">
+                  <a href="#join">
+                    {ACTION}
+                    <ArrowRight />
+                  </a>
+                </Button>
+              </SheetClose>
               <nav aria-label="Sections">
                 {LINKS.map(([label, href]) => (
                   <SheetClose key={href} asChild>
@@ -122,6 +137,9 @@ export function Nav() {
                   </SheetClose>
                 ))}
               </nav>
+              <p className="nav-sheet-label" aria-hidden="true">
+                Products
+              </p>
               <nav aria-label="Products" className="nav-sheet-products">
                 {PRODUCTS.items.map((p) => (
                   <a key={p.id} href={`/products/${p.id}/`}>

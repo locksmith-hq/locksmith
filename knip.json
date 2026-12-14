@@ -104,9 +104,6 @@
       "project": [
         "src/**/*.ts",
         "scripts/**/*.tsx"
-      ],
-      "ignoreDependencies": [
-        "react-dom"
       ]
     }
   },

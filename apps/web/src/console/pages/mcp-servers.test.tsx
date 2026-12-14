@@ -647,7 +647,12 @@ test("each server shows its status; an admin checks it now and reads what failed
   render(<McpServers sub="s1/tools" say={say} />);
   fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
   await waitFor(() => expect(fake.checkMcpServerConnection).toHaveBeenCalledWith("s1"));
-  expect(await screen.findByText("Failing", { selector: "[data-slot='alert-title']" })).toBeTruthy();
+  expect(
+    await screen.findByText("Needs attention: 1 thing to fix", { selector: "[data-slot='alert-title']" }),
+  ).toBeTruthy();
   expect(screen.getByText(/could not reach the server at that address/)).toBeTruthy();
-  expect(say).toHaveBeenCalledWith("GitHub: Failing");
+  expect(say).toHaveBeenCalledWith("GitHub: Needs attention");
+  // The fix sits beside the problem: another check.
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await waitFor(() => expect(fake.checkMcpServerConnection).toHaveBeenCalledTimes(2));
 });

@@ -370,6 +370,13 @@ pub async fn delete(
                     .ok_or_else(ApiError::not_found)?;
                 let reach = access.reach(c).await?;
                 policy::check_write(c, &access.caller(), &reach, &facts).await?;
+                // The MCP servers that sign in with it stop working once it is gone: each one is told below.
+                let servers: Vec<Uuid> = sql::query_scalar(
+                    "SELECT id FROM mcp_servers WHERE secret_id = $1 ORDER BY id",
+                )
+                .bind(secret_id)
+                .fetch_all(&mut *c)
+                .await?;
                 let n = sql::query(
                     "DELETE FROM secrets WHERE id = $1 AND project_id = $2 AND environment_id = $3",
                 )
@@ -383,9 +390,146 @@ pub async fn delete(
                 let event =
                     audit::secret_deleted(org.actor(), project_id, environment_id, secret_id);
                 audit::append(c, org.org_id, &event).await?;
+                for server_id in servers {
+                    let event = audit::mcp_server_secret_deleted(
+                        org.actor(),
+                        org.org_id,
+                        server_id,
+                        secret_id,
+                    );
+                    audit::append(c, org.org_id, &event).await?;
+                }
                 Ok::<_, ApiError>(status)
             })
         })
         .await?;
     Ok(status)
+}
+
+/// What a secret is used for. Deleting it breaks the first three kinds and removes the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretUsageKind {
+    /// An MCP server signs in with it: deleting it leaves the server needing a new secret.
+    McpServer,
+    /// A gateway binding sends it: its calls fail until it gets another.
+    Binding,
+    /// An integration connection signs in with it: its syncs fail until it gets another.
+    Integration,
+    /// An agent's grant to use it: removed with the secret.
+    AgentGrant,
+    /// A user's or a group's access to it alone: removed with the secret.
+    AccessGrant,
+    /// A share link that still works: it stops working.
+    Share,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SecretUsage {
+    pub kind: SecretUsageKind,
+    /// The id of what uses it, for an MCP server or an integration, so the console can link to it.
+    #[schema(required = true)]
+    pub ref_id: Option<String>,
+    /// Its name, as the console shows it.
+    pub name: String,
+    /// Whether it stops working (rather than just being removed) when the secret is deleted.
+    pub breaks: bool,
+    /// How many uses of this kind there are in all, counted past the list's limit, so the console can say
+    /// "50 of 200".
+    pub of_kind: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SecretUsages {
+    pub items: Vec<SecretUsage>,
+}
+
+/// At most this many of each kind are listed; each row's `of_kind` counts them all.
+const MAX_USAGES: i64 = 50;
+
+#[utoipa::path(
+    get,
+    path = "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/usages",
+    operation_id = "list_secret_usages",
+    tag = "secrets",
+    summary = "What uses a secret, so deleting it can be confirmed knowingly",
+    params(("project_id" = Uuid, Path, description = "Project id"), ("environment_id" = Uuid, Path, description = "Environment id"), ("secret_id" = Uuid, Path, description = "Secret id")),
+    responses(
+        (status = 200, description = "What would break or go first", body = SecretUsages),
+        ReadErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn usages(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath((project_id, environment_id, secret_id)): ApiPath<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<SecretUsages>, ApiError> {
+    let access = state.access(org);
+    let items = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                // Whoever may delete it may see what deleting it does.
+                access.require(c, project_id, ProjectRole::Admin).await?;
+                let n = sql::query(
+                    "SELECT 1 FROM secrets WHERE id = $1 AND project_id = $2 AND environment_id = $3",
+                )
+                .bind(secret_id)
+                .bind(project_id)
+                .bind(environment_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                if n.is_none() {
+                    return Err(ApiError::not_found());
+                }
+                let rows = sql::query(
+                    "(SELECT 'mcp_server' AS kind, id::text AS ref_id, display_name AS name, count(*) OVER () AS of_kind FROM mcp_servers \
+                       WHERE secret_id = $1 ORDER BY display_name LIMIT $2) \
+                     UNION ALL (SELECT 'binding', NULL, name, count(*) OVER () FROM gateway_binding_defs \
+                       WHERE spec ->> 'secret_id' = $1::text ORDER BY name LIMIT $2) \
+                     UNION ALL (SELECT 'integration', i.id::text, name, count(*) OVER () FROM integration_connections i \
+                       WHERE EXISTS (SELECT 1 FROM jsonb_each(i.credentials) f WHERE f.value ->> 'secret_id' = $1::text) \
+                       ORDER BY name LIMIT $2) \
+                     UNION ALL (SELECT 'agent_grant', NULL, a.name, count(*) OVER () FROM agent_grants g JOIN agents a \
+                       ON a.org_id = g.org_id AND a.id = g.agent_id \
+                       WHERE g.secret_id = $1 AND (g.expires_at IS NULL OR g.expires_at > now()) ORDER BY a.name LIMIT $2) \
+                     UNION ALL (SELECT 'access_grant', NULL, coalesce(gr.name, 'A user'), count(*) OVER () FROM access_grants ag \
+                       LEFT JOIN groups gr ON gr.org_id = ag.org_id AND gr.id = ag.group_id \
+                       WHERE ag.secret_id = $1 AND (ag.expires_at IS NULL OR ag.expires_at > now()) LIMIT $2) \
+                     UNION ALL (SELECT 'share', NULL, label, count(*) OVER () FROM secret_shares \
+                       WHERE secret_id = $1 AND revoked_at IS NULL AND expires_at > now() ORDER BY label LIMIT $2)",
+                )
+                .bind(secret_id)
+                .bind(MAX_USAGES)
+                .fetch_all(&mut *c)
+                .await?;
+                rows.iter()
+                    .map(|r| {
+                        let kind = match r.try_get::<&str, _>("kind")? {
+                            "mcp_server" => SecretUsageKind::McpServer,
+                            "binding" => SecretUsageKind::Binding,
+                            "integration" => SecretUsageKind::Integration,
+                            "agent_grant" => SecretUsageKind::AgentGrant,
+                            "access_grant" => SecretUsageKind::AccessGrant,
+                            _ => SecretUsageKind::Share,
+                        };
+                        Ok(SecretUsage {
+                            kind,
+                            ref_id: r.try_get("ref_id")?,
+                            name: r.try_get("name")?,
+                            of_kind: r.try_get("of_kind")?,
+                            breaks: matches!(
+                                kind,
+                                SecretUsageKind::McpServer
+                                    | SecretUsageKind::Binding
+                                    | SecretUsageKind::Integration
+                            ),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, ApiError>>()
+            })
+        })
+        .await?;
+    Ok(Json(SecretUsages { items }))
 }

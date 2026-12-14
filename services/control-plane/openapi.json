@@ -3076,6 +3076,7 @@
           "audit_stream.failing",
           "agent.quarantined",
           "certificate.expiring",
+          "mcp.server_needs_attention",
           "notification.test"
         ],
         "type": "string"
@@ -9467,6 +9468,67 @@
           "decoy",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "SecretUsage": {
+        "properties": {
+          "breaks": {
+            "description": "Whether it stops working (rather than just being removed) when the secret is deleted.",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretUsageKind"
+          },
+          "name": {
+            "description": "Its name, as the console shows it.",
+            "type": "string"
+          },
+          "of_kind": {
+            "description": "How many uses of this kind there are in all, counted past the list's limit, so the console can say\n\"50 of 200\".",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ref_id": {
+            "description": "The id of what uses it, for an MCP server or an integration, so the console can link to it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "ref_id",
+          "name",
+          "breaks",
+          "of_kind"
+        ],
+        "type": "object"
+      },
+      "SecretUsageKind": {
+        "description": "What a secret is used for. Deleting it breaks the first three kinds and removes the rest.",
+        "enum": [
+          "mcp_server",
+          "binding",
+          "integration",
+          "agent_grant",
+          "access_grant",
+          "share"
+        ],
+        "type": "string"
+      },
+      "SecretUsages": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecretUsage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -29528,6 +29590,104 @@
           }
         ],
         "summary": "Store a secret version sealed by the client (the server never sees the value)",
+        "tags": [
+          "secrets"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/usages": {
+      "get": {
+        "operationId": "list_secret_usages",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Environment id",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Secret id",
+            "in": "path",
+            "name": "secret_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretUsages"
+                }
+              }
+            },
+            "description": "What would break or go first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "What uses a secret, so deleting it can be confirmed knowingly",
         "tags": [
           "secrets"
         ]

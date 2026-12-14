@@ -38,6 +38,8 @@ import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Input } from "@locksmith-hq/ui/input";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import { SecretUsages } from "./secret-usages";
+import { McpAttention } from "./mcp-attention";
 import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { Dropdown, Option } from "../Dropdown";
 import { localZone, setTimeZonePref, timeTitle, useTimeZonePref } from "./time";
@@ -1722,6 +1724,7 @@ function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
             : "What your agents and secrets are doing. Only you can see this workspace."
         }
       />
+      <McpAttention />
       <Dashboard
         sessions={mine(db.sessions)}
         secrets={mine(db.secrets)}
@@ -3676,7 +3679,13 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         confirmLabel="Delete secret"
         confirmText={deleting?.name}
       >
-        Every version is removed and any agent that uses it is refused from its next call. This cannot be undone here.
+        <div className="grid gap-3">
+          {deleting && <SecretUsages project={deleting.project} env={deleting.env} secretId={deleting.id} />}
+          <p>
+            Every version is removed and any agent that uses it is refused from its next call. This cannot be undone
+            here.
+          </p>
+        </div>
       </ConfirmDialog>
       {sharing && <ShareSheet open onClose={() => setSharing(null)} secrets={[]} secret={sharing} />}
     </section>

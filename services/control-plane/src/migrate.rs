@@ -467,6 +467,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_defaults_guardrails",
         include_str!("../migrations/0093_mcp_defaults_guardrails.sql"),
     ),
+    (
+        94,
+        "mcp_server_attention_notifications",
+        include_str!("../migrations/0094_mcp_server_attention_notifications.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

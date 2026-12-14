@@ -22,6 +22,7 @@ import { send, write } from "../live";
 import { useSecrets, type Secret } from "./gateway-data";
 import { counted } from "../data";
 import "./lobby.css";
+import { SecretUsages } from "../secret-usages";
 
 type Kind = "stale" | "noexpiry" | "unused";
 const KINDS: Record<Kind, { label: string; why: (s: Secret) => string }> = {
@@ -165,6 +166,11 @@ function Overview({ say }: PageProps) {
                 <p>
                   <span className="text-(--warning-text)">{KINDS[a.kind].label}.</span> {KINDS[a.kind].why(a.s)}
                 </p>
+                {confirm === a.id && (
+                  <div className="mt-2 max-w-xl">
+                    <SecretUsages project={a.s.project} env={a.s.env} secretId={a.s.id} />
+                  </div>
+                )}
                 {confirm === a.id && (
                   <p className="lb-confirm" role="alert">
                     Delete {a.s.name} from {a.s.project}/{a.s.env}? Its versions go with it and this cannot be undone.

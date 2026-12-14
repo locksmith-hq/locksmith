@@ -2859,6 +2859,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/usages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What uses a secret, so deleting it can be confirmed knowingly */
+        get: operations["list_secret_usages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/versions": {
         parameters: {
             query?: never;
@@ -4278,7 +4295,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "notification.test";
         /** @description An agent's right to use a key. */
         KmsGrant: {
             agent_id: string;
@@ -6532,6 +6549,29 @@ export interface components {
              * @description Number of stored versions (`POST .../versions` adds one).
              */
             version_count: number;
+        };
+        SecretUsage: {
+            /** @description Whether it stops working (rather than just being removed) when the secret is deleted. */
+            breaks: boolean;
+            kind: components["schemas"]["SecretUsageKind"];
+            /** @description Its name, as the console shows it. */
+            name: string;
+            /**
+             * Format: int64
+             * @description How many uses of this kind there are in all, counted past the list's limit, so the console can say
+             *     "50 of 200".
+             */
+            of_kind: number;
+            /** @description The id of what uses it, for an MCP server or an integration, so the console can link to it. */
+            ref_id: string | null;
+        };
+        /**
+         * @description What a secret is used for. Deleting it breaks the first three kinds and removes the rest.
+         * @enum {string}
+         */
+        SecretUsageKind: "mcp_server" | "binding" | "integration" | "agent_grant" | "access_grant" | "share";
+        SecretUsages: {
+            items: components["schemas"]["SecretUsage"][];
         };
         /** @description Metadata of one stored version. Never carries the value or any key material. */
         SecretVersion: {
@@ -21258,6 +21298,69 @@ export interface operations {
                 };
             };
             /** @description Service or key service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_secret_usages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description Environment id */
+                environment_id: string;
+                /** @description Secret id */
+                secret_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What would break or go first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretUsages"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

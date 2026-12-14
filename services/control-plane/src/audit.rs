@@ -375,6 +375,28 @@ pub fn mcp_server_checked(
     }
 }
 
+/// `mcp.server_needs_attention`: a server stopped working because its secret was deleted.
+pub fn mcp_server_secret_deleted(
+    actor: Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    secret_id: Uuid,
+) -> Event {
+    Event {
+        kind: kind::MCP_SERVER_NEEDS_ATTENTION,
+        actor,
+        target: Some(Target::Org(org_id)),
+        outcome: outcome::OK,
+        attrs: Attrs::new()
+            .id(attr::SERVER_ID, server_id)
+            .id(attr::SECRET_ID, secret_id)
+            .text(
+                attr::REASON,
+                Text::parse("secret_deleted").expect("a fixed reason"),
+            ),
+    }
+}
+
 /// `mcp.tool_reviewed`: who set which tool's risk.
 pub fn mcp_tool_reviewed(
     actor: Actor,

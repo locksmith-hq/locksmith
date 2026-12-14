@@ -1014,6 +1014,10 @@ export const remote = {
   async revokeShare(shareId: string) {
     await api!.revokeShare(shareId);
   },
+  /** What would stop working, or go with it, if the secret were deleted. */
+  async secretUsages(project: string, env: string, secretId: string) {
+    return api!.listSecretUsages(id("project", project), id("env", `${project}/${env}`), secretId);
+  },
   /** The control plane keeps a deleted secret until the retention purge; no read returns it again. */
   async deleteSecret(project: string, env: string, secretId: string) {
     await api!.deleteSecret(id("project", project), id("env", `${project}/${env}`), secretId);

@@ -48,6 +48,7 @@ async fn deleting_a_secret_lists_its_uses_first_and_tells_owners_and_admins() {
     assert_eq!(items[0]["name"], "linear");
     assert_eq!(items[0]["ref_id"], linear.to_string());
     assert_eq!(items[0]["breaks"], true);
+    assert_eq!(items[0]["of_kind"], 1);
     as_in(&w, "carol", x.id)
         .get(&format!("{path}/usages"))
         .await

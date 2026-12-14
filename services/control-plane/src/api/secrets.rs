@@ -434,6 +434,9 @@ pub struct SecretUsage {
     pub name: String,
     /// Whether it stops working (rather than just being removed) when the secret is deleted.
     pub breaks: bool,
+    /// How many uses of this kind there are in all, counted past the list's limit, so the console can say
+    /// "50 of 200".
+    pub of_kind: i64,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -441,7 +444,7 @@ pub struct SecretUsages {
     pub items: Vec<SecretUsage>,
 }
 
-/// At most this many of each kind; the console shows a count beyond them.
+/// At most this many of each kind are listed; each row's `of_kind` counts them all.
 const MAX_USAGES: i64 = 50;
 
 #[utoipa::path(
@@ -481,20 +484,20 @@ pub async fn usages(
                     return Err(ApiError::not_found());
                 }
                 let rows = sql::query(
-                    "(SELECT 'mcp_server' AS kind, id::text AS ref_id, display_name AS name FROM mcp_servers \
+                    "(SELECT 'mcp_server' AS kind, id::text AS ref_id, display_name AS name, count(*) OVER () AS of_kind FROM mcp_servers \
                        WHERE secret_id = $1 ORDER BY display_name LIMIT $2) \
-                     UNION ALL (SELECT 'binding', NULL, name FROM gateway_binding_defs \
+                     UNION ALL (SELECT 'binding', NULL, name, count(*) OVER () FROM gateway_binding_defs \
                        WHERE spec ->> 'secret_id' = $1::text ORDER BY name LIMIT $2) \
-                     UNION ALL (SELECT 'integration', i.id::text, name FROM integration_connections i \
+                     UNION ALL (SELECT 'integration', i.id::text, name, count(*) OVER () FROM integration_connections i \
                        WHERE EXISTS (SELECT 1 FROM jsonb_each(i.credentials) f WHERE f.value ->> 'secret_id' = $1::text) \
                        ORDER BY name LIMIT $2) \
-                     UNION ALL (SELECT 'agent_grant', NULL, a.name FROM agent_grants g JOIN agents a \
+                     UNION ALL (SELECT 'agent_grant', NULL, a.name, count(*) OVER () FROM agent_grants g JOIN agents a \
                        ON a.org_id = g.org_id AND a.id = g.agent_id \
                        WHERE g.secret_id = $1 AND (g.expires_at IS NULL OR g.expires_at > now()) ORDER BY a.name LIMIT $2) \
-                     UNION ALL (SELECT 'access_grant', NULL, coalesce(gr.name, 'A user') FROM access_grants ag \
+                     UNION ALL (SELECT 'access_grant', NULL, coalesce(gr.name, 'A user'), count(*) OVER () FROM access_grants ag \
                        LEFT JOIN groups gr ON gr.org_id = ag.org_id AND gr.id = ag.group_id \
                        WHERE ag.secret_id = $1 AND (ag.expires_at IS NULL OR ag.expires_at > now()) LIMIT $2) \
-                     UNION ALL (SELECT 'share', NULL, label FROM secret_shares \
+                     UNION ALL (SELECT 'share', NULL, label, count(*) OVER () FROM secret_shares \
                        WHERE secret_id = $1 AND revoked_at IS NULL AND expires_at > now() ORDER BY label LIMIT $2)",
                 )
                 .bind(secret_id)
@@ -515,6 +518,7 @@ pub async fn usages(
                             kind,
                             ref_id: r.try_get("ref_id")?,
                             name: r.try_get("name")?,
+                            of_kind: r.try_get("of_kind")?,
                             breaks: matches!(
                                 kind,
                                 SecretUsageKind::McpServer

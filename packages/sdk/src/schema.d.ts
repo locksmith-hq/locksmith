@@ -6556,6 +6556,12 @@ export interface components {
             kind: components["schemas"]["SecretUsageKind"];
             /** @description Its name, as the console shows it. */
             name: string;
+            /**
+             * Format: int64
+             * @description How many uses of this kind there are in all, counted past the list's limit, so the console can say
+             *     "50 of 200".
+             */
+            of_kind: number;
             /** @description The id of what uses it, for an MCP server or an integration, so the console can link to it. */
             ref_id: string | null;
         };

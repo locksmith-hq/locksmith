@@ -37,9 +37,13 @@ const link = (u: SecretUsage) =>
 const group = (items: SecretUsage[]) =>
   ORDER.map((k) => [k, items.filter((u) => u.kind === k)] as const).filter(([, us]) => us.length > 0);
 
-/** "2 MCP servers and 1 binding": the uses of one side, counted by kind. */
+/** "2 MCP servers and 1 binding": the uses of one side, counted by kind. Past the list's limit, "50 of 200". */
 export const countLine = (items: SecretUsage[]) => {
-  const parts = group(items).map(([k, us]) => `${us.length} ${NOUN[k][us.length === 1 ? 0 : 1]}`);
+  const parts = group(items).map(([k, us]) => {
+    const all = Math.max(us.length, ...us.map((u) => u.of_kind ?? 0));
+    const shown = all > us.length ? `${us.length} of ${all}` : `${all}`;
+    return `${shown} ${NOUN[k][all === 1 ? 0 : 1]}`;
+  });
   return parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 };
 

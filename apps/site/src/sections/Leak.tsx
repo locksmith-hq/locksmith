@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useStill } from "../motion";
 import { Check, RotateCcw, X } from "lucide-react";
-import { useInView } from "motion/react";
+import { useInView, useReducedMotion } from "motion/react";
 import { Button } from "@locksmith-hq/ui/button";
 import { LEAK } from "../content";
 
@@ -80,7 +79,7 @@ function Count({ to, run }: { to: number; run: boolean }) {
 export function Leak() {
   const root = useRef<HTMLDivElement>(null);
   const seen = useInView(root, { once: true, amount: 0.45 });
-  const still = useStill();
+  const still = useReducedMotion();
   const [run, setRun] = useState(0);
   // Time into the run, in ms; past the end both terminals stand complete.
   const [ms, setMs] = useState(Infinity);

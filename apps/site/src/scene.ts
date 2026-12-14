@@ -1,6 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { useStill } from "./motion";
-import { useInView } from "motion/react";
+import { useInView, useReducedMotion } from "motion/react";
 
 // The canvas pictures' shared loop: size for the screen's pixel ratio, read the theme's colours, follow the
 // pointer, and run only while the picture is on screen and the visitor has not asked for less motion. Off screen,
@@ -43,7 +42,7 @@ export const ease = (from: number, to: number, dt: number, rate = 4) => from + (
 
 export function useScene(ref: RefObject<HTMLCanvasElement | null>, draw: (f: Frame) => void) {
   const seen = useInView(ref, { amount: 0.05 });
-  const still = useStill();
+  const still = useReducedMotion();
   const paint = useRef(draw);
   useEffect(() => {
     paint.current = draw;

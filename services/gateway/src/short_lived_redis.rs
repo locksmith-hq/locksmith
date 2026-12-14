@@ -55,8 +55,11 @@ pub const ENV_KEY: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_KEY";
 /// provider that signs with its own CA).
 pub const ENV_CA_PEM: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CA_PEM";
 
-/// Longest wait for the store, per operation and for a connection; past it the call fails closed.
+/// Longest wait for the store per call, connecting and the one retry included; past it the call
+/// fails closed.
 pub const OP_TIMEOUT: Duration = Duration::from_secs(2);
+/// After a failed connection, calls fail at once for this long instead of each trying again.
+const RECONNECT_BACKOFF: Duration = Duration::from_secs(1);
 
 /// Shortest key accepted for [`ENV_KEY`].
 const MIN_KEY_BYTES: usize = 32;
@@ -226,6 +229,8 @@ pub struct RedisTokens {
     tls: Option<Arc<rustls::ClientConfig>>,
     key: Zeroizing<Vec<u8>>,
     conn: Mutex<Option<MultiplexedConnection>>,
+    /// Until when calls fail at once after a failed connection ([`RECONNECT_BACKOFF`]).
+    down_until: std::sync::Mutex<Option<std::time::Instant>>,
     insert: Script,
     drop_agent: Script,
 }
@@ -254,6 +259,7 @@ impl RedisTokens {
             tls,
             key: Zeroizing::new(settings.key.expose_secret().as_bytes().to_vec()),
             conn: Mutex::new(None),
+            down_until: std::sync::Mutex::new(None),
             insert: Script::new(INSERT_LUA),
             drop_agent: Script::new(DROP_LUA),
         })
@@ -341,49 +347,78 @@ impl RedisTokens {
         Ok(conn)
     }
 
-    /// The process's connection, opened if there is none.
+    fn backing_off(&self) -> bool {
+        let down = self.down_until.lock().unwrap_or_else(|e| e.into_inner());
+        down.is_some_and(|until| std::time::Instant::now() < until)
+    }
+
+    /// The process's connection, opened if there is none. Right after a failed connection, fails
+    /// at once ([`RECONNECT_BACKOFF`]), so callers queued behind it do not each wait in turn.
     async fn connection(&self) -> Result<MultiplexedConnection, StoreError> {
+        if self.backing_off() {
+            return Err(StoreError::Unavailable);
+        }
         let mut slot = self.conn.lock().await;
         if let Some(c) = slot.as_ref() {
             return Ok(c.clone());
         }
-        let c = self.connect().await.inspect_err(|_| {
-            tracing::warn!("short-lived credential store: connection failed");
-        })?;
+        if self.backing_off() {
+            return Err(StoreError::Unavailable);
+        }
+        let c = match tokio::time::timeout(OP_TIMEOUT, self.connect()).await {
+            Ok(Ok(c)) => c,
+            Ok(Err(e)) => return Err(self.connect_failed(e)),
+            Err(_) => return Err(self.connect_failed(StoreError::Unavailable)),
+        };
         *slot = Some(c.clone());
         Ok(c)
     }
 
-    /// Run `op` on the connection. A connection that broke (a Lambda instance thawed after the
-    /// store closed it) is replaced and `op` tried once more; any other failure is
-    /// [`StoreError::Unavailable`].
+    fn connect_failed(&self, e: StoreError) -> StoreError {
+        tracing::warn!("short-lived credential store: connection failed");
+        *self.down_until.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(std::time::Instant::now() + RECONNECT_BACKOFF);
+        e
+    }
+
+    /// Run `op` on the connection, within [`OP_TIMEOUT`] in all (connecting and the retry
+    /// included). A connection that broke (a Lambda instance thawed after the store closed it)
+    /// is replaced and `op` tried once more; any other failure is [`StoreError::Unavailable`].
     async fn run<T, F, Fut>(&self, op: F) -> Result<T, StoreError>
     where
         F: Fn(MultiplexedConnection) -> Fut,
         Fut: Future<Output = redis::RedisResult<T>>,
     {
-        for attempt in 0..2 {
-            let conn = self.connection().await?;
-            match tokio::time::timeout(OP_TIMEOUT, op(conn)).await {
-                Ok(Ok(v)) => return Ok(v),
-                Ok(Err(e)) if attempt == 0 && (e.is_io_error() || e.is_connection_dropped()) => {
-                    *self.conn.lock().await = None;
-                }
-                Ok(Err(e)) => {
-                    tracing::warn!(kind = ?e.kind(), "short-lived credential store: command failed");
-                    if e.is_io_error() || e.is_connection_dropped() || e.is_timeout() {
+        let attempts = async {
+            for attempt in 0..2 {
+                let conn = self.connection().await?;
+                match op(conn).await {
+                    Ok(v) => return Ok(v),
+                    Err(e) if attempt == 0 && (e.is_io_error() || e.is_connection_dropped()) => {
                         *self.conn.lock().await = None;
                     }
-                    return Err(StoreError::Unavailable);
-                }
-                Err(_) => {
-                    tracing::warn!("short-lived credential store: no answer in time");
-                    *self.conn.lock().await = None;
-                    return Err(StoreError::Unavailable);
+                    Err(e) => {
+                        tracing::warn!(kind = ?e.kind(), "short-lived credential store: command failed");
+                        if e.is_io_error() || e.is_connection_dropped() || e.is_timeout() {
+                            *self.conn.lock().await = None;
+                        }
+                        return Err(StoreError::Unavailable);
+                    }
                 }
             }
+            Err(StoreError::Unavailable)
+        };
+        match tokio::time::timeout(OP_TIMEOUT, attempts).await {
+            Ok(r) => r,
+            Err(_) => {
+                tracing::warn!("short-lived credential store: no answer in time");
+                // The connection may be stuck mid-reply; the next call opens a new one.
+                if let Ok(mut slot) = self.conn.try_lock() {
+                    *slot = None;
+                }
+                Err(StoreError::Unavailable)
+            }
         }
-        Err(StoreError::Unavailable)
     }
 }
 

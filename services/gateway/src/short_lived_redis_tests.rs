@@ -152,6 +152,42 @@ async fn an_unreachable_store_fails_closed() {
     assert_eq!(store.resolve(&fake, t).await, Err(StoreError::Unavailable));
 }
 
+#[tokio::test]
+async fn a_store_that_never_answers_fails_closed_within_the_limit() {
+    // Accepts TCP (the kernel's backlog) and never says a word: a blackholed or hung store.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let store = ShortLivedStore::for_deployment(true).with_backend(Arc::new(backend(
+        &format!("redis://127.0.0.1:{port}"),
+        None,
+    )));
+    let t = OffsetDateTime::now_utc();
+    let fake = format!("{}{}", crate::short_lived::PREFIX, "A".repeat(43));
+    let started = std::time::Instant::now();
+    assert_eq!(store.resolve(&fake, t).await, Err(StoreError::Unavailable));
+    assert!(
+        started.elapsed() < OP_TIMEOUT + StdDuration::from_millis(500),
+        "refused in {:?}",
+        started.elapsed()
+    );
+    // Calls right after a failed connection fail at once, even several at the same time.
+    let started = std::time::Instant::now();
+    let (a, b, c) = tokio::join!(
+        store.resolve(&fake, t),
+        store.resolve(&fake, t),
+        store.mint(A, ORG, S, t + Duration::minutes(5), t),
+    );
+    assert_eq!(a, Err(StoreError::Unavailable));
+    assert_eq!(b, Err(StoreError::Unavailable));
+    assert_eq!(c.err(), Some(StoreError::Unavailable));
+    assert!(
+        started.elapsed() < StdDuration::from_millis(200),
+        "refused in {:?}",
+        started.elapsed()
+    );
+    drop(silent);
+}
+
 /// A throwaway CA and a `localhost` server certificate it signed: (CA PEM, cert PEM, key PEM).
 fn tls_material() -> (String, String, String) {
     use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};

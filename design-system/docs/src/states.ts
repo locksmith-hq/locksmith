@@ -2,7 +2,7 @@
 // copied once with that pseudo-class widened to also match inside an element that has data-force="hover" (or
 // "focus", "active"). The copy keeps the rule's @layer and @media, so the cascade stays the one the kit ships.
 export const FORCED = ["hover", "focus", "active"] as const;
-export type Forced = (typeof FORCED)[number];
+type Forced = (typeof FORCED)[number];
 const PSEUDO: Record<Forced, RegExp> = {
   hover: /:hover\b/g,
   focus: /:focus-visible\b/g,

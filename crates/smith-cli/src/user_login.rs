@@ -93,6 +93,16 @@ impl TokenStore for KeyringTokenStore {
     }
 }
 
+/// The access token `smith login --user` stored, if any (`smith support-bundle` reads the
+/// server's logs with it). Held only as a `SecretString`; never printed.
+pub fn stored_access_token() -> Result<Option<SecretString>, Fail> {
+    match entry(ACCESS_KEY)?.get_password() {
+        Ok(t) => Ok(Some(SecretString::from(t))),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(ks_err(e)),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub issuer: String,

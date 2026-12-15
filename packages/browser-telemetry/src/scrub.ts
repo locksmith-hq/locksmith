@@ -109,37 +109,52 @@ const DENY_KEY =
 const denied = (key: string) =>
   !SAFE_KEYS.has(key) && DENY_KEY.test(key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/-/g, "_"));
 
+/** Only plain records and arrays are walked: typed arrays, dates and class instances are left to the caller. */
+function walkable(v: unknown): v is Record<string, unknown> | unknown[] {
+  if (v === null || typeof v !== "object") return false;
+  if (Array.isArray(v)) return true;
+  const proto = Object.getPrototypeOf(v) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
+/** A string field: a URL field loses its query and fragment, a deny-listed one its value, any other is scrubbed. */
+function scrubField(value: string, key?: string): string {
+  if (key !== undefined && URL_KEYS.has(key)) return stripUrl(value);
+  if (key !== undefined && denied(key)) return REDACTED;
+  return scrubText(value);
+}
+
 /**
- * Scrubs every string in a value (an event, a span, a breadcrumb), in place where it can and returning the result.
- * URL fields lose their query and fragment, deny-listed fields lose their value, and every other string is scrubbed as
- * text. Depth and size are bounded so a cyclic or huge object cannot stall the page.
+ * Scrubs every string in a value (an event, a span, a breadcrumb, a replay snapshot), in place, and returns it. URL
+ * fields lose their query and fragment, deny-listed fields lose their value, query-only fields are dropped, and every
+ * other string is scrubbed as text. The walk has no depth limit (a replay's DOM snapshot nests two levels per element)
+ * and keeps no stack of calls, and a value seen twice (a cycle) is walked once.
  */
-export function scrubDeep<T>(value: T, depth = 0, key?: string): T {
-  if (typeof value === "string") {
-    if (key && URL_KEYS.has(key)) return stripUrl(value) as T;
-    if (key && denied(key)) return REDACTED as T;
-    return scrubText(value) as T;
-  }
-  if (value === null || typeof value !== "object" || depth > 12) return value;
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) value[i] = scrubDeep(value[i], depth + 1);
-    return value;
-  }
-  // Only plain records: typed arrays, dates and class instances (a Request, an Error) are left to the caller.
-  const proto = Object.getPrototypeOf(value) as unknown;
-  if (proto !== Object.prototype && proto !== null) return value;
-  const record = value as Record<string, unknown>;
-  for (const k of Object.keys(record)) {
-    if (DROP_KEYS.has(k)) {
-      delete record[k];
+export function scrubDeep<T>(value: T, key?: string): T {
+  if (typeof value === "string") return scrubField(value, key) as T;
+  if (!walkable(value)) return value;
+  const seen = new WeakSet<object>();
+  const todo: (Record<string, unknown> | unknown[])[] = [value];
+  for (let node = todo.pop(); node !== undefined; node = todo.pop()) {
+    if (seen.has(node)) continue;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        const v: unknown = node[i];
+        if (typeof v === "string") node[i] = scrubText(v);
+        else if (walkable(v)) todo.push(v);
+      }
       continue;
     }
-    const v = record[k];
-    if (typeof v === "string" && denied(k) && !URL_KEYS.has(k)) {
-      record[k] = REDACTED;
-      continue;
+    for (const k of Object.keys(node)) {
+      if (DROP_KEYS.has(k)) {
+        delete node[k];
+        continue;
+      }
+      const v = node[k];
+      if (typeof v === "string") node[k] = scrubField(v, k);
+      else if (walkable(v)) todo.push(v);
     }
-    record[k] = scrubDeep(v, depth + 1, k);
   }
   return value;
 }

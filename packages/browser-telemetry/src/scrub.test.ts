@@ -94,10 +94,18 @@ describe("scrubDeep", () => {
     expect(out.tags["ls.session_id"]).toBe("3b241101-e2bb-4255-8caf-4136c566a962");
   });
 
-  it("stops at cycles and deep nesting", () => {
+  it("walks a cycle once", () => {
     const a: Record<string, unknown> = { s: fakes.ghp };
     a["self"] = a;
     expect(() => scrubDeep(a)).not.toThrow();
     expect(a["s"]).toBe(REDACTED);
+  });
+
+  it("has no depth limit: a secret 2,000 levels down is scrubbed", () => {
+    let leaf: Record<string, unknown> = { text: `deep ${fakes.enrollment}`, href: "https://app.example/#/s/key" };
+    const bottom = leaf;
+    for (let i = 0; i < 1000; i++) leaf = { childNodes: [leaf] };
+    scrubDeep(leaf);
+    expect(bottom).toEqual({ text: `deep ${REDACTED}`, href: "https://app.example/" });
   });
 });

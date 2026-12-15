@@ -87,6 +87,27 @@ describe("scrubEnvelope", () => {
     expect(header["length"]).toBe(new TextEncoder().encode(payload as string).length);
     expect(payload as string).toContain('"href":"https://console.example/"');
   });
+
+  it("scrubs a whole DOM snapshot, however deep the page", () => {
+    // An rrweb full snapshot nests a node, then its childNodes, for every element: 40 elements down here.
+    let node: Record<string, unknown> = {
+      type: 2,
+      tagName: "a",
+      attributes: { href: `https://console.example/#/invite/${SHARE_KEY}`, title: `copy ${CANARY}` },
+      childNodes: [{ type: 3, textContent: `token ${CANARY}` }],
+    };
+    for (let i = 0; i < 40; i++) node = { type: 2, tagName: "div", attributes: {}, childNodes: [node] };
+    const recording =
+      JSON.stringify({ segment_id: 1 }) + "\n" + JSON.stringify([{ type: 2, data: { node, initialOffset: {} } }]);
+    const envelope = [
+      {},
+      [[{ type: "replay_recording", length: recording.length }, recording]],
+    ] as unknown as Parameters<typeof scrubEnvelope>[0];
+    const [, items] = scrubEnvelope(envelope) as unknown as [unknown, [Record<string, unknown>, string][]];
+    expect(items[0]![1]).not.toContain(CANARY);
+    expect(items[0]![1]).not.toContain(SHARE_KEY);
+    expect(items[0]![1]).toContain('"href":"https://console.example/"');
+  });
 });
 
 describe("the Sentry pipeline", () => {

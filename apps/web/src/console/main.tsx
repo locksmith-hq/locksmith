@@ -50,10 +50,12 @@ const clientId: string | undefined = setting("VITE_OIDC_CLIENT_ID");
 if (import.meta.env.VITE_API_SIGNED_ORIGIN === "1")
   globalThis.fetch = signedOriginFetch(globalThis.fetch.bind(globalThis), "/v1");
 // One id per tab ties together everything this person does; it goes in `baggage` to our own API only. Trace headers
-// and the id go to this origin's /v1, and, in a build with Sentry, to the configured API origin (whose CORS allows
-// them). A build without Sentry sends the id to this origin only, so an API elsewhere sees no new header.
+// and the id go to this origin's /v1. An API on another origin gets them only in a Sentry build that also sets
+// VITE_SENTRY_TRACE_API=1, once that API's CORS allows `traceparent`, `baggage` and `sentry-trace`: a header it does
+// not allow fails the preflight, and with it every call.
 const session = sessionId();
-const traceTargets = apiTargets(sentryDsn(import.meta.env) ? url : undefined);
+const traceCrossOrigin = Boolean(sentryDsn(import.meta.env)) && import.meta.env.VITE_SENTRY_TRACE_API === "1";
+const traceTargets = apiTargets(traceCrossOrigin ? url : undefined);
 await startTelemetry({ env: import.meta.env, propagateTo: traceTargets, tags: { "ls.session_id": session } });
 globalThis.fetch = sessionBaggageFetch(globalThis.fetch.bind(globalThis), traceTargets, session);
 

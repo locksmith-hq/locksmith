@@ -123,9 +123,13 @@ ALTER TABLE agent_oauth_codes NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE notification_rules NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE orgs NO FORCE ROW LEVEL SECURITY;
 
--- Agents an MCP client signed in: the default length, from now.
+-- Agents an MCP client signed in: the default length, from now. Only where that sign-in is still the agent's
+-- enrollment: the code exchange and a reset of the registration secret are the only writes that move
+-- `agents.updated_at`, both with the transaction's now(), so an agent reset to a registration secret after its last
+-- code was used has a later `updated_at` and keeps no end.
 UPDATE agents a SET signed_in_until = now() + interval '90 days'
-    WHERE EXISTS (SELECT 1 FROM agent_oauth_codes o WHERE o.agent_id = a.id AND o.used_at IS NOT NULL);
+    WHERE EXISTS (SELECT 1 FROM agent_oauth_codes o
+                   WHERE o.agent_id = a.id AND o.used_at IS NOT NULL AND o.used_at >= a.updated_at);
 
 -- The new kinds for existing workspaces, in the inbox and by email.
 INSERT INTO notification_rules (org_id, kind, channel, audience, enabled)

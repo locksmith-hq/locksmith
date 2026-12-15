@@ -55,6 +55,8 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
     };
     // Agent sign-ins that end soon are written to the ledger here, so this pass tells their people.
     crate::api::agent_sign_in::remind_due(&mut *c, org_id).await?;
+    // Held-call requests nobody answered in time end here, so the person who asked hears it.
+    crate::api::mcp_servers::held::expire_due(&mut *c, org_id).await?;
     let events = sql::query(
         "SELECT seq, kind, actor, target, outcome, attrs::text AS attrs, at FROM audit_events \
          WHERE org_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",

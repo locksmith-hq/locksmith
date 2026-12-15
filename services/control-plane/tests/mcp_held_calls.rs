@@ -200,6 +200,44 @@ async fn an_ask_nobody_answered_in_time_ends_and_the_next_call_asks_again() {
 }
 
 #[tokio::test]
+async fn an_ask_nobody_answered_ends_on_its_own_and_its_person_hears() {
+    let w = world().await;
+    let x = workspace(&w, "lapsed").await;
+    let carol = member(&w, x.id, "carol", "member").await;
+    let carols = agent(&w, x.id, "carols", Some(carol)).await;
+    let server = mail(&w, x.id, &[carols]).await;
+    let first = held(&w, x.id, server, carols, 'b').await;
+    let first = first["request_id"].as_str().unwrap().to_owned();
+    let mut c = w.pg.admin().await;
+    ls_control_plane::db::sql::query(
+        "UPDATE mcp_requests SET expires_at = now() - interval '1 second' WHERE public_id = $1",
+    )
+    .bind(&first)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    // No call comes again: the fan-out pass ends it and tells carol, once.
+    let heard = told(&w, "carol", x.id, "mcp.request_decided").await;
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(
+        heard[0]["title"].as_str().unwrap().ends_with("expired"),
+        "{heard:?}"
+    );
+    assert_eq!(
+        told(&w, "carol", x.id, "mcp.request_decided").await.len(),
+        1
+    );
+    let state: String = ls_control_plane::db::sql::query_scalar(
+        "SELECT state FROM mcp_requests WHERE public_id = $1",
+    )
+    .bind(&first)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(state, "expired");
+}
+
+#[tokio::test]
 async fn a_service_agent_has_nobody_to_ask_for_it() {
     let w = world().await;
     let x = workspace(&w, "service").await;

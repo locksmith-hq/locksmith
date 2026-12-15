@@ -188,7 +188,7 @@ pub async fn held_call(
                        AND ((approve_scope = 'call' AND args_sha256 = $4 AND spent_at IS NULL) \
                             OR approve_scope = 'tool') \
                      ORDER BY approve_scope = 'call' DESC, pass_until DESC LIMIT 1 \
-                     FOR UPDATE SKIP LOCKED",
+                     FOR UPDATE",
                 )
                 .bind(server_id)
                 .bind(agent_id)
@@ -211,13 +211,7 @@ pub async fn held_call(
                 };
                 let key = dedupe_key(server_id, agent_id, &tool_name, &sha);
                 // An ask nobody answered in time ends, so the next call asks again.
-                sql::query(
-                    "UPDATE mcp_requests SET state = 'expired', decided_at = now() \
-                      WHERE state = 'open' AND dedupe_key = $1 AND expires_at <= now()",
-                )
-                .bind(&key)
-                .execute(&mut *c)
-                .await?;
+                expire_due(&mut *c, org_id).await?;
                 let open: Option<String> = sql::query_scalar(
                     "SELECT public_id FROM mcp_requests WHERE state = 'open' AND dedupe_key = $1",
                 )
@@ -292,6 +286,33 @@ pub async fn held_call(
             })
         })
         .await
+}
+
+/// Ends the bound org's held-call requests nobody answered in time, each with `mcp.request_decided` (`expired`), so
+/// the person who asked is told and the deciders no longer see it as open. Run before each fan-out pass and before a
+/// held call looks for an open request.
+pub(crate) async fn expire_due(
+    c: &mut sqlx_postgres::PgConnection,
+    org_id: Uuid,
+) -> Result<u64, sql::Error> {
+    let due: Vec<(Uuid, Option<Uuid>)> = sql::query_as(
+        "UPDATE mcp_requests SET state = 'expired', decided_at = now() \
+          WHERE kind = 'call' AND state = 'open' AND expires_at <= now() \
+          RETURNING id, server_id",
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    for (id, server_id) in &due {
+        let event = audit::mcp_request_decided(
+            ls_audit::Actor::Service(ls_audit::service::CONTROL_PLANE),
+            org_id,
+            *id,
+            *server_id,
+            "expired",
+        );
+        audit::append(&mut *c, org_id, &event).await?;
+    }
+    Ok(due.len() as u64)
 }
 
 #[cfg(test)]

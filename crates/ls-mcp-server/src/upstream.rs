@@ -180,8 +180,108 @@ fn secret_name(name: &str) -> bool {
     .any(|w| n.contains(w))
 }
 
+/// Whether a string value looks like it holds a credential, whatever its argument is called: an `Authorization`
+/// scheme, a PEM block, a URL with a password, a well-known token prefix, a JWT, an AWS access key id, or a long
+/// random-looking word. Masking a harmless value now and then is the price of never showing a real one.
+fn secret_value(s: &str) -> bool {
+    let lower = s.trim_start().to_ascii_lowercase();
+    if ["bearer ", "basic ", "token ", "digest "]
+        .iter()
+        .any(|p| lower.starts_with(p))
+        || lower.contains("-----begin")
+    {
+        return true;
+    }
+    // `scheme://user:password@host`
+    if let Some(at) = lower.find("://") {
+        let rest = &lower[at + 3..];
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if authority
+            .rsplit_once('@')
+            .is_some_and(|(userinfo, _)| userinfo.contains(':'))
+        {
+            return true;
+        }
+    }
+    const PREFIXES: [&str; 17] = [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+        "sk-",
+        "sk_live_",
+        "sk_test_",
+        "rk_live_",
+        "xoxb-",
+        "xoxa-",
+        "xoxp-",
+        "xoxs-",
+        "aiza",
+        "npm_",
+    ];
+    let words = s.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\''
+                    | '='
+                    | ','
+                    | ';'
+                    | '&'
+                    | '?'
+                    | '<'
+                    | '>'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | ':'
+                    | '/'
+            )
+    });
+    for word in words.filter(|w| !w.is_empty()) {
+        let w = word.to_ascii_lowercase();
+        if PREFIXES
+            .iter()
+            .any(|p| w.starts_with(p) && w.len() >= p.len() + 8)
+        {
+            return true;
+        }
+        // A JWT: three base64url parts, the first a JSON header.
+        if word.starts_with("eyJ") && word.matches('.').count() == 2 && word.len() >= 30 {
+            return true;
+        }
+        // An AWS access key id.
+        if (word.starts_with("AKIA") || word.starts_with("ASIA"))
+            && word.len() == 20
+            && word
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        {
+            return true;
+        }
+        // A long random-looking word (longer than a UUID): letters and digits mixed, no spaces.
+        if word.len() >= 40
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '_' | '.' | '~'))
+            && word.chars().any(|c| c.is_ascii_digit())
+            && word.chars().any(|c| c.is_ascii_alphabetic())
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// A preview of a call's arguments for the person deciding it: at most [`PREVIEW_KEYS`] top-level names in order,
-/// each with its value cut to [`PREVIEW_VALUE`] characters; a value whose name looks like a credential is masked, and
+/// each with its value cut to [`PREVIEW_VALUE`] characters; a value whose name or text looks like a credential is
+/// masked ([`secret_name`], [`secret_value`]), and
 /// a nested object or list shows only its shape. Never the full arguments.
 pub fn args_preview(
     args: Option<&serde_json::Map<String, serde_json::Value>>,
@@ -203,6 +303,7 @@ pub fn args_preview(
             match value {
                 Value::Object(_) => Value::String("{…}".to_owned()),
                 Value::Array(a) => Value::String(format!("[{} items]", a.len())),
+                Value::String(s) if secret_value(s) => Value::String("••••".to_owned()),
                 Value::String(s) => {
                     let cut: String = s
                         .chars()
@@ -321,6 +422,43 @@ mod tests {
             "{text}"
         );
         assert!(args_preview(None).is_empty());
+    }
+
+    #[test]
+    fn a_preview_masks_a_credential_under_a_harmless_name() {
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+        for secret in [
+            "ghp_0123456789abcdefABCDEF0123456789abcd".to_owned(),
+            "github_pat_11ABCDEFG0123456789_abcdefghijklmnop".to_owned(),
+            "Bearer eyJ.anything".to_owned(),
+            format!("token={jwt}"),
+            "https://ana:hunter2@db.example.com/prod".to_owned(),
+            "AKIAIOSFODNN7EXAMPLE".to_owned(),
+            "xoxb-1234-5678-abcdefghij".to_owned(),
+            "sk-proj-abcdef0123456789".to_owned(),
+            "-----BEGIN PRIVATE KEY-----\nMIIE".to_owned(),
+            "the key is 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                .to_owned(),
+        ] {
+            let args: serde_json::Map<String, serde_json::Value> =
+                [("query".to_owned(), serde_json::json!(secret))]
+                    .into_iter()
+                    .collect();
+            assert_eq!(args_preview(Some(&args))["query"], "••••", "{secret}");
+        }
+        for plain in [
+            "SELECT name FROM users WHERE id = 7",
+            "https://docs.example.com/guide?page=2",
+            "ana@example.com",
+            "0190a5f2-7c1e-7d3b-9f4a-2b6c8e1d0a3f",
+            "Fix the login page: Bearer tokens expire too early",
+        ] {
+            let args: serde_json::Map<String, serde_json::Value> =
+                [("query".to_owned(), serde_json::json!(plain))]
+                    .into_iter()
+                    .collect();
+            assert_eq!(args_preview(Some(&args))["query"], plain, "{plain}");
+        }
     }
 
     #[test]

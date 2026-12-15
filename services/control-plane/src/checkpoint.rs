@@ -354,8 +354,18 @@ impl CheckpointJob {
                 if self.on_demand && !self.db.used_within(crate::db::ON_DEMAND_WINDOW) {
                     continue;
                 }
-                if let Err(e) = self.run_pass().await {
-                    tracing::warn!(error = %e, "audit checkpoint pass failed; retrying next tick");
+                // audit.checkpoint (ls-flows): a pass that finished and signed every due org is ok.
+                let flow = ls_flows::catalog::AUDIT_CHECKPOINT.start();
+                match self.run_pass().instrument(flow.span().clone()).await {
+                    Ok(report) if report.failed == 0 => flow.ok(),
+                    Ok(report) => flow.fail_with(
+                        "sign_failed",
+                        &format_args!("{} of {} orgs not signed", report.failed, report.examined),
+                    ),
+                    Err(e) => {
+                        crate::flows::fail_sql(&flow, &e);
+                        tracing::warn!(error = %e, "audit checkpoint pass failed; retrying next tick");
+                    }
                 }
             }
         })

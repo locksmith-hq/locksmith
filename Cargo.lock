@@ -3174,6 +3174,7 @@ dependencies = [
  "ls-entitlements",
  "ls-envelope",
  "ls-flags",
+ "ls-flows",
  "ls-http",
  "ls-kms",
  "ls-mcp-server",
@@ -3358,6 +3359,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ls-flows"
+version = "0.1.1"
+dependencies = [
+ "inventory",
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "ls-gateway"
 version = "0.1.1"
 dependencies = [
@@ -3371,6 +3383,7 @@ dependencies = [
  "ls-audit",
  "ls-control-plane",
  "ls-envelope",
+ "ls-flows",
  "ls-http",
  "ls-kms",
  "ls-mcp-server",

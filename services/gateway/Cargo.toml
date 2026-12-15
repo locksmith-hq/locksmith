@@ -21,6 +21,7 @@ path = "src/main.rs"
 # Telemetry, readiness and bearer helpers (architecture change list, item 9). The gateway links
 # no control-plane or database code: it reaches the control plane only over HTTP.
 ls-service = { path = "../../crates/ls-service" }
+ls-flows = { path = "../../crates/ls-flows" }
 # Agent-token claims and verification, shared with the issuer.
 ls-agent-token = { path = "../../crates/ls-agent-token" }
 axum = "0.8.9"

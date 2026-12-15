@@ -35,9 +35,22 @@ pub async fn append(
         audit.outcome = event.outcome.as_str(),
         audit.seq = tracing::field::Empty,
     );
-    let appended = append_in_tx(c, org_id, event)
+    // audit.append (ls-flows): every failed append alerts.
+    let flow = span.in_scope(|| ls_flows::catalog::AUDIT_APPEND.start());
+    let appended = match append_in_tx(c, org_id, event)
+        .instrument(flow.span().clone())
         .instrument(span.clone())
-        .await?;
+        .await
+    {
+        Ok(a) => {
+            flow.ok();
+            a
+        }
+        Err(e) => {
+            crate::flows::fail_sql(&flow, &e);
+            return Err(e);
+        }
+    };
     // u64 seq as i64 for OTel (exported as an int); seqs stay far below i64::MAX.
     span.record("audit.seq", i64::try_from(appended.seq).unwrap_or(i64::MAX));
     Ok(appended)

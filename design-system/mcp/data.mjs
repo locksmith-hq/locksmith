@@ -79,8 +79,8 @@ export function getTokens(filter = "") {
       [...css.slice(from, css.indexOf("\n}", from)).matchAll(/^\s*--([\w-]+):\s*([^;]+);/gm)].map((m) => [m[1], m[2]]),
     );
   };
-  const light = block(":root {"),
-    dark = block(':root[data-theme="dark"] {');
+  const light = block(":root, [data-theme] {"),
+    dark = block(':root[data-theme="dark"], [data-theme="dark"] {');
   const skip = /^(space|radius|shadow|duration|ease|font)-/;
   return Object.fromEntries(
     Object.keys(light)

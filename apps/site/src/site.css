@@ -725,9 +725,9 @@
   .open-ways a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--background); transition: border-color var(--duration-fast) var(--ease-out); }
   .open-ways a:hover { border-color: var(--brand-border); }
   .open-ways a > svg { width: 20px; height: 20px; color: var(--brand-text); }
-  .open-ways a > span { display: grid; }
+  .open-way-text { display: grid; }
   .open-ways strong { font-weight: 500; }
-  .open-ways a > span > span { font-size: 14px; line-height: 20px; color: var(--ink-soft); }
+  .open-way-text > span { font-size: 14px; line-height: 20px; color: var(--ink-soft); }
   .open-ways [data-slot="pill"] { white-space: nowrap; }
   @media (min-width: 1024px) {
     .open-paths { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }

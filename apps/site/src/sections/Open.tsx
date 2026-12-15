@@ -54,7 +54,7 @@ export function Open() {
                         <li key={w.name}>
                           <a href={w.href} {...linkProps(w.href)}>
                             <WayIcon aria-hidden="true" />
-                            <span>
+                            <span className="open-way-text">
                               <strong>{w.name}</strong>
                               <span>{w.text}</span>
                             </span>

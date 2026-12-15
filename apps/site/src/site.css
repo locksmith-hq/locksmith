@@ -708,9 +708,32 @@
   }
 
   /* Open source: the build as one track across the page */
-  .open-actions { display: grid; gap: 8px; margin-bottom: 40px; }
-  .open-actions .btn { justify-content: space-between; }
-  @media (min-width: 640px) { .open-actions { display: flex; flex-wrap: wrap; } }
+  /* Three steps from the free core to the paid plans, joined by one line on wide screens. */
+  .open-paths { position: relative; display: grid; gap: 16px; margin-bottom: 40px; }
+  .open-path { display: flex; flex-direction: column; gap: 12px; padding: 24px; overflow: hidden; transition: border-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out); }
+  .open-path::before { content: ""; position: absolute; inset: 0 0 auto; height: 2px; background: linear-gradient(90deg, var(--brand), transparent); opacity: 0.7; }
+  .open-path:hover { border-color: var(--brand-border); transform: translateY(-2px); }
+  .open-path-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+  .open-path-head [data-slot="pill"] { margin-left: auto; white-space: nowrap; }
+  .open-path-icon { display: inline-grid; place-items: center; width: 40px; height: 40px; border: 1px solid color-mix(in oklab, var(--brand) 55%, var(--border)); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--brand) 12%, transparent); color: var(--brand-text); }
+  .open-path-icon svg { width: 20px; height: 20px; }
+  .open-path-step { font: 500 14px/20px var(--font-mono); color: var(--ink-soft); }
+  .open-path h3 { font-size: 22px; line-height: 28px; font-weight: 500; letter-spacing: -0.01em; }
+  .open-path > p { color: var(--ink-soft); text-wrap: pretty; }
+  .open-path-action { margin-top: auto; justify-content: space-between; }
+  .open-ways { display: grid; gap: 8px; margin-top: auto; }
+  .open-ways a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--background); transition: border-color var(--duration-fast) var(--ease-out); }
+  .open-ways a:hover { border-color: var(--brand-border); }
+  .open-ways a > svg { width: 20px; height: 20px; color: var(--brand-text); }
+  .open-ways a > span { display: grid; }
+  .open-ways strong { font-weight: 500; }
+  .open-ways a > span > span { font-size: 14px; line-height: 20px; color: var(--ink-soft); }
+  .open-ways [data-slot="pill"] { white-space: nowrap; }
+  @media (min-width: 1024px) {
+    .open-paths { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+    .open-path { padding: 28px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .open-path, .open-path:hover { transform: none; transition: none; } }
   .track-board { padding: 20px 24px; }
   .track { display: grid; gap: 0; counter-reset: phase; }
   .track li { position: relative; display: grid; align-content: start; gap: 8px; padding: 20px 0 20px 28px; border-left: 2px solid var(--border); }
@@ -839,7 +862,7 @@
     .tier-items { gap: 6px; }
     .more { margin-top: 20px; }
     .faq > div { padding-block: 12px; }
-    .open-actions { margin-bottom: 24px; }
+    .open-paths { margin-bottom: 24px; }
     .track-board { padding: 6px 20px; }
     .track li { gap: 4px; padding-block: 10px; }
     .track-icon { top: 12px; }
@@ -976,9 +999,4 @@
   @media (min-width: 1024px) { .mcp-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: end; } }
 
   /* Open: what is open as a ledger, the name in the left column and the terms in the right. */
-  .open-ledger { display: grid; margin-bottom: 28px; border-top: 1px solid var(--border); }
-  .open-ledger > div { display: grid; gap: 4px; padding-block: 16px; border-bottom: 1px solid var(--border); }
-  .open-ledger dt { font-size: 18px; line-height: 26px; font-weight: 500; }
-  .open-ledger dd { font-size: 16px; line-height: 24px; color: var(--ink-soft); text-wrap: pretty; }
-  @media (min-width: 768px) { .open-ledger > div { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 32px; align-items: baseline; } }
 }

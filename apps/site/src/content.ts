@@ -459,22 +459,43 @@ export const OPEN = {
   title: "Built with AI, for AI",
   // How the repository is built: coding agents write much of it, in the open (see its pull requests).
   lead: "Coding agents help write Locksmith every day, in its open repository, so we hit the problem it solves before you do.",
-  items: [
+  // Three steps from the free core to the paid plans. Honest about the stage: self-hosting is the public beta,
+  // Locksmith Cloud is in development behind the waiting list, Team and Enterprise are planned with no price.
+  paths: [
     {
-      name: "The core is the whole free product",
-      text: "Gateway, API, console, desktop app and CLI. Services are AGPL-3.0; libraries, CLI and integrations are Apache-2.0.",
+      step: "01",
+      name: "Open source",
+      state: "Free",
+      text: "The whole core is open source: gateway, API, console, desktop app and CLI. Read every line, run it at no cost and help shape it.",
+      action: { label: "Read the source", href: REPO },
     },
     {
-      // The repository is public, with issues open, CONTRIBUTING.md and CODE_OF_CONDUCT.md.
-      name: "Plans add what teams need",
-      text: "Team and Enterprise will add single sign-on, rotation and audit streaming. No price yet.",
+      step: "02",
+      name: "Self-service, your way",
+      text: "Start on your own in minutes. No sales call, no contract.",
+      ways: [
+        {
+          name: "Your servers",
+          state: "Beta",
+          text: "Install it and run it yourself.",
+          href: `${DOCS}self-hosting/quick-start/`,
+        },
+        {
+          name: "Locksmith Cloud",
+          state: "In development",
+          text: "The same product, run by us. Nothing to install.",
+          href: "#join",
+        },
+      ],
     },
     {
-      name: "Open to the community",
-      text: "Read the code, open an issue or send a pull request. The contributing guide and code of conduct say how.",
+      step: "03",
+      name: "Team and Enterprise",
+      state: "Planned",
+      text: "More for advanced users and organizations, on top of everything that is free. No price yet.",
+      action: { label: "See pricing", href: "/pricing/" },
     },
   ],
-  source: "Read the source on GitHub",
   phases: [
     { name: "Foundations", text: "Locksmith API, envelope encryption, HTTP gateway, audit ledger.", state: "Done" },
     {

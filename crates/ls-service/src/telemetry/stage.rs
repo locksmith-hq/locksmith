@@ -455,7 +455,7 @@ mod tests {
             instrumentation_scope: InstrumentationScope::builder("t").build(),
         };
         span.events.events.push(opentelemetry::trace::Event::new(
-            "got sk_live_abcdefghijklmnop",
+            concat!("got sk_", "live_abcdefghijklmnop"),
             SystemTime::now(),
             vec![KeyValue::new("value", 42)],
             0,

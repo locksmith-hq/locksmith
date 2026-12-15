@@ -29,6 +29,9 @@ allow = [
   "CDLA-Permissive-2.0",
   # quoted_printable (through lettre, SMTP): public-domain equivalent.
   "0BSD",
+  # xxhash-rust (through redis, the gateway's shared short-lived credential store): Boost, a
+  # permissive OSI-approved licence like MIT, GPL-compatible.
+  "BSL-1.0",
 ]
 
 [bans]

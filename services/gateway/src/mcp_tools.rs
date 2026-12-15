@@ -365,16 +365,20 @@ async fn issue_short_lived_credential(
         return Ok(tool_error("denied", 403));
     }
     let expires_at = short_lived::expiry(now, a.ttl_secs, grant_expires);
-    let minted = match relay.short_lived().mint(
-        agent.agent_id,
-        agent.org_id,
-        secret_id,
-        expires_at,
-        now,
-    ) {
+    let minted = match relay
+        .short_lived()
+        .mint(agent.agent_id, agent.org_id, secret_id, expires_at, now)
+        .await
+    {
         Ok(m) => m,
         Err(StoreError::TooMany) => return Ok(tool_error("too_many_credentials", 429)),
         Err(StoreError::Rng) => return Ok(tool_error("internal", 500)),
+        Err(StoreError::Unavailable) => {
+            tracing::warn!(
+                "short-lived credential refused: the shared credential store did not answer"
+            );
+            return Ok(tool_error("short_lived_unavailable", 503));
+        }
         Err(StoreError::NotShared) => {
             tracing::warn!(
                 "short-lived credential refused: the gateway runs as several instances and no shared credential store is configured"
@@ -405,12 +409,15 @@ async fn issue_short_lived_credential(
         tracing::error!("credential.issued event not appended; nothing issued");
         return Ok(tool_error("audit_unavailable", 503));
     }
-    if let Err(e) = relay.short_lived().insert(&minted, now) {
+    if let Err(e) = relay.short_lived().insert(&minted, now).await {
         tracing::warn!(
             ?e,
             "short-lived credential not stored after its audit event"
         );
-        return Ok(tool_error("too_many_credentials", 429));
+        return Ok(match e {
+            StoreError::TooMany => tool_error("too_many_credentials", 429),
+            _ => tool_error("short_lived_unavailable", 503),
+        });
     }
     let Ok(expires) = expires_at.format(&Rfc3339) else {
         return Ok(tool_error("internal", 500));

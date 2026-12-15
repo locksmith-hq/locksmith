@@ -83,8 +83,11 @@ async fn mcp_short_lived_off_by_default_is_unlisted_and_refused() {
     assert!(msg["error"].is_object(), "{msg}");
     assert!(h.audit.events().is_empty());
     assert_eq!(
-        h.relay.short_lived().live(time::OffsetDateTime::now_utc()),
-        0
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(0)
     );
     assert_eq!(h.kms_calls().await, 0);
     // Switched off explicitly: the same.
@@ -279,8 +282,11 @@ async fn mcp_short_lived_credential_expires_with_the_grant_and_is_destroyed() {
     let (status, _) = h.call(Some(&token), body).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(
-        h.relay.short_lived().live(time::OffsetDateTime::now_utc()),
-        0
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(0)
     );
 }
 
@@ -312,8 +318,11 @@ async fn mcp_short_lived_refusals_issue_nothing() {
     }
     assert!(h.audit.events().is_empty());
     assert_eq!(
-        h.relay.short_lived().live(time::OffsetDateTime::now_utc()),
-        0
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(0)
     );
 
     // Per-agent limit: the 17th live credential is refused.
@@ -337,8 +346,11 @@ async fn mcp_short_lived_refusals_issue_nothing() {
     assert_eq!(structured(&msg)["error"]["code"], "audit_unavailable");
     assert!(structured(&msg).get("credential").is_none());
     assert_eq!(
-        h.relay.short_lived().live(time::OffsetDateTime::now_utc()),
-        0
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(0)
     );
 }
 
@@ -442,4 +454,73 @@ async fn mcp_short_lived_issue_lands_in_the_ledger_without_value_or_credential()
     assert_clean("ledger rows", text.as_bytes());
     assert!(!text.contains(&token), "credential in the ledger");
     assert!(!text.contains(&token[crate::short_lived::PREFIX.len()..]));
+}
+
+fn shared(backend: &Arc<crate::short_lived::Switchable>) -> Setup {
+    Setup {
+        short_lived: Some(backend.clone()),
+        ..on()
+    }
+}
+
+/// Fail closed: with the shared store down, a credential it holds is refused with `503
+/// short_lived_unavailable`, and nothing reaches the upstream.
+#[tokio::test]
+async fn mcp_short_lived_store_down_refuses_the_credential_on_relay() {
+    let backend = Arc::new(crate::short_lived::Switchable::default());
+    let h = harness(shared(&backend)).await;
+    h.upstream.register(echo_mock()).await;
+    let sid = session(&h).await;
+    let token = credential(&issue(&h, &sid, SECRET, 300).await);
+    backend
+        .down
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let body = json!({"secret_id": SECRET, "version": 1, "method": "GET",
+                      "url": format!("{}/echo", h.origin())});
+    let (status, raw) = h.call(Some(&token), body).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(String::from_utf8_lossy(&raw).contains("short_lived_unavailable"));
+    assert_eq!(Harness::hits(&h.upstream).await, 0);
+    assert_eq!(h.kms_calls().await, 0);
+}
+
+/// Fail closed on issue: the store down before the mint issues nothing and audits nothing; a
+/// store that fails after the audit event leaves the credential unusable.
+#[tokio::test]
+async fn mcp_short_lived_store_down_refuses_to_issue() {
+    let backend = Arc::new(crate::short_lived::Switchable::default());
+    let h = harness(shared(&backend)).await;
+    let sid = session(&h).await;
+    backend
+        .down
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let msg = issue(&h, &sid, SECRET, 300).await;
+    assert!(msg.to_string().contains("short_lived_unavailable"), "{msg}");
+    assert!(msg.to_string().contains("503"), "{msg}");
+    assert!(issued(&h).is_empty());
+
+    backend
+        .down
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    backend
+        .insert_fails
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let msg = issue(&h, &sid, SECRET, 300).await;
+    assert!(msg.to_string().contains("short_lived_unavailable"), "{msg}");
+    assert!(
+        !msg.to_string().contains(crate::short_lived::PREFIX),
+        "no credential handed out"
+    );
+    assert_eq!(
+        issued(&h).len(),
+        1,
+        "the issue was audited before the store failed"
+    );
+    assert_eq!(
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(0)
+    );
 }

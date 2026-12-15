@@ -153,5 +153,23 @@ export function sampleLogs(now = Date.now()): DiagnosticLog[] {
       attributes: { "service.version": "1.0.0", "code.namespace": "ls_control_plane::server" },
       service: api,
     },
+    {
+      id: "8",
+      timestamp: at(26 * 60),
+      severity_text: "INFO",
+      severity_number: 9,
+      body: "server stopped for an update",
+      attributes: { "service.version": "0.9.4", "code.namespace": "ls_control_plane::server" },
+      service: api,
+    },
+    {
+      id: "7",
+      timestamp: at(50 * 60),
+      severity_text: "DEBUG",
+      severity_number: 5,
+      body: "configuration loaded",
+      attributes: { "config.source": "/etc/locksmith/locksmith.toml", "code.namespace": "ls_control_plane::config" },
+      service: api,
+    },
   ];
 }

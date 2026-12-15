@@ -9,10 +9,13 @@ it("lists log events, opens one in a side panel and exports from a centred modal
   const say = vi.fn();
   render(<Diagnostics say={say} />);
   const table = await screen.findByRole("table", { name: "Log events" });
-  expect(within(table).getAllByRole("row")).toHaveLength(7);
+  expect(within(table).getAllByRole("row")).toHaveLength(9);
   expect(within(table).getByText("secret read failed")).toBeTruthy();
   // Times carry the exact moment for a hover, shown in the browser's zone.
   expect(table.querySelector("time")?.getAttribute("title")).toMatch(/\(\d{4}-\d\d-\d\dT/);
+  // An event from an earlier day shows its date beside the time; today's show the time alone.
+  const older = within(table).getByText("configuration loaded").closest("tr")!;
+  expect(older.querySelector("time")?.textContent).toMatch(/[A-Za-z]{3} \d/);
 
   // The search narrows the list.
   await user.type(screen.getByRole("searchbox", { name: "Search logs" }), "mail");
@@ -25,6 +28,8 @@ it("lists log events, opens one in a side panel and exports from a centred modal
   expect(within(panel).getByText("smtp.reply")).toBeTruthy();
   expect(within(panel).getByText("451 try again later")).toBeTruthy();
   expect(within(panel).queryByRole("textbox")).toBeNull();
+  // The panel shows the moment in the viewer's zone only, never a raw UTC timestamp.
+  expect(panel.textContent).not.toMatch(/\d{4}-\d\d-\d\dT\d/);
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 

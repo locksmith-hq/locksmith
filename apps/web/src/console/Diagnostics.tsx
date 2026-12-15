@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download, ScrollText, Search } from "lucide-react";
 import type { DiagnosticExportFormat, DiagnosticLog, DiagnosticLogFilter } from "@locksmith/control-plane-client";
 import { Button } from "@locksmith-hq/ui/button";
+import { Card } from "@locksmith-hq/ui/card";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Facts } from "@locksmith-hq/ui/facts";
 import {
@@ -39,7 +40,7 @@ import {
 import { Head, warn } from "./kit";
 import { isLive, send } from "./live";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
-import { isoUtc, localDateTime, shortWhen, timeTitle, useTimeZonePref } from "./time";
+import { localDateTime, shortWhen, timeTitle, useTimeZonePref } from "./time";
 
 /** Events per page. */
 const PAGE = 50;
@@ -52,7 +53,37 @@ function Level({ severity }: { severity: string }) {
   return <Pill {...(l.tone ? { tone: l.tone } : {})}>{l.label}</Pill>;
 }
 
-/** The side panel: one event, as data. */
+/**
+ * Every part of the side panel lays its facts out the same way, as the approvals panel does: one label width for all,
+ * so values line up from part to part, and rows at their natural height rather than stretched to fill the panel.
+ */
+const PANEL_FACTS =
+  "grid-cols-[165px_minmax(0,1fr)] gap-x-6 gap-y-2 [&>dd]:flex [&>dd]:min-h-6 [&>dd]:min-w-0 [&>dd]:items-center [&>dt]:leading-6 [&>dt]:wrap-anywhere";
+
+/** One titled part of the side panel: a small heading over a card. */
+function PanelPart({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
+  const id = `log-part-${title.toLowerCase().replace(/\W+/g, "-")}`;
+  return (
+    <section className="grid gap-1.5" aria-labelledby={id}>
+      <h3
+        id={id}
+        className="m-0 flex items-center gap-2 text-xs font-medium tracking-wide text-muted-foreground uppercase"
+      >
+        {title}
+        {count !== undefined && (
+          <span className="ml-auto text-xs font-normal tracking-normal normal-case tabular-nums">
+            {count === 1 ? "1 attribute" : `${count} attributes`}
+          </span>
+        )}
+      </h3>
+      <Card variant="panel" className="px-4 py-3">
+        {children}
+      </Card>
+    </section>
+  );
+}
+
+/** The side panel: one event, as data. Times are in the viewer's zone only. */
 function LogPanel({ log, onClose }: { log: DiagnosticLog | null; onClose: () => void }) {
   const attrs = Object.entries(log?.attributes ?? {}).sort(([a], [b]) => a.localeCompare(b));
   return (
@@ -60,37 +91,67 @@ function LogPanel({ log, onClose }: { log: DiagnosticLog | null; onClose: () => 
       <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[560px]">
         {log && (
           <>
-            <SheetHeader className="border-b border-border">
+            <SheetHeader className="gap-1.5 border-b border-border">
               <SheetTitle className="flex min-w-0 items-center gap-2 pr-8">
                 <Level severity={log.severity_text} />
                 <span className="truncate">{log.body}</span>
               </SheetTitle>
-              <SheetDescription>
-                <time dateTime={log.timestamp} title={isoUtc(log.timestamp)}>
-                  {localDateTime(log.timestamp, { zone: true })}
-                </time>
+              <SheetDescription className="sr-only">
+                {`${levelOf(log.severity_text).label} event from ${log.service}`}
               </SheetDescription>
             </SheetHeader>
-            <SheetBody className="grid gap-5 p-4">
-              <Facts
-                items={[
-                  { label: "Message", value: log.body },
-                  { label: "Service", value: <span className="mono">{log.service}</span> },
-                  { label: "Time (UTC)", value: <span className="mono">{isoUtc(log.timestamp)}</span> },
-                  ...(log.trace_id ? [{ label: "Trace", value: <span className="mono">{log.trace_id}</span> }] : []),
-                  ...(log.span_id ? [{ label: "Span", value: <span className="mono">{log.span_id}</span> }] : []),
-                ]}
-              />
-              {attrs.length > 0 && (
-                <section aria-label="Attributes" className="grid gap-2">
-                  <h3 className="m-0 text-sm font-medium">Attributes</h3>
+            <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-3">
+              <PanelPart title="Event">
+                <Facts
+                  className={PANEL_FACTS}
+                  items={[
+                    { label: "Message", value: log.body },
+                    {
+                      label: "Service",
+                      value: <span className="mono">{log.service}</span>,
+                    },
+                    {
+                      label: "Time",
+                      value: <time dateTime={log.timestamp}>{localDateTime(log.timestamp, { zone: true })}</time>,
+                    },
+                  ]}
+                />
+              </PanelPart>
+              {(log.trace_id || log.span_id) && (
+                <PanelPart title="Trace">
                   <Facts
+                    className={PANEL_FACTS}
+                    items={[
+                      ...(log.trace_id
+                        ? [
+                            {
+                              label: "Trace",
+                              value: <span className="mono wrap-anywhere">{log.trace_id}</span>,
+                            },
+                          ]
+                        : []),
+                      ...(log.span_id
+                        ? [
+                            {
+                              label: "Span",
+                              value: <span className="mono">{log.span_id}</span>,
+                            },
+                          ]
+                        : []),
+                    ]}
+                  />
+                </PanelPart>
+              )}
+              {attrs.length > 0 && (
+                <PanelPart title="Attributes" count={attrs.length}>
+                  <Facts
+                    className={PANEL_FACTS}
                     items={attrs.map(([k, v]) => ({
                       label: k,
                       value: <span className="mono wrap-anywhere">{attributeText(v)}</span>,
                     }))}
                   />
-                </section>
+                </PanelPart>
               )}
             </SheetBody>
           </>
@@ -171,15 +232,16 @@ function ExportLogs({
               value={range}
               onValueChange={(v) => v && setRange(v)}
               aria-labelledby="logs-range"
-              className="w-full flex-wrap"
+              className="w-full"
             >
               {[...WINDOWS.map(([w]) => w), "all"].map((w) => (
                 <ToggleGroupItem key={w} value={w} className="min-w-fit flex-1 px-2">
-                  {w === "all" ? "Everything kept" : w}
+                  {w === "all" ? "All" : w}
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
             <FieldDescription>
+              {range === "all" ? "Everything the server still holds. " : ""}
               {narrowed
                 ? "Only events that match the page's level and search filters."
                 : "Every level. Filter the page first to export less."}

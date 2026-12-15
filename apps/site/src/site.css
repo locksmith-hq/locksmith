@@ -729,6 +729,13 @@
   .open-ways strong { font-weight: 500; }
   .open-way-text > span { font-size: 14px; line-height: 20px; color: var(--ink-soft); }
   .open-ways [data-slot="pill"] { white-space: nowrap; }
+  /* In a narrow card the status goes under the words, so a name like Locksmith Cloud stays on one line. */
+  .open-ways { container-type: inline-size; }
+  @container (max-width: 400px) {
+    .open-ways a { grid-template-columns: auto minmax(0, 1fr); row-gap: 8px; }
+    .open-ways a > svg { align-self: start; margin-top: 2px; }
+    .open-ways [data-slot="pill"] { grid-column: 2; justify-self: start; }
+  }
   @media (min-width: 1024px) {
     .open-paths { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
     .open-path { padding: 28px; }

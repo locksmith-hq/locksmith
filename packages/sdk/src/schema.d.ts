@@ -636,7 +636,7 @@ export interface paths {
         };
         /**
          * Search recent log events. Needs diagnostics.export (owners and admins); self-hosted installs only.
-         * @description Newest first, from the in-memory ring of this API process (the last `LOCKSMITH_LOG_RING_SIZE` events it logged, 10,000 by default; the gateway and the core keep their own). Every value was redacted when it was logged. A shared install answers 404.
+         * @description Newest first, from the in-memory ring of this API process (the last `LOCKSMITH_LOG_RING_SIZE` events it logged, 10,000 by default; the gateway and the core keep their own). Every value was redacted when it was logged. Reading is an audit-ledger event (`diagnostics.logs_viewed`), written at most once every ten minutes per caller and API process. A shared install answers 404.
          */
         get: operations["list_diagnostic_logs"];
         put?: never;

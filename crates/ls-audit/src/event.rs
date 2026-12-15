@@ -383,6 +383,10 @@ pub mod kind {
     /// Targets the org and records `format`, the time range (`from_time` and `to_time`, Unix seconds), `records`,
     /// `bytes` and `redacted` (values the export's second redaction scan changed). Never a log line.
     pub const DIAGNOSTICS_LOGS_EXPORTED: Code = Code::new("diagnostics.logs_exported");
+    /// Diagnostics: an owner or admin read operational logs on the Diagnostics page or through the search API.
+    /// Targets the org and records `records` (events in the first page read). Written at most once every ten
+    /// minutes per person and API process, so paging through the logs is one event. Never a log line.
+    pub const DIAGNOSTICS_LOGS_VIEWED: Code = Code::new("diagnostics.logs_viewed");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -525,6 +529,7 @@ pub mod kind {
         AUDIT_STREAM_PAUSED,
         AUDIT_STREAM_RECOVERED,
         DIAGNOSTICS_LOGS_EXPORTED,
+        DIAGNOSTICS_LOGS_VIEWED,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

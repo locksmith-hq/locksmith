@@ -3,7 +3,9 @@
 //! `GET /v1/admin/diagnostics/logs/export` downloads what the same filters find as NDJSON, OTLP
 //! JSON or CSV. Both need the `diagnostics.export` permission (owners and admins), and every
 //! export is an audit-ledger event (`diagnostics.logs_exported`: who, when, the time range, the
-//! format and the size; never a log line).
+//! format and the size; never a log line). Reading the logs is recorded too
+//! (`diagnostics.logs_viewed`), at most once every [`VIEW_AUDIT_EVERY`] per person and process,
+//! so paging through them is one ledger event and not one per page.
 //!
 //! The ring is per process: it holds what this API process logged since it started, up to
 //! `LOCKSMITH_LOG_RING_SIZE` events (10,000 by default). The gateway and the core keep their own
@@ -31,7 +33,7 @@ use super::audit_append;
 use super::extract::ApiQuery;
 use super::responses::ListErrors;
 use crate::app::AppState;
-use crate::audit::{LogExport, diagnostics_logs_exported};
+use crate::audit::{LogExport, diagnostics_logs_exported, diagnostics_logs_viewed};
 use crate::auth::{OrgBinding, Permission};
 use crate::problem::ApiError;
 
@@ -254,6 +256,37 @@ fn ring(
     Ok(ring)
 }
 
+/// How long one `diagnostics.logs_viewed` event covers a person's further searches.
+pub const VIEW_AUDIT_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// When each person (org and actor) last had a `diagnostics.logs_viewed` event in this process.
+static LAST_VIEW_AUDIT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<(uuid::Uuid, String), std::time::Instant>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Whether this search needs a `diagnostics.logs_viewed` event: the person's first in
+/// [`VIEW_AUDIT_EVERY`]. Marks it as recorded, so a caller whose ledger write fails must
+/// [`forget_view`] it.
+fn view_needs_audit(key: &(uuid::Uuid, String), now: std::time::Instant) -> bool {
+    let mut seen = LAST_VIEW_AUDIT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    seen.retain(|_, at| now.saturating_duration_since(*at) < VIEW_AUDIT_EVERY);
+    if seen.contains_key(key) {
+        return false;
+    }
+    seen.insert(key.clone(), now);
+    true
+}
+
+/// Undo [`view_needs_audit`]'s mark after the event could not be written.
+fn forget_view(key: &(uuid::Uuid, String)) {
+    LAST_VIEW_AUDIT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(key);
+}
+
 /// `GET /v1/admin/diagnostics/logs`: search the recent log events of this API process.
 #[utoipa::path(
     get,
@@ -261,7 +294,7 @@ fn ring(
     operation_id = "list_diagnostic_logs",
     tag = "diagnostics",
     summary = "Search recent log events. Needs diagnostics.export (owners and admins); self-hosted installs only.",
-    description = "Newest first, from the in-memory ring of this API process (the last `LOCKSMITH_LOG_RING_SIZE` events it logged, 10,000 by default; the gateway and the core keep their own). Every value was redacted when it was logged. A shared install answers 404.",
+    description = "Newest first, from the in-memory ring of this API process (the last `LOCKSMITH_LOG_RING_SIZE` events it logged, 10,000 by default; the gateway and the core keep their own). Every value was redacted when it was logged. Reading is an audit-ledger event (`diagnostics.logs_viewed`), written at most once every ten minutes per caller and API process. A shared install answers 404.",
     params(LogSearchParams),
     responses(
         (status = 200, description = "A page of log events", body = DiagnosticLogPage),
@@ -292,6 +325,17 @@ pub async fn search(
         })
         .transpose()?;
     let page = diagnostics::search(&ring, &query, before, limit);
+    // Recorded before anything is sent, like an export: a read the ledger cannot record does not
+    // happen.
+    let key = (org.org_id, format!("{:?}", org.actor()));
+    if view_needs_audit(&key, std::time::Instant::now()) {
+        let records = i64::try_from(page.items.len()).unwrap_or(i64::MAX);
+        let event = diagnostics_logs_viewed(org.actor(), org.org_id, records);
+        if let Err(e) = audit_append(&state, org.org_id, event).await {
+            forget_view(&key);
+            return Err(e);
+        }
+    }
     Ok(Json(DiagnosticLogPage {
         items: page
             .items

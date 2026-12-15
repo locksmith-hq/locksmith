@@ -178,6 +178,7 @@ const KIND_LABEL: Record<string, string> = {
   "audit_stream.paused": "Audit stream paused",
   "audit_stream.recovered": "Audit stream working again",
   "diagnostics.logs_exported": "Logs exported",
+  "diagnostics.logs_viewed": "Logs viewed",
 };
 
 /**

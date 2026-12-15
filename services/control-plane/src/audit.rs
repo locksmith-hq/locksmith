@@ -916,6 +916,16 @@ pub fn diagnostics_logs_exported(actor: Actor, org_id: Uuid, export: LogExport) 
     )
 }
 
+/// `diagnostics.logs_viewed`: `actor` read operational logs (never a log line, only how many came back).
+pub fn diagnostics_logs_viewed(actor: Actor, org_id: Uuid, records: i64) -> Event {
+    admin(
+        kind::DIAGNOSTICS_LOGS_VIEWED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().int(attr::RECORDS, records),
+    )
+}
+
 /// `org.sign_in_rules_reset`: `locksmith sign-in-rules reset` turned every method back on and stopped requiring a
 /// code.
 pub fn org_sign_in_rules_reset(org_id: Uuid) -> Event {

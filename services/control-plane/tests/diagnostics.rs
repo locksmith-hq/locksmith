@@ -206,6 +206,38 @@ async fn diagnostics_search_filters_and_pages() {
     let two = get("level=info,debug").await.expect(StatusCode::OK);
     assert_eq!(bodies(&two.body), ["pool checked", "server started"]);
 
+    // Reading is recorded once, not once per page or filter.
+    let views: Vec<_> = w
+        .ledger(org)
+        .await
+        .into_iter()
+        .filter(|(kind, ..)| kind == "diagnostics.logs_viewed")
+        .collect();
+    assert_eq!(views.len(), 1, "one event for a run of searches");
+    let attrs: Value = serde_json::from_str(&views[0].3).unwrap();
+    assert_eq!(attrs["records"]["int"], json!(2), "the first page read");
+    assert!(!views[0].1.is_empty(), "the reader is recorded");
+    // Another admin's reading is recorded separately; a refused read is not a read.
+    w.as_("cleo")
+        .org(org)
+        .get(LOGS)
+        .await
+        .expect(StatusCode::OK);
+    w.as_("bob")
+        .org(org)
+        .get(LOGS)
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let readers: Vec<String> = w
+        .ledger(org)
+        .await
+        .into_iter()
+        .filter(|(kind, ..)| kind == "diagnostics.logs_viewed")
+        .map(|(_, actor, ..)| actor)
+        .collect();
+    assert_eq!(readers.len(), 2);
+    assert_ne!(readers[0], readers[1]);
+
     for bad in [
         "level=loud",
         "from=yesterday",

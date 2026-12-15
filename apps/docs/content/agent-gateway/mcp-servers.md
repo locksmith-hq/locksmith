@@ -72,7 +72,9 @@ fails to reach a server when the connection fails, the server takes too long, or
 above. One error never alerts anyone: a server is disconnected only when at least 3 calls failed over at least a
 minute, with no more than 10 minutes between failures, and they were at least half of the calls in that time. A
 tool's own error, a refused credential, an OAuth sign-in and an agent the rules keep away from the server don't
-count. A **Check now** that fails shows why on the page but doesn't alert anyone. When an agent's call, its tool list
+count. A **Check now** that fails shows why on the page but doesn't alert anyone.
+
+A server can also keep refusing its own credential, for example when the vendor's token expired or was revoked. That is separate from your agents' sign-in to Locksmith, which still works. When calls keep failing that way, by the same counts as above, owners and admins are told that the server refused its credential, with a link to the server's **Settings** to renew it, and agents are told the server's credential needs renewing. Locksmith doesn't know when a vendor's token ends, so it tells you when the vendor starts refusing it. When an agent's call, its tool list
 or **Check now** works again, owners and admins are told it is connected again. A server that keeps dropping out
 sends at most one disconnect alert every six hours.
 
@@ -96,7 +98,7 @@ parts.
 |---|---|
 | Who | Every agent; agents people connected; service agents; one person's agents; a group's agents (Team plan); a project's agents; one agent |
 | Which tools | All tools, including ones the server adds later; every reviewed tool up to a risk; named tools |
-| Effect | **Allow**; **Needs approval**: the agent sees the tool, and each call is held for a person to approve (until approvals are set up, a held call is refused); **Deny**: the tool is hidden |
+| Effect | **Allow**; **Needs approval**: the agent sees the tool, and each call is held for a person to approve (Enterprise plan; on other plans a held call is refused); **Deny**: the tool is hidden |
 
 A rule can also expire on a date and carry a reason.
 
@@ -116,6 +118,30 @@ A risk rule never covers an unreviewed tool: "up to write" means reviewed tools 
 stays within the server's project ceiling as it is now. If a tool is re-reviewed above the ceiling, changes and goes
 back to unreviewed, or an admin lowers the ceiling, the rule stops covering that tool. Its denies always hold. For an agent a person
 connected, a rule on the agent itself can only narrow what its person gets, never widen it.
+
+## Approve held calls
+
+> [!NOTE]
+> Approving held calls is part of the Enterprise plan. On other plans a call that needs approval is refused.
+
+When a rule says **Needs approval**, the agent still sees the tool, but its call is held. MCP clients give up long
+before a person answers, so the gateway refuses the call at once with a plain answer the agent can pass on, and opens
+a request for its person:
+
+- Owners, admins and the server's stewards are told in the inbox and by email, and decide on **Smith MCP >
+  Requests**. They see the agent, the tool and a preview of the call's arguments, with values that look like secrets
+  masked. Nobody decides on their own agent's call.
+- **Approve this call** lets the same call, with the same arguments, through once within 24 hours.
+- **Approve the tool** lets the agent call that tool freely for 1 to 24 hours (1 by default).
+- **Deny** tells the agent no. The same call is answered as denied for an hour without asking anyone again.
+- A request nobody answers ends after 24 hours. The next call asks again.
+- The same call while a request is open joins it, so nobody is asked twice.
+
+The agent's person is told the answer. The agent tries the call again, and the gateway lets it through when it was
+approved. An agent can have at most 20 requests open at once.
+
+Owners' and admins' own agents are never held: they could change the rule themselves, so a call that needs approval
+runs for them. A service agent has no person to ask for it, so its held call is refused.
 
 ## Who may change what
 

@@ -77,3 +77,6 @@ a4907bcc648aebaffe9fc098b27789f89930f8b6:crates/ls-envelope/vectors/hpke-v1.json
 f5514567638243d0d0917421a7d69bd029df2271:apps/site/src/content.ts:generic-api-key:27
 # Fake public ids in a test of trial-6 thread F (replaced in a later commit).
 2fbcb8ed76836d750f0f476524350cebda24bc6f:apps/web/src/console/live.test.ts:generic-api-key:958
+# Fake tokens in a test of the MCP argument preview (built at runtime in later commits).
+99462a4ffe2148a77575a768f0069cf1dc27fe9f:crates/ls-mcp-server/src/upstream.rs:jwt:429
+99462a4ffe2148a77575a768f0069cf1dc27fe9f:crates/ls-mcp-server/src/upstream.rs:github-pat:431

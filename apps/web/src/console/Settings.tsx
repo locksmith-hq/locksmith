@@ -18,11 +18,18 @@ import { selfHosted, setting } from "./runtimeSettings";
 import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
 import { paid } from "./paid";
 import { HoldsCard } from "./HoldsCard";
+import { AgentSignInCard } from "./AgentSignInCard";
 import { DocsLink } from "./docs";
 import type { WorkspaceHold } from "@locksmith/control-plane-client";
 import "./settings.css";
 
-const START = { name: "", password: true, google: true, github: true, emailCode: false };
+const START = {
+  name: "",
+  password: true,
+  google: true,
+  github: true,
+  emailCode: false,
+};
 type S = typeof START;
 type Flag = { [K in keyof S]: S[K] extends boolean ? K : never }[keyof S];
 
@@ -342,6 +349,7 @@ export function Settings({
               </Alert>
             )}
           </Card>
+          <AgentSignInCard canManage={canManage} say={say} />
         </>
       )}
 

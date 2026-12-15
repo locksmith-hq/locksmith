@@ -622,6 +622,8 @@ impl From<ApiError> for TokenError {
 
 const BAD_CODE: &str = "the code is not valid";
 const BAD_REFRESH: &str = "the refresh token is not valid";
+const SIGN_IN_ENDED: &str =
+    "the agent's sign-in reached the workspace's sign-in length; sign the agent in again";
 
 /// The fields of a form or JSON body. Only strings count: anything else is a missing field.
 fn fields(headers: &HeaderMap, body: &Bytes) -> HashMap<String, SecretString> {
@@ -709,8 +711,14 @@ async fn exchange(
                     return Err(TokenError::Grant(BAD_CODE));
                 }
                 let (secret, hash) = agents::new_enrollment(org_id, agent_id).await?;
+                // The sign-in lasts the workspace's agent sign-in length, counted from now: a
+                // leaked refresh token still ends, however often it is used.
                 let updated = sql::query(
-                    "UPDATE agents SET enrollment_hash = $2, updated_at = now() WHERE id = $1",
+                    "UPDATE agents SET enrollment_hash = $2, updated_at = now(), \
+                       signed_in_until = now() + make_interval(days => \
+                         (SELECT agent_sign_in_days FROM orgs WHERE id = agents.org_id)), \
+                       sign_in_reminded_at = NULL \
+                     WHERE id = $1",
                 )
                 .bind(agent_id)
                 .bind(hash)
@@ -748,6 +756,8 @@ async fn refresh(
     let presented = EnrollmentInput::from(SecretString::from(token.expose_secret().to_owned()));
     match agents::mint_for(state, presented).await {
         Ok(minted) => Ok(token_response(minted, RefreshToken::Same(Presented(token)))),
+        // The secret was right, so the client may hear why: a person signs it in again.
+        Err(agents::Outcome::SignInEnded) => Err(TokenError::Grant(SIGN_IN_ENDED)),
         Err(outcome) if outcome.refused() => Err(TokenError::Grant(BAD_REFRESH)),
         Err(outcome) => Err(outcome.into_error().into()),
     }

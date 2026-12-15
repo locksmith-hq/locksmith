@@ -348,6 +348,11 @@ pub mod kind {
     /// reason or the note.
     pub const MCP_REQUEST_OPENED: Code = Code::new("mcp.request_opened");
     pub const MCP_REQUEST_DECIDED: Code = Code::new("mcp.request_decided");
+    /// An agent's sign-in by an MCP client ends soon (`agent_id` as target, `days_left`): written once per sign-in,
+    /// 7 days before it ends, and told to the agent's person.
+    pub const AGENT_SIGN_IN_ENDING: Code = Code::new("agent.sign_in_ending");
+    /// An owner or admin changed how long an MCP client's agent sign-in lasts (`days`).
+    pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
 
     /// A certificate authority was made (`ca_id`, `algorithm`, `parent_id` for an intermediate), took the
     /// certificate an outside root signed for it, or was turned off. Never a key.
@@ -507,6 +512,8 @@ pub mod kind {
         MCP_STEWARD_CHANGED,
         MCP_REQUEST_OPENED,
         MCP_REQUEST_DECIDED,
+        AGENT_SIGN_IN_ENDING,
+        ORG_AGENT_SIGN_IN_CHANGED,
         CERTIFICATE_AUTHORITY_CREATED,
         CERTIFICATE_AUTHORITY_ACTIVATED,
         CERTIFICATE_AUTHORITY_DISABLED,

@@ -100,7 +100,7 @@ function LogPanel({ log, onClose }: { log: DiagnosticLog | null; onClose: () => 
                 {`${levelOf(log.severity_text).label} event from ${log.service}`}
               </SheetDescription>
             </SheetHeader>
-            <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-3">
+            <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-3 pt-4">
               <PanelPart title="Event">
                 <Facts
                   className={PANEL_FACTS}

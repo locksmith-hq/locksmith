@@ -2611,6 +2611,14 @@ async fn callers_of(
         groups_of.entry(*user).or_default().insert(*group);
     }
     let all_groups: Vec<Uuid> = memberships.iter().map(|(_, g)| *g).collect();
+    let managers: BTreeSet<Uuid> = sql::query_scalar(
+        "SELECT user_id FROM memberships WHERE user_id = ANY($1) AND role IN ('owner', 'admin')",
+    )
+    .bind(&persons)
+    .fetch_all(&mut *c)
+    .await?
+    .into_iter()
+    .collect();
     let scoped: Vec<(Uuid, Uuid)> = sql::query_as(
         "SELECT agent_id, project_id FROM agent_scope_grants WHERE agent_id = ANY($1) \
            AND (expires_at IS NULL OR expires_at > now())",
@@ -2651,6 +2659,7 @@ async fn callers_of(
                 person,
                 groups,
                 projects,
+                manager: person.is_some_and(|p| managers.contains(&p)),
             },
         );
     }
@@ -2767,7 +2776,7 @@ pub async fn check(
                         &tool,
                         now,
                     );
-                    let d = mcp_access::without_approvals(d, approvals);
+                    let d = mcp_access::for_caller(d, &caller, approvals);
                     answers.push(answer(tool.name, d));
                 }
                 Ok::<_, ApiError>(AccessCheck {
@@ -2931,7 +2940,7 @@ pub async fn preview(
                                 rules: &[mcp_access::Rule],
                                 tool: &mcp_access::Tool| {
                     let d = mcp_access::decide_with(caller, enabled, defaults, rules, tool, now);
-                    answer(String::new(), mcp_access::without_approvals(d, approvals)).decision
+                    answer(String::new(), mcp_access::for_caller(d, caller, approvals)).decision
                 };
                 let mut changes = Vec::new();
                 let mut agents_changed = 0;
@@ -3305,7 +3314,7 @@ pub async fn decisions(
                             &tool,
                             now,
                         );
-                        answer(tool.name, mcp_access::without_approvals(d, approvals))
+                        answer(tool.name, mcp_access::for_caller(d, &caller, approvals))
                     })
                     .collect();
                 Ok::<_, ApiError>(DecisionsAnswer {
@@ -3335,6 +3344,11 @@ pub enum LinkFailure {
     UpstreamTimeout,
     /// The server, or the proxy in front of it, answered HTTP 499 or above.
     UpstreamUnavailable,
+    /// The server refused the credential Locksmith holds for it (HTTP 401 or 403): the server's own sign-in ended at
+    /// its vendor (an expired or revoked token), which no agent sign-in fixes.
+    UpstreamUnauthorized,
+    /// The server wants an OAuth sign-in instead of the credential Locksmith holds for it.
+    UpstreamOauthRequired,
 }
 
 impl LinkFailure {
@@ -3343,6 +3357,8 @@ impl LinkFailure {
             Self::UpstreamUnreachable => "upstream_unreachable",
             Self::UpstreamTimeout => "upstream_timeout",
             Self::UpstreamUnavailable => "upstream_unavailable",
+            Self::UpstreamUnauthorized => "upstream_unauthorized",
+            Self::UpstreamOauthRequired => "upstream_oauth_required",
         }
     }
 }
@@ -3665,7 +3681,7 @@ impl Everything {
                     .map(|t| {
                         (
                             t.name.clone(),
-                            mcp_access::without_approvals(
+                            mcp_access::for_caller(
                                 mcp_access::decide_with(
                                     caller,
                                     on,
@@ -3674,6 +3690,7 @@ impl Everything {
                                     t,
                                     now,
                                 ),
+                                caller,
                                 self.approvals,
                             ),
                         )
@@ -4136,3 +4153,5 @@ pub async fn rules_across(
         .await?;
     Ok(Json(McpRuleList { items }))
 }
+
+pub(crate) mod held;

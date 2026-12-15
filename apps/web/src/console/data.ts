@@ -880,6 +880,7 @@ export const permissions: [area: string, key: string, label: string][] = [
   ["Organization", "org.users", "Invite, remove and change users"],
   ["Organization", "org.billing", "See usage and manage billing"],
   ["Organization", "org.settings", "Change organization settings"],
+  ["Organization", "diagnostics.export", "Search and export the server's logs"],
   ["Secret Management", "sm.projects", "Create and delete projects"],
   ["Secret Management", "sm.all", "Open every project without being added"],
   ["Secret Management", "sm.share", "Share a secret through a link"],

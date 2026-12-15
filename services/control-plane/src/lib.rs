@@ -15,6 +15,7 @@ pub mod config;
 pub mod db;
 pub mod delivery;
 pub mod enrollment;
+mod flows;
 pub mod gateway_binding_spec;
 pub mod holds;
 pub mod install;

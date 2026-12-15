@@ -232,6 +232,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/gateway/mcp-servers/{server_id}/held-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask what to do with a tool call that waits for a person (gateway only) */
+        post: operations["hold_mcp_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/gateway/mcp-servers/{server_id}/link-reports": {
         parameters: {
             query?: never;
@@ -625,6 +642,46 @@ export interface paths {
         head?: never;
         /** Renew a grant or change what it allows (workspace owners and admins, project admins) */
         patch: operations["change_access_grant"];
+        trace?: never;
+    };
+    "/v1/admin/diagnostics/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search recent log events. Needs diagnostics.export (owners and admins); self-hosted installs only.
+         * @description Newest first, from the in-memory ring of this API process (the last `LOCKSMITH_LOG_RING_SIZE` events it logged, 10,000 by default; the gateway and the core keep their own). Every value was redacted when it was logged. Reading is an audit-ledger event (`diagnostics.logs_viewed`), written at most once every ten minutes per caller and API process. A shared install answers 404.
+         */
+        get: operations["list_diagnostic_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/diagnostics/logs/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export recent log events as NDJSON, OTLP JSON or CSV. Needs diagnostics.export; written to the audit log.
+         * @description Oldest first, the events of this API process's ring that the filters find (see `GET /v1/admin/diagnostics/logs`). Each record is scanned for secrets a second time before it is sent. Every export is an audit-ledger event (`diagnostics.logs_exported`) with the caller, the time range, the format and the size. A shared install answers 404.
+         */
+        get: operations["export_diagnostic_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/agent-profiles": {
@@ -2142,6 +2199,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/current/agent-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How long an MCP client's agent sign-in lasts */
+        get: operations["get_agent_sign_in"];
+        /**
+         * Set how long an MCP client's agent sign-in lasts
+         * @description Applies to the next sign-in of each agent; agents signed in already keep their end.
+         */
+        put: operations["set_agent_sign_in"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/current/default-environments": {
         parameters: {
             query?: never;
@@ -2302,7 +2380,10 @@ export interface paths {
         get: operations["get_member"];
         put?: never;
         post?: never;
-        /** Remove a member, or leave */
+        /**
+         * Remove a member, or leave
+         * @description Also deletes the agents the person connected in this workspace, with their sessions and grants. Service agents they registered stay with the workspace.
+         */
         delete: operations["remove_member"];
         options?: never;
         head?: never;
@@ -3508,6 +3589,23 @@ export interface components {
         AgentSessionList: {
             items: components["schemas"]["AgentSession"][];
         };
+        /** @description The workspace's agent sign-in length. */
+        AgentSignIn: {
+            /**
+             * Format: int32
+             * @description Days an MCP client's agent sign-in lasts, counted from the sign-in.
+             */
+            days: number;
+            /** Format: int32 */
+            default_days: number;
+            /** @description The lengths a workspace may pick: 30, 60, 90, 180 or 365. */
+            presets: number[];
+            /**
+             * Format: int32
+             * @description Days before the end that the agent's person is told.
+             */
+            remind_days: number;
+        };
         /**
          * @description A minted agent token (RFC 6749 section 5.1 shape). No `Debug`: the token is a bearer
          *     credential for the gateway only.
@@ -3983,6 +4081,36 @@ export interface components {
         DefaultEnvironments: {
             items: components["schemas"]["DefaultEnvironment"][];
         };
+        /** @description One log event, redacted, with OpenTelemetry's field names. */
+        DiagnosticLog: {
+            /** @description The event's fields and those of the spans around it, redacted. */
+            attributes: Record<string, never>;
+            body: string;
+            /** @description Its position in the ring (increasing; a restart starts again at 1). */
+            id: string;
+            /** @description `service.name`. */
+            service: string;
+            /**
+             * Format: int32
+             * @description OTel severity number (`CRITICAL` is 21, `FATAL`).
+             */
+            severity_number: number;
+            /** @description `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `CRITICAL`. */
+            severity_text: string;
+            span_id?: string | null;
+            /** @description RFC 3339, UTC. */
+            timestamp: string;
+            trace_id?: string | null;
+        };
+        /** @description One page of events, newest first. `next` is absent on the last page. */
+        DiagnosticLogPage: {
+            /** @description How many events it keeps at most (`LOCKSMITH_LOG_RING_SIZE`). */
+            capacity: number;
+            /** @description How many events this process's ring holds now, matching or not. */
+            held: number;
+            items: components["schemas"]["DiagnosticLog"][];
+            next?: string | null;
+        };
         /**
          * @description `available` is false when the server has no mail transport configured; `delivery_failed` is
          *     true while the org's newest email delivery ended `failed` (N1 decision 7).
@@ -4141,6 +4269,27 @@ export interface components {
             project_id: string;
             secret_id?: string | null;
         };
+        HeldAnswer: {
+            outcome: components["schemas"]["HeldOutcome"];
+            /** @description The request a person decides (`mrq_...`), for `waiting` and `denied`. */
+            request_id: string | null;
+        };
+        /**
+         * @description A held call: who called which tool with what. Never the arguments themselves: their SHA-256, and a preview the
+         *     gateway made with anything that looks like a credential masked.
+         */
+        HeldCall: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description The arguments' names and short values, for the person deciding. At most 20 names and 4000 characters. */
+            args_preview: Record<string, never>;
+            /** @description SHA-256 of the call's arguments as the agent sent them (JSON text), lowercase hex. */
+            args_sha256: string;
+            /** @description The tool's name. */
+            tool: string;
+        };
+        /** @enum {string} */
+        HeldOutcome: "pass" | "waiting" | "denied" | "no_approver" | "hidden" | "busy";
         /** @description One live hold on a workspace. */
         Hold: {
             /** @description Who owns the hold and why: `admin.agents`, `billing.suspension`, `security.quarantine`. */
@@ -4312,7 +4461,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "notification.test";
         /** @description An agent's right to use a key. */
         KmsGrant: {
             agent_id: string;
@@ -4539,7 +4688,7 @@ export interface components {
          *     tool's error, a refused credential or a status below 499.
          * @enum {string}
          */
-        LinkFailure: "upstream_unreachable" | "upstream_timeout" | "upstream_unavailable";
+        LinkFailure: "upstream_unreachable" | "upstream_timeout" | "upstream_unavailable" | "upstream_unauthorized" | "upstream_oauth_required";
         /** @description What the gateway counted of agents' calls to a server since its last report. */
         LinkReport: {
             /**
@@ -5138,6 +5287,13 @@ export interface components {
              *     (`session_id`). Never stored: the ledger gets the session's id only.
              */
             token_jti?: string | null;
+        };
+        NewAgentSignIn: {
+            /**
+             * Format: int32
+             * @description 30, 60, 90, 180 or 365.
+             */
+            days: number;
         };
         NewAuthority: {
             /** @description Default `ml-dsa-65`. */
@@ -7849,6 +8005,99 @@ export interface operations {
             };
         };
     };
+    hold_mcp_call: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeldCall"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldAnswer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     report_mcp_link: {
         parameters: {
             query?: never;
@@ -9439,6 +9688,176 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_diagnostic_logs: {
+        parameters: {
+            query?: {
+                /** @description RFC 3339; events at or after it. */
+                from?: string;
+                /** @description RFC 3339; events before it. */
+                to?: string;
+                /** @description Levels, comma-separated: `trace`, `debug`, `info`, `warn`, `error`, `critical`. */
+                level?: string;
+                /** @description The service that logged it (`service.name`), exactly. */
+                service?: string;
+                /** @description The critical flow (`critical_flow` attribute), exactly, e.g. `secret.read`. */
+                flow?: string;
+                /** @description The trace id, 32 hex digits. */
+                trace_id?: string;
+                /** @description The console session id (`session_id` attribute), exactly. */
+                session_id?: string;
+                /** @description Text to find, case-insensitive, in the message or any attribute value. At most 200 characters. */
+                q?: string;
+                /** @description Page size, 1 to 500 (default 100). */
+                limit?: number;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of log events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosticLogPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    export_diagnostic_logs: {
+        parameters: {
+            query?: {
+                /** @description RFC 3339; events at or after it. */
+                from?: string;
+                /** @description RFC 3339; events before it. */
+                to?: string;
+                /** @description Levels, comma-separated: `trace`, `debug`, `info`, `warn`, `error`, `critical`. */
+                level?: string;
+                /** @description The service that logged it (`service.name`), exactly. */
+                service?: string;
+                /** @description The critical flow (`critical_flow` attribute), exactly, e.g. `secret.read`. */
+                flow?: string;
+                /** @description The trace id, 32 hex digits. */
+                trace_id?: string;
+                /** @description The console session id (`session_id` attribute), exactly. */
+                session_id?: string;
+                /** @description Text to find, case-insensitive, in the message or any attribute value. At most 200 characters. */
+                q?: string;
+                /** @description `ndjson` (one JSON record per line, the default), `otlp-json` (an OTLP/JSON logs request) or `csv`. */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export, as an attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": string;
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16806,6 +17225,149 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentPause"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_agent_sign_in: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSignIn"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_agent_sign_in: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAgentSignIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSignIn"];
                 };
             };
             /** @description Invalid request */

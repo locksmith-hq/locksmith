@@ -130,6 +130,11 @@
     "apps/web/src/console/pages/platformNotify.tsx": [
       "exports",
       "types"
+    ],
+    "apps/web/src/observability/flows.gen.ts": [
+      "files",
+      "exports",
+      "types"
     ]
   }
 }

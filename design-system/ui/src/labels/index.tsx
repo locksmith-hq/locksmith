@@ -33,6 +33,8 @@ const EN = {
   holdToConfirm: "Press and hold to confirm.",
   hideSidebar: "Hide sidebar",
   showSidebar: "Show sidebar",
+  showMore: "Show more",
+  showLess: "Show less",
 };
 
 export type Labels = typeof EN;

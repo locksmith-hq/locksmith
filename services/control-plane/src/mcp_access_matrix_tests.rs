@@ -36,6 +36,7 @@ fn service() -> Caller {
         person: None,
         groups: BTreeSet::new(),
         projects: BTreeSet::from([id(P)]),
+        manager: false,
     }
 }
 
@@ -45,6 +46,7 @@ fn user() -> Caller {
         person: Some(id(X)),
         groups: BTreeSet::from([id(G)]),
         projects: BTreeSet::from([id(P)]),
+        manager: false,
     }
 }
 
@@ -581,12 +583,14 @@ fn subjects_reach_only_their_own_agents() {
         person: Some(id(OTHER_X)),
         groups: BTreeSet::from([id(OTHER_G)]),
         projects: BTreeSet::from([id(OTHER_P)]),
+        manager: false,
     };
     let other_service = Caller {
         agent: id(OTHER_A),
         person: None,
         groups: BTreeSet::new(),
         projects: BTreeSet::new(),
+        manager: false,
     };
     // (subject, service agent, user agent, other person's agent, other service agent)
     for (subject, matches) in [

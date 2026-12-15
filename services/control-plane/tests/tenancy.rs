@@ -171,6 +171,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "mcp_access_rules",
             "mcp_clients",
             "mcp_registry_servers",
+            "mcp_request_askers",
             "mcp_requests",
             "mcp_server_check_jobs",
             "mcp_server_checks",
@@ -219,7 +220,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 72);
+    assert_eq!(policies, 73);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -883,6 +884,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "kms_keys",
             "kms_usage",
             "mcp_access_rules",
+            "mcp_request_askers",
             "mcp_requests",
             "mcp_server_checks",
             "mcp_server_tools",

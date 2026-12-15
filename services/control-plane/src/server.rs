@@ -45,8 +45,9 @@ use tracing_subscriber::EnvFilter;
 /// How often a running server fans out and sends notification email.
 const NOTIFY_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The stdout filter: `LOCKSMITH_LOG`, else `RUST_LOG`, else `info` ([`telemetry::stdout_filter`]).
 fn env_filter() -> EnvFilter {
-    EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())
+    telemetry::stdout_filter()
 }
 
 /// Another server that lives in this process next to the API (see [`Embedded::companion`]).
@@ -502,6 +503,10 @@ where
         crate::install::Install::Single { workspace_name } => {
             let single = Arc::new(crate::install::SingleWorkspace::new(workspace_name.clone()));
             state = state.with_single_workspace(single.clone());
+            // Diagnostics: the install's own recent logs, for its owners and admins only.
+            if let Some(ring) = telemetry.ring() {
+                state = state.with_diagnostics(ring);
+            }
             let console = state.console_url().map_or_else(
                 || format!("http://localhost:{}", config.bind.port()),
                 str::to_owned,

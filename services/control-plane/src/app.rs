@@ -93,6 +93,7 @@ pub const REQUEST_ID_HEADER: &str = "x-request-id";
         (name = "notifications", description = "The caller's inbox, and the org's notification rules and channels (owners and admins)"),
         (name = "agents", description = "Agent identities, their relay grants, agent tokens and the token-signing JWKS"),
         (name = "workload-identities", description = "Workload identity trust policies and the exchange of an external OIDC token for an agent token"),
+        (name = "diagnostics", description = "The install's own recent logs, searched and exported by its owners and admins (diagnostics.export); self-hosted installs only"),
         (name = "internal", description = "Service-to-service routes for the gateway; service token only, never exposed to users or agents"),
     )
 )]
@@ -197,6 +198,7 @@ pub struct AppState {
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
     update_check: Option<crate::update_check::UpdateCheck>,
+    diagnostics: Option<Arc<ls_service::telemetry::LogRing>>,
     holds: crate::holds::HoldGate,
     flags: Arc<dyn ls_flags::FlagReader>,
     checkpoint_key: Option<Arc<crate::checkpoint::CheckpointPublicKey>>,
@@ -231,6 +233,7 @@ impl AppState {
             mailer: None,
             single: None,
             update_check: None,
+            diagnostics: None,
             holds: crate::holds::HoldGate::default(),
             flags: Arc::new(ls_flags::Flags::code_defaults()),
             checkpoint_key: None,
@@ -546,6 +549,23 @@ impl AppState {
         self.update_check.as_ref()
     }
 
+    /// Serve this process's ring of recent log events to the workspace's owners and admins
+    /// (`/v1/admin/diagnostics/logs`). Only a self-hosted install with one workspace sets it: the
+    /// ring holds every request's events, so on a shared install it would show one workspace
+    /// another's.
+    pub fn with_diagnostics(mut self, ring: Arc<ls_service::telemetry::LogRing>) -> Self {
+        self.diagnostics = Some(ring);
+        self
+    }
+
+    /// The ring the diagnostics routes read, when this install serves them: only with one
+    /// workspace, even if a ring was set.
+    pub fn diagnostics(&self) -> Option<&Arc<ls_service::telemetry::LogRing>> {
+        self.diagnostics
+            .as_ref()
+            .filter(|_| self.single_workspace().is_some())
+    }
+
     /// The single-workspace state, when this is such an install.
     pub fn single_workspace(&self) -> Option<&Arc<crate::install::SingleWorkspace>> {
         self.single.as_ref()
@@ -670,6 +690,12 @@ fn cors(web: &[HeaderValue]) -> CorsLayer {
             HeaderName::from_static("authorization"),
             HeaderName::from_static("x-locksmith-dev-org"),
             HeaderName::from_static("x-locksmith-org"),
+            // W3C trace context from the console, so a browser trace continues here
+            // (`telemetry::continue_trace` keeps only the trace id and `ls.session_id`).
+            HeaderName::from_static("traceparent"),
+            HeaderName::from_static("tracestate"),
+            HeaderName::from_static("baggage"),
+            HeaderName::from_static("sentry-trace"),
         ])
 }
 
@@ -743,14 +769,16 @@ async fn readyz(State(state): State<AppState>) -> (axum::Extension<Probe>, Statu
 struct Probe;
 
 /// Server span named by route template (`GET /v1/projects/{id}`), never by the raw path.
-/// Records only method and route; status and org id are filled in later. No headers, no bodies.
+/// Records only method and route; status and org id are filled in later. No headers or bodies,
+/// apart from the W3C `traceparent` and `baggage` it continues (a valid `ls.session_id` becomes
+/// `session_id`).
 fn request_span(req: &Request) -> tracing::Span {
     let method = req.method().as_str();
     let route = req
         .extensions()
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str);
-    tracing::info_span!(
+    let span = tracing::info_span!(
         "http.request",
         otel.name = %format_args!("{method} {route}"),
         otel.kind = "server",
@@ -758,7 +786,10 @@ fn request_span(req: &Request) -> tracing::Span {
         http.route = route,
         http.response.status_code = tracing::field::Empty,
         org.id = tracing::field::Empty,
-    )
+        session_id = tracing::field::Empty,
+    );
+    ls_service::telemetry::continue_trace(&span, req.headers());
+    span
 }
 
 fn record_response<B>(res: &Response<B>, latency: Duration, span: &tracing::Span) {

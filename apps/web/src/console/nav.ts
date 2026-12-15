@@ -163,6 +163,8 @@ export function navModel({
           ws("environments", "Environments", "s_layers"),
           ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "clock")] : []),
           ws("activity", "Activity", "doc"),
+          // The server's own logs: only a self-hosted install serves them (one process, one workspace).
+          ...(selfHosted ? [ws("diagnostics", "Diagnostics", "monitor")] : []),
           {
             id: "settings",
             label: "Settings",

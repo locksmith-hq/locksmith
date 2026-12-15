@@ -643,7 +643,7 @@ test("a search with no curated match still finds MCP Registry servers on the API
 test("each server shows its status; an admin checks it now and reads what failed", async () => {
   const say = vi.fn();
   render(<McpServers say={say} />);
-  expect(await screen.findByText("Active")).toBeTruthy();
+  await waitFor(() => expect(screen.getAllByText("Connected").some((e) => e.closest("[data-slot=pill]"))).toBe(true));
   cleanup();
   render(<McpServers sub="s1/tools" say={say} />);
   fireEvent.click(await screen.findByRole("button", { name: "Check now" }));

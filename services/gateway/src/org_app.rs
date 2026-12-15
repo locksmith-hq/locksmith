@@ -51,6 +51,9 @@ pub struct Shared {
     pub first_use_pins: bool,
     /// The internal hosts a self-hosted install may reach ([`crate::internal_hosts`]).
     pub internal_hosts: Arc<crate::internal_hosts::InternalHosts>,
+    /// The short-lived credential store every instance shares
+    /// ([`crate::short_lived_redis`]); `None`: each org's store is this process's memory.
+    pub short_lived_backend: Option<Arc<dyn crate::short_lived::TokenBackend>>,
 }
 
 /// One org's router and what it runs in the background.
@@ -153,11 +156,18 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     .with_aws(shared.aws.clone())
     .with_kms(kms)
     .with_internal_hosts(shared.internal_hosts.clone())
-    // Short-lived credentials live in this process's memory: on AWS Lambda another instance would
-    // refuse them, so minting is refused there instead.
-    .with_short_lived(crate::short_lived::ShortLivedStore::for_deployment(
-        crate::short_lived::multi_instance(|k| std::env::var(k).ok()),
-    ));
+    // Short-lived credentials live in the shared store when one is configured; otherwise in this
+    // process's memory, and on AWS Lambda (where another instance would refuse them) minting is
+    // refused instead.
+    .with_short_lived({
+        let store = crate::short_lived::ShortLivedStore::for_deployment(
+            crate::short_lived::multi_instance(|k| std::env::var(k).ok()),
+        );
+        match &shared.short_lived_backend {
+            Some(b) => store.with_backend(b.clone()),
+            None => store,
+        }
+    });
     if shared.first_use_pins {
         relay = relay.with_pinner(pinner);
     }

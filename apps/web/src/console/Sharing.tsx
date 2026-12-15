@@ -15,6 +15,7 @@ import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { PasswordField } from "@locksmith-hq/ui/password-field";
+import { reportError, withFlow } from "@locksmith/browser-telemetry";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Secret as SecretValue } from "@locksmith-hq/ui/secret";
 import { Spinner } from "@locksmith-hq/ui/spinner";
@@ -167,7 +168,8 @@ export function ShareSheet({
             </ModalDescription>
           </ModalHeader>
           <ModalBody className="grid content-start gap-4">
-            <InputGroup>
+            {/* Blocked in Session Replay: the link holds its key. */}
+            <InputGroup data-sentry-block>
               <InputGroupInput readOnly value={link} aria-label="Share link" className="font-mono text-xs" />
               <InputGroupAddon align="inline-end">
                 <CopyButton value={link} label="link" />
@@ -495,13 +497,18 @@ export function SharedLinkPage({ client, linkKey }: { client?: Client; linkKey: 
   const reveal = () => {
     if (!client) return setState({ at: "gone" });
     setState({ at: "opening" });
-    openSharedLink(client, linkKey).then(
+    // Decrypting in this browser is the critical flow `console.secret_reveal`: a failure is reported with its tag.
+    withFlow("console.secret_reveal", () => openSharedLink(client, linkKey)).then(
       (r) => {
         // The key leaves the address bar: a reload or a shared screen cannot use the link again.
         history.replaceState(null, "", location.pathname);
         setState({ at: "open", ...r });
       },
-      () => setState({ at: "gone" }),
+      (e: unknown) => {
+        // An unknown, expired, used-up or revoked link is the API's one 404: the link's state, not a failure.
+        if ((e as { status?: number } | null)?.status !== 404) reportError(e);
+        setState({ at: "gone" });
+      },
     );
   };
   return (

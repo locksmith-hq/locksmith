@@ -1,0 +1,20 @@
+[package]
+name = "ls-flows"
+description = "Critical flows: one declaration gives a flow its span, its failure event, its counter and its Grafana alert rule."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tracing = { workspace = true }
+# The global meter API only: a no-op until a service installs a meter provider.
+opentelemetry = { version = "0.33.1", default-features = false, features = ["metrics"] }
+inventory = "0.3"
+
+[dev-dependencies]
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
+opentelemetry_sdk = { version = "0.33.1", features = ["metrics", "testing"] }

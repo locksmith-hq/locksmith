@@ -144,7 +144,226 @@ pub trait ToolPolicy: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async {})
     }
+
+    /// What to do with a call of a `hold` tool. The default has no approver: the call is refused (fail closed).
+    fn held_call<'a>(&'a self, _query: &'a HeldQuery) -> HeldFuture<'a> {
+        Box::pin(async {
+            Err(PolicyError {
+                code: "no_approver",
+            })
+        })
+    }
 }
+
+/// Most arguments a preview names.
+pub const PREVIEW_KEYS: usize = 20;
+/// Longest value a preview shows, in characters.
+pub const PREVIEW_VALUE: usize = 60;
+
+/// Whether an argument's name says it may hold a credential, so its value is never shown.
+fn secret_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    [
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "key",
+        "auth",
+        "cookie",
+        "credential",
+        "session",
+        "signature",
+        "private",
+    ]
+    .iter()
+    .any(|w| n.contains(w))
+}
+
+/// Whether a string value looks like it holds a credential, whatever its argument is called: an `Authorization`
+/// scheme, a PEM block, a URL with a password, a well-known token prefix, a JWT, an AWS access key id, or a long
+/// random-looking word. Masking a harmless value now and then is the price of never showing a real one.
+fn secret_value(s: &str) -> bool {
+    let lower = s.trim_start().to_ascii_lowercase();
+    if ["bearer ", "basic ", "token ", "digest "]
+        .iter()
+        .any(|p| lower.starts_with(p))
+        || lower.contains("-----begin")
+    {
+        return true;
+    }
+    // `scheme://user:password@host`
+    if let Some(at) = lower.find("://") {
+        let rest = &lower[at + 3..];
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if authority
+            .rsplit_once('@')
+            .is_some_and(|(userinfo, _)| userinfo.contains(':'))
+        {
+            return true;
+        }
+    }
+    const PREFIXES: [&str; 17] = [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+        "sk-",
+        "sk_live_",
+        "sk_test_",
+        "rk_live_",
+        "xoxb-",
+        "xoxa-",
+        "xoxp-",
+        "xoxs-",
+        "aiza",
+        "npm_",
+    ];
+    let words = s.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\''
+                    | '='
+                    | ','
+                    | ';'
+                    | '&'
+                    | '?'
+                    | '<'
+                    | '>'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | ':'
+                    | '/'
+            )
+    });
+    for word in words.filter(|w| !w.is_empty()) {
+        let w = word.to_ascii_lowercase();
+        if PREFIXES
+            .iter()
+            .any(|p| w.starts_with(p) && w.len() >= p.len() + 8)
+        {
+            return true;
+        }
+        // A JWT: three base64url parts, the first a JSON header.
+        if word.starts_with("eyJ") && word.matches('.').count() == 2 && word.len() >= 30 {
+            return true;
+        }
+        // An AWS access key id.
+        if (word.starts_with("AKIA") || word.starts_with("ASIA"))
+            && word.len() == 20
+            && word
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        {
+            return true;
+        }
+        // A long random-looking word (longer than a UUID): letters and digits mixed, no spaces.
+        if word.len() >= 40
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '_' | '.' | '~'))
+            && word.chars().any(|c| c.is_ascii_digit())
+            && word.chars().any(|c| c.is_ascii_alphabetic())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// A preview of a call's arguments for the person deciding it: at most [`PREVIEW_KEYS`] top-level names in order,
+/// each with its value cut to [`PREVIEW_VALUE`] characters; a value whose name or text looks like a credential is
+/// masked ([`secret_name`], [`secret_value`]), and
+/// a nested object or list shows only its shape. Never the full arguments.
+pub fn args_preview(
+    args: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> serde_json::Map<String, serde_json::Value> {
+    use serde_json::Value;
+    let mut out = serde_json::Map::new();
+    let Some(args) = args else {
+        return out;
+    };
+    for (name, value) in args.iter().take(PREVIEW_KEYS) {
+        let name: String = name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(PREVIEW_VALUE)
+            .collect();
+        let shown = if secret_name(&name) {
+            Value::String("••••".to_owned())
+        } else {
+            match value {
+                Value::Object(_) => Value::String("{…}".to_owned()),
+                Value::Array(a) => Value::String(format!("[{} items]", a.len())),
+                Value::String(s) if secret_value(s) => Value::String("••••".to_owned()),
+                Value::String(s) => {
+                    let cut: String = s
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(PREVIEW_VALUE)
+                        .collect();
+                    if s.chars().count() > PREVIEW_VALUE {
+                        Value::String(format!("{cut}…"))
+                    } else {
+                        Value::String(cut)
+                    }
+                }
+                other => other.clone(),
+            }
+        };
+        out.insert(name, shown);
+    }
+    if args.len() > PREVIEW_KEYS {
+        out.insert(
+            "…".to_owned(),
+            Value::String(format!("{} more", args.len() - PREVIEW_KEYS)),
+        );
+    }
+    out
+}
+
+/// A call of a `hold` tool, for the evaluator to say what to do with it: who called which tool, and the arguments
+/// only as their SHA-256 and a masked preview for the person deciding.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeldQuery {
+    pub org: String,
+    pub agent: String,
+    pub upstream: String,
+    pub tool: String,
+    /// SHA-256 of the call's arguments (JSON text), lowercase hex.
+    pub args_sha256: String,
+    /// The arguments' names and short values, credentials masked ([`args_preview`]).
+    pub args_preview: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What to do with a held call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeldAnswer {
+    /// A person approved it (or the rules allow it now): forward it.
+    Pass,
+    /// A request waits for a person: the request's id (`mrq_...`), when the evaluator gives one.
+    Waiting(Option<String>),
+    /// A person denied this call a short while ago.
+    Denied(Option<String>),
+    /// Nobody can approve it for this agent (an agent no person connected).
+    NoApprover,
+    /// The agent has too many requests waiting already.
+    Busy,
+    /// The tool is not the agent's to call any more.
+    Hidden,
+}
+
+/// The future of [`ToolPolicy::held_call`].
+pub type HeldFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<HeldAnswer, PolicyError>> + Send + 'a>>;
 
 /// The MCP tool-name rule the proxy applies to upstream tools: `[A-Za-z0-9_.-]{1,128}`.
 pub fn valid_tool_name(name: &str) -> bool {
@@ -176,6 +395,87 @@ mod tests {
         ] {
             assert!(!valid_tool_name(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_preview_masks_credentials_and_cuts_long_values() {
+        let args: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+            r#"{"to":"ana@example.com","api_key":"sk_live_123","Authorization":"Bearer x",
+                "body":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "opts":{"deep":"x"},"ids":[1,2,3],"n":4}"#,
+        )
+        .unwrap();
+        let p = args_preview(Some(&args));
+        assert_eq!(p["to"], "ana@example.com");
+        assert_eq!(p["api_key"], "••••");
+        assert_eq!(p["Authorization"], "••••");
+        assert_eq!(
+            p["body"].as_str().unwrap().chars().count(),
+            PREVIEW_VALUE + 1
+        );
+        assert_eq!(p["opts"], "{…}");
+        assert_eq!(p["ids"], "[3 items]");
+        assert_eq!(p["n"], 4);
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(
+            !text.contains("sk_live") && !text.contains("Bearer"),
+            "{text}"
+        );
+        assert!(args_preview(None).is_empty());
+    }
+
+    #[test]
+    fn a_preview_masks_a_credential_under_a_harmless_name() {
+        // Fake tokens are built at runtime, so secret scanners don't flag the source.
+        let jwt = [
+            "eyJhbGciOiJIUzI1NiJ9",
+            "eyJzdWIiOiIxMjM0NTY3ODkwIn0",
+            "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+        ]
+        .join(".");
+        let ghp = format!("ghp_{}ABCD", "0123456789abcdef".repeat(2));
+        for secret in [
+            ghp,
+            "github_pat_11ABCDEFG0123456789_abcdefghijklmnop".to_owned(),
+            "Bearer eyJ.anything".to_owned(),
+            format!("token={jwt}"),
+            "https://ana:hunter2@db.example.com/prod".to_owned(),
+            "AKIAIOSFODNN7EXAMPLE".to_owned(),
+            "xoxb-1234-5678-abcdefghij".to_owned(),
+            "sk-proj-abcdef0123456789".to_owned(),
+            "-----BEGIN PRIVATE KEY-----\nMIIE".to_owned(),
+            "the key is 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                .to_owned(),
+        ] {
+            let args: serde_json::Map<String, serde_json::Value> =
+                [("query".to_owned(), serde_json::json!(secret))]
+                    .into_iter()
+                    .collect();
+            assert_eq!(args_preview(Some(&args))["query"], "••••", "{secret}");
+        }
+        for plain in [
+            "SELECT name FROM users WHERE id = 7",
+            "https://docs.example.com/guide?page=2",
+            "ana@example.com",
+            "0190a5f2-7c1e-7d3b-9f4a-2b6c8e1d0a3f",
+            "Fix the login page: Bearer tokens expire too early",
+        ] {
+            let args: serde_json::Map<String, serde_json::Value> =
+                [("query".to_owned(), serde_json::json!(plain))]
+                    .into_iter()
+                    .collect();
+            assert_eq!(args_preview(Some(&args))["query"], plain, "{plain}");
+        }
+    }
+
+    #[test]
+    fn a_preview_names_at_most_twenty_arguments() {
+        let args: serde_json::Map<String, serde_json::Value> = (0..30)
+            .map(|i| (format!("a{i:02}"), serde_json::json!(i)))
+            .collect();
+        let p = args_preview(Some(&args));
+        assert_eq!(p.len(), PREVIEW_KEYS + 1);
+        assert_eq!(p["…"], "10 more");
     }
 
     #[test]

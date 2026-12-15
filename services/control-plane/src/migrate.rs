@@ -477,6 +477,16 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_server_disconnects",
         include_str!("../migrations/0095_mcp_server_disconnects.sql"),
     ),
+    (
+        96,
+        "delete_removed_members_agents",
+        include_str!("../migrations/0096_delete_removed_members_agents.sql"),
+    ),
+    (
+        97,
+        "mcp_request_approvals",
+        include_str!("../migrations/0097_mcp_request_approvals.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

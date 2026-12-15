@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@locksmith-hq/ui": "*",
+    "@locksmith/browser-telemetry": "*",
     "@locksmith/control-plane-client": "*",
     "@locksmith/integrations": "*",
     "@locksmith/seal": "*",

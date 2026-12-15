@@ -12,11 +12,13 @@ pub(crate) mod access_grants;
 mod agent_control;
 mod agent_profiles;
 mod agent_sessions;
+pub(crate) mod agent_sign_in;
 pub(crate) mod agents;
 mod announcements;
 pub(crate) mod audit;
 mod bindings;
 pub(crate) mod default_environments;
+pub mod diagnostics;
 mod entitlements;
 pub(crate) mod environments;
 pub mod extract;
@@ -117,6 +119,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             default_environments::get,
             default_environments::put
         ))
+        .routes(routes!(agent_sign_in::get, agent_sign_in::put))
         .routes(routes!(entitlements::get))
         .routes(routes!(flags::list))
         .routes(routes!(agent_profiles::list))
@@ -169,6 +172,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_servers::access_map))
         .routes(routes!(mcp_servers::rules_across))
         .routes(routes!(mcp_servers::decisions))
+        .routes(routes!(mcp_servers::held::held_call))
         .routes(routes!(mcp_servers::link_report))
         .routes(routes!(mcp_servers::check_spec))
         .routes(routes!(projects::roles))
@@ -242,6 +246,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(audit::list_events))
         .routes(routes!(audit::status))
         .routes(routes!(audit::ledger))
+        .routes(routes!(diagnostics::search))
+        .routes(routes!(diagnostics::export))
         .routes(routes!(bindings::list))
         .routes(routes!(bindings::put_snapshot))
         .routes(routes!(mcp::list_tools))

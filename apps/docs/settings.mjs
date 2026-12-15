@@ -17,6 +17,12 @@ export const groups = [
       "Read by `locksmith serve api` (the `locksmith` service). The compose file already sets the ones marked *compose*; set others in `compose.override.yaml` under `services.locksmith.environment`.",
   },
   {
+    id: "logs",
+    title: "Logs and telemetry",
+    where:
+      "Read by the `locksmith` and `gateway` services. Set them in `.env`: the compose file passes them to both, empty unless set. Every log goes through the same redaction, whichever of these you set: no setting logs a secret value. Nothing leaves the install unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.",
+  },
+  {
     id: "mail",
     title: "Email (optional)",
     where:
@@ -332,10 +338,17 @@ export const settings = [
     meaning: "How many external token ids the replay check remembers.",
   },
   {
-    name: "OTEL_EXPORTER_OTLP_ENDPOINT",
+    name: "LOCKSMITH_ENVIRONMENT",
     group: "server",
-    default: "unset: no export",
-    meaning: "An OpenTelemetry collector to send traces to. The gateway reads it too.",
+    default: "`development`",
+    meaning:
+      "The environment name on exported telemetry (`deployment.environment`), for example `production`. The gateway reads it too.",
+  },
+  {
+    name: "LOCKSMITH_EDITION",
+    group: "server",
+    default: "`free`",
+    meaning: "The edition name on exported telemetry (`locksmith.edition`). The gateway reads it too.",
   },
   {
     name: "LOCKSMITH_UPDATE_CHECK",
@@ -359,12 +372,106 @@ export const settings = [
       "Enterprise image only. 64 hex characters (`openssl rand -hex 32`) that make the key signing audit streaming batches and security webhooks. Unset or not 64 hex characters, batches go out unsigned and security webhooks are not sent. The same seed always gives the same key, so back it up. See [Audit streaming](audit-streaming.md).",
     secret: true,
   },
+
+  // Logs and telemetry
+  {
+    name: "LOCKSMITH_LOG",
+    group: "logs",
+    default: "`RUST_LOG`, else `info`",
+    meaning:
+      "Which events are logged on stdout, as a level or a filter: `debug`, or `info,ls_control_plane=debug`. Each of the other places logs go has a filter of its own, which defaults to this one.",
+  },
   {
     name: "RUST_LOG",
-    group: "server",
+    group: "logs",
     default: "`info`",
+    meaning: "The same filter, read when `LOCKSMITH_LOG` is unset. No level logs a secret value.",
+  },
+  {
+    name: "LOCKSMITH_LOG_FORMAT",
+    group: "logs",
+    default: "`text`",
     meaning:
-      "Log filter, for example `debug` or `info,ls_control_plane=debug`. The gateway reads it too. No level logs a secret value.",
+      "`json` prints one JSON object per line on stdout, with OpenTelemetry field names (`timestamp`, `severity_text`, `body`, `attributes`, `trace_id`, `span_id`, `service.name`), for a log collector to read. `text` prints a line for people.",
+  },
+  {
+    name: "LOCKSMITH_LOG_DIR",
+    group: "logs",
+    default: "unset: no files",
+    meaning:
+      "A folder to also write logs to, one JSON object per line, in files that rotate (`locksmith-api.ndjson`, `locksmith-gateway.ndjson`). Only the service's own user can read them. In compose, use a folder on the `data` volume, such as `/data/logs`.",
+  },
+  {
+    name: "LOCKSMITH_LOG_FILE",
+    group: "logs",
+    default: "`LOCKSMITH_LOG`",
+    meaning: "The filter of the log files, for example `debug` to keep more on disk than on stdout.",
+  },
+  {
+    name: "LOCKSMITH_LOG_FILE_MAX_MB",
+    group: "logs",
+    default: "`100`",
+    meaning: "A log file this many megabytes long is closed and a new one started.",
+  },
+  {
+    name: "LOCKSMITH_LOG_FILE_MAX_FILES",
+    group: "logs",
+    default: "`10`",
+    meaning: "How many closed log files each service keeps. The oldest is deleted first.",
+  },
+  {
+    name: "LOCKSMITH_LOG_FILE_MAX_AGE_DAYS",
+    group: "logs",
+    default: "`14`",
+    meaning: "Closed log files older than this many days are deleted. `0` keeps them however old.",
+  },
+  {
+    name: "LOCKSMITH_LOG_RING_SIZE",
+    group: "logs",
+    default: "`10000`",
+    meaning:
+      "How many recent events each service keeps in memory, for the console's Diagnostics page, the log export API and `smith support-bundle`. They are lost when the service restarts. `0` turns it off.",
+  },
+  {
+    name: "LOCKSMITH_LOG_RING",
+    group: "logs",
+    default: "`LOCKSMITH_LOG`",
+    meaning: "The filter of the events kept in memory.",
+  },
+  {
+    name: "LOCKSMITH_LOG_PERSONAL_DATA",
+    group: "logs",
+    default: "`0`",
+    meaning:
+      "`1` keeps email addresses, IP addresses and user agents in logs. Unset or `0`, they are replaced with `[REDACTED]` everywhere logs go.",
+  },
+  {
+    name: "LOCKSMITH_LOG_REDACT_FIELDS",
+    group: "logs",
+    default: "unset: built-in rules only",
+    meaning:
+      "More redaction for logs and telemetry, comma-separated: a name (any field whose name contains it is replaced with `[REDACTED]`) or `re:` and a regular expression (its matches are replaced in every message and value). It only adds to the built-in rules, which always redact passwords, tokens, keys and other secret values.",
+  },
+  {
+    name: "OTEL_EXPORTER_OTLP_ENDPOINT",
+    group: "logs",
+    default: "unset: no export",
+    meaning:
+      "An OpenTelemetry collector to send traces, logs and metrics to, for example your own at `http://collector:4318`. Every exported value passes the same redaction as the logs.",
+  },
+  {
+    name: "LOCKSMITH_LOG_OTLP",
+    group: "logs",
+    default: "`LOCKSMITH_LOG`",
+    meaning: "The filter of the logs and traces sent to `OTEL_EXPORTER_OTLP_ENDPOINT`.",
+  },
+  {
+    name: "OTEL_EXPORTER_OTLP_HEADERS",
+    group: "logs",
+    default: "unset",
+    meaning:
+      "Headers sent with every export, `name=value` pairs separated by commas, for example the collector's API key.",
+    secret: true,
   },
 
   // Mail

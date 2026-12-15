@@ -36,6 +36,7 @@ use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use crate::app::AppState;
@@ -400,11 +401,29 @@ impl ServerHandler for GatewayMcp {
                 return Err(McpError::invalid_params("unknown tool", None));
             }
         };
-        let result =
-            mcp_tools::call(self.relay.as_ref(), &agent, def.name, request.arguments).await;
+        let flow = ls_flows::catalog::MCP_TOOL_CALL.start();
+        let result = mcp_tools::call(self.relay.as_ref(), &agent, def.name, request.arguments)
+            .instrument(flow.span().clone())
+            .await;
+        end_flow(flow, &result);
         let (outcome, reason) = call_outcome(&result);
         self.record(&agent, tool, outcome, reason).await;
         Ok(result?.into())
+    }
+}
+
+/// Ends an `mcp.tool_call` flow run (ls-flows): a tool error with a 5xx status is a failure;
+/// bad arguments, an unknown tool and every other tool error (a refusal) are not.
+fn end_flow(flow: ls_flows::FlowGuard, result: &Result<rmcp::model::CallToolResult, McpError>) {
+    match result {
+        Err(_) => flow.refused("invalid_arguments"),
+        Ok(r) if r.is_error != Some(true) => flow.ok(),
+        Ok(r) => match ls_mcp_server::error_status(r) {
+            Some(status) if status >= 500 => {
+                flow.fail_with("tool_error", &format_args!("tool answered {status}"));
+            }
+            _ => flow.refused("tool_error"),
+        },
     }
 }
 
@@ -515,11 +534,18 @@ async fn agent_revoked(
                 .collect()
         };
         for id in first_seen {
-            let dropped = relay.short_lived().drop_agent(id);
-            tracing::info!(agent.id = %id, dropped, "revoked MCP agent: short-lived credentials dropped");
+            match relay.short_lived().drop_agent(id).await {
+                Ok(dropped) => {
+                    tracing::info!(agent.id = %id, dropped, "revoked MCP agent: short-lived credentials dropped")
+                }
+                // Still refused: the relay checks the registry before honouring one.
+                Err(e) => {
+                    tracing::warn!(agent.id = %id, ?e, "revoked MCP agent: short-lived credentials not dropped")
+                }
+            }
         }
         if revoked.contains(&agent.agent_id) {
-            relay.short_lived().drop_agent(agent.agent_id);
+            let _ = relay.short_lived().drop_agent(agent.agent_id).await;
         }
     }
     revoked.contains(&agent.agent_id)

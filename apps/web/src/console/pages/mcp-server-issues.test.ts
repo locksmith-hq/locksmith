@@ -13,7 +13,7 @@ const base = {
 };
 
 test("the console shows four statuses that say what to do", () => {
-  expect(STATUS_LABEL.active[0]).toBe("Active");
+  expect(STATUS_LABEL.active[0]).toBe("Connected");
   expect(STATUS_LABEL.needs_sign_in[0]).toBe("Reconnect required");
   expect(STATUS_LABEL.failing[0]).toBe("Needs attention");
   expect(STATUS_LABEL.paused[0]).toBe("Disabled");

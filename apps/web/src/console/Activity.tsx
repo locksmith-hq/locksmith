@@ -46,6 +46,8 @@ const KIND_LABEL: Record<string, string> = {
   "mcp.steward_changed": "MCP server stewards changed",
   "mcp.request_opened": "MCP access requested",
   "mcp.request_decided": "MCP access request decided",
+  "agent.sign_in_ending": "Agent sign-in ends soon",
+  "org.agent_sign_in_changed": "Agent sign-in length changed",
   "mcp.issuer_revoke": "MCP client sign-in revoked",
   "secret.version_created": "Secret value saved",
   "secret.deleted": "Secret deleted",
@@ -177,6 +179,8 @@ const KIND_LABEL: Record<string, string> = {
   "audit_stream.failing": "Audit stream failing",
   "audit_stream.paused": "Audit stream paused",
   "audit_stream.recovered": "Audit stream working again",
+  "diagnostics.logs_exported": "Logs exported",
+  "diagnostics.logs_viewed": "Logs viewed",
 };
 
 /**
@@ -206,7 +210,11 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
   ["Single sign-on and directory sync", ["sso.*", "scim.*", "org.member_joined_by_sso"], "workspace"],
   ["Security watch", ["decoy.*", "honey.*", "security.*"], "workspace"],
   ["Licence", ["licence.*"], "workspace"],
-  ["Workspace", ["org.*", "project.*", "environment.*", "notification.*", "audit_stream.*"], "workspace"],
+  [
+    "Workspace",
+    ["org.*", "project.*", "environment.*", "notification.*", "audit_stream.*", "diagnostics.*"],
+    "workspace",
+  ],
 ];
 
 const OUTCOMES: [label: string, result: "ok" | "failed" | "pending"][] = [

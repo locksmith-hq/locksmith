@@ -19,9 +19,20 @@ opentelemetry = "0.33.1"
 opentelemetry_sdk = "0.33.1"
 tracing-opentelemetry = "0.34.0"
 opentelemetry-appender-tracing = "0.33.1"
-opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "logs"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "logs", "metrics"] }
+# The secret-shape scanner of the redaction stage (`ls_redact::shapes`, re-exported as telemetry::redact).
+ls-redact = { path = "../ls-redact" }
+# The JSON log record (stdout, files, the in-memory ring).
+serde = { workspace = true }
+serde_json = { workspace = true }
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+# Validates the `ls.session_id` baggage value.
+uuid = { workspace = true }
 # The process-wide rustls provider installed before the OTLP client is built (see `init`).
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 
 [dev-dependencies]
 opentelemetry_sdk = { version = "0.33.1", features = ["testing"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tower = { version = "0.5", features = ["util"] }
+uuid = { workspace = true, features = ["v4"] }

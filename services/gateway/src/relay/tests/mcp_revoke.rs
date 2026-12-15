@@ -187,9 +187,10 @@ async fn mcp_revoke_drops_the_agents_live_short_lived_credentials() {
         .relay
         .short_lived()
         .mint(OTHER_AGENT, ORG, SECRET, t + time::Duration::minutes(10), t)
+        .await
         .unwrap();
-    h.relay.short_lived().insert(&theirs, t).unwrap();
-    assert_eq!(h.relay.short_lived().live(t), 2);
+    h.relay.short_lived().insert(&theirs, t).await.unwrap();
+    assert_eq!(h.relay.short_lived().live(t).await, Ok(2));
     let relay_body = json!({"secret_id": SECRET, "version": 1, "method": "GET",
                             "url": format!("{}/echo", h.origin())});
     let (status, _) = h.call(Some(&token), relay_body.clone()).await;
@@ -211,8 +212,11 @@ async fn mcp_revoke_drops_the_agents_live_short_lived_credentials() {
     let (status, _) = h.call(Some(&token), relay_body).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(
-        h.relay.short_lived().live(time::OffsetDateTime::now_utc()),
-        1
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(1)
     );
 }
 
@@ -225,15 +229,19 @@ async fn mcp_the_first_sighting_of_a_revoke_drops_credentials_even_when_another_
         .relay
         .short_lived()
         .mint(OTHER_AGENT, ORG, SECRET, t + time::Duration::minutes(10), t)
+        .await
         .unwrap();
-    h.relay.short_lived().insert(&theirs, t).unwrap();
+    h.relay.short_lived().insert(&theirs, t).await.unwrap();
     reg.revoke(OTHER_AGENT);
     // The harness agent (not revoked) makes a request; that read sees OTHER_AGENT revoked.
     let sid = session(&h).await;
     assert_eq!(tools_list(&h, &sid).await, StatusCode::OK);
     assert_eq!(
-        h.relay.short_lived().live(time::OffsetDateTime::now_utc()),
-        0
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(0)
     );
 }
 
@@ -250,8 +258,9 @@ async fn minted(h: &Harness, agent: Uuid) -> (String, Value) {
         .relay
         .short_lived()
         .mint(agent, ORG, SECRET, t + time::Duration::minutes(10), t)
+        .await
         .unwrap();
-    h.relay.short_lived().insert(&m, t).unwrap();
+    h.relay.short_lived().insert(&m, t).await.unwrap();
     let body = json!({"secret_id": SECRET, "version": 1, "method": "GET",
                       "url": format!("{}/echo", h.origin())});
     use secrecy::ExposeSecret as _;
@@ -271,8 +280,11 @@ async fn mcp_revoke_refuses_short_lived_credentials_on_the_relay_without_any_mcp
     let (status, _) = h.call(Some(&token), body).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(
-        h.relay.short_lived().live(time::OffsetDateTime::now_utc()),
-        0,
+        h.relay
+            .short_lived()
+            .live(time::OffsetDateTime::now_utc())
+            .await,
+        Ok(0),
         "the revoked agent's credentials were dropped"
     );
     assert_eq!(h.kms_calls().await, 1, "no key was used after the revoke");

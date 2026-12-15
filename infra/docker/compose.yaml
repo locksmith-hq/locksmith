@@ -19,11 +19,31 @@ x-locksmith: &locksmith
   restart: unless-stopped
   volumes: ["data:/data"]
 
+# Logs and telemetry, the same for the server and the gateway: empty unless set in .env. By default logs go to stdout
+# only (`docker compose logs`), and nothing leaves this install. Every place logs go gets the same redaction.
+x-logs: &logs
+  LOCKSMITH_LOG: ${LOCKSMITH_LOG:-}
+  RUST_LOG: ${RUST_LOG:-}
+  LOCKSMITH_LOG_FORMAT: ${LOCKSMITH_LOG_FORMAT:-}
+  LOCKSMITH_LOG_DIR: ${LOCKSMITH_LOG_DIR:-}
+  LOCKSMITH_LOG_FILE: ${LOCKSMITH_LOG_FILE:-}
+  LOCKSMITH_LOG_FILE_MAX_MB: ${LOCKSMITH_LOG_FILE_MAX_MB:-}
+  LOCKSMITH_LOG_FILE_MAX_FILES: ${LOCKSMITH_LOG_FILE_MAX_FILES:-}
+  LOCKSMITH_LOG_FILE_MAX_AGE_DAYS: ${LOCKSMITH_LOG_FILE_MAX_AGE_DAYS:-}
+  LOCKSMITH_LOG_RING_SIZE: ${LOCKSMITH_LOG_RING_SIZE:-}
+  LOCKSMITH_LOG_RING: ${LOCKSMITH_LOG_RING:-}
+  LOCKSMITH_LOG_PERSONAL_DATA: ${LOCKSMITH_LOG_PERSONAL_DATA:-}
+  LOCKSMITH_LOG_REDACT_FIELDS: ${LOCKSMITH_LOG_REDACT_FIELDS:-}
+  LOCKSMITH_LOG_OTLP: ${LOCKSMITH_LOG_OTLP:-}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+
 services:
   locksmith:
     <<: *locksmith
     command: ["serve", "api"]
     environment:
+      <<: *logs
       # The database's own user: the server migrates with it and gives its request role a password of its own.
       DATABASE_OWNER_URL: postgres://locksmith:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/locksmith
       LOCKSMITH_CONSOLE_URL: ${LOCKSMITH_URL:-http://localhost:8080}
@@ -69,6 +89,7 @@ services:
     <<: *locksmith
     command: ["serve", "gateway"]
     environment:
+      <<: *logs
       LOCKSMITH_CONTROL_PLANE_URL: http://locksmith:8080
       # OAuth discovery for MCP clients: a 401 on /mcp names the sign-in, so an agent (Codex, Gemini CLI, Cursor...)
       # connects with only the /mcp address and signs in through the console.
@@ -146,6 +167,17 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
+
+  # Optional, for your own dashboards: `docker compose --profile observability up -d` adds an OpenTelemetry collector
+  # with Grafana, Loki, Tempo and Prometheus in one container, on this install's network. Set
+  # OTEL_EXPORTER_OTLP_ENDPOINT=http://lgtm:4318 in .env to send logs, traces and metrics to it, and open Grafana at
+  # http://localhost:3000 (this machine only). It is not built for production use; point the endpoint at your own
+  # collector instead when you have one.
+  lgtm:
+    image: grafana/otel-lgtm:0.41.1
+    profiles: ["observability"]
+    restart: unless-stopped
+    ports: ["127.0.0.1:3000:3000"]
 
 configs:
   # Sign-in keeps its own database next to Locksmith's (made once, when the database volume is new).

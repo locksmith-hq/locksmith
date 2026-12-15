@@ -348,6 +348,11 @@ pub mod kind {
     /// reason or the note.
     pub const MCP_REQUEST_OPENED: Code = Code::new("mcp.request_opened");
     pub const MCP_REQUEST_DECIDED: Code = Code::new("mcp.request_decided");
+    /// An agent's sign-in by an MCP client ends soon (`agent_id` as target, `days_left`): written once per sign-in,
+    /// 7 days before it ends, and told to the agent's person.
+    pub const AGENT_SIGN_IN_ENDING: Code = Code::new("agent.sign_in_ending");
+    /// An owner or admin changed how long an MCP client's agent sign-in lasts (`days`).
+    pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
 
     /// A certificate authority was made (`ca_id`, `algorithm`, `parent_id` for an intermediate), took the
     /// certificate an outside root signed for it, or was turned off. Never a key.
@@ -379,6 +384,14 @@ pub mod kind {
     /// (`stream_id`, `host`). A paused one resumes from where it stopped.
     pub const AUDIT_STREAM_PAUSED: Code = Code::new("audit_stream.paused");
     pub const AUDIT_STREAM_RECOVERED: Code = Code::new("audit_stream.recovered");
+    /// Diagnostics: an owner or admin exported operational logs from the Diagnostics page or the export API.
+    /// Targets the org and records `format`, the time range (`from_time` and `to_time`, Unix seconds), `records`,
+    /// `bytes` and `redacted` (values the export's second redaction scan changed). Never a log line.
+    pub const DIAGNOSTICS_LOGS_EXPORTED: Code = Code::new("diagnostics.logs_exported");
+    /// Diagnostics: an owner or admin read operational logs on the Diagnostics page or through the search API.
+    /// Targets the org and records `records` (events in the first page read). Written at most once every ten
+    /// minutes per person and API process, so paging through the logs is one event. Never a log line.
+    pub const DIAGNOSTICS_LOGS_VIEWED: Code = Code::new("diagnostics.logs_viewed");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -507,6 +520,8 @@ pub mod kind {
         MCP_STEWARD_CHANGED,
         MCP_REQUEST_OPENED,
         MCP_REQUEST_DECIDED,
+        AGENT_SIGN_IN_ENDING,
+        ORG_AGENT_SIGN_IN_CHANGED,
         CERTIFICATE_AUTHORITY_CREATED,
         CERTIFICATE_AUTHORITY_ACTIVATED,
         CERTIFICATE_AUTHORITY_DISABLED,
@@ -520,6 +535,8 @@ pub mod kind {
         AUDIT_STREAM_FAILING,
         AUDIT_STREAM_PAUSED,
         AUDIT_STREAM_RECOVERED,
+        DIAGNOSTICS_LOGS_EXPORTED,
+        DIAGNOSTICS_LOGS_VIEWED,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -703,6 +720,14 @@ pub mod attr {
     /// The first and last ledger `seq` a streamed batch held, as integers.
     pub const FROM_SEQ: Code = Code::new("from_seq");
     pub const TO_SEQ: Code = Code::new("to_seq");
+    /// A diagnostics export: its format (`ndjson`, `otlp_json`, `csv`), the time range it covers as Unix
+    /// seconds, how many records and bytes it held, and how many values its second redaction scan changed.
+    pub const FORMAT: Code = Code::new("format");
+    pub const FROM_TIME: Code = Code::new("from_time");
+    pub const TO_TIME: Code = Code::new("to_time");
+    pub const RECORDS: Code = Code::new("records");
+    pub const BYTES: Code = Code::new("bytes");
+    pub const REDACTED: Code = Code::new("redacted");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -785,6 +810,12 @@ pub mod attr {
         STREAM_ID,
         FROM_SEQ,
         TO_SEQ,
+        FORMAT,
+        FROM_TIME,
+        TO_TIME,
+        RECORDS,
+        BYTES,
+        REDACTED,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

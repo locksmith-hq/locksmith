@@ -161,11 +161,16 @@ impl SealKeySource for CoreSealKeys {
     fn provision(&self, org_id: Uuid, environment_id: Uuid) -> SealKeyFuture<'_> {
         Box::pin(async move {
             let body = serde_json::json!({ "org_id": org_id, "environment_id": environment_id });
-            let resp = self
+            let mut req = self
                 .client
                 .post(self.url.clone())
                 .bearer_auth(self.token.expose_secret())
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .header(reqwest::header::CONTENT_TYPE, "application/json");
+            // The core continues this request's trace.
+            for (k, v) in ls_service::telemetry::inject_headers() {
+                req = req.header(k, v);
+            }
+            let resp = req
                 .body(body.to_string())
                 .send()
                 .await

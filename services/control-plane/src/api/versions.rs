@@ -13,6 +13,7 @@ use ls_envelope::{Binding, Purpose, SecretBytes, WrapError, seal_version};
 use serde::Serialize;
 use serde::de::{self, Deserialize, Deserializer, Visitor};
 use time::OffsetDateTime;
+use tracing::Instrument as _;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -213,6 +214,8 @@ pub async fn create(
     };
     let org_id = org.org_id;
     let access = state.access(org);
+    // secret.write (ls-flows): a server error is a failure, a caller error a refusal.
+    let flow = ls_flows::catalog::SECRET_WRITE.start();
     let version = state
         .db()
         .with_org(org, move |c| {
@@ -249,7 +252,10 @@ pub async fn create(
                 Ok::<_, ApiError>(from_row(secret_id, &row)?)
             })
         })
-        .await?;
+        .instrument(flow.span().clone())
+        .await;
+    crate::flows::end_api(flow, &version);
+    let version = version?;
     tracing::info!(
         secret.id = %secret_id,
         secret.version = version.version,

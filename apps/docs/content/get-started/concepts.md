@@ -29,6 +29,10 @@ An **agent** is a program that works for a user or a service: Claude Code, Curso
 in Locksmith and never receives secret values. Agents connect by signing in through the console, by an enrollment
 secret, or as a CI or cluster workload with no stored secret.
 
+A user's agents belong to their membership. When a user leaves a workspace or an owner or admin removes them, the
+agents they connected there are deleted with their sessions and access, and each deletion is written to the audit log.
+A service agent belongs to the workspace and stays.
+
 ## Grants and bindings
 
 A **grant** says which secrets an agent, a user or a group may use. A **binding** says where a secret may be sent:

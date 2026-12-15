@@ -2222,6 +2222,95 @@
         ],
         "type": "object"
       },
+      "DiagnosticLog": {
+        "description": "One log event, redacted, with OpenTelemetry's field names.",
+        "properties": {
+          "attributes": {
+            "description": "The event's fields and those of the spans around it, redacted.",
+            "type": "object"
+          },
+          "body": {
+            "type": "string"
+          },
+          "id": {
+            "description": "Its position in the ring (increasing; a restart starts again at 1).",
+            "type": "string"
+          },
+          "service": {
+            "description": "`service.name`.",
+            "type": "string"
+          },
+          "severity_number": {
+            "description": "OTel severity number (`CRITICAL` is 21, `FATAL`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "severity_text": {
+            "description": "`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `CRITICAL`.",
+            "type": "string"
+          },
+          "span_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timestamp": {
+            "description": "RFC 3339, UTC.",
+            "type": "string"
+          },
+          "trace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "severity_text",
+          "severity_number",
+          "body",
+          "attributes",
+          "service"
+        ],
+        "type": "object"
+      },
+      "DiagnosticLogPage": {
+        "description": "One page of events, newest first. `next` is absent on the last page.",
+        "properties": {
+          "capacity": {
+            "description": "How many events it keeps at most (`LOCKSMITH_LOG_RING_SIZE`).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "held": {
+            "description": "How many events this process's ring holds now, matching or not.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticLog"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "held",
+          "capacity"
+        ],
+        "type": "object"
+      },
       "EmailChannel": {
         "description": "`available` is false when the server has no mail transport configured; `delivery_failed` is\ntrue while the org's newest email delivery ended `failed` (N1 decision 7).",
         "properties": {
@@ -14039,6 +14128,343 @@
         "summary": "Renew a grant or change what it allows (workspace owners and admins, project admins)",
         "tags": [
           "grants"
+        ]
+      }
+    },
+    "/v1/admin/diagnostics/logs": {
+      "get": {
+        "description": "Newest first, from the in-memory ring of this API process (the last `LOCKSMITH_LOG_RING_SIZE` events it logged, 10,000 by default; the gateway and the core keep their own). Every value was redacted when it was logged. A shared install answers 404.",
+        "operationId": "list_diagnostic_logs",
+        "parameters": [
+          {
+            "description": "RFC 3339; events at or after it.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "RFC 3339; events before it.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Levels, comma-separated: `trace`, `debug`, `info`, `warn`, `error`, `critical`.",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The service that logged it (`service.name`), exactly.",
+            "in": "query",
+            "name": "service",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The critical flow (`critical_flow` attribute), exactly, e.g. `secret.read`.",
+            "in": "query",
+            "name": "flow",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The trace id, 32 hex digits.",
+            "in": "query",
+            "name": "trace_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The console session id (`session_id` attribute), exactly.",
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Text to find, case-insensitive, in the message or any attribute value. At most 200 characters.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 1 to 500 (default 100).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: the `next` value of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticLogPage"
+                }
+              }
+            },
+            "description": "A page of log events"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Search recent log events. Needs diagnostics.export (owners and admins); self-hosted installs only.",
+        "tags": [
+          "diagnostics"
+        ]
+      }
+    },
+    "/v1/admin/diagnostics/logs/export": {
+      "get": {
+        "description": "Oldest first, the events of this API process's ring that the filters find (see `GET /v1/admin/diagnostics/logs`). Each record is scanned for secrets a second time before it is sent. Every export is an audit-ledger event (`diagnostics.logs_exported`) with the caller, the time range, the format and the size. A shared install answers 404.",
+        "operationId": "export_diagnostic_logs",
+        "parameters": [
+          {
+            "description": "RFC 3339; events at or after it.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "RFC 3339; events before it.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Levels, comma-separated: `trace`, `debug`, `info`, `warn`, `error`, `critical`.",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The service that logged it (`service.name`), exactly.",
+            "in": "query",
+            "name": "service",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The critical flow (`critical_flow` attribute), exactly, e.g. `secret.read`.",
+            "in": "query",
+            "name": "flow",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The trace id, 32 hex digits.",
+            "in": "query",
+            "name": "trace_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The console session id (`session_id` attribute), exactly.",
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Text to find, case-insensitive, in the message or any attribute value. At most 200 characters.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`ndjson` (one JSON record per line, the default), `otlp-json` (an OTLP/JSON logs request) or `csv`.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The export, as an attachment"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Export recent log events as NDJSON, OTLP JSON or CSV. Needs diagnostics.export; written to the audit log.",
+        "tags": [
+          "diagnostics"
         ]
       }
     },
@@ -31967,6 +32393,10 @@
     {
       "description": "Workload identity trust policies and the exchange of an external OIDC token for an agent token",
       "name": "workload-identities"
+    },
+    {
+      "description": "The install's own recent logs, searched and exported by its owners and admins (diagnostics.export); self-hosted installs only",
+      "name": "diagnostics"
     },
     {
       "description": "Service-to-service routes for the gateway; service token only, never exposed to users or agents",

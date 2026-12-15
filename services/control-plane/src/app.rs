@@ -93,6 +93,7 @@ pub const REQUEST_ID_HEADER: &str = "x-request-id";
         (name = "notifications", description = "The caller's inbox, and the org's notification rules and channels (owners and admins)"),
         (name = "agents", description = "Agent identities, their relay grants, agent tokens and the token-signing JWKS"),
         (name = "workload-identities", description = "Workload identity trust policies and the exchange of an external OIDC token for an agent token"),
+        (name = "diagnostics", description = "The install's own recent logs, searched and exported by its owners and admins (diagnostics.export); self-hosted installs only"),
         (name = "internal", description = "Service-to-service routes for the gateway; service token only, never exposed to users or agents"),
     )
 )]
@@ -197,6 +198,7 @@ pub struct AppState {
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
     update_check: Option<crate::update_check::UpdateCheck>,
+    diagnostics: Option<Arc<ls_service::telemetry::LogRing>>,
     holds: crate::holds::HoldGate,
     flags: Arc<dyn ls_flags::FlagReader>,
     checkpoint_key: Option<Arc<crate::checkpoint::CheckpointPublicKey>>,
@@ -231,6 +233,7 @@ impl AppState {
             mailer: None,
             single: None,
             update_check: None,
+            diagnostics: None,
             holds: crate::holds::HoldGate::default(),
             flags: Arc::new(ls_flags::Flags::code_defaults()),
             checkpoint_key: None,
@@ -544,6 +547,23 @@ impl AppState {
     /// The update check, when this install runs one.
     pub fn update_check(&self) -> Option<&crate::update_check::UpdateCheck> {
         self.update_check.as_ref()
+    }
+
+    /// Serve this process's ring of recent log events to the workspace's owners and admins
+    /// (`/v1/admin/diagnostics/logs`). Only a self-hosted install with one workspace sets it: the
+    /// ring holds every request's events, so on a shared install it would show one workspace
+    /// another's.
+    pub fn with_diagnostics(mut self, ring: Arc<ls_service::telemetry::LogRing>) -> Self {
+        self.diagnostics = Some(ring);
+        self
+    }
+
+    /// The ring the diagnostics routes read, when this install serves them: only with one
+    /// workspace, even if a ring was set.
+    pub fn diagnostics(&self) -> Option<&Arc<ls_service::telemetry::LogRing>> {
+        self.diagnostics
+            .as_ref()
+            .filter(|_| self.single_workspace().is_some())
     }
 
     /// The single-workspace state, when this is such an install.

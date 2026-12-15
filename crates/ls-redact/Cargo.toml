@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 aho-corasick = "1"
+# The secret-shape scanner (`shapes`) every telemetry sink and export path runs.
+regex = "1.13.2"
 base64 = "0.23"
 data-encoding = "2"
 inventory = "0.3"

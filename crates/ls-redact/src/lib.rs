@@ -6,6 +6,7 @@
 
 pub mod binding;
 pub mod doctor;
+pub mod shapes;
 
 use aho_corasick::{AhoCorasick, MatchKind};
 use base64::Engine;

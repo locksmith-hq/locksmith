@@ -49,12 +49,14 @@ pub struct Person {
     pub org: Uuid,
 }
 
-/// A response: status, headers and the JSON body (`Null` when empty).
+/// A response: status, headers and the JSON body (`Null` when empty or not JSON), and the body as text.
 #[derive(Debug)]
 pub struct Reply {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Value,
+    #[allow(dead_code)] // Each test binary uses its own subset of these helpers.
+    pub text: String,
 }
 
 impl Reply {
@@ -361,6 +363,7 @@ impl Call<'_> {
             status,
             headers,
             body,
+            text: String::from_utf8_lossy(&bytes).into_owned(),
         }
     }
 }

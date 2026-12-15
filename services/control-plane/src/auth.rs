@@ -68,6 +68,31 @@ impl OrgRole {
     }
 }
 
+/// Something a role lets a person do in a workspace. The built-in roles grant each permission
+/// by [`Permission::granted_to`]; the console's Roles table lists the same keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Permission {
+    /// Search the install's diagnostics logs and export them (`diagnostics.export`). Owners and
+    /// admins.
+    DiagnosticsExport,
+}
+
+impl Permission {
+    /// The key the console and the docs name the permission by.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::DiagnosticsExport => "diagnostics.export",
+        }
+    }
+
+    /// Whether the built-in `role` grants this permission.
+    pub const fn granted_to(self, role: OrgRole) -> bool {
+        match self {
+            Self::DiagnosticsExport => matches!(role, OrgRole::Owner | OrgRole::Admin),
+        }
+    }
+}
+
 /// The org a request is bound to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrgBinding {
@@ -135,6 +160,26 @@ impl OrgBinding {
     /// [`Self::manages_workspace`]: the person of a personal workspace (no membership row) is not one.
     pub fn is_owner_or_admin(&self) -> bool {
         self.user.is_none() || matches!(self.role, Some(OrgRole::Owner | OrgRole::Admin))
+    }
+
+    /// Whether the caller holds `permission`: a signed-in person whose role grants it, or the dev
+    /// org header (no person; development only). The person of a personal workspace (no
+    /// membership row) holds none.
+    pub fn has(&self, permission: Permission) -> bool {
+        match (self.user, self.role) {
+            (None, _) => true,
+            (Some(_), Some(role)) => permission.granted_to(role),
+            (Some(_), None) => false,
+        }
+    }
+
+    /// `403` unless the caller [holds](Self::has) `permission`.
+    pub fn require(&self, permission: Permission) -> Result<(), ApiError> {
+        if self.has(permission) {
+            Ok(())
+        } else {
+            Err(ApiError::owner_or_admin_only())
+        }
     }
 
     /// `403` unless the caller [is an owner or admin](Self::is_owner_or_admin).

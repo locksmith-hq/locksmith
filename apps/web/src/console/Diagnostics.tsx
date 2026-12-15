@@ -36,7 +36,7 @@ import {
   logFilterOf,
   matchesLog,
   sampleLogs,
-} from "./diagnostics";
+} from "./diagnosticsRules";
 import { Head, warn } from "./kit";
 import { isLive, send } from "./live";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";

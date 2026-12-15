@@ -11,7 +11,17 @@ test("owners and admins see the length and change it in a modal; Save stays off 
   expect(screen.getByTestId("agent-sign-in-days").textContent).toBe("90 days");
   fireEvent.click(screen.getByRole("button", { name: "Change" }));
   const dialog = await screen.findByRole("dialog");
-  expect(dialog.textContent).toContain("90 days (default)");
+  expect(dialog.textContent).toContain("90 days is the default.");
+  // All five lengths sit on one row of equal columns, so none wraps onto a line of its own.
+  const lengths = screen.getAllByRole("radio")[0]!.parentElement!;
+  expect(lengths.style.gridTemplateColumns).toMatch(/^repeat\(5, minmax\(0(px)?, 1fr\)\)$/);
+  expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual([
+    "30 days",
+    "60 days",
+    "90 days",
+    "180 days",
+    "365 days",
+  ]);
   const save = screen.getByRole("button", {
     name: "Save",
   }) as HTMLButtonElement;

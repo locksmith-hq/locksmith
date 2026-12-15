@@ -110,17 +110,19 @@ function ChangeLength({
               value={String(days)}
               onValueChange={(v) => v && setDays(Number(v))}
               aria-labelledby="agent-sign-in-lasts"
-              className="w-full flex-wrap"
+              // Every length on one row, in equal columns: a wrapped last length reads as a separate choice.
+              className="grid w-full"
+              style={{ gridTemplateColumns: `repeat(${now.presets.length}, minmax(0, 1fr))` }}
             >
               {now.presets.map((d) => (
-                <ToggleGroupItem key={d} value={String(d)} className="min-w-fit flex-1 px-2">
+                <ToggleGroupItem key={d} value={String(d)} className="min-w-0 px-1">
                   {lengthLabel(d)}
-                  {d === now.default_days ? " (default)" : ""}
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
             <FieldDescription>
-              Counted from each sign-in. A change applies to the next sign-in: agents signed in already keep their end.
+              {lengthLabel(now.default_days)} is the default. Counted from each sign-in. A change applies to the next
+              sign-in: agents signed in already keep their end.
             </FieldDescription>
             <FieldDescription>
               An MCP server's own sign-in with its vendor ends on the vendor's schedule, separately from this. When a

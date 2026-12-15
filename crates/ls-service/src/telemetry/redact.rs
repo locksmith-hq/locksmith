@@ -115,27 +115,87 @@ static PAIR_START: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The length of the value at the start of `rest`: a quoted string (to its closing quote, or the
-/// end) or a bare word.
+/// end), a bracketed `Debug` value with an optional type name in front (`Some("…")`,
+/// `[11, 22, …]`, `Wrapper(…)`, `Config { … }`, to the matching bracket, or the end), or a bare
+/// word.
 fn value_len(rest: &str) -> usize {
-    let mut chars = rest.char_indices();
-    match chars.next() {
-        Some((_, q @ ('"' | '\''))) => {
-            let mut escaped = false;
-            for (i, c) in chars {
-                if escaped {
-                    escaped = false;
-                } else if c == '\\' {
-                    escaped = true;
-                } else if c == q {
-                    return i + c.len_utf8();
+    match rest.chars().next() {
+        Some(q @ ('"' | '\'')) => quoted_len(rest, q),
+        _ => {
+            // A type name in front of a bracket (`Some(`, `SecretString(`, `Config {`).
+            let name = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ':'))
+                .unwrap_or(rest.len());
+            let gap = rest[name..].len() - rest[name..].trim_start_matches(' ').len();
+            let open = name + gap;
+            match rest[open..].chars().next() {
+                // `Some(`, `[`, `Wrapper(` touch their bracket; a struct is `Config {`.
+                Some('(' | '[' | '{') if gap == 0 => open + bracketed_len(&rest[open..]),
+                Some('{') if name > 0 => open + bracketed_len(&rest[open..]),
+                _ => rest
+                    .find(|c: char| c.is_whitespace() || ",;&})]\"'".contains(c))
+                    .unwrap_or(rest.len()),
+            }
+        }
+    }
+}
+
+/// The length of the quoted string at the start of `rest` (quote `q`), or all of `rest`.
+fn quoted_len(rest: &str, q: char) -> usize {
+    let mut escaped = false;
+    for (i, c) in rest.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == q {
+            return i + c.len_utf8();
+        }
+    }
+    rest.len()
+}
+
+/// The length of the bracketed value at the start of `rest`, to its matching bracket (quoted
+/// brackets do not count), or all of `rest` when it never closes.
+fn bracketed_len(rest: &str) -> usize {
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < rest.len() {
+        let c = rest[i..].chars().next().unwrap_or(' ');
+        match c {
+            '"' | '\'' => {
+                i += quoted_len(&rest[i..], c);
+                continue;
+            }
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return i + 1;
                 }
             }
-            rest.len()
+            _ => {}
         }
-        _ => rest
-            .find(|c: char| c.is_whitespace() || ",;&})]\"'".contains(c))
-            .unwrap_or(rest.len()),
+        i += c.len_utf8();
     }
+    rest.len()
+}
+
+/// Whether a value holds nothing but redaction markers inside its quotes, brackets and type
+/// name (`"[REDACTED]"`, `Some("[REDACTED]")`), so it is already safe.
+fn only_markers(value: &str) -> bool {
+    if !value.contains(REDACTED) {
+        return false;
+    }
+    let rest = value.replace(REDACTED, "");
+    let body = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == ':');
+    !body.chars().any(|c| c.is_alphanumeric())
+}
+
+/// Whether a pair's name names an authorization header, whose value is a scheme word followed
+/// by the credential (`Token …`, `Digest …`, `AWS4-HMAC-SHA256 Credential=…`).
+fn is_authorization_name(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("authorization")
 }
 
 /// The scanner, with the operator's extra names and patterns.
@@ -241,14 +301,32 @@ impl Redactor {
             let rest = &text[whole.end()..];
             let value = &rest[..value_len(rest)];
             let after = &rest[value.len()..];
-            // `crate::path` is a path, not a pair; an already-redacted value stays as it is
-            // (`Authorization: Bearer [REDACTED]` included).
-            let keep = value.starts_with(':')
-                || value.trim_matches(['"', '\'']).is_empty()
-                || value.contains(REDACTED_START)
-                || (["bearer", "basic"].contains(&value.to_ascii_lowercase().as_str())
-                    && after.trim_start().starts_with(REDACTED_START));
-            if keep {
+            // `crate::path` is a path, not a pair.
+            if value.starts_with(':') || value.trim_matches(['"', '\'']).is_empty() {
+                continue;
+            }
+            let bare = !value.starts_with(['"', '\'']) && !value.ends_with([')', ']', '}']);
+            // An authorization value is a scheme word and then the credential, to the end of
+            // the line: the scheme stays and everything after it goes.
+            if bare && is_authorization_name(&c["name"]) {
+                let line_end = after.find(['\n', '\r']).unwrap_or(after.len());
+                let credential = after[..line_end].trim();
+                if !credential.is_empty() {
+                    if !only_markers(credential) {
+                        let start = whole.end() + value.len();
+                        let gap = after.len() - after.trim_start().len();
+                        out.push_str(&text[last..start + gap]);
+                        out.push_str(REDACTED);
+                        last = start + gap + credential.len();
+                    }
+                    continue;
+                }
+            }
+            // An already-redacted value stays as it is (`token: Bearer [REDACTED]` included).
+            let scheme_then_marker = ["bearer", "basic"]
+                .contains(&value.to_ascii_lowercase().as_str())
+                && after.trim_start().starts_with(REDACTED_START);
+            if only_markers(value) || scheme_then_marker {
                 continue;
             }
             out.push_str(&text[last..whole.end()]);
@@ -356,6 +434,28 @@ mod tests {
             "sent Authorization: Bearer [REDACTED]"
         );
         assert_redacted("basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA");
+        // Any other scheme: the scheme word stays and the rest of the line goes.
+        for (header, secret) in [
+            (format!("Authorization: Token {PLAIN}"), PLAIN),
+            (format!("authorization=ApiKey {PLAIN}, retry=1"), PLAIN),
+            (
+                format!(r#"Authorization: Digest username="u", response="{PLAIN}""#),
+                PLAIN,
+            ),
+            (
+                format!(
+                    "Authorization: AWS4-HMAC-SHA256 Credential=AK/20261215/x, Signature={PLAIN}"
+                ),
+                PLAIN,
+            ),
+        ] {
+            assert_redacted(&header, secret);
+            assert!(!scrub(&header).contains("Credential=AK"), "{header}");
+        }
+        assert_eq!(
+            scrub(&format!("sent Authorization: Token {PLAIN}\nnext line")),
+            "sent Authorization: Token [REDACTED]\nnext line"
+        );
         // A short word after the scheme is prose, not a credential.
         assert_eq!(scrub("missing Bearer realm"), "missing Bearer realm");
     }
@@ -482,6 +582,34 @@ mod tests {
         assert_eq!(
             scrub(&format!("upstream said: token={PLAIN}")),
             "upstream said: token=[REDACTED]"
+        );
+        // Wrapped and array values are redacted whole, not only their first word.
+        assert_eq!(
+            scrub(&format!(r#"Request {{ token: Some("{PLAIN}"), id: 7 }}"#)),
+            "Request { token: [REDACTED], id: 7 }"
+        );
+        assert_eq!(
+            scrub("Keys { signing_key: [11, 22, 33, 44], len: 4 }"),
+            "Keys { signing_key: [REDACTED], len: 4 }"
+        );
+        assert_eq!(
+            scrub(&format!(r#"secret=SecretString("{PLAIN}") ok"#)),
+            "secret=[REDACTED] ok"
+        );
+        assert_eq!(
+            scrub(&format!(
+                r#"Cfg {{ password: Inner {{ a: "{PLAIN}", b: ")" }}, n: 1 }}"#
+            )),
+            "Cfg { password: [REDACTED], n: 1 }"
+        );
+        assert_eq!(
+            scrub(&format!("token: Some(Some(\"{PLAIN}\"")),
+            "token: [REDACTED]"
+        );
+        // A value that is already only a marker stays as it is.
+        assert_eq!(
+            scrub(r#"Request { token: Some("[REDACTED]") }"#),
+            r#"Request { token: Some("[REDACTED]") }"#
         );
         // Paths and identifiers stay.
         assert_eq!(

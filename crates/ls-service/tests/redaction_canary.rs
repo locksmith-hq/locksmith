@@ -44,6 +44,14 @@ struct OutboundRequest {
     authorization: String,
 }
 
+/// A `Debug` type whose credential is wrapped, so its value is not one bare word.
+#[derive(Debug)]
+#[allow(dead_code, reason = "only formatted with Debug")]
+struct WrappedCredential {
+    token: Option<String>,
+    api_key: Vec<String>,
+}
+
 /// An error whose source chain carries the secret.
 #[derive(Debug)]
 struct Wrapped(std::io::Error);
@@ -123,6 +131,14 @@ fn canary_secret_reaches_no_sink() {
         tracing::info!(token_shape = %format!("lsk_{canary}"), "daemon token lsk_{canary}");
         tracing::info!(req = ?request, "outbound request");
         tracing::info!(note = %format!("password={canary}"), "form posted");
+        tracing::info!("sent header Authorization: Token {canary}");
+        tracing::info!(header = %format!("Authorization: Digest response=\"{canary}\""), "proxy auth");
+        let wrapped = WrappedCredential {
+            token: Some(canary.clone()),
+            api_key: vec![String::from("first"), canary.clone()],
+        };
+        tracing::info!(creds = ?wrapped, "wrapped credential");
+        tracing::info!("loaded {wrapped:?}");
         tracing::info!("operator pattern {extra}");
         let err = Wrapped(std::io::Error::other(format!(
             "auth failed with Bearer {canary}"
@@ -150,7 +166,7 @@ fn canary_secret_reaches_no_sink() {
     let out = String::from_utf8(console.0.lock().unwrap().clone()).unwrap();
 
     assert!(!finished.is_empty(), "spans exported");
-    assert!(emitted.len() >= 18, "logs exported: {}", emitted.len());
+    assert!(emitted.len() >= 22, "logs exported: {}", emitted.len());
     for (sink, text) in [
         ("exported spans", &exported_spans),
         ("exported logs", &exported_logs),

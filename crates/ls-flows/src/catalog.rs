@@ -6,13 +6,16 @@
 //! Paid flows are declared the same way in the private build's own crates and registered with
 //! [`crate::register!`]; that build runs its own generator over [`crate::all`].
 //!
-//! Adding a flow: declare it below, register it, write `docs/runbooks/<id>.md`, call it at its
-//! call site, then run `cargo run -p ls-flows --bin flow-rules`.
+//! Adding a flow: declare it below as the `static` named for its id (`secret.read` is
+//! `SECRET_READ`), register it, write `docs/runbooks/<id>.md`, call it at its call site, then run
+//! `cargo run -p ls-flows --bin flow-rules`. A flow a service alerts on needs a call site
+//! (`SECRET_READ.start()`) in the services or crates, or its rule could never fire; the
+//! `call_sites` test checks it. A flow that runs only in the browser is a
+//! [`Trigger::SentryIssue`].
 
 use crate::{CriticalFlow, Priority, Trigger, register};
 
 const MIN: u64 = 60;
-const HOUR: u64 = 60 * MIN;
 
 /// The gateway opens a stored secret version (relay, Git delegation, sync).
 pub static SECRET_READ: CriticalFlow = CriticalFlow {
@@ -25,22 +28,23 @@ pub static SECRET_READ: CriticalFlow = CriticalFlow {
 register!(SECRET_READ);
 
 /// A person unlocks their secrets. Unlocking happens in the browser and the CLI, not in a
-/// service; declared so clients can tag their reports with it.
+/// service, so no service can log its failure: the console reports it to Sentry.
 pub static SECRET_UNLOCK: CriticalFlow = CriticalFlow {
     id: "secret.unlock",
     name: "Unlock secrets",
     priority: Priority::P1,
-    trigger: Trigger::EveryFailure,
+    trigger: Trigger::SentryIssue,
     runbook: "docs/runbooks/secret.unlock.md",
 };
 register!(SECRET_UNLOCK);
 
-/// A person exports their secrets.
+/// A person exports their secrets. Like unlocking, it runs in the browser: the console reports
+/// it to Sentry.
 pub static SECRET_EXPORT: CriticalFlow = CriticalFlow {
     id: "secret.export",
     name: "Export secrets",
     priority: Priority::P1,
-    trigger: Trigger::EveryFailure,
+    trigger: Trigger::SentryIssue,
     runbook: "docs/runbooks/secret.export.md",
 };
 register!(SECRET_EXPORT);
@@ -68,19 +72,23 @@ pub static AUDIT_APPEND: CriticalFlow = CriticalFlow {
 };
 register!(AUDIT_APPEND);
 
-/// The scheduled pass that signs audit checkpoints.
+/// The scheduled pass that signs audit checkpoints. Passes with nothing due are not counted, so
+/// the ratio is over passes that signed or tried to: one org that keeps failing raises it at
+/// once, a single failed pass followed by a good one does not.
 pub static AUDIT_CHECKPOINT: CriticalFlow = CriticalFlow {
     id: "audit.checkpoint",
     name: "Sign audit checkpoints",
     priority: Priority::P1,
-    trigger: Trigger::Absent {
-        window_secs: 25 * HOUR,
+    trigger: Trigger::Ratio {
+        above: 0.5,
+        window_secs: 15 * MIN,
     },
     runbook: "docs/runbooks/audit.checkpoint.md",
 };
 register!(AUDIT_CHECKPOINT);
 
-/// A person signs in.
+/// A person signs in: the console's sign-in marker (`POST /v1/auth/sign-in`), which verifies
+/// the person's token with the issuer and records the sign-in in the audit ledger.
 pub static AUTH_SIGN_IN: CriticalFlow = CriticalFlow {
     id: "auth.sign_in",
     name: "Sign in",

@@ -51,11 +51,21 @@ fn every_end_is_counted_once_with_its_outcome() {
     flow.fail_with("upstream_timeout", &"upstream timed out");
     flow.ok();
     drop(SECRET_READ.start());
+    let _ = std::panic::catch_unwind(|| {
+        let _flow = SECRET_READ.start();
+        panic!("boom");
+    });
+    GATEWAY_RELAY.start().skip();
 
     provider.force_flush().unwrap();
     assert_eq!(value(&exporter, "secret.read", "ok"), 2);
+    assert_eq!(value(&exporter, "secret.read", "cancelled"), 1);
     assert_eq!(value(&exporter, "secret.read", "abandoned"), 1);
     assert_eq!(value(&exporter, "gateway.relay", "refused"), 1);
     assert_eq!(value(&exporter, "gateway.relay", "failure"), 1);
-    assert_eq!(value(&exporter, "gateway.relay", "ok"), 0);
+    assert_eq!(
+        value(&exporter, "gateway.relay", "ok"),
+        0,
+        "a skipped run is not counted"
+    );
 }

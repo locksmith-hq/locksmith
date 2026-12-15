@@ -36,9 +36,15 @@
 //! Only `Display` of the error and of each cause is recorded, and the telemetry stage redacts
 //! secret shapes from those too.
 //!
-//! A guard dropped without [`FlowGuard::ok`], [`FlowGuard::refused`] or [`FlowGuard::fail`]
-//! counts as a failure with outcome `abandoned` and emits the same event, so a panic or an early
-//! return still alerts.
+//! A guard dropped while its thread panics counts as a failure with outcome `abandoned` and emits
+//! the same event, so a panic still alerts. A guard dropped otherwise without
+//! [`FlowGuard::ok`], [`FlowGuard::refused`] or [`FlowGuard::fail`] counts as `cancelled`: the
+//! usual cause is a client that went away, so a cancelled run is neither a failure nor an alert,
+//! and it logs a `DEBUG` event only. End every early return with `fail` (`.map_err(|e|
+//! flow.fail(e))?`), since a forgotten one is counted as cancelled, not failed.
+//!
+//! A run that found nothing to do (a scheduled pass with no work due) ends with
+//! [`FlowGuard::skip`]: it is not counted, so idle passes never hide failing ones.
 
 use std::backtrace::Backtrace;
 use std::error::Error;
@@ -94,7 +100,8 @@ pub enum Trigger {
     /// On any single failure: a Loki rule on the critical failure event.
     EveryFailure,
     /// When the share of failed runs (`failure` and `abandoned`) over `window_secs` is above
-    /// `above` (0 to 1): a PromQL rule on [`COUNTER`]. Refused runs count as runs, not failures.
+    /// `above` (0 to 1): a PromQL rule on [`COUNTER`]. Refused and cancelled runs count as runs,
+    /// not failures.
     Ratio { above: f64, window_secs: u64 },
     /// When no run succeeded within `window_secs` while the service reported any flow at all: a
     /// PromQL rule on [`COUNTER`]. For scheduled jobs and webhooks.
@@ -211,8 +218,11 @@ pub enum Outcome {
     /// An expected refusal (bad input, no permission, not found): the flow worked.
     Refused,
     Failure,
-    /// Dropped without an end: a panic, an early return or a cancelled future.
+    /// Dropped while its thread panicked: a failure.
     Abandoned,
+    /// Dropped without an end and without a panic: a cancelled future (the client went away) or
+    /// an early return. Not a failure.
+    Cancelled,
 }
 
 impl Outcome {
@@ -222,6 +232,7 @@ impl Outcome {
             Self::Refused => "refused",
             Self::Failure => "failure",
             Self::Abandoned => "abandoned",
+            Self::Cancelled => "cancelled",
         }
     }
 }
@@ -245,7 +256,7 @@ impl CriticalFlow {
 }
 
 /// One run of a flow. See the crate docs.
-#[must_use = "a flow guard dropped at once counts as an abandoned run"]
+#[must_use = "a flow guard dropped at once counts as a cancelled run"]
 pub struct FlowGuard {
     flow: &'static CriticalFlow,
     span: tracing::Span,
@@ -286,6 +297,30 @@ impl FlowGuard {
     pub fn fail<E: Error>(&self, err: E) -> E {
         self.fail_ref(&err);
         err
+    }
+
+    /// The run found nothing to do (a scheduled pass with no work due): ends it without counting
+    /// it, so idle runs never outnumber the ones that did work.
+    pub fn skip(self) {
+        if !self.ended.swap(true, Ordering::AcqRel) {
+            self.span.record("flow.outcome", "skipped");
+        }
+    }
+
+    /// The run failed the same way as a recent run whose failure event is already out (a
+    /// scheduled job retrying every few seconds): counts the failure for the flow's rule, but
+    /// logs a `WARN` event instead of another critical event with a backtrace. `error_type` and
+    /// `message` follow [`FlowGuard::fail_with`]'s rules.
+    pub fn fail_repeated(&self, error_type: &str, message: &dyn fmt::Display) {
+        if self.end(Outcome::Failure) {
+            tracing::warn!(
+                parent: &self.span,
+                critical_flow = self.flow.id,
+                error.type = error_type,
+                error.message = %message,
+                "critical flow failed again"
+            );
+        }
     }
 
     /// [`FlowGuard::fail`] for an error you only hold by reference.
@@ -344,16 +379,16 @@ impl FlowGuard {
 
 impl Drop for FlowGuard {
     fn drop(&mut self) {
-        if self.end(Outcome::Abandoned) {
-            let (kind, message) = if std::thread::panicking() {
-                ("panic", "the flow panicked before it ended")
-            } else {
-                (
-                    "abandoned",
-                    "the flow was dropped without ok, refused or fail (early return or cancelled)",
-                )
-            };
-            self.emit(kind, &message, "");
+        if std::thread::panicking() {
+            if self.end(Outcome::Abandoned) {
+                self.emit("panic", &"the flow panicked before it ended", "");
+            }
+        } else if self.end(Outcome::Cancelled) {
+            tracing::debug!(
+                parent: &self.span,
+                critical_flow = self.flow.id,
+                "critical flow dropped without an end (cancelled or an early return)"
+            );
         }
     }
 }

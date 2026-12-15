@@ -4,7 +4,7 @@ Priority **P1**. Alerts on: more than 20% of sign-ins failed over 10 minutes.
 
 ## What it is
 
-A person signs in. Authentication happens at the OIDC issuer (Keycloak or the configured provider); no service call site records this flow yet, so the rule stays quiet until one does.
+A person signs in. Authentication happens at the OIDC issuer (Keycloak or the configured provider); the console then calls `POST /v1/auth/sign-in`, where the control plane verifies the token (fetching the issuer's keys) and records the sign-in in the audit ledger (`session::sign_in` in `services/control-plane/src/api/session.rs`). That call is the flow: a server error there (issuer unreachable, ledger write failed) is a failure, a bad or expired token a refusal.
 
 **Impact when it fails:** People can't reach the console.
 
@@ -24,7 +24,7 @@ Open its trace from the event's `trace_id` to see every span of the request. The
 sum by (outcome) (increase(locksmith_critical_flow_total{flow="auth.sign_in"}[15m]))
 ```
 
-Outcomes: `ok`, `refused` (an expected refusal, never alerted on), `failure`, `abandoned` (dropped without an end: a panic, an early return or a cancelled request).
+Outcomes: `ok`, `refused` (an expected refusal, never alerted on), `failure`, `abandoned` (a panic before the run ended: a failure), `cancelled` (dropped without an end, usually a client that went away: counted, never alerted on).
 
 ## Check
 

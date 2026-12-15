@@ -22,7 +22,7 @@ Open its trace from the event's `trace_id` to see every span of the request. The
 sum by (outcome) (increase(locksmith_critical_flow_total{flow="secret.write"}[15m]))
 ```
 
-Outcomes: `ok`, `refused` (an expected refusal, never alerted on), `failure`, `abandoned` (dropped without an end: a panic, an early return or a cancelled request).
+Outcomes: `ok`, `refused` (an expected refusal, never alerted on), `failure`, `abandoned` (a panic before the run ended: a failure), `cancelled` (dropped without an end, usually a client that went away: counted, never alerted on).
 
 ## Check
 

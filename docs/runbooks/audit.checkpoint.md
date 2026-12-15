@@ -1,10 +1,10 @@
 # audit.checkpoint: Sign audit checkpoints
 
-Priority **P1**. Alerts on: no successful pass in 25 hours while the service runs.
+Priority **P1**. Alerts on: more than 50% of passes failed over 15 minutes.
 
 ## What it is
 
-The scheduled pass that signs each org's audit checkpoint (`CheckpointJob` in `services/control-plane/src/checkpoint.rs`). A pass succeeds when it finishes and every due org was signed.
+The scheduled pass that signs each org's audit checkpoint (`CheckpointJob` in `services/control-plane/src/checkpoint.rs`). A pass succeeds when it finishes and every due org was signed. A pass with nothing due is not counted, so idle passes never hide a failing one. A pass that keeps failing (it runs every 5 seconds) sends one critical event every 10 minutes and logs a warning on the passes in between; each of them still counts as a failure.
 
 **Impact when it fails:** New audit events are not anchored by a signed checkpoint, so tampering would go unnoticed until one is signed.
 
@@ -22,7 +22,7 @@ Open its trace from the event's `trace_id` to see every span of the request. The
 sum by (outcome) (increase(locksmith_critical_flow_total{flow="audit.checkpoint"}[15m]))
 ```
 
-Outcomes: `ok`, `refused` (an expected refusal, never alerted on), `failure`, `abandoned` (dropped without an end: a panic, an early return or a cancelled request).
+Outcomes: `ok`, `refused` (an expected refusal, never alerted on), `failure`, `abandoned` (a panic before the run ended: a failure), `cancelled` (dropped without an end, usually a client that went away: counted, never alerted on).
 
 ## Check
 

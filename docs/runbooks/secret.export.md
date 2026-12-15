@@ -1,10 +1,10 @@
 # secret.export: Export secrets
 
-Priority **P1**. Alerts on: any single failure.
+Priority **P1**. Alerts on: a Sentry issue.
 
 ## What it is
 
-A person exports their secrets. Export runs in the browser and the CLI, so the services emit no event for it yet; the flow is declared so clients tag their reports with the same id.
+A person exports their secrets. Export runs in the browser and the CLI, so no service can log its failure. The console reports it to Sentry with the tag `critical_flow:secret.export`; no Grafana rule is generated for it. The CLI does not report it yet.
 
 **Impact when it fails:** People can't take their secrets out. Export must never be blocked by licensing, billing or a hold.
 
@@ -22,7 +22,7 @@ Open its trace from the event's `trace_id` to see every span of the request. The
 sum by (outcome) (increase(locksmith_critical_flow_total{flow="secret.export"}[15m]))
 ```
 
-Outcomes: `ok`, `refused` (an expected refusal, never alerted on), `failure`, `abandoned` (dropped without an end: a panic, an early return or a cancelled request).
+Outcomes: `ok`, `refused` (an expected refusal, never alerted on), `failure`, `abandoned` (a panic before the run ended: a failure), `cancelled` (dropped without an end, usually a client that went away: counted, never alerted on).
 
 ## Check
 

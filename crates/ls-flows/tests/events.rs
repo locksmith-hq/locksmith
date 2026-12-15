@@ -2,9 +2,10 @@
 //! error's `Debug` never.
 
 use std::fmt;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-use ls_flows::catalog::{SECRET_READ, SECRET_WRITE};
+use ls_flows::catalog::{AUDIT_CHECKPOINT, SECRET_READ, SECRET_WRITE};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
@@ -133,7 +134,32 @@ fn ok_and_refused_emit_no_error() {
 }
 
 #[test]
-fn a_dropped_guard_is_an_abandoned_failure() {
+fn a_cancelled_future_is_not_a_failure() {
+    // A handler future dropped mid-await, as hyper does when the client goes away.
+    let events = capture(|| {
+        let mut fut = Box::pin(async {
+            let _flow = SECRET_READ.start();
+            std::future::pending::<()>().await;
+        });
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(fut.as_mut().poll(&mut cx).is_pending());
+        drop(fut);
+    });
+    assert!(errors(&events).is_empty(), "no critical event: {events:?}");
+    assert!(
+        events.iter().all(|e| e.get("critical").is_none()),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.level == Level::DEBUG && e.get("critical_flow") == Some("secret.read")),
+        "a debug event says it was dropped: {events:?}"
+    );
+}
+
+#[test]
+fn an_early_return_without_fail_is_counted_cancelled_not_alerted() {
     fn early_return() -> Result<(), ()> {
         let _flow = SECRET_WRITE.start();
         Err(())
@@ -141,10 +167,27 @@ fn a_dropped_guard_is_an_abandoned_failure() {
     let events = capture(|| {
         let _ = early_return();
     });
-    let errs = errors(&events);
-    assert_eq!(errs.len(), 1, "{events:?}");
-    assert_eq!(errs[0].get("critical_flow"), Some("secret.write"));
-    assert_eq!(errs[0].get("error.type"), Some("abandoned"));
+    assert!(errors(&events).is_empty(), "{events:?}");
+}
+
+#[test]
+fn a_repeated_failure_warns_instead_of_a_second_critical_event() {
+    let events = capture(|| {
+        AUDIT_CHECKPOINT
+            .start()
+            .fail_with("sign_failed", &"1 of 1 orgs not signed");
+        AUDIT_CHECKPOINT
+            .start()
+            .fail_repeated("sign_failed", &"1 of 1 orgs not signed");
+        AUDIT_CHECKPOINT.start().skip();
+    });
+    assert_eq!(errors(&events).len(), 1, "{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|e| e.level == Level::WARN && e.get("critical_flow") == Some("audit.checkpoint")),
+        "{events:?}"
+    );
 }
 
 #[test]

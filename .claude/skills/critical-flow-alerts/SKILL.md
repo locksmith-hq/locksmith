@@ -29,9 +29,9 @@ Not critical: an expected refusal (bad input, no permission, not found), a failu
 | Trigger | Fires when | Suits |
 | --- | --- | --- |
 | `Trigger::EveryFailure` | Any single failure (Loki rule on the failure event) | Flows that should never fail: secret read, audit append |
-| `Trigger::Ratio { above, window_secs }` | Failed share of runs over the window (PromQL on the counter) | Flows with expected noise: relay, sign-in, MCP tool calls |
-| `Trigger::Absent { window_secs }` | No `ok` run in the window while the service reports any flow | Scheduled jobs and webhooks: the audit checkpoint |
-| `Trigger::SentryIssue` | Sentry alerts on the console's issue; no Grafana rule | Browser-only flows: `console.secret_reveal` |
+| `Trigger::Ratio { above, window_secs }` | Failed share of runs over the window (PromQL on the counter) | Flows with expected noise: relay, sign-in, MCP tool calls, the audit checkpoint pass |
+| `Trigger::Absent { window_secs }` | No `ok` run in the window while the service reports any flow | Webhooks and jobs that must run at least once a window |
+| `Trigger::SentryIssue` | Sentry alerts on the console's issue; no Grafana rule | Browser-only flows: `console.secret_reveal`, `secret.unlock`, `secret.export` |
 
 ## Declare it
 
@@ -54,7 +54,7 @@ Then write `docs/runbooks/<id>.md` (what the flow is, impact, how to find the fa
 cargo run -p ls-flows --bin flow-rules
 ```
 
-It rewrites the rules file and the TypeScript list; `cargo test -p ls-flows` fails while either is stale, while an id repeats, or while a runbook is missing. Commit all three.
+It rewrites the rules file and the TypeScript list; `cargo test -p ls-flows` fails while either is stale, while an id repeats, while a runbook is missing, or while a flow with a Grafana rule has no `<FLOW>.start()` call site in `services/` or `crates/` (a rule nothing can trigger). Name the static for the id (`secret.read` is `SECRET_READ`). Commit all three.
 
 ## Use it at the call site
 
@@ -64,7 +64,7 @@ It rewrites the rules file and the TypeScript list; `cargo test -p ls-flows` fai
 - `flow.refused("slug")`: an expected refusal (counted, never alerted).
 - `flow.fail(err)` / `flow.fail_ref(&err)`: emits one critical event with `error.type`, `error.message` (`Display` only), the cause chain and a backtrace captured there, then returns the error unchanged. For something that is not an `Error` (a status, an outcome slug) use `flow.fail_with("type", &"fixed message")`. Never put caller input or a value in the message.
 
-A guard dropped without an end counts as `abandoned`, a failure, so a panic or an early return still alerts.
+A guard dropped while its thread panics counts as `abandoned`, a failure, so a panic still alerts. A guard dropped any other way without an end counts as `cancelled` (usually a client that went away) and never alerts, so end every early return with `fail`: `.map_err(|e| flow.fail(e))?`. A run that found nothing to do (a scheduled pass with no work due) ends with `flow.skip()` and is not counted; a job that retries every few seconds sends one critical event and then `flow.fail_repeated(..)` (counted, logged as a warning) until a quiet period has passed.
 
 ```rust
 // services/gateway/src/decrypt.rs
@@ -77,7 +77,7 @@ match &result {
 }
 ```
 
-The short form for synchronous code: `let v = flow.in_scope(read).map_err(|e| flow.fail(e))?; flow.ok();`. In the control plane, `crate::flows::end_api(flow, &result)` ends a run from an `ApiError` result (5xx a failure, 4xx a refusal) and `crate::flows::fail_sql` fails one with a database error's class and SQLSTATE code only. In async code always instrument with `flow.span()`; never hold `span.enter()` across an `.await`. A handler future dropped because the client went away also counts as `abandoned`: keep the guarded section to the work that must not fail.
+The short form for synchronous code: `let v = flow.in_scope(read).map_err(|e| flow.fail(e))?; flow.ok();`. In the control plane, `crate::flows::end_api(flow, &result)` ends a run from an `ApiError` result (5xx a failure, 4xx a refusal) and `crate::flows::fail_sql` fails one with a database error's class and SQLSTATE code only. In async code always instrument with `flow.span()`; never hold `span.enter()` across an `.await`. A handler future dropped because the client went away counts as `cancelled`, not a failure.
 
 Never set `critical = true` or `critical_flow` on an event yourself; only `ls-flows` does.
 

@@ -210,6 +210,8 @@ pub struct Caller {
     pub groups: BTreeSet<Uuid>,
     /// Projects the agent belongs to: through its own scope grants, or its person's membership.
     pub projects: BTreeSet<Uuid>,
+    /// The person is an owner or admin of the org: their agents' calls need no approval.
+    pub manager: bool,
 }
 
 /// One tool the server offers.
@@ -446,6 +448,18 @@ pub fn without_approvals(d: Decision, approvals: bool) -> Decision {
             rule,
         },
         d => d,
+    }
+}
+
+/// [`without_approvals`] for one caller. With approvals on, a tool that waits for a person is allowed for the agent of
+/// an owner or admin: they may change the rule themselves, so asking them to approve their own agent's call adds
+/// nothing (owner, 2026-12-15). A service agent has no person and always waits.
+pub fn for_caller(d: Decision, caller: &Caller, approvals: bool) -> Decision {
+    match d {
+        Decision::Approve { rule } if approvals && caller.manager && caller.person.is_some() => {
+            Decision::Allow { rule }
+        }
+        d => without_approvals(d, approvals),
     }
 }
 

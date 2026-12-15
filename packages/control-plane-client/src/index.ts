@@ -13,6 +13,7 @@ import {
 
 export type Agent = components["schemas"]["Agent"];
 export type AgentEnrollment = components["schemas"]["AgentEnrollment"];
+export type AgentSignIn = components["schemas"]["AgentSignIn"];
 export type AgentGrant = components["schemas"]["AgentGrant"];
 export type NewAgent = components["schemas"]["NewAgent"];
 export type NewAgentGrant = components["schemas"]["NewAgentGrant"];
@@ -83,7 +84,11 @@ export type Org = components["schemas"]["Org"];
 export type WorkspaceHold = components["schemas"]["Hold"];
 export type InstallUpdate = components["schemas"]["InstallUpdate"];
 type Items<P extends keyof paths> = paths[P] extends {
-  get: { responses: { 200: { content: { "application/json": { items: (infer T)[] } } } } };
+  get: {
+    responses: {
+      200: { content: { "application/json": { items: (infer T)[] } } };
+    };
+  };
 }
   ? T
   : never;
@@ -320,7 +325,13 @@ export function buildWorkloadIdentity(f: WorkloadForm): NewWorkloadIdentity {
     add("repository", f.repository);
     add("ref", f.ref);
     add("environment", f.environment);
-    return { name: f.name.trim(), agent_id: f.agentId, audience: f.audience.trim(), issuer_kind: "github", conditions };
+    return {
+      name: f.name.trim(),
+      agent_id: f.agentId,
+      audience: f.audience.trim(),
+      issuer_kind: "github",
+      conditions,
+    };
   }
   const ns = f.namespace?.trim(),
     sa = f.serviceaccount?.trim();
@@ -369,7 +380,12 @@ export class ApiError extends LocksmithError {
    * rest of the API's problem (its `status` and any extra fields), so a page can tell one refusal from another.
    */
   constructor(status: number, message: string, type?: string, problem: ProblemFields = {}) {
-    super(status, { ...problem, status, detail: message, ...(type ? { type } : {}) });
+    super(status, {
+      ...problem,
+      status,
+      detail: message,
+      ...(type ? { type } : {}),
+    });
     this.name = "ApiError";
   }
 }
@@ -611,6 +627,10 @@ export interface Client {
   /** Pause or resume every agent of the org. */
   setAgentPause(paused: boolean): Promise<boolean>;
   /** The holds on the workspace now; empty when nothing is held. */
+  /** How long an MCP client's agent sign-in lasts in this workspace, counted from the sign-in. */
+  getAgentSignIn(): Promise<AgentSignIn>;
+  /** Pick the agent sign-in length (30, 60, 90, 180 or 365 days; owners and admins). Applies to the next sign-in. */
+  setAgentSignIn(days: number): Promise<AgentSignIn>;
   listHolds(): Promise<WorkspaceHold[]>;
   /** Place or change an admin hold (`admin.*` keys only, owners and admins); returns the live holds. */
   placeHold(key: string, hold: { stops: string[]; reason: string }): Promise<WorkspaceHold[]>;
@@ -731,27 +751,62 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     createAgent: (body) => run(c.POST("/v1/agents", { body })),
     deleteAgent: (agent_id) => run(c.DELETE("/v1/agents/{agent_id}", { params: { path: { agent_id } } })),
     rotateEnrollment: (agent_id) =>
-      run(c.POST("/v1/agents/{agent_id}/enrollment-secret", { params: { path: { agent_id } } })),
+      run(
+        c.POST("/v1/agents/{agent_id}/enrollment-secret", {
+          params: { path: { agent_id } },
+        }),
+      ),
     listGrants: (agent_id) =>
-      all((cursor) => run(c.GET("/v1/agents/{agent_id}/grants", { params: { path: { agent_id }, query: q(cursor) } }))),
+      all((cursor) =>
+        run(
+          c.GET("/v1/agents/{agent_id}/grants", {
+            params: { path: { agent_id }, query: q(cursor) },
+          }),
+        ),
+      ),
     createGrant: (agent_id, body) =>
-      run(c.POST("/v1/agents/{agent_id}/grants", { params: { path: { agent_id } }, body })),
+      run(
+        c.POST("/v1/agents/{agent_id}/grants", {
+          params: { path: { agent_id } },
+          body,
+        }),
+      ),
     revokeGrant: (agent_id, grant_id) =>
-      run(c.DELETE("/v1/agents/{agent_id}/grants/{grant_id}", { params: { path: { agent_id, grant_id } } })),
+      run(
+        c.DELETE("/v1/agents/{agent_id}/grants/{grant_id}", {
+          params: { path: { agent_id, grant_id } },
+        }),
+      ),
     listAuditEvents: ({ cursor, limit, filter = {} } = {}) => {
       const f: Record<string, string> = {};
       for (const [k, v] of Object.entries(filter))
         if (Array.isArray(v) ? v.length : v) f[k] = Array.isArray(v) ? v.join(",") : String(v);
       return run(
-        c.GET("/v1/audit/events", { params: { query: { ...f, ...(limit ? { limit } : {}), ...q(cursor ?? null) } } }),
+        c.GET("/v1/audit/events", {
+          params: {
+            query: { ...f, ...(limit ? { limit } : {}), ...q(cursor ?? null) },
+          },
+        }),
       );
     },
     auditStatus: () => run(c.GET("/v1/audit/status")),
     getOrg: (org_id) => run(c.GET("/v1/orgs/{org_id}", { params: { path: { org_id } } })),
     createOrg: (name) => run(c.POST("/v1/orgs", { body: { name } })),
     renameOrg: (org_id, name) =>
-      run(c.PATCH("/v1/orgs/{org_id}", { params: { path: { org_id } }, body: { name }, headers: inOrg(org_id) })),
-    deleteOrg: (org_id) => run(c.DELETE("/v1/orgs/{org_id}", { params: { path: { org_id } }, headers: inOrg(org_id) })),
+      run(
+        c.PATCH("/v1/orgs/{org_id}", {
+          params: { path: { org_id } },
+          body: { name },
+          headers: inOrg(org_id),
+        }),
+      ),
+    deleteOrg: (org_id) =>
+      run(
+        c.DELETE("/v1/orgs/{org_id}", {
+          params: { path: { org_id } },
+          headers: inOrg(org_id),
+        }),
+      ),
     listOrgs: () => all((cursor) => run(c.GET("/v1/orgs", { params: { query: q(cursor) } }))),
     send: <T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: `/v1/${string}`, body?: unknown) => {
       // The paths are not in the generated types, so call openapi-fetch untyped; its middleware still applies.
@@ -762,33 +817,88 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       return run<T>(call(path, body === undefined ? {} : { body }));
     },
     listMembers: () => all((cursor) => run(c.GET("/v1/orgs/current/members", { params: { query: q(cursor) } }))),
-    getMember: (user_id) => run(c.GET("/v1/orgs/current/members/{user_id}", { params: { path: { user_id } } })),
+    getMember: (user_id) =>
+      run(
+        c.GET("/v1/orgs/current/members/{user_id}", {
+          params: { path: { user_id } },
+        }),
+      ),
     setMemberRole: (user_id, role) =>
-      run(c.PATCH("/v1/orgs/current/members/{user_id}", { params: { path: { user_id } }, body: { role } })),
-    removeMember: (user_id) => run(c.DELETE("/v1/orgs/current/members/{user_id}", { params: { path: { user_id } } })),
+      run(
+        c.PATCH("/v1/orgs/current/members/{user_id}", {
+          params: { path: { user_id } },
+          body: { role },
+        }),
+      ),
+    removeMember: (user_id) =>
+      run(
+        c.DELETE("/v1/orgs/current/members/{user_id}", {
+          params: { path: { user_id } },
+        }),
+      ),
     blockMemberAgents: (user_id, end) =>
-      run(c.PUT("/v1/orgs/current/members/{user_id}/agent-block", { params: { path: { user_id } }, body: end })),
+      run(
+        c.PUT("/v1/orgs/current/members/{user_id}/agent-block", {
+          params: { path: { user_id } },
+          body: end,
+        }),
+      ),
     unblockMemberAgents: (user_id) =>
-      run(c.DELETE("/v1/orgs/current/members/{user_id}/agent-block", { params: { path: { user_id } } })),
+      run(
+        c.DELETE("/v1/orgs/current/members/{user_id}/agent-block", {
+          params: { path: { user_id } },
+        }),
+      ),
     createInvite: (email, role, access) =>
-      run(c.POST("/v1/orgs/current/invites", { body: { email, role, ...access } })),
+      run(
+        c.POST("/v1/orgs/current/invites", {
+          body: { email, role, ...access },
+        }),
+      ),
     listInvites: () => all((cursor) => run(c.GET("/v1/orgs/current/invites", { params: { query: q(cursor) } }))),
     findInviteCandidates: (text) =>
-      run(c.GET("/v1/orgs/current/invite-candidates", { params: { query: { q: text } } })),
+      run(
+        c.GET("/v1/orgs/current/invite-candidates", {
+          params: { query: { q: text } },
+        }),
+      ),
     revokeInvite: (invite_id) =>
-      run(c.DELETE("/v1/orgs/current/invites/{invite_id}", { params: { path: { invite_id } } })),
+      run(
+        c.DELETE("/v1/orgs/current/invites/{invite_id}", {
+          params: { path: { invite_id } },
+        }),
+      ),
     acceptInvite: (token) => run(c.POST("/v1/invites/accept", { body: { token } })),
     listProjects: () => all((cursor) => run(c.GET("/v1/projects", { params: { query: q(cursor) } }))),
     createProject: (body) => run(c.POST("/v1/projects", { body })),
     updateProject: (project_id, body) =>
-      run(c.PATCH("/v1/projects/{project_id}", { params: { path: { project_id } }, body })),
-    deleteProject: (project_id) => run(c.DELETE("/v1/projects/{project_id}", { params: { path: { project_id } } })),
+      run(
+        c.PATCH("/v1/projects/{project_id}", {
+          params: { path: { project_id } },
+          body,
+        }),
+      ),
+    deleteProject: (project_id) =>
+      run(
+        c.DELETE("/v1/projects/{project_id}", {
+          params: { path: { project_id } },
+        }),
+      ),
     listEnvironments: (project_id) =>
       all((cursor) =>
-        run(c.GET("/v1/projects/{project_id}/environments", { params: { path: { project_id }, query: q(cursor) } })),
+        run(
+          c.GET("/v1/projects/{project_id}/environments", {
+            params: { path: { project_id }, query: q(cursor) },
+          }),
+        ),
       ),
     createEnvironment: (project_id, body) =>
-      run(c.POST("/v1/projects/{project_id}/environments", { params: { path: { project_id } }, body })),
+      run(
+        c.POST("/v1/projects/{project_id}/environments", {
+          params: { path: { project_id } },
+          body,
+        }),
+      ),
     updateEnvironment: (project_id, environment_id, body) =>
       run(
         c.PATCH("/v1/projects/{project_id}/environments/{environment_id}", {
@@ -807,11 +917,26 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     flags: () => run(c.GET("/v1/flags")),
     listDefaultEnvironments: async () => (await run(c.GET("/v1/orgs/current/default-environments"))).items,
     listPolicies: async () => (await run(c.GET("/v1/policies"))).items,
-    setPolicy: (key, enabled) => run(c.PUT("/v1/policies/{key}", { params: { path: { key } }, body: { enabled } })),
+    setPolicy: (key, enabled) =>
+      run(
+        c.PUT("/v1/policies/{key}", {
+          params: { path: { key } },
+          body: { enabled },
+        }),
+      ),
     listProductionAccess: (project_id) =>
-      run(c.GET("/v1/projects/{project_id}/production-access", { params: { path: { project_id } } })),
+      run(
+        c.GET("/v1/projects/{project_id}/production-access", {
+          params: { path: { project_id } },
+        }),
+      ),
     giveProductionAccess: (project_id, body) =>
-      run(c.POST("/v1/projects/{project_id}/production-access", { params: { path: { project_id } }, body })),
+      run(
+        c.POST("/v1/projects/{project_id}/production-access", {
+          params: { path: { project_id } },
+          body,
+        }),
+      ),
     removeProductionAccess: (project_id, access_id) =>
       run(
         c.DELETE("/v1/projects/{project_id}/production-access/{access_id}", {
@@ -822,16 +947,42 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       (await run(c.GET("/v1/access-grants", { params: { query: filter ?? {} } }))).items,
     giveAccessGrant: (body) => run(c.POST("/v1/access-grants", { body })),
     changeAccessGrant: (grant_id, body) =>
-      run(c.PATCH("/v1/access-grants/{grant_id}", { params: { path: { grant_id } }, body })),
-    removeAccessGrant: (grant_id) => run(c.DELETE("/v1/access-grants/{grant_id}", { params: { path: { grant_id } } })),
+      run(
+        c.PATCH("/v1/access-grants/{grant_id}", {
+          params: { path: { grant_id } },
+          body,
+        }),
+      ),
+    removeAccessGrant: (grant_id) =>
+      run(
+        c.DELETE("/v1/access-grants/{grant_id}", {
+          params: { path: { grant_id } },
+        }),
+      ),
     giveGrants: (body) => run(c.POST("/v1/grants", { body })),
     listAgentScopeGrants: async (agent_id) =>
-      (await run(c.GET("/v1/agent-scope-grants", { params: { query: agent_id ? { agent_id } : {} } }))).items,
+      (
+        await run(
+          c.GET("/v1/agent-scope-grants", {
+            params: { query: agent_id ? { agent_id } : {} },
+          }),
+        )
+      ).items,
     revokeAgentScopeGrant: async (grant_id) => {
-      await run(c.DELETE("/v1/agent-scope-grants/{grant_id}", { params: { path: { grant_id } } }));
+      await run(
+        c.DELETE("/v1/agent-scope-grants/{grant_id}", {
+          params: { path: { grant_id } },
+        }),
+      );
     },
     listShares: async (project_id) =>
-      (await run(c.GET("/v1/shares", { params: { query: project_id ? { project_id } : {} } }))).items,
+      (
+        await run(
+          c.GET("/v1/shares", {
+            params: { query: project_id ? { project_id } : {} },
+          }),
+        )
+      ).items,
     createShare: (body) => run(c.POST("/v1/shares", { body })),
     revokeShare: async (share_id) => {
       await run(c.DELETE("/v1/shares/{share_id}", { params: { path: { share_id } } }));
@@ -839,15 +990,36 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     openShare: (lookup) => run(c.POST("/v1/shares/open", { body: { lookup } })),
     listIntegrationProviders: async () => (await run(c.GET("/v1/integrations/providers"))).items,
     listConnections: async (project_id) =>
-      (await run(c.GET("/v1/projects/{project_id}/connections", { params: { path: { project_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/projects/{project_id}/connections", {
+            params: { path: { project_id } },
+          }),
+        )
+      ).items,
     createConnection: (body) => run(c.POST("/v1/connections", { body })),
     updateConnection: (connection_id, body) =>
-      run(c.PATCH("/v1/connections/{connection_id}", { params: { path: { connection_id } }, body })),
+      run(
+        c.PATCH("/v1/connections/{connection_id}", {
+          params: { path: { connection_id } },
+          body,
+        }),
+      ),
     deleteConnection: async (connection_id) => {
-      await run(c.DELETE("/v1/connections/{connection_id}", { params: { path: { connection_id } } }));
+      await run(
+        c.DELETE("/v1/connections/{connection_id}", {
+          params: { path: { connection_id } },
+        }),
+      );
     },
     listSyncs: async (project_id) =>
-      (await run(c.GET("/v1/projects/{project_id}/syncs", { params: { path: { project_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/projects/{project_id}/syncs", {
+            params: { path: { project_id } },
+          }),
+        )
+      ).items,
     createSync: (body) => run(c.POST("/v1/syncs", { body })),
     updateSync: (sync_id, body) => run(c.PATCH("/v1/syncs/{sync_id}", { params: { path: { sync_id } }, body })),
     deleteSync: async (sync_id) => {
@@ -855,11 +1027,28 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     },
     runSync: (sync_id) => run(c.POST("/v1/syncs/{sync_id}/run", { params: { path: { sync_id } } })),
     listKmsKeys: async (project_id) =>
-      (await run(c.GET("/v1/projects/{project_id}/kms/keys", { params: { path: { project_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/projects/{project_id}/kms/keys", {
+            params: { path: { project_id } },
+          }),
+        )
+      ).items,
     createKmsKey: (body) => run(c.POST("/v1/kms/keys", { body })),
     getKmsKey: (key_id) => run(c.GET("/v1/kms/keys/{key_id}", { params: { path: { key_id } } })),
-    updateKmsKey: (key_id, body) => run(c.PATCH("/v1/kms/keys/{key_id}", { params: { path: { key_id } }, body })),
-    rotateKmsKey: (key_id) => run(c.POST("/v1/kms/keys/{key_id}/rotate", { params: { path: { key_id } } })),
+    updateKmsKey: (key_id, body) =>
+      run(
+        c.PATCH("/v1/kms/keys/{key_id}", {
+          params: { path: { key_id } },
+          body,
+        }),
+      ),
+    rotateKmsKey: (key_id) =>
+      run(
+        c.POST("/v1/kms/keys/{key_id}/rotate", {
+          params: { path: { key_id } },
+        }),
+      ),
     scheduleKmsKeyDeletion: (key_id, waiting_days) =>
       run(
         c.POST("/v1/kms/keys/{key_id}/deletion", {
@@ -867,17 +1056,48 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
           body: waiting_days === undefined ? {} : { waiting_days },
         }),
       ),
-    cancelKmsKeyDeletion: (key_id) => run(c.DELETE("/v1/kms/keys/{key_id}/deletion", { params: { path: { key_id } } })),
+    cancelKmsKeyDeletion: (key_id) =>
+      run(
+        c.DELETE("/v1/kms/keys/{key_id}/deletion", {
+          params: { path: { key_id } },
+        }),
+      ),
     listKmsKeyVersions: async (key_id) =>
-      (await run(c.GET("/v1/kms/keys/{key_id}/versions", { params: { path: { key_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/kms/keys/{key_id}/versions", {
+            params: { path: { key_id } },
+          }),
+        )
+      ).items,
     listKmsGrants: async (key_id) =>
-      (await run(c.GET("/v1/kms/keys/{key_id}/grants", { params: { path: { key_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/kms/keys/{key_id}/grants", {
+            params: { path: { key_id } },
+          }),
+        )
+      ).items,
     createKmsGrant: (key_id, body) =>
-      run(c.POST("/v1/kms/keys/{key_id}/grants", { params: { path: { key_id } }, body })),
+      run(
+        c.POST("/v1/kms/keys/{key_id}/grants", {
+          params: { path: { key_id } },
+          body,
+        }),
+      ),
     updateKmsGrant: (key_id, grant_id, body) =>
-      run(c.PATCH("/v1/kms/keys/{key_id}/grants/{grant_id}", { params: { path: { key_id, grant_id } }, body })),
+      run(
+        c.PATCH("/v1/kms/keys/{key_id}/grants/{grant_id}", {
+          params: { path: { key_id, grant_id } },
+          body,
+        }),
+      ),
     deleteKmsGrant: async (key_id, grant_id) => {
-      await run(c.DELETE("/v1/kms/keys/{key_id}/grants/{grant_id}", { params: { path: { key_id, grant_id } } }));
+      await run(
+        c.DELETE("/v1/kms/keys/{key_id}/grants/{grant_id}", {
+          params: { path: { key_id, grant_id } },
+        }),
+      );
     },
     setSecretRestricted: async (project_id, environment_id, secret_id, restricted) => {
       await run(
@@ -901,7 +1121,10 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       all((cursor) =>
         run(
           c.GET("/v1/projects/{project_id}/environments/{environment_id}/secrets", {
-            params: { path: { project_id, environment_id }, query: q(cursor) },
+            params: {
+              path: { project_id, environment_id },
+              query: q(cursor),
+            },
           }),
         ),
       ),
@@ -959,34 +1182,83 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     createWorkloadIdentity: (body) => run(c.POST("/v1/workload-identities", { body })),
     deleteWorkloadIdentity: (id) => run(c.DELETE("/v1/workload-identities/{id}", { params: { path: { id } } })),
     setMcpTool: (layer, tool, enabled) =>
-      run(c.PUT("/v1/mcp/tools/{layer}/{tool}", { params: { path: { layer, tool } }, body: { enabled } })),
+      run(
+        c.PUT("/v1/mcp/tools/{layer}/{tool}", {
+          params: { path: { layer, tool } },
+          body: { enabled },
+        }),
+      ),
     listBindings: async () => (await run(c.GET("/v1/bindings"))).items,
     listGatewayBindings: async () => (await run(c.GET("/v1/gateway-bindings"))).items,
     createGatewayBinding: (body) => run(c.POST("/v1/gateway-bindings", { body })),
     replaceGatewayBinding: (binding_id, body) =>
-      run(c.PUT("/v1/gateway-bindings/{binding_id}", { params: { path: { binding_id } }, body })),
+      run(
+        c.PUT("/v1/gateway-bindings/{binding_id}", {
+          params: { path: { binding_id } },
+          body,
+        }),
+      ),
     deleteGatewayBinding: async (binding_id) => {
-      await run(c.DELETE("/v1/gateway-bindings/{binding_id}", { params: { path: { binding_id } } }));
+      await run(
+        c.DELETE("/v1/gateway-bindings/{binding_id}", {
+          params: { path: { binding_id } },
+        }),
+      );
     },
     listMcpClients: () => all((cursor) => run(c.GET("/v1/mcp/clients", { params: { query: q(cursor) } }))),
     listMcpCatalog: async () => (await run(c.GET("/v1/mcp-catalog"))).items,
     listMcpRegistry: async (search) =>
-      (await run(c.GET("/v1/mcp-registry", { params: { query: search ? { search } : {} } }))).items,
+      (
+        await run(
+          c.GET("/v1/mcp-registry", {
+            params: { query: search ? { search } : {} },
+          }),
+        )
+      ).items,
     listMcpServers: async () => (await run(c.GET("/v1/mcp-servers"))).items,
-    getMcpServer: (server_id) => run(c.GET("/v1/mcp-servers/{server_id}", { params: { path: { server_id } } })),
+    getMcpServer: (server_id) =>
+      run(
+        c.GET("/v1/mcp-servers/{server_id}", {
+          params: { path: { server_id } },
+        }),
+      ),
     createMcpServer: (body) => run(c.POST("/v1/mcp-servers", { body })),
     updateMcpServer: (server_id, body) =>
-      run(c.PATCH("/v1/mcp-servers/{server_id}", { params: { path: { server_id } }, body })),
+      run(
+        c.PATCH("/v1/mcp-servers/{server_id}", {
+          params: { path: { server_id } },
+          body,
+        }),
+      ),
     checkMcpServerConnection: (server_id) =>
-      run(c.POST("/v1/mcp-servers/{server_id}/connection-check", { params: { path: { server_id } } })),
+      run(
+        c.POST("/v1/mcp-servers/{server_id}/connection-check", {
+          params: { path: { server_id } },
+        }),
+      ),
     probeMcpServer: (url) => run(c.POST("/v1/mcp-servers/probe", { body: { url } })),
     setMcpServerIcon: (server_id, icon) =>
-      run(c.PUT("/v1/mcp-servers/{server_id}/icon", { params: { path: { server_id } }, body: { icon } })),
+      run(
+        c.PUT("/v1/mcp-servers/{server_id}/icon", {
+          params: { path: { server_id } },
+          body: { icon },
+        }),
+      ),
     deleteMcpServer: async (server_id) => {
-      await run(c.DELETE("/v1/mcp-servers/{server_id}", { params: { path: { server_id } } }));
+      await run(
+        c.DELETE("/v1/mcp-servers/{server_id}", {
+          params: { path: { server_id } },
+        }),
+      );
     },
     listMcpServerTools: async (server_id) =>
-      (await run(c.GET("/v1/mcp-servers/{server_id}/tools", { params: { path: { server_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/mcp-servers/{server_id}/tools", {
+            params: { path: { server_id } },
+          }),
+        )
+      ).items,
     reviewMcpTool: (server_id, tool, risk) =>
       run(
         c.PUT("/v1/mcp-servers/{server_id}/tools/{tool}/risk", {
@@ -995,51 +1267,119 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
         }),
       ),
     listMcpRules: async (server_id) =>
-      (await run(c.GET("/v1/mcp-servers/{server_id}/rules", { params: { path: { server_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/mcp-servers/{server_id}/rules", {
+            params: { path: { server_id } },
+          }),
+        )
+      ).items,
     createMcpRule: (server_id, body) =>
-      run(c.POST("/v1/mcp-servers/{server_id}/rules", { params: { path: { server_id } }, body })),
+      run(
+        c.POST("/v1/mcp-servers/{server_id}/rules", {
+          params: { path: { server_id } },
+          body,
+        }),
+      ),
     deleteMcpRule: async (server_id, rule_id) => {
-      await run(c.DELETE("/v1/mcp-servers/{server_id}/rules/{rule_id}", { params: { path: { server_id, rule_id } } }));
+      await run(
+        c.DELETE("/v1/mcp-servers/{server_id}/rules/{rule_id}", {
+          params: { path: { server_id, rule_id } },
+        }),
+      );
     },
     checkMcpAccess: async (server_id, agent_id) =>
       (await run(
-        c.GET("/v1/mcp-servers/{server_id}/check", { params: { path: { server_id }, query: { agent_id } } }),
+        c.GET("/v1/mcp-servers/{server_id}/check", {
+          params: { path: { server_id }, query: { agent_id } },
+        }),
       )) as McpAccessCheck,
     previewMcpAccess: (server_id, body) =>
-      run(c.POST("/v1/mcp-servers/{server_id}/access-preview", { params: { path: { server_id } }, body })),
-    getAgentMcpAccess: (agent_id) => run(c.GET("/v1/mcp-access/agents/{agent_id}", { params: { path: { agent_id } } })),
+      run(
+        c.POST("/v1/mcp-servers/{server_id}/access-preview", {
+          params: { path: { server_id } },
+          body,
+        }),
+      ),
+    getAgentMcpAccess: (agent_id) =>
+      run(
+        c.GET("/v1/mcp-access/agents/{agent_id}", {
+          params: { path: { agent_id } },
+        }),
+      ),
     getMcpAccessMap: ({ projectId, mine } = {}) =>
       run(
         c.GET("/v1/mcp-access/map", {
-          params: { query: { ...(projectId ? { project_id: projectId } : {}), ...(mine ? { mine: true } : {}) } },
+          params: {
+            query: {
+              ...(projectId ? { project_id: projectId } : {}),
+              ...(mine ? { mine: true } : {}),
+            },
+          },
         }),
       ),
     listMcpRulesNaming: async ({ projectId, mine }) =>
       (
         await run(
           c.GET("/v1/mcp-rules", {
-            params: { query: { ...(projectId ? { project_id: projectId } : {}), ...(mine ? { mine: true } : {}) } },
+            params: {
+              query: {
+                ...(projectId ? { project_id: projectId } : {}),
+                ...(mine ? { mine: true } : {}),
+              },
+            },
           }),
         )
       ).items,
     revokeMcpClient: (client_row_id) =>
-      run(c.POST("/v1/mcp/clients/{client_row_id}/revoke", { params: { path: { client_row_id } } })),
+      run(
+        c.POST("/v1/mcp/clients/{client_row_id}/revoke", {
+          params: { path: { client_row_id } },
+        }),
+      ),
     listAgentSessions: async () => (await run(c.GET("/v1/agent-sessions"))).items,
     getAgentSession: (session_id) =>
-      run(c.GET("/v1/agent-sessions/{session_id}", { params: { path: { session_id } } })),
+      run(
+        c.GET("/v1/agent-sessions/{session_id}", {
+          params: { path: { session_id } },
+        }),
+      ),
     listAgentProfiles: () => run(c.GET("/v1/agent-profiles")),
     revokeAgentSession: async (session_id) => {
-      await run(c.POST("/v1/agent-sessions/{session_id}/revoke", { params: { path: { session_id } } }));
+      await run(
+        c.POST("/v1/agent-sessions/{session_id}/revoke", {
+          params: { path: { session_id } },
+        }),
+      );
     },
     blockAgent: (agent_id, end) =>
-      run(c.PUT("/v1/agents/{agent_id}/block", { params: { path: { agent_id } }, body: end })),
-    unblockAgent: (agent_id) => run(c.DELETE("/v1/agents/{agent_id}/block", { params: { path: { agent_id } } })),
+      run(
+        c.PUT("/v1/agents/{agent_id}/block", {
+          params: { path: { agent_id } },
+          body: end,
+        }),
+      ),
+    unblockAgent: (agent_id) =>
+      run(
+        c.DELETE("/v1/agents/{agent_id}/block", {
+          params: { path: { agent_id } },
+        }),
+      ),
     revokeAllAgentSessions: async () => (await run(c.POST("/v1/agent-sessions/revoke-all"))).revoked,
     getAgentPause: async () => (await run(c.GET("/v1/orgs/current/agent-pause"))).paused,
     setAgentPause: async (paused) => (await run(c.PUT("/v1/orgs/current/agent-pause", { body: { paused } }))).paused,
+    getAgentSignIn: () => run(c.GET("/v1/orgs/current/agent-sign-in")),
+    setAgentSignIn: (days) => run(c.PUT("/v1/orgs/current/agent-sign-in", { body: { days } })),
     listHolds: async () => (await run(c.GET("/v1/orgs/current/holds"))).items,
     placeHold: async (key, hold) =>
-      (await run(c.PUT("/v1/orgs/current/holds/{key}", { params: { path: { key } }, body: hold }))).items,
+      (
+        await run(
+          c.PUT("/v1/orgs/current/holds/{key}", {
+            params: { path: { key } },
+            body: hold,
+          }),
+        )
+      ).items,
     liftHold: async (key) => {
       await run(c.DELETE("/v1/orgs/current/holds/{key}", { params: { path: { key } } }));
     },
@@ -1061,7 +1401,11 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       return { name, type: r.response.headers.get("content-type") ?? "text/plain", text: text ?? "" };
     },
     listNotifications: (opts) =>
-      run(c.GET("/v1/notifications", { params: { query: opts?.unread ? { unread: "true" } : {} } })),
+      run(
+        c.GET("/v1/notifications", {
+          params: { query: opts?.unread ? { unread: "true" } : {} },
+        }),
+      ),
     markNotificationsRead: async (id) => {
       if (id) await run(c.POST("/v1/notifications/{id}/read", { params: { path: { id } } }));
       else await run(c.POST("/v1/notifications/read-all"));
@@ -1081,6 +1425,11 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     setMyAvatar: (avatar) =>
       avatar === null ? run(c.DELETE("/v1/me/avatar")) : run(c.PUT("/v1/me/avatar", { body: { avatar } })),
     setProjectAvatar: (project_id, avatar) =>
-      run(c.PUT("/v1/projects/{project_id}/avatar", { params: { path: { project_id } }, body: { avatar } })),
+      run(
+        c.PUT("/v1/projects/{project_id}/avatar", {
+          params: { path: { project_id } },
+          body: { avatar },
+        }),
+      ),
   };
 }

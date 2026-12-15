@@ -232,6 +232,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/gateway/mcp-servers/{server_id}/held-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask what to do with a tool call that waits for a person (gateway only) */
+        post: operations["hold_mcp_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/gateway/mcp-servers/{server_id}/link-reports": {
         parameters: {
             query?: never;
@@ -2182,6 +2199,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/current/agent-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How long an MCP client's agent sign-in lasts */
+        get: operations["get_agent_sign_in"];
+        /**
+         * Set how long an MCP client's agent sign-in lasts
+         * @description Applies to the next sign-in of each agent; agents signed in already keep their end.
+         */
+        put: operations["set_agent_sign_in"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/current/default-environments": {
         parameters: {
             query?: never;
@@ -3551,6 +3589,23 @@ export interface components {
         AgentSessionList: {
             items: components["schemas"]["AgentSession"][];
         };
+        /** @description The workspace's agent sign-in length. */
+        AgentSignIn: {
+            /**
+             * Format: int32
+             * @description Days an MCP client's agent sign-in lasts, counted from the sign-in.
+             */
+            days: number;
+            /** Format: int32 */
+            default_days: number;
+            /** @description The lengths a workspace may pick: 30, 60, 90, 180 or 365. */
+            presets: number[];
+            /**
+             * Format: int32
+             * @description Days before the end that the agent's person is told.
+             */
+            remind_days: number;
+        };
         /**
          * @description A minted agent token (RFC 6749 section 5.1 shape). No `Debug`: the token is a bearer
          *     credential for the gateway only.
@@ -4214,6 +4269,27 @@ export interface components {
             project_id: string;
             secret_id?: string | null;
         };
+        HeldAnswer: {
+            outcome: components["schemas"]["HeldOutcome"];
+            /** @description The request a person decides (`mrq_...`), for `waiting` and `denied`. */
+            request_id: string | null;
+        };
+        /**
+         * @description A held call: who called which tool with what. Never the arguments themselves: their SHA-256, and a preview the
+         *     gateway made with anything that looks like a credential masked.
+         */
+        HeldCall: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description The arguments' names and short values, for the person deciding. At most 20 names and 4000 characters. */
+            args_preview: Record<string, never>;
+            /** @description SHA-256 of the call's arguments as the agent sent them (JSON text), lowercase hex. */
+            args_sha256: string;
+            /** @description The tool's name. */
+            tool: string;
+        };
+        /** @enum {string} */
+        HeldOutcome: "pass" | "waiting" | "denied" | "no_approver" | "hidden" | "busy";
         /** @description One live hold on a workspace. */
         Hold: {
             /** @description Who owns the hold and why: `admin.agents`, `billing.suspension`, `security.quarantine`. */
@@ -4385,7 +4461,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "notification.test";
         /** @description An agent's right to use a key. */
         KmsGrant: {
             agent_id: string;
@@ -4612,7 +4688,7 @@ export interface components {
          *     tool's error, a refused credential or a status below 499.
          * @enum {string}
          */
-        LinkFailure: "upstream_unreachable" | "upstream_timeout" | "upstream_unavailable";
+        LinkFailure: "upstream_unreachable" | "upstream_timeout" | "upstream_unavailable" | "upstream_unauthorized" | "upstream_oauth_required";
         /** @description What the gateway counted of agents' calls to a server since its last report. */
         LinkReport: {
             /**
@@ -5211,6 +5287,13 @@ export interface components {
              *     (`session_id`). Never stored: the ledger gets the session's id only.
              */
             token_jti?: string | null;
+        };
+        NewAgentSignIn: {
+            /**
+             * Format: int32
+             * @description 30, 60, 90, 180 or 365.
+             */
+            days: number;
         };
         NewAuthority: {
             /** @description Default `ml-dsa-65`. */
@@ -7855,6 +7938,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DecisionsAnswer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    hold_mcp_call: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeldCall"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldAnswer"];
                 };
             };
             /** @description Invalid request */
@@ -17049,6 +17225,149 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentPause"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_agent_sign_in: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSignIn"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_agent_sign_in: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAgentSignIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSignIn"];
                 };
             };
             /** @description Invalid request */

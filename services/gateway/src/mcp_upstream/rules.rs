@@ -23,8 +23,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ls_mcp_server::upstream::{
-    Decisions, DecisionsFuture, PolicyError, PolicyFuture, ToolDecision, ToolPolicy, ToolQuery,
-    Verdict,
+    Decisions, DecisionsFuture, HeldAnswer, HeldFuture, HeldQuery, PolicyError, PolicyFuture,
+    ToolDecision, ToolPolicy, ToolQuery, Verdict,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -52,6 +52,37 @@ const MAX_ENTRIES: usize = 4096;
 
 fn path(server_id: Uuid) -> String {
     format!("internal/v1/gateway/mcp-servers/{server_id}/decisions")
+}
+
+fn held_path(server_id: Uuid) -> String {
+    format!("internal/v1/gateway/mcp-servers/{server_id}/held-calls")
+}
+
+/// A held call, as the control plane takes it.
+#[derive(Serialize)]
+struct HeldRequest<'a> {
+    agent_id: Uuid,
+    tool: &'a str,
+    args_sha256: &'a str,
+    args_preview: &'a serde_json::Map<String, serde_json::Value>,
+}
+
+/// The control plane's answer to a held call.
+#[derive(Deserialize)]
+struct HeldReply {
+    outcome: String,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+/// A request id as the control plane writes it (`mrq_` and 14 letters or digits), else nothing: only that goes back to
+/// the agent.
+fn request_ref(id: Option<String>) -> Option<String> {
+    id.filter(|id| {
+        id.len() == 18
+            && id.starts_with("mrq_")
+            && id[4..].bytes().all(|b| b.is_ascii_alphanumeric())
+    })
 }
 
 fn link_path(server_id: Uuid) -> String {
@@ -345,6 +376,52 @@ impl RulesToolPolicy {
         }
     }
 
+    /// Asks the control plane what to do with a held call (never cached: a pass is used once). Fails closed.
+    async fn hold(&self, server: Uuid, query: &HeldQuery) -> Result<HeldAnswer, PolicyError> {
+        if query.org != self.control_plane.org_id().to_string() {
+            return Err(PolicyError { code: "wrong_org" });
+        }
+        let agent: Uuid = query.agent.parse().map_err(|_| PolicyError {
+            code: "unknown_agent",
+        })?;
+        let body = serde_json::to_vec(&HeldRequest {
+            agent_id: agent,
+            tool: &query.tool,
+            args_sha256: &query.args_sha256,
+            args_preview: &query.args_preview,
+        })
+        .map_err(|_| unavailable())?;
+        let path = held_path(server);
+        let call = self
+            .control_plane
+            .internal_post_json(&path, body, MAX_RESPONSE);
+        let (status, resp) = match tokio::time::timeout(self.timeout, call).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(e)) => {
+                tracing::warn!(error = ?e, "mcp held call could not be asked");
+                return Err(unavailable());
+            }
+            Err(_) => {
+                tracing::warn!("mcp held call timed out");
+                return Err(unavailable());
+            }
+        };
+        if status != 200 {
+            tracing::warn!(status, "mcp held call refused");
+            return Err(unavailable());
+        }
+        let reply: HeldReply = serde_json::from_slice(&resp).map_err(|_| unavailable())?;
+        Ok(match reply.outcome.as_str() {
+            "pass" => HeldAnswer::Pass,
+            "waiting" => HeldAnswer::Waiting(request_ref(reply.request_id)),
+            "denied" => HeldAnswer::Denied(request_ref(reply.request_id)),
+            "no_approver" => HeldAnswer::NoApprover,
+            "busy" => HeldAnswer::Busy,
+            "hidden" => HeldAnswer::Hidden,
+            _ => return Err(unavailable()),
+        })
+    }
+
     async fn decide_by_rules(
         &self,
         server: Uuid,
@@ -441,6 +518,13 @@ impl ToolPolicy for RulesToolPolicy {
         match self.servers.get(&query.upstream).copied() {
             Some(server) => Box::pin(self.decide_by_rules(server, query)),
             None => self.fallback.decide_detailed(query),
+        }
+    }
+
+    fn held_call<'a>(&'a self, query: &'a HeldQuery) -> HeldFuture<'a> {
+        match self.servers.get(&query.upstream).copied() {
+            Some(server) => Box::pin(self.hold(server, query)),
+            None => self.fallback.held_call(query),
         }
     }
 

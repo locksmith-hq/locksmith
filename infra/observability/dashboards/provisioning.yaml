@@ -1,0 +1,12 @@
+# Grafana dashboard provider for the Locksmith dashboards (mounted into the `lgtm` service, infra/compose/compose.yaml).
+apiVersion: 1
+
+providers:
+  - name: Locksmith
+    type: file
+    folder: Locksmith
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /otel-lgtm/grafana/conf/provisioning/dashboards/locksmith
+      foldersFromFilesStructure: false

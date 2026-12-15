@@ -925,6 +925,40 @@
         ],
         "type": "object"
       },
+      "AgentSignIn": {
+        "description": "The workspace's agent sign-in length.",
+        "properties": {
+          "days": {
+            "description": "Days an MCP client's agent sign-in lasts, counted from the sign-in.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "default_days": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "presets": {
+            "description": "The lengths a workspace may pick: 30, 60, 90, 180 or 365.",
+            "items": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "remind_days": {
+            "description": "Days before the end that the agent's person is told.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "presets",
+          "default_days",
+          "remind_days"
+        ],
+        "type": "object"
+      },
       "AgentToken": {
         "description": "A minted agent token (RFC 6749 section 5.1 shape). No `Debug`: the token is a bearer\ncredential for the gateway only.",
         "properties": {
@@ -2735,6 +2769,65 @@
         ],
         "type": "object"
       },
+      "HeldAnswer": {
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/HeldOutcome"
+          },
+          "request_id": {
+            "description": "The request a person decides (`mrq_...`), for `waiting` and `denied`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "HeldCall": {
+        "additionalProperties": false,
+        "description": "A held call: who called which tool with what. Never the arguments themselves: their SHA-256, and a preview the\ngateway made with anything that looks like a credential masked.",
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "args_preview": {
+            "description": "The arguments' names and short values, for the person deciding. At most 20 names and 4000 characters.",
+            "type": "object"
+          },
+          "args_sha256": {
+            "description": "SHA-256 of the call's arguments as the agent sent them (JSON text), lowercase hex.",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The tool's name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "tool",
+          "args_sha256",
+          "args_preview"
+        ],
+        "type": "object"
+      },
+      "HeldOutcome": {
+        "enum": [
+          "pass",
+          "waiting",
+          "denied",
+          "no_approver",
+          "hidden",
+          "busy"
+        ],
+        "type": "string"
+      },
       "Hold": {
         "description": "One live hold on a workspace.",
         "properties": {
@@ -3167,6 +3260,9 @@
           "certificate.expiring",
           "mcp.server_needs_attention",
           "mcp.server_reconnected",
+          "mcp.request_opened",
+          "mcp.request_decided",
+          "agent.sign_in_ending",
           "notification.test"
         ],
         "type": "string"
@@ -3759,7 +3855,9 @@
         "enum": [
           "upstream_unreachable",
           "upstream_timeout",
-          "upstream_unavailable"
+          "upstream_unavailable",
+          "upstream_unauthorized",
+          "upstream_oauth_required"
         ],
         "type": "string"
       },
@@ -5472,6 +5570,20 @@
         "required": [
           "agent_id",
           "reason"
+        ],
+        "type": "object"
+      },
+      "NewAgentSignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "description": "30, 60, 90, 180 or 365.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days"
         ],
         "type": "object"
       },
@@ -11956,6 +12068,134 @@
           }
         ],
         "summary": "Decide an agent's access to a server's tools (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/gateway/mcp-servers/{server_id}/held-calls": {
+      "post": {
+        "operationId": "hold_mcp_call",
+        "parameters": [
+          {
+            "description": "The agent's org (the token's `org`)",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeldCall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Ask what to do with a tool call that waits for a person (gateway only)",
         "tags": [
           "internal"
         ]
@@ -24117,6 +24357,183 @@
           }
         ],
         "summary": "Pause or resume every agent of the org. Workspace owners and admins.",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/orgs/current/agent-sign-in": {
+      "get": {
+        "operationId": "get_agent_sign_in",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSignIn"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "How long an MCP client's agent sign-in lasts",
+        "tags": [
+          "agents"
+        ]
+      },
+      "put": {
+        "description": "Applies to the next sign-in of each agent; agents signed in already keep their end.",
+        "operationId": "set_agent_sign_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAgentSignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSignIn"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Set how long an MCP client's agent sign-in lasts",
         "tags": [
           "agents"
         ]

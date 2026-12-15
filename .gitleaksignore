@@ -85,3 +85,7 @@ f5514567638243d0d0917421a7d69bd029df2271:apps/site/src/content.ts:generic-api-ke
 52260c6c5feff637e72b2934788a6d782de52303:crates/ls-service/src/telemetry/redact.rs:stripe-access-token:400
 52260c6c5feff637e72b2934788a6d782de52303:crates/ls-service/src/telemetry/redact.rs:aws-access-token:380
 52260c6c5feff637e72b2934788a6d782de52303:crates/ls-service/src/telemetry/redact.rs:aws-access-token:381
+
+# Fake tokens in a test of the MCP argument preview (built at runtime in later commits).
+99462a4ffe2148a77575a768f0069cf1dc27fe9f:crates/ls-mcp-server/src/upstream.rs:jwt:429
+99462a4ffe2148a77575a768f0069cf1dc27fe9f:crates/ls-mcp-server/src/upstream.rs:github-pat:431

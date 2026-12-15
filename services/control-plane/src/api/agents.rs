@@ -517,7 +517,8 @@ pub async fn rotate_enrollment(
             Box::pin(async move {
                 agent_rights::require_agent_remover(c, &org, agent_id).await?;
                 let row = sql::query(concat!(
-                    "UPDATE agents SET enrollment_hash = $2, updated_at = now() \
+                    "UPDATE agents SET enrollment_hash = $2, updated_at = now(), \
+                       signed_in_until = NULL, sign_in_reminded_at = NULL \
                      WHERE id = $1 RETURNING ",
                     agent_cols!()
                 ))
@@ -920,6 +921,8 @@ pub(super) enum Outcome {
     Held,
     /// The person who connected the agent is no longer a member of the workspace: their agents end with them.
     PersonLeft,
+    /// The MCP client's sign-in reached the workspace's sign-in length ([`super::agent_sign_in`]).
+    SignInEnded,
     Database(Kind),
     Internal,
 }
@@ -933,6 +936,7 @@ impl Outcome {
             Outcome::WrongSecret => "wrong_secret",
             Outcome::Held => "workspace_held",
             Outcome::PersonLeft => "person_not_member",
+            Outcome::SignInEnded => "sign_in_ended",
             Outcome::Database(_) => "database_error",
             Outcome::Internal => "internal_error",
         }
@@ -943,7 +947,11 @@ impl Outcome {
     pub(super) fn refused(self) -> bool {
         matches!(
             self,
-            Outcome::Malformed | Outcome::UnknownAgent | Outcome::WrongSecret | Outcome::PersonLeft
+            Outcome::Malformed
+                | Outcome::UnknownAgent
+                | Outcome::WrongSecret
+                | Outcome::PersonLeft
+                | Outcome::SignInEnded
         )
     }
 
@@ -955,7 +963,8 @@ impl Outcome {
             Outcome::Malformed
             | Outcome::UnknownAgent
             | Outcome::WrongSecret
-            | Outcome::PersonLeft => ApiError::unauthenticated(),
+            | Outcome::PersonLeft
+            | Outcome::SignInEnded => ApiError::unauthenticated(),
             Outcome::Held => held_error(),
             Outcome::Database(kind) => ApiError::bare(kind),
             Outcome::Internal => ApiError::bare(Kind::Internal),
@@ -990,18 +999,22 @@ pub(super) async fn mint_for(
     span.record("agent.id", tracing::field::display(agent_id));
     span.record("org.id", tracing::field::display(org_id));
 
-    let hash: Option<String> = state
+    let row: Option<(String, bool)> = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                sql::query_scalar("SELECT enrollment_hash FROM agents WHERE id = $1")
-                    .bind(agent_id)
-                    .fetch_optional(c)
-                    .await
+                sql::query_as(
+                    "SELECT enrollment_hash, coalesce(signed_in_until <= now(), false) FROM agents WHERE id = $1",
+                )
+                .bind(agent_id)
+                .fetch_optional(c)
+                .await
             })
         })
         .await
         .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
+    let ended = row.as_ref().is_some_and(|(_, ended)| *ended);
+    let hash = row.map(|(hash, _)| hash);
     let found = hash.is_some();
     let verified = tokio::task::spawn_blocking(move || match hash {
         Some(phc) => presented.verify(&phc),
@@ -1012,6 +1025,10 @@ pub(super) async fn mint_for(
     })
     .await
     .map_err(|_| Outcome::Internal)?;
+    if verified && ended {
+        // Checked only once the secret is proven, so a guess learns nothing about the agent.
+        return Err(Outcome::SignInEnded);
+    }
     if verified {
         // No token for an agent of a workspace whose holds stop agents.
         let holds = state

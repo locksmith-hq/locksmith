@@ -53,7 +53,9 @@ use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{MethodRouter, any};
-use ls_mcp_server::upstream::{Decisions, ToolDecision, ToolPolicy, ToolQuery};
+use ls_mcp_server::upstream::{
+    Decisions, HeldAnswer, HeldQuery, ToolDecision, ToolPolicy, ToolQuery, args_preview,
+};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, InitializeRequestParams, InitializeResult,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
@@ -296,6 +298,80 @@ fn approval_unavailable() -> McpError {
     )
 }
 
+/// A held call that waits for a person: refused now (an MCP client would give up long before a person answers), with
+/// what to tell the person and the request to point them to.
+fn approval_pending(request: Option<String>) -> McpError {
+    McpError::invalid_request(
+        "approval_required",
+        Some(serde_json::json!({
+            "denied": true,
+            "reason": "approval_pending",
+            "detail": match &request {
+                Some(id) => format!(
+                    "This tool needs a person's approval, so the call was not run. Locksmith asked the people who can \
+                     approve it (request {id}, in Smith MCP > Requests). Call the tool again with the same arguments \
+                     once it is approved."
+                ),
+                None => "This tool needs a person's approval, so the call was not run. Locksmith asked the people \
+                         who can approve it. Call the tool again with the same arguments once it is approved."
+                    .to_owned(),
+            },
+            "request_id": request,
+        })),
+    )
+}
+
+/// A held call a person denied a short while ago.
+fn approval_denied(request: Option<String>) -> McpError {
+    McpError::invalid_request(
+        "approval_required",
+        Some(serde_json::json!({
+            "denied": true,
+            "reason": "approval_denied",
+            "detail": "A person denied this call, so it was not run. Do not try it again unless they ask you to; \
+                       the request says why if they left a note.",
+            "request_id": request,
+        })),
+    )
+}
+
+/// A held call nobody can approve for this agent, or one more than it may have waiting.
+fn approval_refused(detail: &'static str) -> McpError {
+    McpError::invalid_request(
+        "approval_required",
+        Some(serde_json::json!({
+            "denied": true,
+            "reason": "approval_unavailable",
+            "detail": detail,
+        })),
+    )
+}
+
+/// A `deny` call, with words the agent can pass on.
+fn tool_denied() -> McpError {
+    McpError::invalid_request(
+        "tool_denied",
+        Some(serde_json::json!({
+            "denied": true,
+            "reason": "denied",
+            "detail": "A Locksmith access rule denies this tool to this agent, so the call was not run. An owner, \
+                       an admin or the server's stewards can change it in Smith MCP > Access rules.",
+        })),
+    )
+}
+
+/// SHA-256 of a call's arguments as JSON text, lowercase hex: how a person's approval of one call is matched to the
+/// agent's next try.
+fn args_sha256(args: Option<&serde_json::Map<String, serde_json::Value>>) -> String {
+    use sha2::{Digest, Sha256};
+    let text = match args {
+        Some(a) => serde_json::to_vec(a).unwrap_or_default(),
+        None => b"{}".to_vec(),
+    };
+    let digest: [u8; 32] = Sha256::digest(text).into();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The one error for a name outside the catalogue and for a `hide` tool.
 fn unknown_tool() -> McpError {
     McpError::invalid_params("unknown_tool", None)
@@ -323,9 +399,22 @@ impl UpstreamMcp {
         }
     }
 
-    /// A hop failure as the agent sees it: a fixed slug, nothing from the upstream.
+    /// A hop failure as the agent sees it: a fixed slug, nothing from the upstream. A refused credential says whose
+    /// sign-in it is, so the agent does not ask its person to sign it in again for nothing.
     fn hop_error(e: hop::HopError) -> McpError {
-        McpError::internal_error(e.slug(), None)
+        match e {
+            hop::HopError::Unauthorized | hop::HopError::OauthRequired => McpError::internal_error(
+                e.slug(),
+                Some(serde_json::json!({
+                    "reason": e.slug(),
+                    "detail": "The MCP server refused the credential Locksmith holds for it: the server's own \
+                               sign-in probably expired or was revoked at its vendor. Your agent's sign-in is fine. \
+                               The workspace's owners and admins are told when it keeps \
+                               happening, and can renew it in the server's settings.",
+                })),
+            ),
+            e => McpError::internal_error(e.slug(), None),
+        }
     }
 
     /// The agent the gate verified for this request (fail closed if it is missing).
@@ -508,15 +597,45 @@ impl ServerHandler for UpstreamMcp {
                 audit
                     .refused(&tool, ToolDecision::Deny, McpUpstreamReason::Deny)
                     .await;
-                return Err(McpError::invalid_request("tool_denied", None));
+                return Err(tool_denied());
             }
             Some(ToolDecision::Hold) => {
-                audit
-                    .refused(&tool, ToolDecision::Hold, McpUpstreamReason::Hold)
-                    .await;
-                // This gateway has no approver: the call is denied now (fail closed), never
-                // parked waiting for an approval nothing here can give.
-                return Err(approval_unavailable());
+                // Refused now unless a person already approved it: the call is never parked waiting.
+                let query = HeldQuery {
+                    org: agent.org_id.to_string(),
+                    agent: agent.agent_id.to_string(),
+                    upstream: self.upstream.name.clone(),
+                    tool: tool.clone(),
+                    args_sha256: args_sha256(request.arguments.as_ref()),
+                    args_preview: args_preview(request.arguments.as_ref()),
+                };
+                let refusal = match self.policy.held_call(&query).await {
+                    Ok(HeldAnswer::Pass) => None,
+                    Ok(HeldAnswer::Waiting(id)) => Some(approval_pending(id)),
+                    Ok(HeldAnswer::Denied(id)) => Some(approval_denied(id)),
+                    Ok(HeldAnswer::NoApprover) => Some(approval_refused(
+                        "This tool needs a person's approval, and this agent has no person to ask for it (no one \
+                         signed it in), so the call was not run. An owner or admin can change the tool's rule.",
+                    )),
+                    Ok(HeldAnswer::Busy) => Some(approval_refused(
+                        "This tool needs a person's approval, and this agent already has too many calls waiting \
+                         for one, so the call was not run. Try again once some are decided.",
+                    )),
+                    Ok(HeldAnswer::Hidden) => {
+                        audit
+                            .refused(&tool, ToolDecision::Hide, McpUpstreamReason::Hide)
+                            .await;
+                        return Err(unknown_tool());
+                    }
+                    // Fail closed: no answer is no approval.
+                    Err(_) => Some(approval_unavailable()),
+                };
+                if let Some(refusal) = refusal {
+                    audit
+                        .refused(&tool, ToolDecision::Hold, McpUpstreamReason::Hold)
+                        .await;
+                    return Err(refusal);
+                }
             }
             Some(ToolDecision::Hide) | None => {
                 audit
@@ -549,21 +668,22 @@ impl ServerHandler for UpstreamMcp {
     }
 }
 
-/// The slug the control plane takes for a hop error that says the server cannot be reached, else `None`: the
-/// connection failed or timed out, or the server answered HTTP 499 or above. A tool's own error, a refused
-/// credential, an OAuth server, a blocked address, a missing or unusable secret, a redaction and the gateway's own
-/// faults do not count: the server answered, or the fault is not the server's.
+/// The slug the control plane takes for a hop error that says the server cannot be used, else `None`: the
+/// connection failed or timed out, the server answered HTTP 499 or above, or it refused the credential Locksmith holds
+/// for it (its own sign-in ended at its vendor). A tool's own error, a blocked address, a missing or unusable secret, a
+/// redaction and the gateway's own faults do not count: the server answered, or the fault is not the server's.
 pub(crate) fn link_failure(e: hop::HopError) -> Option<&'static str> {
     use hop::HopError;
     match e {
         HopError::Unreachable | HopError::Timeout | HopError::Unavailable => Some(e.slug()),
+        // The server refused the credential Locksmith holds for it: its own sign-in ended at its vendor. Counted the
+        // same way, so owners and admins are told when it keeps happening.
+        HopError::Unauthorized | HopError::OauthRequired => Some(e.slug()),
         HopError::Denied
         | HopError::DeniedAddress
         | HopError::SecretUnavailable
         | HopError::SecretUnusable
         | HopError::Upstream
-        | HopError::Unauthorized
-        | HopError::OauthRequired
         | HopError::Unsupported
         | HopError::RedactionFailed
         | HopError::Internal => None,

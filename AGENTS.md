@@ -66,6 +66,11 @@ This repository is the free product, and it must build and run with nothing else
 - Use Rust for anything that touches plaintext secrets, keys or proxies.
 - Any test that needs an AWS API (STS, S3, DynamoDB, SQS, Cognito, KMS...) runs against Floci (https://github.com/floci-io/floci, `floci` in compose, `localhost:4566`), never real AWS, moto or LocalStack.
 
+## Logs, traces and alerts
+- Load the `writing-logs` skill (`.claude/skills/writing-logs`) before adding or changing a `tracing` call, span or error handling that logs.
+- Load the `no-secrets-in-telemetry` skill before touching secrets, credentials, auth, headers, bodies or Sentry, or any log call near them, and when a secret may have reached a log.
+- Load the `critical-flow-alerts` skill before building a user-critical feature or adding an alert; flows are declared in `crates/ls-flows` and `cargo run -p ls-flows --bin flow-rules` regenerates their Grafana rules.
+
 ## Data rules
 - **Nothing is deleted for real.** Deleted product data is kept until a purge after the retention period that regulations require. A row deleted from a product table is copied to `deleted_rows` by a database trigger (migration 0028), cascaded children included, so the row leaves its table and no read can return it. A new product table gets the `keep_deleted_row` trigger in its migration and joins the list in `services/control-plane/tests/tenancy.rs`. Organizations are marked with `deleted_at` instead (migration 0027), because their rows must stay in place. Never delete from `deleted_rows` outside the purge, and never drop or disable the trigger.
 

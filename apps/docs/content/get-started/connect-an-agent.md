@@ -39,6 +39,8 @@ The `locksmith-gateway` plugin connects Claude to a Locksmith gateway's MCP serv
 console's Connect page: sign in, choose the workspace and click Allow. The agent gets a short-lived token that never
 enters the model's context, and can use the secrets you can use yourself.
 
+The agent stays signed in for the workspace's sign-in length, counted from when you clicked Allow: 90 days, unless an owner or admin picks 30, 60, 180 or 365 days. A week before it ends, you're told in the inbox and by email, and you sign the agent in again the same way. Service agents don't have a sign-in length.
+
 Any other MCP client that supports OAuth for MCP connects the same way to `<gateway>/mcp`. The console's Connect page
 shows the exact lines for your install.
 

@@ -35,9 +35,22 @@ pub async fn append(
         audit.outcome = event.outcome.as_str(),
         audit.seq = tracing::field::Empty,
     );
-    let appended = append_in_tx(c, org_id, event)
+    // audit.append (ls-flows): every failed append alerts.
+    let flow = span.in_scope(|| ls_flows::catalog::AUDIT_APPEND.start());
+    let appended = match append_in_tx(c, org_id, event)
+        .instrument(flow.span().clone())
         .instrument(span.clone())
-        .await?;
+        .await
+    {
+        Ok(a) => {
+            flow.ok();
+            a
+        }
+        Err(e) => {
+            crate::flows::fail_sql(&flow, &e);
+            return Err(e);
+        }
+    };
     // u64 seq as i64 for OTel (exported as an int); seqs stay far below i64::MAX.
     span.record("audit.seq", i64::try_from(appended.seq).unwrap_or(i64::MAX));
     Ok(appended)
@@ -417,15 +430,25 @@ pub fn mcp_server_secret_deleted(
 
 /// `mcp.server_needs_attention`: agents with access kept failing to reach the server, so it is disconnected.
 pub fn mcp_server_disconnected(actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
+    mcp_server_needs_attention(actor, org_id, server_id, "disconnected")
+}
+
+/// `mcp.server_needs_attention` with why (`reason`): `disconnected` (agents could not reach it) or
+/// `credential_refused` (it refused the credential Locksmith holds for it: its own sign-in ended at its vendor).
+pub fn mcp_server_needs_attention(
+    actor: Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    reason: &'static str,
+) -> Event {
     Event {
         kind: kind::MCP_SERVER_NEEDS_ATTENTION,
         actor,
         target: Some(Target::Org(org_id)),
         outcome: outcome::OK,
-        attrs: Attrs::new().id(attr::SERVER_ID, server_id).text(
-            attr::REASON,
-            Text::parse("disconnected").expect("a fixed reason"),
-        ),
+        attrs: Attrs::new()
+            .id(attr::SERVER_ID, server_id)
+            .text(attr::REASON, Text::parse(reason).expect("a fixed reason")),
     }
 }
 
@@ -464,7 +487,19 @@ pub async fn mcp_server_link_changed(
             if told.rows_affected() == 0 {
                 return Ok(());
             }
-            mcp_server_disconnected(actor, org_id, server_id)
+            // A server that refuses its own credential is reachable: its sign-in at its vendor ended.
+            let outcome: Option<String> =
+                sql::query_scalar("SELECT check_outcome FROM mcp_servers WHERE id = $1")
+                    .bind(server_id)
+                    .fetch_optional(&mut *c)
+                    .await?
+                    .flatten();
+            match outcome.as_deref() {
+                Some("upstream_unauthorized" | "upstream_oauth_required") => {
+                    mcp_server_needs_attention(actor, org_id, server_id, "credential_refused")
+                }
+                _ => mcp_server_disconnected(actor, org_id, server_id),
+            }
         }
         (Some(since), None) => {
             let told: Option<bool> = sql::query_scalar(
@@ -542,6 +577,44 @@ pub fn mcp_request_changed(
         attrs = attrs.id(attr::SERVER_ID, server_id);
     }
     admin(kind, actor, Target::Org(org_id), attrs)
+}
+
+/// `mcp.request_decided` with what became of the request (`decision`: `approved`, `denied`, `withdrawn`,
+/// `expired` or `connected`), so the fan-out tells the people who asked what happened, not what the row says later.
+pub fn mcp_request_decided(
+    actor: Actor,
+    org_id: Uuid,
+    request_id: Uuid,
+    server_id: Option<Uuid>,
+    decision: &'static str,
+) -> Event {
+    let mut attrs = Attrs::new()
+        .id(attr::REQUEST_ID, request_id)
+        .code(attr::DECISION, ls_audit::Code::new(decision));
+    if let Some(server_id) = server_id {
+        attrs = attrs.id(attr::SERVER_ID, server_id);
+    }
+    admin(kind::MCP_REQUEST_DECIDED, actor, Target::Org(org_id), attrs)
+}
+
+/// `agent.sign_in_ending`: an MCP client's sign-in for the agent ends in `days_left` days.
+pub fn agent_sign_in_ending(agent_id: Uuid, days_left: i64) -> Event {
+    admin(
+        kind::AGENT_SIGN_IN_ENDING,
+        Actor::Service(ls_audit::service::CONTROL_PLANE),
+        Target::Agent(agent_id),
+        Attrs::new().int(attr::DAYS_LEFT, days_left),
+    )
+}
+
+/// `org.agent_sign_in_changed`: how many days an MCP client's agent sign-in lasts.
+pub fn org_agent_sign_in_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
+    admin(
+        kind::ORG_AGENT_SIGN_IN_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().int(attr::DAYS, days),
+    )
 }
 
 /// `binding.pinned`: the gateway pinned a secret to the host an agent first relayed it to.

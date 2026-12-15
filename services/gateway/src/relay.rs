@@ -784,9 +784,14 @@ async fn handle_scoped(
         internal: Default::default(),
     };
 
+    // gateway.relay (ls-flows): a denial is a refusal; a run that failed after the checks, or
+    // whose outcome the ledger did not take, is a failure.
+    let flow = span.in_scope(|| ls_flows::catalog::GATEWAY_RELAY.start());
     async move {
         let mut attempt = None;
-        let result = run(&relay, &call, &mut attempt, req, only).await;
+        let result = run(&relay, &call, &mut attempt, req, only)
+            .instrument(flow.span().clone())
+            .await;
         let span = tracing::Span::current();
         let (outcome, status) = match &result {
             Ok(resp) => (Outcome::Ok, Some(resp.status)),
@@ -840,6 +845,17 @@ async fn handle_scoped(
                 true
             }
         };
+        match &result {
+            Ok(_) if !outcome_recorded => {
+                flow.fail_with("audit_failed", &"relay outcome event not appended");
+            }
+            Ok(_) => flow.ok(),
+            Err(f) if f.outcome.is_denial() => flow.refused(f.outcome.as_str()),
+            Err(f) => flow.fail_with(
+                f.outcome.as_str(),
+                &format_args!("relay ended with {} ({})", f.outcome.as_str(), f.slug),
+            ),
+        }
         match result {
             Ok(_) if !outcome_recorded => {
                 tracing::error!("relay outcome event not appended; response withheld");

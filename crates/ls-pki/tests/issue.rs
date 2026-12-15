@@ -1,6 +1,7 @@
 //! A whole authority's life: a post-quantum root, intermediates, leaf certificates from
 //! certificate requests made by other software, the rules an issuer enforces, and revocation.
 
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use ls_pki::cert::{self, Certificate, IssuedBy, Profile, Template};
@@ -13,12 +14,17 @@ use ls_pki::{Algorithm, Error, SigningKey};
 const DAY: Duration = Duration::from_secs(86_400);
 
 fn now() -> SystemTime {
-    // Whole seconds: certificates carry no fractions.
-    let secs = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
+    // One instant for the whole run, in whole seconds (certificates carry no fractions).
+    // Reading the clock per certificate let a child's validity end one second after its
+    // issuer's when a second ticked over between them, and the issuer then refused it.
+    static NOW: OnceLock<SystemTime> = OnceLock::new();
+    *NOW.get_or_init(|| {
+        let secs = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
+    })
 }
 
 struct Ca {

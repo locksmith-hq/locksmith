@@ -30,6 +30,7 @@ use ls_envelope::{
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
+use tracing::Instrument as _;
 use url::Url;
 use uuid::Uuid;
 
@@ -628,11 +629,27 @@ impl Decryptor {
         }
     }
 
+    /// One `secret.read` flow run (ls-flows): a version the control plane does not have is a
+    /// refusal; any other error is a failure.
     pub async fn decrypt(
         &self,
         secret_id: Uuid,
         version: u32,
     ) -> Result<SecretBytes, DecryptError> {
+        let flow = ls_flows::catalog::SECRET_READ.start();
+        let result = self
+            .open(secret_id, version)
+            .instrument(flow.span().clone())
+            .await;
+        match &result {
+            Ok(_) => flow.ok(),
+            Err(DecryptError::Material(MaterialError::NotFound)) => flow.refused("not_found"),
+            Err(e) => flow.fail_ref(e),
+        }
+        result
+    }
+
+    async fn open(&self, secret_id: Uuid, version: u32) -> Result<SecretBytes, DecryptError> {
         let material = self
             .material
             .fetch(secret_id, version)

@@ -9,6 +9,7 @@
 
 use axum::extract::State;
 use axum::http::StatusCode;
+use tracing::Instrument;
 
 use super::audit_append;
 use super::responses::ReadErrors;
@@ -29,11 +30,21 @@ use crate::problem::ApiError;
 )]
 pub async fn sign_in(
     State(state): State<AppState>,
-    session: HumanSession,
+    session: Result<HumanSession, ApiError>,
 ) -> Result<StatusCode, ApiError> {
-    let event = audit::auth_sign_in(session.user_id, session.org_id, &session.issuer);
-    audit_append(&state, session.org_id, event).await?;
-    Ok(StatusCode::NO_CONTENT)
+    // auth.sign_in (ls-flows): verifying the person (taken here as a result, so an issuer that
+    // cannot be reached is a failure and a bad token a refusal) and recording the sign-in.
+    let flow = ls_flows::catalog::AUTH_SIGN_IN.start();
+    let result = async {
+        let session = session?;
+        let event = audit::auth_sign_in(session.user_id, session.org_id, &session.issuer);
+        audit_append(&state, session.org_id, event).await?;
+        Ok(StatusCode::NO_CONTENT)
+    }
+    .instrument(flow.span().clone())
+    .await;
+    crate::flows::end_api(flow, &result);
+    result
 }
 
 /// `POST /v1/auth/sign-out`: record `auth.sign_out` for the caller.

@@ -15,6 +15,7 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};
+use tracing::Instrument as _;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -353,6 +354,8 @@ pub async fn create(
     let input = check(input)?;
     let org_id = org.org_id;
     let access = state.access(org);
+    // secret.write (ls-flows): a server error is a failure, a caller error a refusal.
+    let flow = ls_flows::catalog::SECRET_WRITE.start();
     let version = state
         .db()
         .with_org(org, move |c| {
@@ -417,7 +420,10 @@ pub async fn create(
                 Ok::<_, ApiError>(version)
             })
         })
-        .await?;
+        .instrument(flow.span().clone())
+        .await;
+    crate::flows::end_api(flow, &version);
+    let version = version?;
     tracing::info!(
         secret.id = %secret_id,
         secret.version = version.version,

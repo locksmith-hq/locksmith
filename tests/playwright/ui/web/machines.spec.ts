@@ -49,11 +49,14 @@ test("a machine signs in as an agent: add a GitHub Actions workload identity, se
   await expect(row).toContainText(`Signs in as ${agent}`);
   await expect(row).toContainText("Repository acme/shop, Branch release");
 
-  await row.getByRole("button", { name: `Revoke ${machine}` }).click();
+  // Revoke sits in the row's ⋮ menu and asks first.
+  await row.getByRole("button", { name: `Actions for ${machine}` }).click();
+  await page.getByRole("menuitem", { name: "Revoke" }).click();
+  const confirm = page.getByRole("alertdialog", { name: `Revoke ${machine}?` });
   const revoked = page.waitForResponse(
     (r) => r.request().method() === "DELETE" && /workload-identities\//.test(r.url()),
   );
-  await page.getByRole("button", { name: `Revoke ${machine}` }).click();
+  await confirm.getByRole("button", { name: "Revoke" }).click();
   expect((await revoked).status()).toBe(204);
   await reload(page);
   await open(page, `#/secrets/${project}/machines`);

@@ -79,13 +79,28 @@ pub enum Kind {
     /// the inbox. The payload names the server (`object_name`).
     #[serde(rename = "mcp.server_reconnected")]
     McpServerReconnected,
+    /// Someone asked for a new MCP server, for access to one, or for one held tool call to go through (the ledger's
+    /// `mcp.request_opened`). The people who may decide it are told: the server's stewards, owners and admins, never
+    /// the people who asked. The payload names the server (`object_name`) and what was asked (`reason`: `server`,
+    /// `access` or `call`).
+    #[serde(rename = "mcp.request_opened")]
+    McpRequestOpened,
+    /// A request was decided (the ledger's `mcp.request_decided`). The people who asked are told. The payload names the
+    /// server (`object_name`) and what became of it (`reason`: `approved`, `denied`, `withdrawn`, `expired` or
+    /// `connected`).
+    #[serde(rename = "mcp.request_decided")]
+    McpRequestDecided,
+    /// An MCP client's sign-in for an agent ends soon (the ledger's `agent.sign_in_ending`). The person who connected
+    /// the agent is told. The payload names the agent (`object_name`) and the days left (`count`).
+    #[serde(rename = "agent.sign_in_ending")]
+    AgentSignInEnding,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 22] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -104,6 +119,9 @@ impl Kind {
         Self::CertificateExpiring,
         Self::McpServerNeedsAttention,
         Self::McpServerReconnected,
+        Self::McpRequestOpened,
+        Self::McpRequestDecided,
+        Self::AgentSignInEnding,
         Self::Test,
     ];
 
@@ -127,6 +145,9 @@ impl Kind {
             Self::CertificateExpiring => "certificate.expiring",
             Self::McpServerNeedsAttention => "mcp.server_needs_attention",
             Self::McpServerReconnected => "mcp.server_reconnected",
+            Self::McpRequestOpened => "mcp.request_opened",
+            Self::McpRequestDecided => "mcp.request_decided",
+            Self::AgentSignInEnding => "agent.sign_in_ending",
             Self::Test => "notification.test",
         }
     }
@@ -141,7 +162,8 @@ impl Kind {
             Self::AgentsPaused
             | Self::AgentsResumed
             | Self::AgentDeleted
-            | Self::AgentQuarantined => "/access/agents",
+            | Self::AgentQuarantined
+            | Self::AgentSignInEnding => "/access/agents",
             Self::SessionRevoked => "/access/sessions",
             Self::GrantRevoked => "/access/grants",
             Self::RelayDenied | Self::GitDenied => "/access/activity/blocked",
@@ -155,6 +177,7 @@ impl Kind {
             Self::AuditStreamFailing => "/settings/audit",
             Self::CertificateExpiring => "/app/certs/certificates",
             Self::McpServerNeedsAttention | Self::McpServerReconnected => "/access/mcp-servers",
+            Self::McpRequestOpened | Self::McpRequestDecided => "/access/mcp-requests",
             Self::Test => "/notifications",
         }
     }
@@ -486,6 +509,15 @@ pub fn describe(p: &Payload) -> Described {
                 "Certificates",
             )
         }
+        Kind::McpServerNeedsAttention if p.reason.as_deref() == Some("credential_refused") => words(
+            format!(
+                "{} refused its credential",
+                p.object_name.as_deref().unwrap_or("An MCP server")
+            ),
+            "The server keeps refusing the token Locksmith holds for it, so its sign-in probably expired or was revoked at the vendor. That is the server's own sign-in, separate from your agents' sign-in to Smith MCP, and no agent can fix it. Put a new token in its secret in the server's settings and agents get its tools again.".into(),
+            Level::Urgent,
+            "Agent Gateway",
+        ),
         Kind::McpServerNeedsAttention if p.reason.as_deref() == Some("disconnected") => words(
             format!(
                 "{} is disconnected",
@@ -519,6 +551,80 @@ pub fn describe(p: &Payload) -> Described {
             ),
             Level::Urgent,
             "Agent Gateway",
+        ),
+        Kind::McpRequestOpened => {
+            let server = p.object_name.as_deref();
+            let (title, body) = match (p.reason.as_deref(), server) {
+                (Some("call"), Some(s)) => (
+                    format!("{who} wants to run a tool on {s}"),
+                    "The tool needs approval, so the call waits. Approve it once or for a while, or deny it, on the request; the agent then tries again.".to_owned(),
+                ),
+                (Some("call"), None) => (
+                    format!("{who} wants to run a tool that needs approval"),
+                    "The call waits. Approve it once or for a while, or deny it, on the request; the agent then tries again.".to_owned(),
+                ),
+                (Some("server"), Some(s)) => (
+                    format!("{who} asked to connect {s}"),
+                    "Nothing is connected until an owner or admin approves it and picks how it signs in.".to_owned(),
+                ),
+                (Some("server"), None) => (
+                    format!("{who} asked for a new MCP server"),
+                    "Nothing is connected until an owner or admin approves it and picks how it signs in.".to_owned(),
+                ),
+                (_, Some(s)) => (
+                    format!("{who} asked for access to {s}"),
+                    "Nobody gets access until it is approved. Approve or deny it on the request.".to_owned(),
+                ),
+                (_, None) => (
+                    format!("{who} asked for access to an MCP server"),
+                    "Nobody gets access until it is approved. Approve or deny it on the request.".to_owned(),
+                ),
+            };
+            words(title, body, Level::Action, GATEWAY)
+        }
+        Kind::McpRequestDecided => {
+            let what = match p.object_name.as_deref() {
+                Some(s) => format!("Your request for {s}"),
+                None => "Your MCP request".to_owned(),
+            };
+            let (title, body, level) = match p.reason.as_deref() {
+                Some("approved") => (
+                    format!("{what} was approved"),
+                    format!("{who} approved it. Your agents can use what you asked for now; a held call goes through when the agent tries it again."),
+                    Level::Info,
+                ),
+                Some("connected") => (
+                    format!("{what} is connected"),
+                    format!("{who} connected the server you asked for. Your agents get its tools as the access rules allow."),
+                    Level::Info,
+                ),
+                Some("denied") => (
+                    format!("{what} was denied"),
+                    format!("{who} denied it. The request says why when they left a note; ask again if something changed."),
+                    Level::Action,
+                ),
+                Some("expired") => (
+                    format!("{what} expired"),
+                    "Nobody decided it in time, so it closed. Ask again if you still need it.".to_owned(),
+                    Level::Info,
+                ),
+                _ => (
+                    format!("{what} was withdrawn"),
+                    format!("{who} withdrew it, so nobody needs to decide it."),
+                    Level::Info,
+                ),
+            };
+            words(title, body, level, GATEWAY)
+        }
+        Kind::AgentSignInEnding => words(
+            match p.count {
+                Some(1) => format!("The sign-in of {agent} ends tomorrow"),
+                Some(d) => format!("The sign-in of {agent} ends in {d} days"),
+                None => format!("The sign-in of {agent} ends soon"),
+            },
+            "Its MCP client then stops getting tokens. Sign the agent in again from that client before then, and it keeps working; its access and rules stay as they are.".into(),
+            Level::Action,
+            GATEWAY,
         ),
         Kind::Test => words(
             "Email alerts work".into(),

@@ -53,6 +53,8 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
     let Some(cursor) = cursor else {
         return Ok(0);
     };
+    // Agent sign-ins that end soon are written to the ledger here, so this pass tells their people.
+    crate::api::agent_sign_in::remind_due(&mut *c, org_id).await?;
     let events = sql::query(
         "SELECT seq, kind, actor, target, outcome, attrs::text AS attrs, at FROM audit_events \
          WHERE org_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
@@ -120,22 +122,30 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         if kind == Kind::HoneyTriggered && crate::security::decoy::is_repeat(ev.try_get("attrs")?) {
             continue;
         }
+        // Kinds about one request or one agent reach only the people it concerns; a rule naming
+        // someone else reaches nobody, so a rule can never read another person's request.
+        let scoped = scoped_audience(&mut *c, org_id, kind, ev, &owners_and_admins).await?;
         let mut recipients: BTreeMap<Uuid, Vec<Channel>> = BTreeMap::new();
         for rule in rules.iter().filter(|r| r.kind == kind.as_str()) {
             // Slack waits for a sealed webhook (N1 group 7).
             if rule.channel == Channel::Slack || (rule.channel == Channel::Email && !email) {
                 continue;
             }
-            let users = match rule.user {
-                Some(user) => std::slice::from_ref(&user).to_vec(),
-                None if matches!(
-                    kind,
-                    Kind::McpServerNeedsAttention | Kind::McpServerReconnected
-                ) =>
+            let users = match (rule.user, &scoped) {
+                (Some(user), Some(scoped)) => {
+                    scoped.iter().copied().filter(|u| *u == user).collect()
+                }
+                (None, Some(scoped)) => scoped.clone(),
+                (Some(user), None) => std::slice::from_ref(&user).to_vec(),
+                (None, None)
+                    if matches!(
+                        kind,
+                        Kind::McpServerNeedsAttention | Kind::McpServerReconnected
+                    ) =>
                 {
                     owners_and_admins.clone()
                 }
-                None => owners.clone(),
+                (None, None) => owners.clone(),
             };
             // Only people still in the org; a rule naming someone who left reaches nobody.
             for user in users.into_iter().filter(|u| members.contains(u)) {
@@ -190,6 +200,83 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
     Ok(written)
 }
 
+/// Who an event about one request or one agent concerns, or `None` for kinds told by the rules
+/// alone. Never the person who acted: they know.
+/// * `mcp.request_opened`: who may decide it. Owners and admins, and for a request about one
+///   server its stewards, but none of the people who asked.
+/// * `mcp.request_decided`: the people who asked (the requester and everyone who joined).
+/// * `agent.sign_in_ending`: the person who connected the agent.
+async fn scoped_audience(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    kind: Kind,
+    ev: &sql::PgRow,
+    owners_and_admins: &[Uuid],
+) -> Result<Option<Vec<Uuid>>, sql::Error> {
+    let actor = parse_ref(ev.try_get("actor")?)
+        .filter(|(k, _)| k == "user")
+        .and_then(|(_, id)| Uuid::try_parse(&id).ok());
+    let mut people: Vec<Uuid> = match kind {
+        Kind::McpRequestOpened | Kind::McpRequestDecided => {
+            let Some(request) = id_attr(ev.try_get("attrs")?, "request_id") else {
+                return Ok(Some(Vec::new()));
+            };
+            let askers: Vec<Uuid> = sql::query_scalar(
+                "SELECT requested_by FROM mcp_requests WHERE org_id = $1 AND id = $2 \
+                 UNION SELECT user_id FROM mcp_request_askers WHERE org_id = $1 AND request_id = $2",
+            )
+            .bind(org_id)
+            .bind(request)
+            .fetch_all(&mut *c)
+            .await?;
+            if kind == Kind::McpRequestDecided {
+                askers
+            } else {
+                let stewards: Vec<Uuid> = sql::query_scalar(
+                    "SELECT gm.user_id FROM mcp_requests r \
+                     JOIN mcp_servers s ON s.org_id = r.org_id AND s.id = r.server_id \
+                     JOIN group_members gm ON gm.org_id = s.org_id AND gm.group_id = s.steward_group_id \
+                     WHERE r.org_id = $1 AND r.id = $2",
+                )
+                .bind(org_id)
+                .bind(request)
+                .fetch_all(&mut *c)
+                .await?;
+                owners_and_admins
+                    .iter()
+                    .copied()
+                    .chain(stewards)
+                    .filter(|u| !askers.contains(u))
+                    .collect()
+            }
+        }
+        Kind::AgentSignInEnding => {
+            let agent = match parse_ref(ev.try_get("target")?) {
+                Some((k, id)) if k == "agent" => Uuid::try_parse(&id).ok(),
+                _ => None,
+            };
+            match agent {
+                Some(agent) => {
+                    sql::query_scalar(
+                        "SELECT connected_by FROM agent_profiles \
+                     WHERE org_id = $1 AND agent_id = $2 AND connected_by IS NOT NULL",
+                    )
+                    .bind(org_id)
+                    .bind(agent)
+                    .fetch_all(&mut *c)
+                    .await?
+                }
+                None => Vec::new(),
+            }
+        }
+        _ => return Ok(None),
+    };
+    people.sort_unstable();
+    people.dedup();
+    people.retain(|u| Some(*u) != actor);
+    Ok(Some(people))
+}
+
 /// A ledger reference (`user:<id>`, `agent:<id>`, `service:<code>`, ...), lowercased.
 fn parse_ref(reference: Option<&str>) -> Option<(String, String)> {
     let (kind, id) = reference?.split_once(':')?;
@@ -219,6 +306,10 @@ fn id_attr(attrs: &str, key: &str) -> Option<Uuid> {
     let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
     Uuid::try_parse(v.get(key)?.get("id")?.as_str()?).ok()
 }
+
+/// What a request may ask for, and what may become of it; anything else is dropped.
+const REQUEST_KINDS: &[&str] = &["server", "access", "call"];
+const REQUEST_DECISIONS: &[&str] = &["approved", "denied", "withdrawn", "expired", "connected"];
 
 /// The detections a paid build may name in `security.alert`; any other `rule` is dropped.
 const ALERT_RULES: &[&str] = &["denied_burst", "sign_in_failures"];
@@ -377,6 +468,22 @@ async fn payload(
             }
             None => None,
         }
+    } else if matches!(kind, Kind::McpRequestOpened | Kind::McpRequestDecided) {
+        // The server it is about, by name: a connected one, else the name the requester gave.
+        match id_attr(ev.try_get("attrs")?, "request_id") {
+            Some(request) => sql::query_scalar::<_, Option<String>>(
+                "SELECT coalesce(s.display_name, r.display_name, r.catalog_key) \
+                     FROM mcp_requests r \
+                     LEFT JOIN mcp_servers s ON s.org_id = r.org_id AND s.id = r.server_id \
+                     WHERE r.org_id = $1 AND r.id = $2",
+            )
+            .bind(org_id)
+            .bind(request)
+            .fetch_optional(&mut *c)
+            .await?
+            .flatten(),
+            None => None,
+        }
     } else if kind == Kind::HoneyTriggered {
         // The decoy, by name.
         match &target {
@@ -400,6 +507,7 @@ async fn payload(
             let attrs: &str = ev.try_get("attrs")?;
             int_attr(attrs, "days_left").or_else(|| int_attr(attrs, "days_before"))
         }
+        Kind::AgentSignInEnding => int_attr(ev.try_get("attrs")?, "days_left"),
         _ => None,
     };
     // Gateway events: which secret (by name), the host the gateway recorded, and why it refused.
@@ -434,8 +542,30 @@ async fn payload(
     } else if kind == Kind::McpServerNeedsAttention {
         // Why, as a code the words switch on.
         let why = text_attr(ev.try_get("attrs")?, "reason")
-            .filter(|r| r == "secret_deleted" || r == "disconnected");
+            .filter(|r| r == "secret_deleted" || r == "disconnected" || r == "credential_refused");
         (None, None, why)
+    } else if kind == Kind::McpRequestOpened {
+        // What was asked, read from the request itself.
+        let what: Option<String> = match id_attr(ev.try_get("attrs")?, "request_id") {
+            Some(request) => {
+                sql::query_scalar("SELECT kind FROM mcp_requests WHERE org_id = $1 AND id = $2")
+                    .bind(org_id)
+                    .bind(request)
+                    .fetch_optional(&mut *c)
+                    .await?
+            }
+            None => None,
+        };
+        (
+            None,
+            None,
+            what.filter(|k| REQUEST_KINDS.contains(&k.as_str())),
+        )
+    } else if kind == Kind::McpRequestDecided {
+        // What became of it, as the event says (the row may have moved on since).
+        let decision = code_attr(ev.try_get("attrs")?, "decision")
+            .filter(|d| REQUEST_DECISIONS.contains(&d.as_str()));
+        (None, None, decision)
     } else if kind == Kind::AuditStreamFailing {
         // The destination, by host only.
         (None, host_attr(ev.try_get("attrs")?, "host"), None)
@@ -458,7 +588,12 @@ async fn payload(
         // server's page, which says what the last check found.
         Kind::McpServerNeedsAttention | Kind::McpServerReconnected => {
             match id_attr(ev.try_get("attrs")?, "server_id") {
-                Some(server) if reason.as_deref() == Some("secret_deleted") => {
+                Some(server)
+                    if matches!(
+                        reason.as_deref(),
+                        Some("secret_deleted" | "credential_refused")
+                    ) =>
+                {
                     format!("{}/{server}/settings", kind.link())
                 }
                 Some(server) => format!("{}/{server}", kind.link()),

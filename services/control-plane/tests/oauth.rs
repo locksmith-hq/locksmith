@@ -612,3 +612,69 @@ async fn only_what_the_person_may_use_is_granted_developer_or_admin_never_viewer
     assert_eq!(none.body["granted"], 0);
     assert_eq!(none.body["agent"]["name"], "Claude Code 3");
 }
+
+/// The sign-in lasts the workspace's sign-in length, counted from the moment the agent signs in; after that the
+/// refresh token is refused with words that say what to do.
+#[tokio::test]
+async fn a_sign_in_ends_after_the_workspaces_sign_in_length() {
+    let w = world().await;
+    let o = org(&w, "length-1").await;
+    let client_id = register(&w, "Claude Code").await;
+    let a = authorize(&w, o.id, &client_id, json!({})).await;
+    let tok = token(
+        &w,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", a.code.as_str()),
+            ("code_verifier", a.verifier.as_str()),
+            ("redirect_uri", REDIRECT),
+            ("client_id", client_id.as_str()),
+        ],
+    )
+    .await
+    .expect(StatusCode::OK);
+    let refresh = tok.body["refresh_token"].as_str().unwrap().to_owned();
+
+    // 90 days by default, from now.
+    let mut c = w.pg.admin().await;
+    let days: f64 = sql::query_scalar(
+        "SELECT extract(epoch FROM signed_in_until - now())::float8 / 86400 FROM agents WHERE id = $1",
+    )
+    .bind(a.agent)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert!((89.9..=90.0).contains(&days), "{days}");
+    let again = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh.as_str()),
+    ];
+    token(&w, &again).await.expect(StatusCode::OK);
+
+    // Past its end: refused, and the agent must sign in again.
+    sql::query("UPDATE agents SET signed_in_until = now() - interval '1 second' WHERE id = $1")
+        .bind(a.agent)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let r = token(&w, &again).await.expect(StatusCode::BAD_REQUEST);
+    assert_eq!(
+        r.body,
+        json!({ "error": "invalid_grant",
+                "error_description": "the agent's sign-in reached the workspace's sign-in length; sign the agent in again" })
+    );
+    // A wrong token past the end still only hears that it is wrong.
+    let r = token(
+        &w,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", "lse_nope"),
+        ],
+    )
+    .await
+    .expect(StatusCode::BAD_REQUEST);
+    assert_ne!(
+        r.body["error_description"],
+        "the agent's sign-in reached the workspace's sign-in length; sign the agent in again"
+    );
+}

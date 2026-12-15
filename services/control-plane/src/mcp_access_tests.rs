@@ -24,6 +24,7 @@ fn user_agent() -> Caller {
         person: Some(id(PERSON)),
         groups: BTreeSet::from([id(GROUP)]),
         projects: BTreeSet::from([id(PROJECT)]),
+        manager: false,
     }
 }
 
@@ -33,6 +34,7 @@ fn service_agent() -> Caller {
         person: None,
         groups: BTreeSet::new(),
         projects: BTreeSet::from([id(PROJECT)]),
+        manager: false,
     }
 }
 
@@ -237,6 +239,7 @@ fn subjects_match_only_their_agents() {
         person: Some(id(8)),
         groups: BTreeSet::new(),
         projects: BTreeSet::new(),
+        manager: false,
     };
     for s in [
         Subject::ServiceAgents,
@@ -369,6 +372,31 @@ fn without_approvals_a_waiting_tool_is_hidden() {
             rule: Some(id(101))
         }
     );
+}
+
+#[test]
+fn an_owner_or_admin_agent_skips_approval_only_with_approvals_on() {
+    let approve = Decision::Approve {
+        rule: Some(id(102)),
+    };
+    let mut manager = user_agent();
+    manager.manager = true;
+    assert_eq!(
+        for_caller(approve, &manager, true),
+        Decision::Allow {
+            rule: Some(id(102))
+        }
+    );
+    // Without approvals on the plan the tool stays hidden, as for anyone.
+    assert!(matches!(
+        for_caller(approve, &manager, false),
+        Decision::Hide { .. }
+    ));
+    // A member's agent and a service agent still wait.
+    assert_eq!(for_caller(approve, &user_agent(), true), approve);
+    let mut service = service_agent();
+    service.manager = true;
+    assert_eq!(for_caller(approve, &service, true), approve);
 }
 
 fn dw(c: &Caller, defaults: &Defaults, rules: &[Rule], t: &Tool) -> Decision {

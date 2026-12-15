@@ -247,13 +247,6 @@ impl Visit for FieldCollector<'_> {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct SpanFields(Map<String, Value>);
 
-impl SpanFields {
-    /// The string value of the field `name`, if the span has recorded it.
-    pub(crate) fn str(&self, name: &str) -> Option<&str> {
-        self.0.get(name)?.as_str()
-    }
-}
-
 /// Store `attrs` on the new span `id` (once, whichever local sink sees it first).
 pub(crate) fn on_new_span<S>(
     redactor: &Redactor,

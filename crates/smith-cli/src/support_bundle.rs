@@ -297,6 +297,39 @@ fn timestamp_of(line: &str) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(v.get("timestamp")?.as_str()?, &Rfc3339).ok()
 }
 
+/// Whether the stored sign-in, issued for `signed_in_to`, may be sent to `server`: only when both
+/// name the same origin (scheme, host and port). A sign-in that does not record its server
+/// (`smith login --user --issuer …`, or one stored by an older smith) goes nowhere, so a typo or
+/// a pasted address never receives the person's token.
+pub fn token_may_go_to(server: &str, signed_in_to: Option<&str>) -> Result<(), Fail> {
+    let again = format!("smith login --user --control-plane-url {server}");
+    let Some(stored) = signed_in_to else {
+        return Err(fail(format!(
+            "the stored sign-in does not say which Locksmith server it is for, so smith will not send it; sign in again with {again}"
+        )));
+    };
+    let origin = |u: &str| url::Url::parse(u).ok().map(|u| u.origin());
+    match (origin(server), origin(stored)) {
+        (Some(a), Some(b)) if a == b && a.is_tuple() => Ok(()),
+        _ => Err(fail(format!(
+            "the stored sign-in is for {stored}, not {server}, so smith will not send it there; check --server, or sign in to that server with {again}"
+        ))),
+    }
+}
+
+/// [`fetch_server`] with the stored sign-in, after [`token_may_go_to`] allowed it: nothing is
+/// sent to a server the sign-in is not for.
+pub fn fetch_server_signed_in(
+    server: &str,
+    token: &SecretString,
+    signed_in_to: Option<&str>,
+    org: Option<&str>,
+    from: OffsetDateTime,
+) -> Result<ServerPart, Fail> {
+    token_may_go_to(server, signed_in_to)?;
+    fetch_server(server, token, org, from)
+}
+
 /// What the server answers for the bundle: its recent logs, its version and its readiness.
 pub struct ServerPart {
     pub logs: String,
@@ -542,10 +575,17 @@ pub fn run(
     let server = match &a.server {
         Some(raw) => {
             let server = ls_connector::parse_endpoint(raw)?;
-            let token = crate::user_login::stored_access_token()?.ok_or_else(|| {
-                fail("sign in first with smith login --user (as an owner or admin)")
-            })?;
-            Some(fetch_server(&server, &token, a.org.as_deref(), from)?)
+            let (token, signed_in_to) =
+                crate::user_login::stored_access_token()?.ok_or_else(|| {
+                    fail("sign in first with smith login --user (as an owner or admin)")
+                })?;
+            Some(fetch_server_signed_in(
+                &server,
+                &token,
+                signed_in_to.as_deref(),
+                a.org.as_deref(),
+                from,
+            )?)
         }
         None => None,
     };
@@ -885,5 +925,61 @@ mod tests {
         .await
         .unwrap();
         assert!(err.contains("owner or admin"), "{err}");
+    }
+
+    #[test]
+    fn the_token_only_goes_to_the_server_it_was_issued_for() {
+        let at = "https://vault.acme.test";
+        assert!(token_may_go_to(at, Some(at)).is_ok());
+        assert!(token_may_go_to("https://vault.acme.test/", Some(at)).is_ok());
+        assert!(token_may_go_to("https://VAULT.acme.test", Some(at)).is_ok());
+        for other in [
+            "https://vault.acme.test.evil.test",
+            "https://vau1t.acme.test",
+            "https://vault.acme.test:8443",
+            "http://localhost:8080",
+        ] {
+            let Err(Fail(_, msg)) = token_may_go_to(other, Some(at)) else {
+                panic!("{other} must not get the token");
+            };
+            assert!(msg.contains(at) && msg.contains(other), "{msg}");
+        }
+        let Err(Fail(_, msg)) = token_may_go_to(at, None) else {
+            panic!("a sign-in without a server goes nowhere");
+        };
+        assert!(
+            msg.contains("smith login --user --control-plane-url"),
+            "{msg}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_server_the_sign_in_is_not_for_receives_nothing() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+        let s = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&s)
+            .await;
+        let uri = s.uri();
+        let from = OffsetDateTime::parse("2026-12-01T00:00:00Z", &Rfc3339).unwrap();
+        let r = tokio::task::spawn_blocking(move || {
+            fetch_server_signed_in(
+                &uri,
+                &SecretString::from("tok"),
+                Some("https://vault.acme.test"),
+                None,
+                from,
+            )
+            .is_err()
+        })
+        .await
+        .unwrap();
+        assert!(r, "refused");
+        assert!(
+            s.received_requests().await.unwrap_or_default().is_empty(),
+            "no request, so no Authorization header, reached the other server"
+        );
     }
 }

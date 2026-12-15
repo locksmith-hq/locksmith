@@ -101,7 +101,7 @@ function LogPanel({ log, onClose }: { log: DiagnosticLog | null; onClose: () => 
 }
 
 /** The export form, in a centred modal: a format and a range; the page's level and search filters apply too. */
-export function ExportLogs({
+function ExportLogs({
   filter,
   onClose,
   say,

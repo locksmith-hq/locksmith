@@ -722,9 +722,12 @@ where
             .with_filter(filter_for(otlp_text, settings::LOG_OTLP_ENV).and(NotInternal))
     });
     let log_layer = providers.as_ref().map(|p| {
-        OpenTelemetryTracingBridge::new(&p.logs)
+        stage::ContextBridge(OpenTelemetryTracingBridge::new(&p.logs))
             .with_filter(filter_for(otlp_text, settings::LOG_OTLP_ENV).and(NotInternal))
     });
+
+    // The session and org ids the OTLP log records carry, recorded whatever the sinks' filters.
+    let log_layer_context = providers.as_ref().map(|_| stage::request_context_layer());
 
     let stdout_filter = cap(env_filter);
     let limiter = || InternalLogLimiter(RateLimiter::new(INTERNAL_LOG_INTERVAL));
@@ -781,6 +784,7 @@ where
         .with(file_layer)
         .with(trace_layer)
         .with(log_layer)
+        .with(log_layer_context)
         .try_init()
         .map_err(|_| TelemetryError::SubscriberInstalled)?;
 

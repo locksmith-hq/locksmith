@@ -22,12 +22,14 @@ use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::logs::{LogProcessor, SdkLogRecord, SdkLoggerProvider};
 use opentelemetry_sdk::trace::{SpanData, SpanExporter};
 use tracing::field::{Field, Visit};
-use tracing::{Event, Level};
+use tracing::span::{Attributes, Id, Record};
+use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::field::{MakeVisitor, VisitFmt, VisitOutput};
 use tracing_subscriber::fmt::format::Writer;
+use tracing_subscriber::layer::Context as LayerContext;
+use tracing_subscriber::registry::LookupSpan;
 
 use super::propagation::SESSION_FIELD;
-use super::record::SpanFields;
 use super::redact::{REDACTED, Redactor};
 
 /// The field that marks an `ERROR` event as critical. Only critical-flow failures set it (the
@@ -218,29 +220,134 @@ impl<P: LogProcessor> LogProcessor for RedactingLogProcessor<P> {
     }
 }
 
-/// Request fields copied from the enclosing spans onto each log record (when the event has no
-/// field of that name itself), so a session's or an organization's log lines can be found by
-/// those fields directly, not only through their traces.
+/// Request fields copied from the event's enclosing spans onto each OTLP log record (when the
+/// event has no field of that name itself), so a session's or an organization's log lines can be
+/// found by those fields directly, not only through their traces.
 const REQUEST_CONTEXT_FIELDS: [&str; 2] = [SESSION_FIELD, "org.id"];
 
-fn add_request_context(record: &mut SdkLogRecord) {
+/// The request fields a span has recorded, kept in its extensions by [`RequestContextLayer`].
+#[derive(Debug, Default)]
+struct RequestContext(Vec<(&'static str, String)>);
+
+impl Visit for RequestContext {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.set(field, value.to_owned());
+    }
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        self.set(field, format!("{value:?}"));
+    }
+}
+
+impl RequestContext {
+    fn set(&mut self, field: &Field, value: String) {
+        if let Some(name) = REQUEST_CONTEXT_FIELDS
+            .into_iter()
+            .find(|n| *n == field.name())
+        {
+            self.0.retain(|(n, _)| *n != name);
+            self.0.push((name, value));
+        }
+    }
+}
+
+/// Records [`REQUEST_CONTEXT_FIELDS`] on every span that declares one, whatever the sinks' filters,
+/// so the OTLP log bridge finds them (see [`request_context_layer`]).
+pub(crate) struct RequestContextLayer;
+
+impl<S: Subscriber + for<'a> LookupSpan<'a>> tracing_subscriber::Layer<S> for RequestContextLayer {
+    fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: LayerContext<'_, S>) {
+        if let Some(span) = ctx.span(id) {
+            let mut c = RequestContext::default();
+            attrs.record(&mut c);
+            span.extensions_mut().insert(c);
+        }
+    }
+
+    fn on_record(&self, id: &Id, values: &Record<'_>, ctx: LayerContext<'_, S>) {
+        if let Some(span) = ctx.span(id)
+            && let Some(c) = span.extensions_mut().get_mut::<RequestContext>()
+        {
+            values.record(c);
+        }
+    }
+}
+
+/// [`RequestContextLayer`], enabled only for spans that declare a request field: no event and no
+/// other span is enabled by it.
+pub(crate) fn request_context_layer<S: Subscriber + for<'a> LookupSpan<'a>>()
+-> impl tracing_subscriber::Layer<S> {
+    use tracing_subscriber::Layer as _;
+    RequestContextLayer.with_filter(tracing_subscriber::filter::filter_fn(|m| {
+        m.is_span()
+            && REQUEST_CONTEXT_FIELDS
+                .iter()
+                .any(|n| m.fields().field(n).is_some())
+    }))
+}
+
+thread_local! {
+    /// The request fields of the event the OTLP bridge is turning into a record on this thread.
+    static EVENT_CONTEXT: std::cell::RefCell<Vec<(&'static str, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Wraps the OTLP log bridge: before it emits a record for an event, looks up the request fields
+/// of the event's own parent span (explicit `parent:` or the current span, through the registry,
+/// so the bridge's filter does not hide it) for [`RedactingLogProcessor`] to add.
+pub(crate) struct ContextBridge<L>(pub(crate) L);
+
+impl<S, L> tracing_subscriber::Layer<S> for ContextBridge<L>
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    L: tracing_subscriber::Layer<S>,
+{
+    fn on_event(&self, event: &Event<'_>, ctx: LayerContext<'_, S>) {
+        let fields = event_context(event);
+        EVENT_CONTEXT.with(|c| *c.borrow_mut() = fields);
+        self.0.on_event(event, ctx);
+        EVENT_CONTEXT.with(|c| c.borrow_mut().clear());
+    }
+
+    fn event_enabled(&self, event: &Event<'_>, ctx: LayerContext<'_, S>) -> bool {
+        self.0.event_enabled(event, ctx)
+    }
+}
+
+fn event_context(event: &Event<'_>) -> Vec<(&'static str, String)> {
     use tracing_subscriber::registry::{LookupSpan as _, Registry};
-    // The bridge emits inside the event's dispatch, so the current span is the event's parent.
-    tracing::Span::current().with_subscriber(|(id, dispatch)| {
-        let Some(span) = dispatch.downcast_ref::<Registry>().and_then(|r| r.span(id)) else {
-            return;
+    tracing::dispatcher::get_default(|dispatch| {
+        let Some(registry) = dispatch.downcast_ref::<Registry>() else {
+            return Vec::new();
         };
-        for name in REQUEST_CONTEXT_FIELDS {
-            if record.attributes_iter().any(|(k, _)| k.as_str() == name) {
-                continue;
+        let parent = if event.is_root() {
+            None
+        } else if let Some(id) = event.parent() {
+            Some(id.clone())
+        } else {
+            registry.current_span().id().cloned()
+        };
+        let Some(span) = parent.and_then(|id| registry.span(&id)) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(&'static str, String)> = Vec::new();
+        for s in span.scope() {
+            if let Some(c) = s.extensions().get::<RequestContext>() {
+                for (name, value) in &c.0 {
+                    if !out.iter().any(|(n, _)| n == name) {
+                        out.push((name, value.clone()));
+                    }
+                }
             }
-            let value = span.scope().find_map(|s| {
-                s.extensions()
-                    .get::<SpanFields>()
-                    .and_then(|f| f.str(name).map(str::to_owned))
-            });
-            if let Some(v) = value {
-                record.add_attribute(Key::from_static_str(name), AnyValue::from(v));
+        }
+        out
+    })
+}
+
+fn add_request_context(record: &mut SdkLogRecord) {
+    EVENT_CONTEXT.with(|c| {
+        for (name, value) in c.borrow().iter() {
+            if !record.attributes_iter().any(|(k, _)| k.as_str() == *name) {
+                record.add_attribute(Key::from_static_str(name), AnyValue::from(value.clone()));
             }
         }
     });

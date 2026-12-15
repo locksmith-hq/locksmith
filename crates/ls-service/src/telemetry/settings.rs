@@ -34,6 +34,10 @@ pub const LOG_FILE_MAX_AGE_DAYS_ENV: &str = "LOCKSMITH_LOG_FILE_MAX_AGE_DAYS";
 pub const LOG_RING_SIZE_ENV: &str = "LOCKSMITH_LOG_RING_SIZE";
 /// The filter of the in-memory ring; default: the stdout filter.
 pub const LOG_RING_ENV: &str = "LOCKSMITH_LOG_RING";
+/// Headers sent with every OTLP export (`key=value,key=value`, for example a collector's API
+/// key). The OTLP exporter reads it itself; it is named here for the settings reference. A
+/// secret: never logged.
+pub const OTLP_HEADERS_ENV: &str = "OTEL_EXPORTER_OTLP_HEADERS";
 
 pub const DEFAULT_FILE_MAX_MB: u64 = 100;
 pub const DEFAULT_FILE_MAX_FILES: usize = 10;

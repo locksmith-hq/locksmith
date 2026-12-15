@@ -102,6 +102,7 @@ spec:
                   key: {{ $smtp.existingSecretKey }}
             {{- end }}
             {{- end }}
+            {{- include "locksmith.logEnv" . | nindent 12 }}
             {{- with .Values.api.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -158,6 +159,7 @@ spec:
             - name: SSL_CERT_DIR
               value: /etc/locksmith/ca
             {{- end }}
+            {{- include "locksmith.logEnv" . | nindent 12 }}
             {{- with .Values.gateway.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

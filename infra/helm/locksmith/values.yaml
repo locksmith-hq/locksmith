@@ -73,6 +73,36 @@ gateway:
   resources: {}
   extraEnv: []
 
+# Logs and telemetry, the same for the API and the gateway. By default logs go to stdout only and nothing leaves the
+# install. Every place logs go gets the same redaction: no setting logs a secret value. Other log settings (file sizes,
+# per-place filters) go in api.extraEnv and gateway.extraEnv; see the Settings reference.
+logs:
+  # Which events are logged (LOCKSMITH_LOG), for example info or info,ls_control_plane=debug. Empty: info.
+  level: ""
+  # json: one JSON object per line with OpenTelemetry field names (LOCKSMITH_LOG_FORMAT). Empty: text.
+  format: ""
+  # Also write rotating NDJSON files to this folder, for example /data/logs on the data volume (LOCKSMITH_LOG_DIR).
+  # Empty: no files.
+  dir: ""
+  # Recent events each service keeps in memory for the console's Diagnostics page (LOCKSMITH_LOG_RING_SIZE). Empty:
+  # 10000; 0 turns it off.
+  ringSize: ""
+  # true keeps email and IP addresses in logs (LOCKSMITH_LOG_PERSONAL_DATA). false: they are redacted.
+  personalData: false
+  # More redaction on top of the built-in rules (LOCKSMITH_LOG_REDACT_FIELDS).
+  redactFields: ""
+
+# Send logs, traces and metrics to your own OpenTelemetry collector. Empty endpoint: nothing is sent.
+otlp:
+  # For example http://otel-collector.monitoring:4318 (OTEL_EXPORTER_OTLP_ENDPOINT).
+  endpoint: ""
+  # Which events are sent (LOCKSMITH_LOG_OTLP). Empty: the same as logs.level.
+  level: ""
+  # Headers sent with every export, for example the collector's API key (OTEL_EXPORTER_OTLP_HEADERS): the name of a
+  # Secret in this namespace whose key holds `name=value,name=value`.
+  headersSecret: ""
+  headersSecretKey: headers
+
 podAnnotations: {}
 nodeSelector: {}
 tolerations: []

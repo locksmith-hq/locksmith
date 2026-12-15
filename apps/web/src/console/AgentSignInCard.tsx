@@ -20,6 +20,9 @@ const SAMPLE: AgentSignIn = {
   remind_days: 7,
 };
 
+/** Descriptions in the modal wrap plainly to the full width, so both paragraphs line up. */
+const EVEN = "group-has-data-horizontal/field:text-wrap";
+
 /** A length as users read it. */
 const lengthLabel = (days: number) => `${days} days`;
 
@@ -120,11 +123,12 @@ function ChangeLength({
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-            <FieldDescription>
+            {/* Plain wrapping, not balanced lines: balanced paragraphs come out at different widths. */}
+            <FieldDescription className={EVEN}>
               {lengthLabel(now.default_days)} is the default. Counted from each sign-in. A change applies to the next
               sign-in: agents signed in already keep their end.
             </FieldDescription>
-            <FieldDescription>
+            <FieldDescription className={EVEN}>
               An MCP server's own sign-in with its vendor ends on the vendor's schedule, separately from this. When a
               server keeps refusing its credential, owners and admins are told and renew it in the server's settings.
             </FieldDescription>

@@ -187,6 +187,9 @@ pub struct Config {
     pub control_plane_sigv4: Option<String>,
     /// [`ENV_INTERNAL_HOSTS`]: what a self-hosted install may reach besides public addresses.
     pub internal_hosts: crate::internal_hosts::InternalHosts,
+    /// The store short-lived credentials share across instances
+    /// ([`crate::short_lived_redis::ENV_URL`]); `None`: this process's memory.
+    pub short_lived_store: Option<crate::short_lived_redis::StoreSettings>,
 }
 
 /// [`ENV_ORG_MODE`].
@@ -973,6 +976,12 @@ impl Config {
             }
         };
 
+        let short_lived_store = crate::short_lived_redis::StoreSettings::from_lookup(&get)
+            .map_err(|e| match e {
+                crate::short_lived_redis::SettingsError::Missing(v) => ConfigError::Missing(v),
+                crate::short_lived_redis::SettingsError::Invalid(v) => ConfigError::Invalid(v),
+            })?;
+
         Ok(Self {
             bind,
             otlp_endpoint,
@@ -989,6 +998,7 @@ impl Config {
             upkeep,
             control_plane_sigv4,
             internal_hosts,
+            short_lived_store,
         })
     }
 }

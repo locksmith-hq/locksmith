@@ -63,6 +63,13 @@ rmcp = { version = "=3.12.0", default-features = false, features = ["server", "c
 getrandom = "0.4"
 sha2 = "0.11"
 tower = { version = "0.5", features = ["util"] }
+# The short-lived credential store's backends are async (a shared store answers over the network).
+async-trait = "0.1.92"
+# Short-lived credentials shared by every gateway instance (Lambda): a Redis/Valkey store. Only the
+# RESP protocol and its multiplexed connection: the gateway opens TCP and TLS itself, with the
+# workspace's rustls policy (ls-http), so no second TLS stack or trust store comes in.
+redis = { version = "1.8.5", default-features = false, features = ["tokio-comp", "script"] }
+hmac = "0.13"
 
 [dev-dependencies]
 # Tests only: the relay ledger tests run a real control plane in-process.

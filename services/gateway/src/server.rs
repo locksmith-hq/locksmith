@@ -211,6 +211,23 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
         // GW-2: the shared gateway pins a granted secret with no binding on its first relay.
         first_use_pins: config.bindings.is_none(),
         internal_hosts: Arc::new(config.internal_hosts.clone()),
+        short_lived_backend: match &config.short_lived_store {
+            None => None,
+            Some(settings) => match crate::short_lived_redis::RedisTokens::new(settings) {
+                Ok(b) => {
+                    tracing::info!(
+                        store = %settings.host(),
+                        "short-lived credentials are kept in the shared store ({})",
+                        crate::short_lived_redis::ENV_URL
+                    );
+                    Some(Arc::new(b) as Arc<dyn crate::short_lived::TokenBackend>)
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "short-lived credential store could not be configured");
+                    return Err(StartFailed);
+                }
+            },
+        },
     };
     if !shared.internal_hosts.is_empty() {
         tracing::info!(

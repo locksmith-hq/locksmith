@@ -670,6 +670,12 @@ fn cors(web: &[HeaderValue]) -> CorsLayer {
             HeaderName::from_static("authorization"),
             HeaderName::from_static("x-locksmith-dev-org"),
             HeaderName::from_static("x-locksmith-org"),
+            // W3C trace context from the console, so a browser trace continues here
+            // (`telemetry::continue_trace` keeps only the trace id and `ls.session_id`).
+            HeaderName::from_static("traceparent"),
+            HeaderName::from_static("tracestate"),
+            HeaderName::from_static("baggage"),
+            HeaderName::from_static("sentry-trace"),
         ])
 }
 

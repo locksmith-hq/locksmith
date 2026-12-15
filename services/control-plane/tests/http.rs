@@ -168,6 +168,9 @@ async fn cors_preflight_allows_a_configured_web_origin() {
         .unwrap();
     assert!(headers.contains("authorization"), "{headers}");
     assert!(headers.contains("x-locksmith-org"), "{headers}");
+    for trace_header in ["traceparent", "tracestate", "baggage", "sentry-trace"] {
+        assert!(headers.contains(trace_header), "{headers}");
+    }
     assert!(h.get("access-control-allow-credentials").is_none());
     let bad = app()
         .oneshot(preflight("https://console.example.com.evil.example"))

@@ -34,6 +34,10 @@ toml_edit = "0.25.19"
 serde = { workspace = true }
 base64 = "0.23.0"
 ls-redact = { version = "0.1.1", path = "../ls-redact" }
+# `smith support-bundle`: a .tar.gz written on this machine (nothing is uploaded).
+tar = { version = "0.4.47", default-features = false }
+flate2 = "1.1.11"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
 # S4 task 3.1: remote mode against the gateway (state file, requests and redaction shared with
 # locksmith-mcp in ls-connector).
 ls-connector = { path = "../ls-connector" }

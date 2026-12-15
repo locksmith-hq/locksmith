@@ -46,6 +46,32 @@ describe("console client", () => {
     });
   });
 
+  it("sends diagnostics filters as query values and downloads an export under the server's file name", async () => {
+    const f = stub(
+      json({ items: [], held: 0, capacity: 10_000 }),
+      new Response('{"body":"a"}\n', {
+        status: 200,
+        headers: {
+          "content-type": "application/x-ndjson",
+          "content-disposition": 'attachment; filename="locksmith-logs-20261201T100000Z.ndjson"',
+        },
+      }),
+    );
+    const c = createClient("org", "http://x", () => "tok");
+    await c.listDiagnosticLogs({ limit: 50, filter: { level: ["warn", "critical"], q: "", flow: "secret.read" } });
+    const url = new URL(f.mock.calls[0]![0] as string);
+    expect(url.pathname).toBe("/v1/admin/diagnostics/logs");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ level: "warn,critical", flow: "secret.read", limit: "50" });
+    const file = await c.exportDiagnosticLogs("ndjson", { from: "2026-12-01T00:00:00Z" });
+    expect(file).toEqual({
+      name: "locksmith-logs-20261201T100000Z.ndjson",
+      type: "application/x-ndjson",
+      text: '{"body":"a"}\n',
+    });
+    const exportUrl = new URL(f.mock.calls[1]![0] as string);
+    expect(Object.fromEntries(exportUrl.searchParams)).toEqual({ from: "2026-12-01T00:00:00Z", format: "ndjson" });
+  });
+
   it("names the organization only on a signed-in request, and only when one is chosen", async () => {
     const headers = (f: ReturnType<typeof stub>) =>
       (f.mock.calls[0]![1] as RequestInit).headers as Record<string, string>;

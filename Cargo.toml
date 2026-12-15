@@ -36,3 +36,8 @@ ignore_without_reason = "warn"
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
+
+# Release builds keep line tables, so a panic or an error's backtrace names the file and line
+# (observability design, decision 8). Full debug info stays out of the binaries.
+[profile.release]
+debug = "line-tables-only"

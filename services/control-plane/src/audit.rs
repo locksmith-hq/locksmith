@@ -959,6 +959,46 @@ pub fn password_reset_done(user: Uuid, org_id: Uuid) -> Event {
     membership(kind::AUTH_PASSWORD_RESET_DONE, user, org_id, Attrs::new())
 }
 
+/// What a diagnostics export held, for its `diagnostics.logs_exported` event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogExport {
+    /// `ndjson`, `otlp_json` or `csv`.
+    pub format: Code,
+    /// The time range, Unix seconds.
+    pub from: i64,
+    pub to: i64,
+    pub records: i64,
+    pub bytes: i64,
+    /// Values the export's second redaction scan changed.
+    pub redacted: i64,
+}
+
+/// `diagnostics.logs_exported`: `actor` exported operational logs (never a log line, only the size and range).
+pub fn diagnostics_logs_exported(actor: Actor, org_id: Uuid, export: LogExport) -> Event {
+    admin(
+        kind::DIAGNOSTICS_LOGS_EXPORTED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .code(attr::FORMAT, export.format)
+            .int(attr::FROM_TIME, export.from)
+            .int(attr::TO_TIME, export.to)
+            .int(attr::RECORDS, export.records)
+            .int(attr::BYTES, export.bytes)
+            .int(attr::REDACTED, export.redacted),
+    )
+}
+
+/// `diagnostics.logs_viewed`: `actor` read operational logs (never a log line, only how many came back).
+pub fn diagnostics_logs_viewed(actor: Actor, org_id: Uuid, records: i64) -> Event {
+    admin(
+        kind::DIAGNOSTICS_LOGS_VIEWED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().int(attr::RECORDS, records),
+    )
+}
+
 /// `org.sign_in_rules_reset`: `locksmith sign-in-rules reset` turned every method back on and stopped requiring a
 /// code.
 pub fn org_sign_in_rules_reset(org_id: Uuid) -> Event {

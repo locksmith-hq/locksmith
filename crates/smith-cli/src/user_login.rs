@@ -29,6 +29,8 @@ use crate::Fail;
 const KEYSTORE_SERVICE: &str = "locksmith-cli";
 const ACCESS_KEY: &str = "user-access-token";
 const REFRESH_KEY: &str = "user-refresh-token";
+/// The Locksmith server the stored tokens were issued for (`--control-plane-url` at sign-in).
+const SERVER_KEY: &str = "user-server";
 /// The device-grant client of the bundled sign-in service's realm.
 const DEFAULT_CLIENT_ID: &str = "smith-cli";
 /// Largest `/config.json` read from the server.
@@ -48,6 +50,9 @@ fn usage(msg: &str) -> Fail {
 pub struct TokenSet {
     pub access: SecretString,
     pub refresh: Option<SecretString>,
+    /// The Locksmith server the tokens are for, when the sign-in named one. Only that server is
+    /// ever sent the access token.
+    pub server: Option<String>,
 }
 
 /// Where tokens persist. The real one is the OS keystore; tests use an in-memory store.
@@ -84,19 +89,41 @@ impl TokenStore for KeyringTokenStore {
                 .map_err(ks_err),
             None => delete_entry(REFRESH_KEY),
         };
-        if refresh.is_err() {
+        let saved = refresh.and_then(|()| match &tokens.server {
+            Some(s) => entry(SERVER_KEY)?.set_password(s).map_err(ks_err),
+            None => delete_entry(SERVER_KEY),
+        });
+        if saved.is_err() {
             // Never leave a partial set behind.
             let _ = delete_entry(ACCESS_KEY);
             let _ = delete_entry(REFRESH_KEY);
+            let _ = delete_entry(SERVER_KEY);
         }
-        refresh
+        saved
     }
+}
+
+/// The access token `smith login --user` stored, if any, and the server it was issued for
+/// (`smith support-bundle` reads that server's logs with it). Held only as a `SecretString`;
+/// never printed.
+pub fn stored_access_token() -> Result<Option<(SecretString, Option<String>)>, Fail> {
+    let read = |key| match entry(key)?.get_password() {
+        Ok(t) => Ok(Some(t)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(ks_err(e)),
+    };
+    let Some(token) = read(ACCESS_KEY)? else {
+        return Ok(None);
+    };
+    Ok(Some((SecretString::from(token), read(SERVER_KEY)?)))
 }
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub issuer: String,
     pub client_id: String,
+    /// The Locksmith server signed in to (`--control-plane-url`), stored with the tokens.
+    pub server: Option<String>,
 }
 
 impl Config {
@@ -243,6 +270,7 @@ pub fn sign_in(
         refresh: resp
             .refresh_token()
             .map(|r| SecretString::from(r.secret().clone())),
+        server: cfg.server.clone(),
     })
 }
 
@@ -294,9 +322,13 @@ fn config(
     client_id: Option<String>,
     control_plane: Option<String>,
 ) -> Result<Config, Fail> {
-    let issuer = match (issuer.filter(|s| !s.trim().is_empty()), control_plane) {
+    let server = control_plane
+        .filter(|s| !s.trim().is_empty())
+        .map(|cp| ls_connector::parse_endpoint(&cp))
+        .transpose()?;
+    let issuer = match (issuer.filter(|s| !s.trim().is_empty()), &server) {
         (Some(i), _) => i,
-        (None, Some(cp)) => issuer_from_server(&ls_connector::parse_endpoint(&cp)?)?,
+        (None, Some(cp)) => issuer_from_server(cp)?,
         (None, None) => {
             return Err(usage(
                 "give the Locksmith server's address with --control-plane-url (or LOCKSMITH_CONTROL_PLANE_URL), or the sign-in service with --issuer (or SMITH_OIDC_ISSUER)",
@@ -312,7 +344,11 @@ fn config(
     if client_id.trim().is_empty() {
         return Err(fail("client id must not be empty"));
     }
-    Ok(Config { issuer, client_id })
+    Ok(Config {
+        issuer,
+        client_id,
+        server,
+    })
 }
 
 pub fn run(
@@ -369,6 +405,7 @@ mod tests {
         Config {
             issuer: format!("{}/realms/locksmith", server.uri()),
             client_id: "smith-cli".into(),
+            server: None,
         }
     }
 
@@ -579,6 +616,7 @@ mod tests {
         let cfg = Config {
             issuer: format!("http://127.0.0.1:{port}/realms/locksmith"),
             client_id: "smith-cli".into(),
+            server: None,
         };
         let issuer = cfg.issuer.clone();
         let store = std::sync::Arc::new(Mem::default());

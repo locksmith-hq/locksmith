@@ -29,22 +29,16 @@ tower = { version = "0.5", features = ["util"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-tracing-log = "0.2.0"
 secrecy = "0.10"
 http = "1"
 # Constant-time comparison of the caller's service token.
 subtle = "2.6.1"
-opentelemetry = "0.33.1"
-opentelemetry_sdk = "0.33.1"
-tracing-opentelemetry = "0.34.0"
-opentelemetry-appender-tracing = "0.33.1"
-opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "logs"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 # The ledger's allow-listed event types (the core turns request strings into these).
 ls-envelope = { path = "../../crates/ls-envelope" }
-# The one bearer parser (case-insensitive scheme).
+# The one bearer parser (case-insensitive scheme) and the shared telemetry.
 ls-service = { path = "../../crates/ls-service" }
 base64 = "0.23"
 ls-crypto = { path = "../../crates/ls-crypto" }
@@ -59,7 +53,6 @@ ls-audit = { path = "../../crates/ls-audit", features = ["postgres"] }
 # the RDS CA bundle as sslrootcert. Locally the URL has no sslmode and nothing changes.
 sqlx-core = { version = "0.9.0", default-features = false, features = ["_rt-tokio", "_tls-rustls-aws-lc-rs", "uuid"] }
 sqlx-postgres = { version = "0.9.0", default-features = false, features = ["uuid"] }
-rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 # Key seeds are wiped on drop (same version the control plane uses).
 zeroize = "1.9.1"
 # Signs environment seal keys (t7 design decision 2); the same version ls-envelope verifies with.
@@ -70,7 +63,6 @@ der = "0.8"
 # Signs the external OIDC test tokens of the workload tests.
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 ls-pg-test = { path = "../../crates/ls-pg-test" }
-opentelemetry_sdk = { version = "0.33.1", features = ["testing"] }
 http-body-util = "0.1"
 wiremock = { workspace = true }
 # Sign test tokens with deterministic P-256 keys (already in the tree through jsonwebtoken).

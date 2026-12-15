@@ -18,6 +18,7 @@ mod announcements;
 pub(crate) mod audit;
 mod bindings;
 pub(crate) mod default_environments;
+pub mod diagnostics;
 mod entitlements;
 pub(crate) mod environments;
 pub mod extract;
@@ -245,6 +246,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(audit::list_events))
         .routes(routes!(audit::status))
         .routes(routes!(audit::ledger))
+        .routes(routes!(diagnostics::search))
+        .routes(routes!(diagnostics::export))
         .routes(routes!(bindings::list))
         .routes(routes!(bindings::put_snapshot))
         .routes(routes!(mcp::list_tools))

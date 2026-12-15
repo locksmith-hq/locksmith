@@ -644,6 +644,46 @@ export interface paths {
         patch: operations["change_access_grant"];
         trace?: never;
     };
+    "/v1/admin/diagnostics/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search recent log events. Needs diagnostics.export (owners and admins); self-hosted installs only.
+         * @description Newest first, from the in-memory ring of this API process (the last `LOCKSMITH_LOG_RING_SIZE` events it logged, 10,000 by default; the gateway and the core keep their own). Every value was redacted when it was logged. Reading is an audit-ledger event (`diagnostics.logs_viewed`), written at most once every ten minutes per caller and API process. A shared install answers 404.
+         */
+        get: operations["list_diagnostic_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/diagnostics/logs/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export recent log events as NDJSON, OTLP JSON or CSV. Needs diagnostics.export; written to the audit log.
+         * @description Oldest first, the events of this API process's ring that the filters find (see `GET /v1/admin/diagnostics/logs`). Each record is scanned for secrets a second time before it is sent. Every export is an audit-ledger event (`diagnostics.logs_exported`) with the caller, the time range, the format and the size. A shared install answers 404.
+         */
+        get: operations["export_diagnostic_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agent-profiles": {
         parameters: {
             query?: never;
@@ -4040,6 +4080,36 @@ export interface components {
         /** @description The workspace's list of environments for new projects, in the order they are created. */
         DefaultEnvironments: {
             items: components["schemas"]["DefaultEnvironment"][];
+        };
+        /** @description One log event, redacted, with OpenTelemetry's field names. */
+        DiagnosticLog: {
+            /** @description The event's fields and those of the spans around it, redacted. */
+            attributes: Record<string, never>;
+            body: string;
+            /** @description Its position in the ring (increasing; a restart starts again at 1). */
+            id: string;
+            /** @description `service.name`. */
+            service: string;
+            /**
+             * Format: int32
+             * @description OTel severity number (`CRITICAL` is 21, `FATAL`).
+             */
+            severity_number: number;
+            /** @description `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `CRITICAL`. */
+            severity_text: string;
+            span_id?: string | null;
+            /** @description RFC 3339, UTC. */
+            timestamp: string;
+            trace_id?: string | null;
+        };
+        /** @description One page of events, newest first. `next` is absent on the last page. */
+        DiagnosticLogPage: {
+            /** @description How many events it keeps at most (`LOCKSMITH_LOG_RING_SIZE`). */
+            capacity: number;
+            /** @description How many events this process's ring holds now, matching or not. */
+            held: number;
+            items: components["schemas"]["DiagnosticLog"][];
+            next?: string | null;
         };
         /**
          * @description `available` is false when the server has no mail transport configured; `delivery_failed` is
@@ -9618,6 +9688,176 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_diagnostic_logs: {
+        parameters: {
+            query?: {
+                /** @description RFC 3339; events at or after it. */
+                from?: string;
+                /** @description RFC 3339; events before it. */
+                to?: string;
+                /** @description Levels, comma-separated: `trace`, `debug`, `info`, `warn`, `error`, `critical`. */
+                level?: string;
+                /** @description The service that logged it (`service.name`), exactly. */
+                service?: string;
+                /** @description The critical flow (`critical_flow` attribute), exactly, e.g. `secret.read`. */
+                flow?: string;
+                /** @description The trace id, 32 hex digits. */
+                trace_id?: string;
+                /** @description The console session id (`session_id` attribute), exactly. */
+                session_id?: string;
+                /** @description Text to find, case-insensitive, in the message or any attribute value. At most 200 characters. */
+                q?: string;
+                /** @description Page size, 1 to 500 (default 100). */
+                limit?: number;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of log events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosticLogPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    export_diagnostic_logs: {
+        parameters: {
+            query?: {
+                /** @description RFC 3339; events at or after it. */
+                from?: string;
+                /** @description RFC 3339; events before it. */
+                to?: string;
+                /** @description Levels, comma-separated: `trace`, `debug`, `info`, `warn`, `error`, `critical`. */
+                level?: string;
+                /** @description The service that logged it (`service.name`), exactly. */
+                service?: string;
+                /** @description The critical flow (`critical_flow` attribute), exactly, e.g. `secret.read`. */
+                flow?: string;
+                /** @description The trace id, 32 hex digits. */
+                trace_id?: string;
+                /** @description The console session id (`session_id` attribute), exactly. */
+                session_id?: string;
+                /** @description Text to find, case-insensitive, in the message or any attribute value. At most 200 characters. */
+                q?: string;
+                /** @description `ndjson` (one JSON record per line, the default), `otlp-json` (an OTLP/JSON logs request) or `csv`. */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export, as an attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": string;
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

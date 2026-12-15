@@ -13,5 +13,7 @@ pub mod config;
 pub mod kms;
 pub mod seal_key_api;
 pub mod server;
-pub mod telemetry;
 pub mod workload_api;
+
+/// The shared telemetry (`ls-service`), re-exported for `main`.
+pub use ls_service::telemetry;

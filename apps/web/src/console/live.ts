@@ -17,6 +17,8 @@ import {
   type AuditEvent,
   type AuditFilter,
   type Client,
+  type DiagnosticExportFormat,
+  type DiagnosticLogFilter,
   type Connection,
   type IntegrationProvider,
   type KmsGrant,
@@ -1100,6 +1102,14 @@ export const remote = {
   async auditPage(filter: AuditFilter, cursor: string | null) {
     const page = await api!.listAuditEvents({ cursor, limit: 100, filter });
     return { events: page.items.map(toEvent), next: page.next ?? null };
+  },
+  /** One page of the server's recent log events (Diagnostics), newest first. */
+  async diagnosticLogs(filter: DiagnosticLogFilter, cursor: string | null, limit = 50) {
+    return api!.listDiagnosticLogs({ cursor, limit, filter });
+  },
+  /** The server's recent log events the filter finds, as a file to save; the server records the export. */
+  async exportDiagnosticLogs(format: DiagnosticExportFormat, filter: DiagnosticLogFilter) {
+    return api!.exportDiagnosticLogs(format, filter);
   },
   /** Appends the next page of older audit events to the list. */
   async olderEvents() {

@@ -34,6 +34,8 @@ url = "2"
 # IANA timezone names for the agent profile; the database is compiled in (no zoneinfo on Lambda).
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
+# The diagnostics export streams its body chunk by chunk.
+futures-util = { version = "0.3.34", default-features = false }
 uuid = { workspace = true, features = ["v4", "v5", "v7", "serde"] }
 http = "1"
 serde = { workspace = true }

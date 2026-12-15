@@ -12,6 +12,21 @@ docker compose ps
 docker compose logs locksmith
 ```
 
+## Your logs
+
+Logs stay on your install unless you send them somewhere. Every place they go gets the same redaction: no setting
+logs a secret value, and email and IP addresses are redacted too unless `LOCKSMITH_LOG_PERSONAL_DATA=1`.
+
+- **In the console:** owners and admins open **Administration > Diagnostics** to search the server's recent log
+  events and export them as JSON lines, OpenTelemetry JSON or CSV. Each export is recorded in Activity.
+- **In files:** set `LOCKSMITH_LOG_DIR=/data/logs` in `.env` for rotating files on the data volume, and
+  `LOCKSMITH_LOG_FORMAT=json` for JSON on stdout. See [Settings](settings.md#logs-and-telemetry).
+- **In your own tools:** set `OTEL_EXPORTER_OTLP_ENDPOINT` to your OpenTelemetry collector, or start the bundled one
+  with `docker compose --profile observability up -d` and set it to `http://lgtm:4318`.
+- **For a support request:** `smith support-bundle --server https://locksmith.example.com` writes a `.tar.gz` with
+  recent logs, the `smith doctor` report, versions and settings with every secret removed. Nothing is uploaded: look
+  through it, then send it yourself.
+
 ## The setup link is lost
 
 While nobody has signed in, every start of the server prints a new setup link, and the old one stops working.

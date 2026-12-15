@@ -161,4 +161,6 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(|| async { StatusCode::OK }))
         .merge(internal)
         .with_state(state)
+        // Continues the caller's W3C trace (the control plane forwards `traceparent`).
+        .layer(middleware::from_fn(ls_service::telemetry::trace_requests))
 }

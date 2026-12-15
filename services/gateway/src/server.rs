@@ -35,9 +35,9 @@ pub struct StartFailed;
 pub fn env_filter() -> EnvFilter {
     // rmcp logs whole tool results at debug; capped so a short-lived credential never reaches a
     // log line whatever `RUST_LOG` says (m1-remote-mcp task 3.3).
-    crate::mcp_endpoint::cap_rmcp_logs(
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-    )
+    // The stdout filter: `LOCKSMITH_LOG`, else `RUST_LOG`, else `info`. The same cap applies to
+    // every other sink's filter (`Options::cap_filter`).
+    crate::mcp_endpoint::cap_rmcp_logs(telemetry::stdout_filter())
 }
 
 /// A built gateway with its listener bound, not yet serving.
@@ -62,9 +62,12 @@ impl Prepared {
     ) -> std::io::Result<()> {
         // Every request notes its caller's address and User-Agent for the Agents page (shown to
         // admins only); the socket address is what tells a proxied request from a direct one.
+        // The server span of each request, continuing the caller's W3C trace (`smith` and the SDKs
+        // send `traceparent`), outermost so everything below runs inside it.
         let router = self
             .router
-            .layer(axum::middleware::from_fn(crate::client_meta::capture));
+            .layer(axum::middleware::from_fn(crate::client_meta::capture))
+            .layer(axum::middleware::from_fn(telemetry::trace_requests));
         let served = axum::serve(
             self.listener,
             router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
@@ -364,6 +367,7 @@ pub async fn run_with_lookup(lookup: impl Fn(&str) -> Option<String>) -> ExitCod
         std::io::stdout,
         &telemetry::Options {
             service_name: SERVICE_NAME,
+            cap_filter: crate::mcp_endpoint::cap_rmcp_logs,
             ..telemetry::Options::default()
         },
     ) {

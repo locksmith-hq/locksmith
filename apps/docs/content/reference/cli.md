@@ -21,6 +21,7 @@ nav: smith CLI
 |---|---|
 | `smith init` | Set up this repository: binding, `.env` import, `.gitignore`, pre-commit scanner, agent hooks. `--dry-run` prints the plan, `--yes` applies it without asking, `--binding-only` writes only `.locksmith.toml`. |
 | `smith doctor` | Check that Locksmith is healthy on this machine. |
+| `smith support-bundle` | Write a `.tar.gz` on this machine for a support request: recent logs (`--server <url>` reads them through the export API as an owner or admin signed in to that same server with `smith login --user --control-plane-url <url>`; the stored sign-in is never sent to any other address; `--log-dir` reads the server's log files), the `smith doctor` report, versions, and settings (`--env-file` adds a `.env`) with every secret removed. `--since 24h` sets how far back logs go. A `manifest.json` lists every file and how many values the bundle's own scan redacted. Nothing is uploaded: look through it, then send it yourself. |
 | `smith daemon` | Manage the background daemon, `locksmithd` (for example start it at login). |
 | `smith completions <shell>` | Print a shell completion script. |
 | `smith self update` | Install the latest verified release (`--check` only checks). |

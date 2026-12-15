@@ -384,6 +384,14 @@ pub mod kind {
     /// (`stream_id`, `host`). A paused one resumes from where it stopped.
     pub const AUDIT_STREAM_PAUSED: Code = Code::new("audit_stream.paused");
     pub const AUDIT_STREAM_RECOVERED: Code = Code::new("audit_stream.recovered");
+    /// Diagnostics: an owner or admin exported operational logs from the Diagnostics page or the export API.
+    /// Targets the org and records `format`, the time range (`from_time` and `to_time`, Unix seconds), `records`,
+    /// `bytes` and `redacted` (values the export's second redaction scan changed). Never a log line.
+    pub const DIAGNOSTICS_LOGS_EXPORTED: Code = Code::new("diagnostics.logs_exported");
+    /// Diagnostics: an owner or admin read operational logs on the Diagnostics page or through the search API.
+    /// Targets the org and records `records` (events in the first page read). Written at most once every ten
+    /// minutes per person and API process, so paging through the logs is one event. Never a log line.
+    pub const DIAGNOSTICS_LOGS_VIEWED: Code = Code::new("diagnostics.logs_viewed");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -527,6 +535,8 @@ pub mod kind {
         AUDIT_STREAM_FAILING,
         AUDIT_STREAM_PAUSED,
         AUDIT_STREAM_RECOVERED,
+        DIAGNOSTICS_LOGS_EXPORTED,
+        DIAGNOSTICS_LOGS_VIEWED,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -710,6 +720,14 @@ pub mod attr {
     /// The first and last ledger `seq` a streamed batch held, as integers.
     pub const FROM_SEQ: Code = Code::new("from_seq");
     pub const TO_SEQ: Code = Code::new("to_seq");
+    /// A diagnostics export: its format (`ndjson`, `otlp_json`, `csv`), the time range it covers as Unix
+    /// seconds, how many records and bytes it held, and how many values its second redaction scan changed.
+    pub const FORMAT: Code = Code::new("format");
+    pub const FROM_TIME: Code = Code::new("from_time");
+    pub const TO_TIME: Code = Code::new("to_time");
+    pub const RECORDS: Code = Code::new("records");
+    pub const BYTES: Code = Code::new("bytes");
+    pub const REDACTED: Code = Code::new("redacted");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -792,6 +810,12 @@ pub mod attr {
         STREAM_ID,
         FROM_SEQ,
         TO_SEQ,
+        FORMAT,
+        FROM_TIME,
+        TO_TIME,
+        RECORDS,
+        BYTES,
+        REDACTED,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

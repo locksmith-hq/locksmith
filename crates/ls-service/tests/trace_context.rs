@@ -163,6 +163,36 @@ async fn requests_continue_the_callers_trace_and_metrics_export() {
     assert!(!fresh.parent_span_is_remote);
     assert_eq!(attr(fresh, "session_id"), None);
 
+    // The log line inside the request carries the session id, so logs are found by session.
+    let emitted = logs.get_emitted_logs().unwrap();
+    let handled: Vec<_> = emitted
+        .iter()
+        .filter(|l| format!("{:?}", l.record.body()).contains("handled"))
+        .collect();
+    assert_eq!(handled.len(), 2, "{emitted:#?}");
+    let sessions: Vec<Option<String>> = handled
+        .iter()
+        .map(|l| {
+            l.record
+                .attributes_iter()
+                .find(|(k, _)| k.as_str() == "session_id")
+                .map(|(_, v)| format!("{v:?}"))
+        })
+        .collect();
+    assert_eq!(
+        sessions
+            .iter()
+            .filter(|s| s.as_deref().is_some_and(|v| v.contains(session)))
+            .count(),
+        1,
+        "{sessions:?}"
+    );
+    assert_eq!(
+        sessions.iter().filter(|s| s.is_none()).count(),
+        1,
+        "{sessions:?}"
+    );
+
     // Nothing else the caller sent reaches our telemetry.
     let exported = format!("{finished:?}\n{:?}", logs.get_emitted_logs().unwrap());
     for foreign in ["alice", "vendor=opaque", "not-a-uuid"] {

@@ -26,6 +26,8 @@ use tracing::{Event, Level};
 use tracing_subscriber::field::{MakeVisitor, VisitFmt, VisitOutput};
 use tracing_subscriber::fmt::format::Writer;
 
+use super::propagation::SESSION_FIELD;
+use super::record::SpanFields;
 use super::redact::{REDACTED, Redactor};
 
 /// The field that marks an `ERROR` event as critical. Only critical-flow failures set it (the
@@ -194,6 +196,7 @@ impl<P: LogProcessor> RedactingLogProcessor<P> {
 
 impl<P: LogProcessor> LogProcessor for RedactingLogProcessor<P> {
     fn emit(&self, data: &mut SdkLogRecord, instrumentation: &InstrumentationScope) {
+        add_request_context(data);
         redact_log_record(&self.redactor, &self.blank, data);
         self.inner.emit(data, instrumentation);
     }
@@ -213,6 +216,34 @@ impl<P: LogProcessor> LogProcessor for RedactingLogProcessor<P> {
     fn set_resource(&mut self, resource: &Resource) {
         self.inner.set_resource(resource);
     }
+}
+
+/// Request fields copied from the enclosing spans onto each log record (when the event has no
+/// field of that name itself), so a session's or an organization's log lines can be found by
+/// those fields directly, not only through their traces.
+const REQUEST_CONTEXT_FIELDS: [&str; 2] = [SESSION_FIELD, "org.id"];
+
+fn add_request_context(record: &mut SdkLogRecord) {
+    use tracing_subscriber::registry::{LookupSpan as _, Registry};
+    // The bridge emits inside the event's dispatch, so the current span is the event's parent.
+    tracing::Span::current().with_subscriber(|(id, dispatch)| {
+        let Some(span) = dispatch.downcast_ref::<Registry>().and_then(|r| r.span(id)) else {
+            return;
+        };
+        for name in REQUEST_CONTEXT_FIELDS {
+            if record.attributes_iter().any(|(k, _)| k.as_str() == name) {
+                continue;
+            }
+            let value = span.scope().find_map(|s| {
+                s.extensions()
+                    .get::<SpanFields>()
+                    .and_then(|f| f.str(name).map(str::to_owned))
+            });
+            if let Some(v) = value {
+                record.add_attribute(Key::from_static_str(name), AnyValue::from(v));
+            }
+        }
+    });
 }
 
 fn redact_value(r: &Redactor, name: Option<&str>, value: &Value) -> Option<Value> {

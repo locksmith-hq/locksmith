@@ -62,9 +62,12 @@ impl Prepared {
     ) -> std::io::Result<()> {
         // Every request notes its caller's address and User-Agent for the Agents page (shown to
         // admins only); the socket address is what tells a proxied request from a direct one.
+        // The server span of each request, continuing the caller's W3C trace (`smith` and the SDKs
+        // send `traceparent`), outermost so everything below runs inside it.
         let router = self
             .router
-            .layer(axum::middleware::from_fn(crate::client_meta::capture));
+            .layer(axum::middleware::from_fn(crate::client_meta::capture))
+            .layer(axum::middleware::from_fn(telemetry::trace_requests));
         let served = axum::serve(
             self.listener,
             router.into_make_service_with_connect_info::<std::net::SocketAddr>(),

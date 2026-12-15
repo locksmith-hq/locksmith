@@ -335,7 +335,28 @@ export const settings = [
     name: "OTEL_EXPORTER_OTLP_ENDPOINT",
     group: "server",
     default: "unset: no export",
-    meaning: "An OpenTelemetry collector to send traces to. The gateway reads it too.",
+    meaning:
+      "An OpenTelemetry collector to send traces, logs and metrics to. The gateway reads it too. Every exported value passes the same redaction as the logs.",
+  },
+  {
+    name: "LOCKSMITH_ENVIRONMENT",
+    group: "server",
+    default: "`development`",
+    meaning:
+      "The environment name on exported telemetry (`deployment.environment`), for example `production`. The gateway reads it too.",
+  },
+  {
+    name: "LOCKSMITH_EDITION",
+    group: "server",
+    default: "`free`",
+    meaning: "The edition name on exported telemetry (`locksmith.edition`). The gateway reads it too.",
+  },
+  {
+    name: "LOCKSMITH_LOG_REDACT_FIELDS",
+    group: "server",
+    default: "unset: built-in rules only",
+    meaning:
+      "More redaction for logs and telemetry, comma-separated: a name (any field whose name contains it is replaced with `[REDACTED]`) or `re:` and a regular expression (its matches are replaced in every message and value). It only adds to the built-in rules, which always redact passwords, tokens, keys and other secret values. The gateway reads it too.",
   },
   {
     name: "LOCKSMITH_UPDATE_CHECK",

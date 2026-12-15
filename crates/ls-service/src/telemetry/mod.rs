@@ -1,4 +1,5 @@
-//! Telemetry (design decision 12): `tracing` spans and logs exported over OTLP HTTP/protobuf.
+//! Telemetry (design decision 12, and the observability design): `tracing` spans and logs, and
+//! OTel metrics, exported over OTLP HTTP/protobuf.
 //!
 //! Export is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. It can never fail or slow a
 //! request: the batch processors queue on bounded channels, drop on overflow and export from
@@ -8,20 +9,51 @@
 //! text is never printed: HTTP client errors can embed the request URL, and the endpoint may
 //! carry credentials (userinfo or a query token).
 //!
-//! Only method, route template, status code and org id are recorded on spans. Headers and
-//! bodies are never read here.
+//! Every event and span passes the redaction stage ([`stage`], rules in [`redact`]) before any
+//! sink: the console, the OTLP log processor and the OTLP span exporter. Deny-listed fields
+//! become `[REDACTED]` and secret shapes are cut out of every message and value, at every level.
+//!
+//! The critical level is an `ERROR` event with `critical = true` ([`crate::critical!`]): the
+//! console prints it as `CRITICAL`, and it is exported with OTel severity `FATAL` (21) and the
+//! text `CRITICAL`.
+//!
+//! The resource carries `service.name`, `service.version`, `deployment.environment`
+//! ([`ENVIRONMENT_ENV`], default `development`), `cloud.region` (`AWS_REGION`, when set) and
+//! `locksmith.edition` ([`EDITION_ENV`], default `free`); `OTEL_RESOURCE_ATTRIBUTES` overrides
+//! any of them except `service.name`.
+//!
+//! Traces continue the W3C `traceparent` of incoming requests ([`propagation`]) and are always
+//! sampled: the caller's sampled flag is ignored, so a client cannot make us store more.
+//!
+//! Metrics go through the global meter ([`meter`]). Labels must stay low-cardinality: route
+//! templates, status classes, flow ids and outcomes, never ids, users or paths.
+//!
+//! Only method, route template, status code, org id and session id are recorded on request spans.
+//! Headers and bodies are never read here (apart from `traceparent` and `baggage`).
 
-use std::sync::Mutex;
+pub mod propagation;
+pub mod redact;
+pub mod stage;
+
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use opentelemetry::KeyValue;
+use opentelemetry::metrics::Meter;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
-use opentelemetry_otlp::{LogExporter, Protocol, SpanExporter, WithExportConfig};
+use opentelemetry_otlp::{LogExporter, MetricExporter, Protocol, SpanExporter, WithExportConfig};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::logs::{
     BatchConfigBuilder as LogBatchConfig, BatchLogProcessor, SdkLoggerProvider,
 };
-use opentelemetry_sdk::trace::{BatchConfigBuilder, BatchSpanProcessor, SdkTracerProvider};
+use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
+use opentelemetry_sdk::resource::{
+    EnvResourceDetector, SdkProvidedResourceDetector, TelemetryResourceDetector,
+};
+use opentelemetry_sdk::trace::{
+    BatchConfigBuilder, BatchSpanProcessor, Sampler, SdkTracerProvider,
+};
 use tracing::{Event, Level, Metadata, Subscriber};
 use tracing_log::NormalizeEvent;
 use tracing_subscriber::filter::EnvFilter;
@@ -33,6 +65,10 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Layer, Registry};
 
+pub use propagation::{continue_trace, inject_headers, trace_requests};
+pub use redact::{REDACTED, Redactor};
+pub use stage::{CRITICAL_FIELD, CRITICAL_TEXT, is_critical};
+
 /// The control plane's OTel `service.name` (the default in [`Options`]).
 pub const SERVICE_NAME: &str = "locksmith-api";
 
@@ -43,6 +79,22 @@ pub const INTERNAL_LOG_INTERVAL: Duration = Duration::from_secs(60);
 /// are dropped because they can contain the endpoint URL.
 pub const EXPORT_FAILURE_MESSAGE: &str = "OTLP export failed (details withheld)";
 
+/// The deployment environment (`production`, `staging`, ...), exported as
+/// `deployment.environment`.
+pub const ENVIRONMENT_ENV: &str = "LOCKSMITH_ENVIRONMENT";
+
+/// The edition (`free`, `enterprise`, `cloud`), exported as `locksmith.edition`.
+pub const EDITION_ENV: &str = "LOCKSMITH_EDITION";
+
+/// The name of the global meter [`meter`] returns.
+pub const METER_NAME: &str = "locksmith";
+
+/// The meter for Locksmith's own metrics (critical-flow counters, for one). A no-op until
+/// [`init`] installs an exporter, so recording is always safe.
+pub fn meter() -> Meter {
+    opentelemetry::global::meter(METER_NAME)
+}
+
 /// Tunables; the defaults are what the service runs with.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -50,8 +102,13 @@ pub struct Options {
     pub export_interval: Duration,
     /// Per-export HTTP timeout, so a black-holed endpoint cannot stall the exporter thread.
     pub export_timeout: Duration,
+    /// How often metrics are collected and exported.
+    pub metric_interval: Duration,
     /// OTel `service.name` and tracer name ([`SERVICE_NAME`] for the control plane).
     pub service_name: &'static str,
+    /// Extra redaction rules in the [`redact::EXTRA_ENV`] format; they only add to the
+    /// built-in ones. Defaults to that variable's value.
+    pub extra_redaction: String,
 }
 
 impl Default for Options {
@@ -59,7 +116,9 @@ impl Default for Options {
         Self {
             export_interval: Duration::from_secs(5),
             export_timeout: Duration::from_secs(3),
+            metric_interval: Duration::from_secs(60),
             service_name: SERVICE_NAME,
+            extra_redaction: std::env::var(redact::EXTRA_ENV).unwrap_or_default(),
         }
     }
 }
@@ -86,6 +145,7 @@ impl std::error::Error for TelemetryError {}
 pub struct Telemetry {
     traces: Option<SdkTracerProvider>,
     logs: Option<SdkLoggerProvider>,
+    metrics: Option<SdkMeterProvider>,
 }
 
 impl Telemetry {
@@ -102,6 +162,9 @@ impl Telemetry {
         if let Some(l) = &self.logs {
             let _ = l.force_flush();
         }
+        if let Some(m) = &self.metrics {
+            let _ = m.force_flush();
+        }
     }
 
     /// Flush and stop the exporters. Blocking (bounded by the export timeout); run it off the
@@ -113,12 +176,16 @@ impl Telemetry {
         if let Some(l) = self.logs {
             let _ = l.shutdown();
         }
+        if let Some(m) = self.metrics {
+            let _ = m.shutdown();
+        }
     }
 }
 
 struct Providers {
     traces: SdkTracerProvider,
     logs: SdkLoggerProvider,
+    metrics: Option<SdkMeterProvider>,
 }
 
 /// `{base}/v1/{signal}`, keeping any query string after the path.
@@ -139,6 +206,7 @@ fn signal_url(base: &str, signal: &str) -> String {
 fn build_otlp_providers(
     base: &str,
     opts: &Options,
+    redactor: &Arc<Redactor>,
 ) -> Result<Providers, Box<dyn std::error::Error>> {
     let span_exporter = SpanExporter::builder()
         .with_http()
@@ -152,31 +220,82 @@ fn build_otlp_providers(
         .with_endpoint(signal_url(base, "logs"))
         .with_timeout(opts.export_timeout)
         .build()?;
-    Ok(build_providers(span_exporter, log_exporter, opts))
+    let metric_exporter = MetricExporter::builder()
+        .with_http()
+        .with_protocol(Protocol::HttpBinary)
+        .with_endpoint(signal_url(base, "metrics"))
+        .with_timeout(opts.export_timeout)
+        .build()?;
+    let mut providers = build_providers(span_exporter, log_exporter, opts, redactor);
+    providers.metrics = Some(build_meter_provider(metric_exporter, opts));
+    Ok(providers)
 }
 
-fn build_providers<S, L>(span_exporter: S, log_exporter: L, opts: &Options) -> Providers
+/// The resource of every signal: see the module docs. `lookup` reads the environment.
+fn resource(service_name: &'static str, lookup: impl Fn(&str) -> Option<String>) -> Resource {
+    let setting = |key: &str| {
+        lookup(key)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let mut ours = vec![
+        KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
+        KeyValue::new(
+            "deployment.environment",
+            setting(ENVIRONMENT_ENV).unwrap_or_else(|| "development".to_owned()),
+        ),
+        KeyValue::new(
+            "locksmith.edition",
+            setting(EDITION_ENV).unwrap_or_else(|| "free".to_owned()),
+        ),
+    ];
+    if let Some(region) = setting("AWS_REGION") {
+        ours.push(KeyValue::new("cloud.region", region));
+    }
+    Resource::builder_empty()
+        .with_detectors(&[
+            Box::new(SdkProvidedResourceDetector),
+            Box::new(TelemetryResourceDetector),
+        ])
+        .with_attributes(ours)
+        // `OTEL_RESOURCE_ATTRIBUTES` wins over our defaults...
+        .with_detector(Box::new(EnvResourceDetector::new()))
+        // ...but not over the service's own name.
+        .with_service_name(service_name)
+        .build()
+}
+
+fn build_providers<S, L>(
+    span_exporter: S,
+    log_exporter: L,
+    opts: &Options,
+    redactor: &Arc<Redactor>,
+) -> Providers
 where
     S: opentelemetry_sdk::trace::SpanExporter + 'static,
     L: opentelemetry_sdk::logs::LogExporter + 'static,
 {
-    let resource = Resource::builder()
-        .with_service_name(opts.service_name)
-        .build();
+    let resource = resource(opts.service_name, |k| std::env::var(k).ok());
 
-    let span_processor = BatchSpanProcessor::builder(span_exporter)
-        .with_batch_config(
-            BatchConfigBuilder::default()
-                .with_scheduled_delay(opts.export_interval)
-                .build(),
-        )
-        .build();
+    let span_processor = BatchSpanProcessor::builder(stage::RedactingSpanExporter::new(
+        span_exporter,
+        Arc::clone(redactor),
+    ))
+    .with_batch_config(
+        BatchConfigBuilder::default()
+            .with_scheduled_delay(opts.export_interval)
+            .build(),
+    )
+    .build();
     let traces = SdkTracerProvider::builder()
         .with_resource(resource.clone())
+        // Root sampling for every span, remote parent or not: the caller's sampled flag is
+        // ignored, so a client can neither force nor suppress what we store.
+        .with_sampler(Sampler::AlwaysOn)
         .with_span_processor(span_processor)
         .build();
 
-    let log_processor = BatchLogProcessor::builder(log_exporter)
+    let batch = BatchLogProcessor::builder(log_exporter)
         .with_batch_config(
             LogBatchConfig::default()
                 .with_scheduled_delay(opts.export_interval)
@@ -185,10 +304,30 @@ where
         .build();
     let logs = SdkLoggerProvider::builder()
         .with_resource(resource)
-        .with_log_processor(log_processor)
+        .with_log_processor(stage::RedactingLogProcessor::new(
+            batch,
+            Arc::clone(redactor),
+        ))
         .build();
 
-    Providers { traces, logs }
+    Providers {
+        traces,
+        logs,
+        metrics: None,
+    }
+}
+
+fn build_meter_provider<M>(exporter: M, opts: &Options) -> SdkMeterProvider
+where
+    M: opentelemetry_sdk::metrics::exporter::PushMetricExporter + 'static,
+{
+    let reader = PeriodicReader::builder(exporter)
+        .with_interval(opts.metric_interval)
+        .build();
+    SdkMeterProvider::builder()
+        .with_resource(resource(opts.service_name, |k| std::env::var(k).ok()))
+        .with_reader(reader)
+        .build()
 }
 
 /// Targets whose events describe the exporter machinery itself. OTel's `otel_*!` macros use
@@ -281,11 +420,12 @@ impl<S: Subscriber> Filter<S> for InternalLogLimiter {
     }
 }
 
-/// Console format: ordinary events use the default format; exporter-internal events print
-/// only a timestamp, their level and [`EXPORT_FAILURE_MESSAGE`].
-struct RedactInternal<F>(F);
+/// Console format: ordinary events use the wrapped format; critical events show the level
+/// `CRITICAL`; exporter-internal events print only a timestamp, their level and
+/// [`EXPORT_FAILURE_MESSAGE`].
+struct ConsoleFormat<F>(F);
 
-impl<S, N, F> FormatEvent<S, N> for RedactInternal<F>
+impl<S, N, F> FormatEvent<S, N> for ConsoleFormat<F>
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
     N: for<'a> FormatFields<'a> + 'static,
@@ -298,15 +438,22 @@ where
         event: &Event<'_>,
     ) -> std::fmt::Result {
         let meta = event.metadata();
-        if !is_internal_event(event) {
+        if is_internal_event(event) {
+            SystemTime.format_time(&mut writer)?;
+            return writeln!(
+                writer,
+                " {:>5} telemetry: {EXPORT_FAILURE_MESSAGE}",
+                meta.level()
+            );
+        }
+        if !is_critical(event) {
             return self.0.format_event(ctx, writer, event);
         }
-        SystemTime.format_time(&mut writer)?;
-        writeln!(
-            writer,
-            " {:>5} telemetry: {EXPORT_FAILURE_MESSAGE}",
-            meta.level()
-        )
+        // Formatted without colour, then the level word swapped: the timestamp comes first and
+        // never contains it.
+        let mut line = String::new();
+        self.0.format_event(ctx, Writer::new(&mut line), event)?;
+        writer.write_str(&line.replacen("ERROR", CRITICAL_TEXT, 1))
     }
 }
 
@@ -326,7 +473,9 @@ where
     // unification), so a process-wide provider must exist before any client is built.
     // Err means one is already installed, which is fine.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let built = endpoint.map(|e| build_otlp_providers(e, opts));
+    let (redactor, invalid) = Redactor::with_extra(&opts.extra_redaction);
+    let redactor = Arc::new(redactor);
+    let built = endpoint.map(|e| build_otlp_providers(e, opts, &redactor));
     let (providers, build_failed) = match built {
         Some(Ok(p)) => (Some(p), false),
         Some(Err(_)) => (None, true),
@@ -334,15 +483,20 @@ where
     };
     install(
         providers,
-        build_failed,
+        Setup {
+            build_failed,
+            invalid_redaction: invalid.len(),
+            redactor,
+        },
         env_filter,
         writer,
         opts.service_name,
     )
 }
 
-/// Like [`init`], but exporting to the given exporters instead of OTLP HTTP (for tests). The
-/// resource, batching and filtering are the same as in production.
+/// Like [`init`], but exporting spans and logs to the given exporters instead of OTLP HTTP, and
+/// no metrics (for tests). The resource, redaction, batching and filtering are the same as in
+/// production.
 pub fn init_with_exporters<S, L, W>(
     span_exporter: S,
     log_exporter: L,
@@ -355,19 +509,110 @@ where
     L: opentelemetry_sdk::logs::LogExporter + 'static,
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
-    let providers = build_providers(span_exporter, log_exporter, opts);
+    install_exporters(
+        span_exporter,
+        log_exporter,
+        None::<NoMetrics>,
+        env_filter,
+        writer,
+        opts,
+    )
+}
+
+/// Like [`init_with_exporters`], with metrics exported to `metric_exporter` too.
+pub fn init_with_all_exporters<S, L, M, W>(
+    span_exporter: S,
+    log_exporter: L,
+    metric_exporter: M,
+    env_filter: EnvFilter,
+    writer: W,
+    opts: &Options,
+) -> Result<Telemetry, TelemetryError>
+where
+    S: opentelemetry_sdk::trace::SpanExporter + 'static,
+    L: opentelemetry_sdk::logs::LogExporter + 'static,
+    M: opentelemetry_sdk::metrics::exporter::PushMetricExporter + 'static,
+    W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
+{
+    install_exporters(
+        span_exporter,
+        log_exporter,
+        Some(metric_exporter),
+        env_filter,
+        writer,
+        opts,
+    )
+}
+
+/// Stands in for "no metric exporter" in [`init_with_exporters`]; never built.
+enum NoMetrics {}
+
+impl opentelemetry_sdk::metrics::exporter::PushMetricExporter for NoMetrics {
+    async fn export(
+        &self,
+        _metrics: &opentelemetry_sdk::metrics::data::ResourceMetrics,
+    ) -> opentelemetry_sdk::error::OTelSdkResult {
+        match *self {}
+    }
+    fn force_flush(&self) -> opentelemetry_sdk::error::OTelSdkResult {
+        match *self {}
+    }
+    fn shutdown_with_timeout(&self, _timeout: Duration) -> opentelemetry_sdk::error::OTelSdkResult {
+        match *self {}
+    }
+    fn temporality(&self) -> opentelemetry_sdk::metrics::Temporality {
+        match *self {}
+    }
+}
+
+impl std::fmt::Debug for NoMetrics {
+    fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {}
+    }
+}
+
+fn install_exporters<S, L, M, W>(
+    span_exporter: S,
+    log_exporter: L,
+    metric_exporter: Option<M>,
+    env_filter: EnvFilter,
+    writer: W,
+    opts: &Options,
+) -> Result<Telemetry, TelemetryError>
+where
+    S: opentelemetry_sdk::trace::SpanExporter + 'static,
+    L: opentelemetry_sdk::logs::LogExporter + 'static,
+    M: opentelemetry_sdk::metrics::exporter::PushMetricExporter + 'static,
+    W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
+{
+    let (redactor, invalid) = Redactor::with_extra(&opts.extra_redaction);
+    let redactor = Arc::new(redactor);
+    let mut providers = build_providers(span_exporter, log_exporter, opts, &redactor);
+    providers.metrics = metric_exporter.map(|m| build_meter_provider(m, opts));
     install(
         Some(providers),
-        false,
+        Setup {
+            build_failed: false,
+            invalid_redaction: invalid.len(),
+            redactor,
+        },
         env_filter,
         writer,
         opts.service_name,
     )
 }
 
+/// What [`install`] needs besides the providers.
+struct Setup {
+    build_failed: bool,
+    /// How many extra redaction entries could not be used.
+    invalid_redaction: usize,
+    redactor: Arc<Redactor>,
+}
+
 fn install<W>(
     providers: Option<Providers>,
-    build_failed: bool,
+    setup: Setup,
     env_filter: EnvFilter,
     writer: W,
     service_name: &'static str,
@@ -391,7 +636,8 @@ where
                 // Colour codes only on a terminal: `docker compose logs` and log files get plain text.
                 .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
                 .with_writer(writer)
-                .event_format(RedactInternal(format::Format::default()))
+                .fmt_fields(stage::RedactingFields::new(Arc::clone(&setup.redactor)))
+                .event_format(ConsoleFormat(format::Format::default()))
                 .with_filter(InternalLogLimiter(RateLimiter::new(INTERNAL_LOG_INTERVAL))),
         )
         .with(trace_layer)
@@ -399,13 +645,28 @@ where
         .try_init()
         .map_err(|_| TelemetryError::SubscriberInstalled)?;
 
-    if build_failed {
+    // Incoming `traceparent` / `baggage` are read, and outgoing calls to our services write them.
+    opentelemetry::global::set_text_map_propagator(propagation::propagator());
+    if let Some(m) = providers.as_ref().and_then(|p| p.metrics.as_ref()) {
+        opentelemetry::global::set_meter_provider(m.clone());
+    }
+
+    if setup.build_failed {
         tracing::warn!("OTLP exporter could not be configured; telemetry export is disabled");
+    }
+    if setup.invalid_redaction > 0 {
+        // The entries themselves are not echoed: an operator may have pasted a value by mistake.
+        tracing::warn!(
+            entries = setup.invalid_redaction,
+            "some {} entries are not valid patterns and were skipped; the built-in redaction still applies",
+            redact::EXTRA_ENV
+        );
     }
     Ok(match providers {
         Some(p) => Telemetry {
             traces: Some(p.traces),
             logs: Some(p.logs),
+            metrics: p.metrics,
         },
         None => Telemetry::default(),
     })
@@ -440,6 +701,42 @@ mod tests {
         assert!(!is_internal("tower_http::trace::on_failure"));
         assert!(!is_internal("ls_control_plane::app"));
         assert!(!is_internal("opentelemetryish"));
+    }
+
+    #[test]
+    fn resource_has_version_environment_region_and_edition() {
+        let get = |r: &Resource, k: &str| {
+            r.get(&opentelemetry::Key::new(k.to_owned()))
+                .map(|v| v.as_str().into_owned())
+        };
+        let defaults = resource("locksmith-core", |_| None);
+        assert_eq!(
+            get(&defaults, "service.name").as_deref(),
+            Some("locksmith-core")
+        );
+        assert_eq!(
+            get(&defaults, "service.version").as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+        assert_eq!(
+            get(&defaults, "deployment.environment").as_deref(),
+            Some("development")
+        );
+        assert_eq!(get(&defaults, "locksmith.edition").as_deref(), Some("free"));
+        assert_eq!(get(&defaults, "cloud.region"), None);
+
+        let set = resource("locksmith-api", |k| match k {
+            ENVIRONMENT_ENV => Some("production".into()),
+            EDITION_ENV => Some("cloud".into()),
+            "AWS_REGION" => Some("us-east-1".into()),
+            _ => None,
+        });
+        assert_eq!(
+            get(&set, "deployment.environment").as_deref(),
+            Some("production")
+        );
+        assert_eq!(get(&set, "locksmith.edition").as_deref(), Some("cloud"));
+        assert_eq!(get(&set, "cloud.region").as_deref(), Some("us-east-1"));
     }
 
     #[test]

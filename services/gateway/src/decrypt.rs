@@ -212,6 +212,10 @@ impl ControlPlane {
             .client
             .request(method.clone(), url.clone())
             .header(ORG_HEADER, org.as_str());
+        // The control plane continues this trace (unsigned: not part of the SigV4 headers).
+        for (k, v) in ls_service::telemetry::inject_headers() {
+            req = req.header(k, v);
+        }
         let json = "application/json";
         if body.is_some() {
             req = req.header(reqwest::header::CONTENT_TYPE, json);

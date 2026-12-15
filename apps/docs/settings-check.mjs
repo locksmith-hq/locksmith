@@ -28,6 +28,12 @@ const SOURCES = [
 /** Variables read without an `ENV_` constant, with the text that proves the code still reads them. */
 const READ_ELSEWHERE = {
   RUST_LOG: ["services/control-plane/src/server.rs", "EnvFilter::try_from_default_env()"],
+  LOCKSMITH_ENVIRONMENT: ["crates/ls-service/src/telemetry/mod.rs", 'ENVIRONMENT_ENV: &str = "LOCKSMITH_ENVIRONMENT"'],
+  LOCKSMITH_EDITION: ["crates/ls-service/src/telemetry/mod.rs", 'EDITION_ENV: &str = "LOCKSMITH_EDITION"'],
+  LOCKSMITH_LOG_REDACT_FIELDS: [
+    "crates/ls-service/src/telemetry/redact.rs",
+    'EXTRA_ENV: &str = "LOCKSMITH_LOG_REDACT_FIELDS"',
+  ],
 };
 
 /** Variables only the Enterprise image reads. Its code is not in this repository, so the check takes them as read. */

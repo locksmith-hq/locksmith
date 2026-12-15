@@ -743,14 +743,16 @@ async fn readyz(State(state): State<AppState>) -> (axum::Extension<Probe>, Statu
 struct Probe;
 
 /// Server span named by route template (`GET /v1/projects/{id}`), never by the raw path.
-/// Records only method and route; status and org id are filled in later. No headers, no bodies.
+/// Records only method and route; status and org id are filled in later. No headers or bodies,
+/// apart from the W3C `traceparent` and `baggage` it continues (a valid `ls.session_id` becomes
+/// `session_id`).
 fn request_span(req: &Request) -> tracing::Span {
     let method = req.method().as_str();
     let route = req
         .extensions()
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str);
-    tracing::info_span!(
+    let span = tracing::info_span!(
         "http.request",
         otel.name = %format_args!("{method} {route}"),
         otel.kind = "server",
@@ -758,7 +760,10 @@ fn request_span(req: &Request) -> tracing::Span {
         http.route = route,
         http.response.status_code = tracing::field::Empty,
         org.id = tracing::field::Empty,
-    )
+        session_id = tracing::field::Empty,
+    );
+    ls_service::telemetry::continue_trace(&span, req.headers());
+    span
 }
 
 fn record_response<B>(res: &Response<B>, latency: Duration, span: &tracing::Span) {

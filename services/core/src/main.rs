@@ -25,7 +25,7 @@ async fn main() -> ExitCode {
         service_name: "locksmith-core",
         ..telemetry::Options::default()
     };
-    let _telemetry = match telemetry::init(
+    let telemetry = match telemetry::init(
         config.otlp_endpoint.as_deref(),
         env_filter(),
         std::io::stdout,
@@ -53,7 +53,10 @@ async fn main() -> ExitCode {
         }
     };
     tracing::info!(%bind, "core service listening");
-    if server::serve(listener, state).await.is_err() {
+    let served = server::serve(listener, state).await;
+    // Flush what is queued (blocking, bounded by the export timeout).
+    let _ = tokio::task::spawn_blocking(move || telemetry.shutdown()).await;
+    if served.is_err() {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS

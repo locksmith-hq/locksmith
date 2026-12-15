@@ -403,7 +403,14 @@ async function writeSealed(
   const verifyingKey = pinnedSealKey();
   const [{ sealValue }, key] = await Promise.all([loadSealer(), sealKey(pid, eid)]);
   try {
-    const sealed = await sealValue({ value, verifyingKey, key, environmentId: eid, secretRef, version });
+    const sealed = await sealValue({
+      value,
+      verifyingKey,
+      key,
+      environmentId: eid,
+      secretRef,
+      version,
+    });
     // A known service is detected here, on the plaintext, so the API learns only its id (GW-2).
     const service = detectService(value)?.id;
     const v = await api!.createSealedVersion(pid, eid, secretId, {
@@ -493,7 +500,11 @@ function toShare(s: Share): seed.Share {
       ? {
           secret: secret
             ? { project: secret.project, env: secret.env, name: secret.name }
-            : { project: "", env: "", name: s.secret_name ?? "A secret you cannot see" },
+            : {
+                project: "",
+                env: "",
+                name: s.secret_name ?? "A secret you cannot see",
+              },
           version: s.version,
         }
       : {}),
@@ -507,10 +518,20 @@ function toShare(s: Share): seed.Share {
 export async function openSharedLink(
   client: Client,
   key: string,
-): Promise<{ label: string; value: string; expires: number; viewsLeft: number }> {
+): Promise<{
+  label: string;
+  value: string;
+  expires: number;
+  viewsLeft: number;
+}> {
   const { openShare, shareLookup } = await loadSealer();
   const m = await client.openShare(await shareLookup(key));
-  return { label: m.label, value: await openShare(key, m), expires: secs(m.expires_at), viewsLeft: m.views_left };
+  return {
+    label: m.label,
+    value: await openShare(key, m),
+    expires: secs(m.expires_at),
+    viewsLeft: m.views_left,
+  };
 }
 
 /** The changes the console can make through the API, by the names the pages use. */
@@ -666,7 +687,10 @@ export const remote = {
     return api!.listAuditEvents({
       cursor,
       limit: 100,
-      filter: { ...filter, kind: ["mcp.upstream_call", "mcp.upstream_outcome"] },
+      filter: {
+        ...filter,
+        kind: ["mcp.upstream_call", "mcp.upstream_outcome"],
+      },
     });
   },
   /** The rules on any server that name a project, or the caller (as themself, a group of theirs or their agent). */
@@ -769,7 +793,10 @@ export const remote = {
         access: f.access.map((a) => {
           const [project, ...env] = a.split("/");
           return env.length
-            ? { projectId: id("project", project!), environmentId: id("env", a) }
+            ? {
+                projectId: id("project", project!),
+                environmentId: id("env", a),
+              }
             : { projectId: id("project", project!) };
         }),
       }),
@@ -858,7 +885,10 @@ export const remote = {
     return api!.listConnections(id("project", project));
   },
   createConnection(project: string, body: Omit<NewConnection, "project_id">): Promise<Connection> {
-    return api!.createConnection({ ...body, project_id: id("project", project) });
+    return api!.createConnection({
+      ...body,
+      project_id: id("project", project),
+    });
   },
   /** Save a connection's settings again: an owner's or admin's save lets its syncs reach the install's internal hosts. */
   updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection> {
@@ -905,7 +935,12 @@ export const remote = {
   async listKmsKeys(project?: string): Promise<(KmsKey & { project: string })[]> {
     const names = project ? [project] : [...ids.project.keys()];
     const lists = await Promise.allSettled(
-      names.map(async (name) => (await api!.listKmsKeys(id("project", name))).map((k) => ({ ...k, project: name }))),
+      names.map(async (name) =>
+        (await api!.listKmsKeys(id("project", name))).map((k) => ({
+          ...k,
+          project: name,
+        })),
+      ),
     );
     const refused = lists.find(
       (r): r is PromiseRejectedResult => r.status === "rejected" && (r.reason as { status?: number })?.status !== 403,
@@ -917,9 +952,20 @@ export const remote = {
   },
   async createKmsKey(
     project: string,
-    body: { name: string; description?: string; spec: string; rotation_days?: number | null },
+    body: {
+      name: string;
+      description?: string;
+      spec: string;
+      rotation_days?: number | null;
+    },
   ): Promise<KmsKey & { project: string }> {
-    return { ...(await api!.createKmsKey({ ...body, project_id: id("project", project) })), project };
+    return {
+      ...(await api!.createKmsKey({
+        ...body,
+        project_id: id("project", project),
+      })),
+      project,
+    };
   },
   getKmsKey(keyId: string): Promise<KmsKey> {
     return api!.getKmsKey(keyId);
@@ -941,10 +987,19 @@ export const remote = {
   },
   /** A key's grants, each with its agent's name as the console knows it. */
   async listKmsGrants(keyId: string): Promise<(KmsGrant & { agent: string })[]> {
-    return (await api!.listKmsGrants(keyId)).map((g) => ({ ...g, agent: agentNameOf(g.agent_id) }));
+    return (await api!.listKmsGrants(keyId)).map((g) => ({
+      ...g,
+      agent: agentNameOf(g.agent_id),
+    }));
   },
   async giveKmsGrant(keyId: string, agent: string, operations: string[]): Promise<KmsGrant & { agent: string }> {
-    return { ...(await api!.createKmsGrant(keyId, { agent_id: id("agent", agent), operations })), agent };
+    return {
+      ...(await api!.createKmsGrant(keyId, {
+        agent_id: id("agent", agent),
+        operations,
+      })),
+      agent,
+    };
   },
   async changeKmsGrant(keyId: string, grantId: string, operations: string[]): Promise<KmsGrant & { agent: string }> {
     const g = await api!.updateKmsGrant(keyId, grantId, { operations });
@@ -955,7 +1010,11 @@ export const remote = {
   },
   /** One page of the ledger's KMS events (keys, grants and every use), newest first, and where the next page starts. */
   async kmsEvents(cursor: string | null, kind: string[] = ["kms.*"]) {
-    const page = await api!.listAuditEvents({ cursor, limit: 100, filter: { kind } });
+    const page = await api!.listAuditEvents({
+      cursor,
+      limit: 100,
+      filter: { kind },
+    });
     return { events: page.items, next: page.next ?? null };
   },
   /** What the plan allows of the KMS and what the workspace uses this month. Null limits are unlimited. */
@@ -988,7 +1047,12 @@ export const remote = {
     const bind = newBindRef();
     const pasted = {
       bind_ref: bind,
-      ...(await sealShare({ value: input.value, link, orgRef: currentOrgRef, bindRef: bind })),
+      ...(await sealShare({
+        value: input.value,
+        link,
+        orgRef: currentOrgRef,
+        bindRef: bind,
+      })),
       // Made on a project's page: listed there.
       ...(input.project ? { project_id: id("project", input.project) } : {}),
     };
@@ -1000,7 +1064,12 @@ export const remote = {
    * version's data key to the link key made here. A production secret needs `confirmProduction`.
    */
   async shareSecret(
-    input: ShareInput & { secretId: string; project: string; env: string; confirmProduction: boolean },
+    input: ShareInput & {
+      secretId: string;
+      project: string;
+      env: string;
+      confirmProduction: boolean;
+    },
   ): Promise<{ share: seed.Share; link: string }> {
     const { newShareLink } = await loadSealer();
     const link = await newShareLink();
@@ -1064,7 +1133,11 @@ export const remote = {
   },
   /** One page of what the agent did in the session (its gateway events) matching `filter`, newest first. */
   async sessionActions(id: string, filter: AuditFilter, cursor: string | null) {
-    const page = await api!.listAuditEvents({ cursor, limit: 100, filter: { ...filter, session: [id] } });
+    const page = await api!.listAuditEvents({
+      cursor,
+      limit: 100,
+      filter: { ...filter, session: [id] },
+    });
     return { actions: page.items.map(toAction), next: page.next ?? null };
   },
   /** The agent sessions of the last day (live ones first on the page), as the gateway last reported them. */
@@ -1108,7 +1181,9 @@ export const remote = {
   },
   /** Gives a member production access on a project, then reads the list again. */
   async giveProductionAccess(project: string, email: string) {
-    await api!.giveProductionAccess(id("project", project), { user_id: id("member", email) });
+    await api!.giveProductionAccess(id("project", project), {
+      user_id: id("member", email),
+    });
     return remote.productionAccess(project);
   },
   async removeProductionAccess(project: string, accessId: string) {
@@ -1173,8 +1248,15 @@ export const remote = {
     const agentKeys = given.agent_grants.map((g) => {
       const agent = nameOf(ids.agent, g.agent_id) ?? g.agent_id;
       ids.grant.set(`${g.secret_id}|${agent}`, g.id);
-      grantKind.set(`${g.secret_id}|${agent}`, { mode: g.mode ?? "relay", scope: g.scope ?? null });
-      return { secret: g.secret_id, agent, expires: g.expires_at ? secs(g.expires_at) : null };
+      grantKind.set(`${g.secret_id}|${agent}`, {
+        mode: g.mode ?? "relay",
+        scope: g.scope ?? null,
+      });
+      return {
+        secret: g.secret_id,
+        agent,
+        expires: g.expires_at ? secs(g.expires_at) : null,
+      };
     });
     return {
       people: given.access_grants.map(toPersonGrant),
@@ -1235,6 +1317,10 @@ export const remote = {
     seed.holds.items = await api!.listHolds();
     return seed.holds.items;
   },
+  /** How long an MCP client's agent sign-in lasts here. */
+  agentSignIn: () => api!.getAgentSignIn(),
+  /** Picks the agent sign-in length in days (owners and admins); answers what the server keeps. */
+  setAgentSignIn: (days: number) => api!.setAgentSignIn(days),
   /** Marks one notification read, or all of them; the store follows once the API agreed. */
   async readNotices(id?: string) {
     await api!.markNotificationsRead(id);
@@ -1248,7 +1334,10 @@ export const remote = {
     return secs(await api!.markAnnouncementsSeen());
   },
   /** The org's rules and channels, for Notifications > Rules (owners and admins). */
-  async notificationSettings(): Promise<{ rules: NotificationRule[]; channels: NotificationChannels }> {
+  async notificationSettings(): Promise<{
+    rules: NotificationRule[];
+    channels: NotificationChannels;
+  }> {
     const [rules, channels] = await Promise.all([api!.getNotificationRules(), api!.getNotificationChannels()]);
     return { rules, channels };
   },
@@ -1286,7 +1375,9 @@ export const remote = {
   },
   /** Ask for a code by email at every sign-in, or stop. Needs this sign-in proven first. */
   async setAskEverySignIn(on: boolean) {
-    return api!.send<CodeStatus>("PUT", "/v1/me/sign-in-code/setting", { ask_every_sign_in: on });
+    return api!.send<CodeStatus>("PUT", "/v1/me/sign-in-code/setting", {
+      ask_every_sign_in: on,
+    });
   },
   /** For an action no endpoint serves: it refuses, so the console never says it saved what it did not. */
   async unsupported(what: string): Promise<never> {
@@ -1480,8 +1571,14 @@ export function send<T>(call: (r: typeof remote) => Promise<T>): Promise<T | und
   return call(remote).catch((e: unknown) => {
     // The problem type and the HTTP status stay on the error, so a caller can tell "enter a code first" or a 403
     // from another failure.
-    const { problem, status } = (e ?? {}) as { problem?: unknown; status?: unknown };
-    throw Object.assign(new Error(failure(e)), { problem, ...(typeof status === "number" ? { status } : {}) });
+    const { problem, status } = (e ?? {}) as {
+      problem?: unknown;
+      status?: unknown;
+    };
+    throw Object.assign(new Error(failure(e)), {
+      problem,
+      ...(typeof status === "number" ? { status } : {}),
+    });
   });
 }
 
@@ -1538,7 +1635,11 @@ export async function load(
   const policyList = await Promise.resolve()
     .then(() => api.listPolicies())
     .catch(() => null);
-  if (policyList) seed.policies.items = policyList.map((p) => ({ policy: p.policy, enabled: p.enabled }));
+  if (policyList)
+    seed.policies.items = policyList.map((p) => ({
+      policy: p.policy,
+      enabled: p.enabled,
+    }));
   // Setup progress is not needed either: a failed read leaves the panel on this browser's copy.
   connectSetup(
     (patch) => api.send("PATCH", "/v1/me/setup", patch),
@@ -1603,7 +1704,10 @@ export async function load(
   for (const w of workloads) ids.machine.set(w.name, w.id);
   for (const g of grants) {
     ids.grant.set(`${g.secret_id}|${agentName.get(g.agent_id)}`, g.id);
-    grantKind.set(`${g.secret_id}|${agentName.get(g.agent_id)}`, { mode: g.mode, scope: g.scope ?? null });
+    grantKind.set(`${g.secret_id}|${agentName.get(g.agent_id)}`, {
+      mode: g.mode,
+      scope: g.scope ?? null,
+    });
   }
   put(seed.defaults.envs, defaultEnvs);
   put(
@@ -1644,7 +1748,11 @@ export async function load(
     chosen = own.orgs.indexOf(own.chosen);
     put(
       seed.workspaces,
-      own.orgs.map((o) => ({ name: o.name, org: !o.personal, sub: o.personal ? "Personal" : cap(o.role) })),
+      own.orgs.map((o) => ({
+        name: o.name,
+        org: !o.personal,
+        sub: o.personal ? "Personal" : cap(o.role),
+      })),
     );
   } else put(seed.workspaces, [{ name: org.name, org: true, sub: org.region }]);
   // The workspace on screen carries what the control plane keeps for it beyond its name.
@@ -1793,7 +1901,10 @@ export async function load(
         (g) => g.project === p.name && (g.who === viewer.email || (g.group && !g.canManage)),
       );
       const role = best ?? (granted ? "viewer" : undefined);
-      if (role) seed.projectMembers[p.name] = { [viewer.email]: cap(role) as seed.ProjectRole };
+      if (role)
+        seed.projectMembers[p.name] = {
+          [viewer.email]: cap(role) as seed.ProjectRole,
+        };
     });
   }
 
@@ -1804,7 +1915,13 @@ export async function load(
     import("./pages/bindings-data"),
   ]);
   bindingStore.useBindings.set(
-    gatewayBindings.map((b) => ({ id: b.id, kind: b.kind, name: b.name, spec: b.spec, source: b.source })),
+    gatewayBindings.map((b) => ({
+      id: b.id,
+      kind: b.kind,
+      name: b.name,
+      spec: b.spec,
+      source: b.source,
+    })),
   );
   // The API reports each tool's switch; what kind of tool it is comes from the console's own catalog. The local
   // layer runs in the desktop app and is not in the API, so its catalog rows stay.

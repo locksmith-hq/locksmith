@@ -177,6 +177,8 @@ const KIND_LABEL: Record<string, string> = {
   "audit_stream.failing": "Audit stream failing",
   "audit_stream.paused": "Audit stream paused",
   "audit_stream.recovered": "Audit stream working again",
+  "diagnostics.logs_exported": "Logs exported",
+  "diagnostics.logs_viewed": "Logs viewed",
 };
 
 /**
@@ -206,7 +208,11 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
   ["Single sign-on and directory sync", ["sso.*", "scim.*", "org.member_joined_by_sso"], "workspace"],
   ["Security watch", ["decoy.*", "honey.*", "security.*"], "workspace"],
   ["Licence", ["licence.*"], "workspace"],
-  ["Workspace", ["org.*", "project.*", "environment.*", "notification.*", "audit_stream.*"], "workspace"],
+  [
+    "Workspace",
+    ["org.*", "project.*", "environment.*", "notification.*", "audit_stream.*", "diagnostics.*"],
+    "workspace",
+  ],
 ];
 
 const OUTCOMES: [label: string, result: "ok" | "failed" | "pending"][] = [

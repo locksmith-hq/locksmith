@@ -4,8 +4,9 @@ use ls_core_service::config::Config;
 use ls_core_service::{server, telemetry};
 use tracing_subscriber::EnvFilter;
 
+/// The stdout filter: `LOCKSMITH_LOG`, else `RUST_LOG`, else `info`.
 fn env_filter() -> EnvFilter {
-    EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())
+    telemetry::stdout_filter()
 }
 
 #[tokio::main]

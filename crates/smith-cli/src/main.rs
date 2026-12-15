@@ -33,6 +33,7 @@ mod precommit;
 mod run_cmd;
 mod scan_cmd;
 mod session;
+mod support_bundle;
 mod user_login;
 mod vault_cmds;
 
@@ -157,6 +158,9 @@ enum Cmd {
     },
     /// Lock the vault now.
     Lock,
+    /// Write a support bundle on this machine: recent logs, the doctor report, versions and
+    /// settings, every secret removed. Nothing is uploaded.
+    SupportBundle(support_bundle::BundleArgs),
     /// Inspect the tamper-evident audit ledger.
     Audit {
         #[command(subcommand)]
@@ -259,6 +263,12 @@ fn run(cli: Cli) -> Result<ExitCode, Fail> {
                 ExitCode::Ok
             })
         }
+        Some(Cmd::SupportBundle(a)) => support_bundle::run(
+            cli.json,
+            a,
+            json!({ "smith": { "version": VERSION, "commit": COMMIT, "target": TARGET, "channel": CHANNEL } }),
+            || serde_json::to_value(ls_diag::run_all(VERSION)).unwrap_or_default(),
+        ),
         Some(Cmd::Init {
             binding_only,
             yes,

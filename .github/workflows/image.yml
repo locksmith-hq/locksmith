@@ -72,6 +72,13 @@ jobs:
             grep -A1 'name: LOCKSMITH_UPDATE_CHECK' | grep -q 'value: "0"'
           helm template ls "$chart" --set postgresql.auth.password=ci0only |
             grep -A1 'name: LOCKSMITH_UPDATE_CHECK' | grep -q 'value: "1"'
+          # Logs: nothing is exported unless otlp.endpoint is set, and the export headers come from a Secret.
+          if helm template ls "$chart" --set postgresql.auth.password=ci0only | grep -q 'name: OTEL_EXPORTER_OTLP'; then
+            echo "the chart exports telemetry by default" >&2; exit 1
+          fi
+          helm template ls "$chart" --set postgresql.auth.password=ci0only --set otlp.endpoint=http://otel.example.test:4318 \
+            --set otlp.headersSecret=otlp --set logs.format=json --set logs.dir=/data/logs --set logs.ringSize=0 \
+            --set logs.personalData=true | grep -A3 'name: OTEL_EXPORTER_OTLP_HEADERS' | grep -q 'name: otlp'
           # The release packages it at the release's version (release.yml).
           helm package "$chart" --version 1.2.3-beta.4 --app-version 1.2.3-beta.4 -d "$RUNNER_TEMP" > /dev/null
           # verify-release.sh reads these two lines: fail here, not in a release, if Helm writes them differently.

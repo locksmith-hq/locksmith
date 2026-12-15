@@ -30,9 +30,20 @@
 //!
 //! Only method, route template, status code, org id and session id are recorded on request spans.
 //! Headers and bodies are never read here (apart from `traceparent` and `baggage`).
+//!
+//! Besides the console and OTLP, an install controls three local sinks ([`settings`]): JSON
+//! lines on stdout (`LOCKSMITH_LOG_FORMAT=json`), rotating NDJSON files (`LOCKSMITH_LOG_DIR`)
+//! and the in-memory ring of recent events ([`Telemetry::ring`], read by the diagnostics API).
+//! Each sink has its own filter, and each builds its records ([`record`]) through the same
+//! redaction as the console and OTLP. Personal data (emails, client addresses) is redacted in
+//! every sink unless `LOCKSMITH_LOG_PERSONAL_DATA=true`.
 
+pub mod diagnostics;
 pub mod propagation;
+pub mod record;
 pub mod redact;
+pub mod settings;
+pub mod sinks;
 pub mod stage;
 
 use std::sync::{Arc, Mutex};
@@ -57,6 +68,7 @@ use opentelemetry_sdk::trace::{
 use tracing::{Event, Level, Metadata, Subscriber};
 use tracing_log::NormalizeEvent;
 use tracing_subscriber::filter::EnvFilter;
+use tracing_subscriber::filter::FilterExt as _;
 use tracing_subscriber::fmt::format::{self, Writer};
 use tracing_subscriber::fmt::time::{FormatTime, SystemTime};
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter};
@@ -66,7 +78,10 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Layer, Registry};
 
 pub use propagation::{continue_trace, inject_headers, trace_requests};
+pub use record::{LogRecord, Severity};
 pub use redact::{REDACTED, Redactor};
+pub use settings::{LogFormat, LogSettings, stdout_filter};
+pub use sinks::LogRing;
 pub use stage::{CRITICAL_FIELD, CRITICAL_TEXT, is_critical};
 
 /// The control plane's OTel `service.name` (the default in [`Options`]).
@@ -109,17 +124,46 @@ pub struct Options {
     /// Extra redaction rules in the [`redact::EXTRA_ENV`] format; they only add to the
     /// built-in ones. Defaults to that variable's value.
     pub extra_redaction: String,
+    /// Let emails and client addresses into every sink ([`redact::PERSONAL_DATA_ENV`]); off by
+    /// default.
+    pub personal_data: bool,
+    /// The local sinks and the per-sink filters ([`LogSettings::from_env`] by default).
+    pub logs: LogSettings,
+    /// Settings that did not parse and fell back to their default (names only), warned about
+    /// once logging is up.
+    pub invalid_settings: Vec<&'static str>,
+    /// Applied to every sink's filter, whatever the settings say (the gateway caps rmcp's
+    /// logs this way).
+    pub cap_filter: fn(EnvFilter) -> EnvFilter,
 }
 
 impl Default for Options {
     fn default() -> Self {
+        let (logs, invalid_settings) = LogSettings::from_env();
         Self {
             export_interval: Duration::from_secs(5),
             export_timeout: Duration::from_secs(3),
             metric_interval: Duration::from_secs(60),
             service_name: SERVICE_NAME,
             extra_redaction: std::env::var(redact::EXTRA_ENV).unwrap_or_default(),
+            personal_data: redact::personal_data_enabled(
+                std::env::var(redact::PERSONAL_DATA_ENV).ok().as_deref(),
+            ),
+            logs,
+            invalid_settings,
+            cap_filter: |f| f,
         }
+    }
+}
+
+impl Options {
+    /// The redactor every sink shares, and how many extra redaction entries were unusable.
+    fn redactor(&self) -> (Arc<Redactor>, usize) {
+        let (r, invalid) = Redactor::with_extra(&self.extra_redaction);
+        (
+            Arc::new(r.with_personal_data(self.personal_data)),
+            invalid.len(),
+        )
     }
 }
 
@@ -140,13 +184,20 @@ impl std::fmt::Display for TelemetryError {
 
 impl std::error::Error for TelemetryError {}
 
-/// Holds the exporters; call [`Telemetry::shutdown`] to flush on exit.
+/// Holds the exporters and the local sinks; call [`Telemetry::shutdown`] to flush on exit.
 #[derive(Default)]
 pub struct Telemetry {
     traces: Option<SdkTracerProvider>,
     logs: Option<SdkLoggerProvider>,
     metrics: Option<SdkMeterProvider>,
+    /// Gives spans trace ids for the local sinks when nothing is exported (it exports nothing).
+    local_traces: Option<SdkTracerProvider>,
+    ring: Option<Arc<LogRing>>,
+    files: Option<sinks::FileHandle>,
 }
+
+/// How long shutdown waits for queued log lines to reach the files.
+const FILE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl Telemetry {
     /// Whether an OTLP exporter is active.
@@ -154,8 +205,17 @@ impl Telemetry {
         self.traces.is_some()
     }
 
+    /// The in-memory ring of recent events (redacted), unless `LOCKSMITH_LOG_RING_SIZE=0`. It
+    /// holds this process's events only.
+    pub fn ring(&self) -> Option<Arc<LogRing>> {
+        self.ring.clone()
+    }
+
     /// Export everything queued so far. Blocking (bounded by the export timeout).
     pub fn force_flush(&self) {
+        if let Some(f) = &self.files {
+            f.flush(FILE_FLUSH_TIMEOUT);
+        }
         if let Some(t) = &self.traces {
             let _ = t.force_flush();
         }
@@ -170,6 +230,12 @@ impl Telemetry {
     /// Flush and stop the exporters. Blocking (bounded by the export timeout); run it off the
     /// async runtime.
     pub fn shutdown(self) {
+        if let Some(f) = &self.files {
+            f.flush(FILE_FLUSH_TIMEOUT);
+        }
+        if let Some(t) = self.local_traces {
+            let _ = t.shutdown();
+        }
         if let Some(t) = self.traces {
             let _ = t.shutdown();
         }
@@ -473,8 +539,7 @@ where
     // unification), so a process-wide provider must exist before any client is built.
     // Err means one is already installed, which is fine.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let (redactor, invalid) = Redactor::with_extra(&opts.extra_redaction);
-    let redactor = Arc::new(redactor);
+    let (redactor, invalid_redaction) = opts.redactor();
     let built = endpoint.map(|e| build_otlp_providers(e, opts, &redactor));
     let (providers, build_failed) = match built {
         Some(Ok(p)) => (Some(p), false),
@@ -485,12 +550,12 @@ where
         providers,
         Setup {
             build_failed,
-            invalid_redaction: invalid.len(),
+            invalid_redaction,
             redactor,
         },
         env_filter,
         writer,
-        opts.service_name,
+        opts,
     )
 }
 
@@ -585,20 +650,19 @@ where
     M: opentelemetry_sdk::metrics::exporter::PushMetricExporter + 'static,
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
-    let (redactor, invalid) = Redactor::with_extra(&opts.extra_redaction);
-    let redactor = Arc::new(redactor);
+    let (redactor, invalid_redaction) = opts.redactor();
     let mut providers = build_providers(span_exporter, log_exporter, opts, &redactor);
     providers.metrics = metric_exporter.map(|m| build_meter_provider(m, opts));
     install(
         Some(providers),
         Setup {
             build_failed: false,
-            invalid_redaction: invalid.len(),
+            invalid_redaction,
             redactor,
         },
         env_filter,
         writer,
-        opts.service_name,
+        opts,
     )
 }
 
@@ -610,36 +674,111 @@ struct Setup {
     redactor: Arc<Redactor>,
 }
 
+/// `text` as a filter capped by `cap`; `None` when it does not parse.
+fn sink_filter(text: &str, cap: fn(EnvFilter) -> EnvFilter) -> Option<EnvFilter> {
+    EnvFilter::try_new(text).ok().map(cap)
+}
+
 fn install<W>(
     providers: Option<Providers>,
     setup: Setup,
     env_filter: EnvFilter,
     writer: W,
-    service_name: &'static str,
+    opts: &Options,
 ) -> Result<Telemetry, TelemetryError>
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
-    let trace_layer = providers.as_ref().map(|p| {
-        tracing_opentelemetry::layer()
-            .with_tracer(p.traces.tracer(service_name))
-            .with_filter(NotInternal)
+    let service_name = opts.service_name;
+    let logs = &opts.logs;
+    let cap = opts.cap_filter;
+    // The stdout filter is also every other sink's default.
+    let stdout_text = env_filter.to_string();
+    let mut bad_filters: Vec<&'static str> = Vec::new();
+    let mut filter_for = |own: Option<&String>, name: &'static str| {
+        let text = own.unwrap_or(&stdout_text);
+        sink_filter(text, cap).unwrap_or_else(|| {
+            bad_filters.push(name);
+            sink_filter(&stdout_text, cap).unwrap_or_else(|| cap(EnvFilter::new("info")))
+        })
+    };
+    let otlp_text = logs.otlp_filter.as_ref();
+    let any_local = logs.format == LogFormat::Json || logs.file.is_some() || logs.ring_size > 0;
+
+    // Spans get trace ids for the local sinks even when nothing is exported: a provider with no
+    // exporter, whose spans end in nothing.
+    let local_traces = (providers.is_none() && any_local).then(|| {
+        SdkTracerProvider::builder()
+            .with_sampler(Sampler::AlwaysOn)
+            .build()
     });
-    let log_layer = providers
+    let tracer = providers
         .as_ref()
-        .map(|p| OpenTelemetryTracingBridge::new(&p.logs).with_filter(NotInternal));
+        .map(|p| p.traces.tracer(service_name))
+        .or_else(|| local_traces.as_ref().map(|t| t.tracer(service_name)));
+    let trace_layer = tracer.map(|t| {
+        tracing_opentelemetry::layer()
+            .with_tracer(t)
+            .with_filter(filter_for(otlp_text, settings::LOG_OTLP_ENV).and(NotInternal))
+    });
+    let log_layer = providers.as_ref().map(|p| {
+        OpenTelemetryTracingBridge::new(&p.logs)
+            .with_filter(filter_for(otlp_text, settings::LOG_OTLP_ENV).and(NotInternal))
+    });
+
+    let stdout_filter = cap(env_filter);
+    let limiter = || InternalLogLimiter(RateLimiter::new(INTERNAL_LOG_INTERVAL));
+    let (text_layer, json_layer) = match logs.format {
+        LogFormat::Text => (
+            Some(
+                tracing_subscriber::fmt::layer()
+                    // Colour codes only on a terminal: `docker compose logs` and log files get plain text.
+                    .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
+                    .with_writer(writer)
+                    .fmt_fields(stage::RedactingFields::new(Arc::clone(&setup.redactor)))
+                    .event_format(ConsoleFormat(format::Format::default()))
+                    .with_filter(stdout_filter.and(limiter())),
+            ),
+            None,
+        ),
+        LogFormat::Json => (
+            None,
+            Some(
+                sinks::JsonLayer::new(writer, Arc::clone(&setup.redactor), service_name)
+                    .with_filter(stdout_filter.and(limiter())),
+            ),
+        ),
+    };
+
+    let ring = (logs.ring_size > 0).then(|| Arc::new(LogRing::new(logs.ring_size)));
+    let ring_layer = ring.as_ref().map(|r| {
+        sinks::RingLayer::new(Arc::clone(r), Arc::clone(&setup.redactor), service_name).with_filter(
+            filter_for(logs.ring_filter.as_ref(), settings::LOG_RING_ENV).and(NotInternal),
+        )
+    });
+
+    let mut file_failed = false;
+    let mut files = None;
+    let file_layer = logs.file.as_ref().and_then(|f| {
+        match sinks::FileLayer::start(f, Arc::clone(&setup.redactor), service_name) {
+            Ok((layer, handle)) => {
+                files = Some(handle);
+                Some(layer.with_filter(
+                    filter_for(f.filter.as_ref(), settings::LOG_FILE_ENV).and(NotInternal),
+                ))
+            }
+            Err(_) => {
+                file_failed = true;
+                None
+            }
+        }
+    });
 
     Registry::default()
-        .with(env_filter)
-        .with(
-            tracing_subscriber::fmt::layer()
-                // Colour codes only on a terminal: `docker compose logs` and log files get plain text.
-                .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
-                .with_writer(writer)
-                .fmt_fields(stage::RedactingFields::new(Arc::clone(&setup.redactor)))
-                .event_format(ConsoleFormat(format::Format::default()))
-                .with_filter(InternalLogLimiter(RateLimiter::new(INTERNAL_LOG_INTERVAL))),
-        )
+        .with(text_layer)
+        .with(json_layer)
+        .with(ring_layer)
+        .with(file_layer)
         .with(trace_layer)
         .with(log_layer)
         .try_init()
@@ -662,14 +801,32 @@ where
             redact::EXTRA_ENV
         );
     }
-    Ok(match providers {
+    for name in opts.invalid_settings.iter().chain(&bad_filters) {
+        // Only the name: the value is the operator's and may be anything.
+        tracing::warn!(
+            setting = *name,
+            "invalid log setting ignored; its default applies"
+        );
+    }
+    if file_failed {
+        tracing::warn!(
+            "{} could not be opened for writing; logs are not written to files",
+            settings::LOG_DIR_ENV
+        );
+    }
+    let mut t = match providers {
         Some(p) => Telemetry {
             traces: Some(p.traces),
             logs: Some(p.logs),
             metrics: p.metrics,
+            ..Telemetry::default()
         },
         None => Telemetry::default(),
-    })
+    };
+    t.local_traces = local_traces;
+    t.ring = ring;
+    t.files = files;
+    Ok(t)
 }
 
 #[cfg(test)]

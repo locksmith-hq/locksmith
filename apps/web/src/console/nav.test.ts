@@ -98,6 +98,12 @@ test("Administration: admin pages only for admins", () => {
   ]);
   // A self-hosted install's billing page is its licence (UX review M2).
   expect(navModel(input({ isAdmin: true, selfHosted: true })).workspace.pages.map((p) => p.label)).toContain("Licence");
+  // The server's logs are a self-hosted install's own, for its owners and admins: one page, no tabs.
+  const selfHostedPages = navModel(input({ isAdmin: true, selfHosted: true })).workspace.pages;
+  expect(selfHostedPages.find((p) => p.id === "diagnostics")?.sections.map((s) => s.href)).toEqual(["#/diagnostics"]);
+  expect(navModel(input({ isAdmin: false, selfHosted: true })).workspace.pages.map((p) => p.id)).not.toContain(
+    "diagnostics",
+  );
   expect(where("members/user/bob%40example.com")).toEqual(["Administration", "User Management", "User Management"]);
   expect(where("projects/new")).toEqual(["Administration", "Projects", "Projects"]);
 });

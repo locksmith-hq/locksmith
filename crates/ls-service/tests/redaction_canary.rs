@@ -1,14 +1,18 @@
 //! The canary test (observability design, "Secret redaction, enforced in code"): a random
 //! secret is logged through every risky route, at every level including debug and trace and the
 //! critical level, and must appear nowhere: not in the exported logs, not in the exported spans,
-//! not on the console. Identifiers that only look sensitive (`secret_id`) must survive.
+//! not on the console, not in the log files, not in the in-memory ring, and not in what the
+//! diagnostics export writes from it. Identifiers that only look sensitive (`secret_id`) must
+//! survive.
 //!
 //! Runs in its own process because it installs the global tracing subscriber.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use ls_service::telemetry::{self, Options};
+use ls_service::telemetry::diagnostics::{self, ExportFormat, LogQuery};
+use ls_service::telemetry::settings::FileSettings;
+use ls_service::telemetry::{self, LogSettings, Options, Redactor};
 use opentelemetry::logs::Severity;
 use opentelemetry_sdk::logs::InMemoryLogExporter;
 use opentelemetry_sdk::trace::InMemorySpanExporter;
@@ -76,6 +80,7 @@ fn canary_secret_reaches_no_sink() {
     let spans = InMemorySpanExporter::default();
     let logs = InMemoryLogExporter::default();
     let console = Capture::default();
+    let dir = std::env::temp_dir().join(format!("ls-canary-{}", uuid::Uuid::new_v4().simple()));
     let telemetry = telemetry::init_with_exporters(
         spans.clone(),
         logs.clone(),
@@ -85,6 +90,17 @@ fn canary_secret_reaches_no_sink() {
         &Options {
             // An operator's own rules add to the built-in ones.
             extra_redaction: "customer_ref, re:INTERNAL-[0-9a-f]{8}".to_owned(),
+            logs: LogSettings {
+                file: Some(FileSettings {
+                    dir: dir.clone(),
+                    filter: None,
+                    max_bytes: 10 * 1024 * 1024,
+                    max_files: 2,
+                    max_age: None,
+                }),
+                ring_size: 1000,
+                ..LogSettings::default()
+            },
             ..Options::default()
         },
     )
@@ -164,13 +180,42 @@ fn canary_secret_reaches_no_sink() {
     let exported_spans = format!("{finished:?}");
     let exported_logs = format!("{emitted:?}");
     let out = String::from_utf8(console.0.lock().unwrap().clone()).unwrap();
+    let ring = telemetry.ring().expect("the ring is on by default");
+    let ring_text = ring
+        .snapshot()
+        .iter()
+        .map(|e| e.record.to_json_line())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let files = std::fs::read_to_string(dir.join("locksmith-api.ndjson")).unwrap();
+    let (records, rescanned) = diagnostics::rescan_all(
+        &Redactor::new(),
+        &diagnostics::select(&ring, &LogQuery::default()),
+    );
+    assert_eq!(
+        rescanned, 0,
+        "the ring held nothing the second scan had to change"
+    );
+    let exports: String = [
+        ExportFormat::Ndjson,
+        ExportFormat::OtlpJson,
+        ExportFormat::Csv,
+    ]
+    .into_iter()
+    .map(|f| diagnostics::export_chunks(&records, f).concat())
+    .collect();
 
     assert!(!finished.is_empty(), "spans exported");
+    assert!(ring.len() >= 22, "ring holds the events: {}", ring.len());
+    assert!(files.lines().count() >= 22, "files hold the events");
     assert!(emitted.len() >= 22, "logs exported: {}", emitted.len());
     for (sink, text) in [
         ("exported spans", &exported_spans),
         ("exported logs", &exported_logs),
         ("console", &out),
+        ("ring", &ring_text),
+        ("log files", &files),
+        ("diagnostics exports", &exports),
     ] {
         assert!(
             !text.contains(&canary),
@@ -208,5 +253,20 @@ fn canary_secret_reaches_no_sink() {
         .expect("error event exported");
     assert_eq!(plain.record.severity_number(), Some(Severity::Error));
 
+    // The local sinks show the critical level the same way.
+    let critical = ring
+        .snapshot()
+        .into_iter()
+        .find(|e| e.record.body == "critical flow failed")
+        .expect("critical event in the ring");
+    assert_eq!(critical.record.severity.text(), "CRITICAL");
+    assert_eq!(
+        critical.record.attribute_str("critical_flow"),
+        Some("secret.read")
+    );
+    // Spans carry trace ids into the local records even though they come from span context.
+    assert!(critical.record.trace_id.is_some());
+
     telemetry.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
 }

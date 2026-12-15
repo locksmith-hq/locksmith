@@ -71,3 +71,48 @@ app.kubernetes.io/component: {{ .component }}
       name: {{ include "locksmith.dbSecretName" . }}
       key: {{ include "locksmith.dbSecretKey" . }}
 {{- end }}
+
+{{/* Log and telemetry settings, the same for the API and the gateway (values `logs` and `otlp`). */}}
+{{- define "locksmith.logEnv" -}}
+{{- $logs := .Values.logs | default dict }}
+{{- $otlp := .Values.otlp | default dict }}
+{{- with $logs.level }}
+- name: LOCKSMITH_LOG
+  value: {{ . | quote }}
+{{- end }}
+{{- with $logs.format }}
+- name: LOCKSMITH_LOG_FORMAT
+  value: {{ . | quote }}
+{{- end }}
+{{- with $logs.dir }}
+- name: LOCKSMITH_LOG_DIR
+  value: {{ . | quote }}
+{{- end }}
+{{- if ne (toString $logs.ringSize) "" }}
+- name: LOCKSMITH_LOG_RING_SIZE
+  value: {{ toString $logs.ringSize | quote }}
+{{- end }}
+{{- if $logs.personalData }}
+- name: LOCKSMITH_LOG_PERSONAL_DATA
+  value: "1"
+{{- end }}
+{{- with $logs.redactFields }}
+- name: LOCKSMITH_LOG_REDACT_FIELDS
+  value: {{ . | quote }}
+{{- end }}
+{{- with $otlp.endpoint }}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ . | quote }}
+{{- end }}
+{{- with $otlp.level }}
+- name: LOCKSMITH_LOG_OTLP
+  value: {{ . | quote }}
+{{- end }}
+{{- with $otlp.headersSecret }}
+- name: OTEL_EXPORTER_OTLP_HEADERS
+  valueFrom:
+    secretKeyRef:
+      name: {{ . }}
+      key: {{ $otlp.headersSecretKey | default "headers" }}
+{{- end }}
+{{- end }}

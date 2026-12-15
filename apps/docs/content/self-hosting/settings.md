@@ -80,14 +80,33 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_WORKLOAD_RATE_PER_POLICY` | `60` | Workload token exchanges allowed per policy per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_RATE_PER_SOURCE` | `30` | Workload token exchanges allowed per source address per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_JTI_CACHE_ENTRIES` | `100000` | How many external token ids the replay check remembers. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset: no export | An OpenTelemetry collector to send traces, logs and metrics to. The gateway reads it too. Every exported value passes the same redaction as the logs. |
 | `LOCKSMITH_ENVIRONMENT` | `development` | The environment name on exported telemetry (`deployment.environment`), for example `production`. The gateway reads it too. |
 | `LOCKSMITH_EDITION` | `free` | The edition name on exported telemetry (`locksmith.edition`). The gateway reads it too. |
-| `LOCKSMITH_LOG_REDACT_FIELDS` | unset: built-in rules only | More redaction for logs and telemetry, comma-separated: a name (any field whose name contains it is replaced with `[REDACTED]`) or `re:` and a regular expression (its matches are replaced in every message and value). It only adds to the built-in rules, which always redact passwords, tokens, keys and other secret values. The gateway reads it too. |
 | `LOCKSMITH_UPDATE_CHECK` | `1` | `1`: once a day the server reads the public list of Locksmith releases from GitHub, and the console tells owners and admins when a newer one is out. The request is an anonymous `GET` that sends nothing about the install. `0` turns it off, for example on an install with no way out to the internet. |
 | `LOCKSMITH_MCP_REGISTRY` | `1` | `1`: once a day the server reads the public list of servers in the official MCP Registry, and keeps the remote ones for Smith MCP's directory, with their logos. The requests are anonymous `GET`s that send nothing about the install. `0` turns it off; the directory then shows Locksmith's curated servers only. |
 | `LOCKSMITH_SECURITY_HOOK_SEED` *secret* | unset: batches unsigned | Enterprise image only. 64 hex characters (`openssl rand -hex 32`) that make the key signing audit streaming batches and security webhooks. Unset or not 64 hex characters, batches go out unsigned and security webhooks are not sent. The same seed always gives the same key, so back it up. See [Audit streaming](audit-streaming.md). |
-| `RUST_LOG` | `info` | Log filter, for example `debug` or `info,ls_control_plane=debug`. The gateway reads it too. No level logs a secret value. |
+
+## Logs and telemetry
+
+Read by the `locksmith` and `gateway` services. Set them in `.env`: the compose file passes them to both, empty unless set. Every log goes through the same redaction, whichever of these you set: no setting logs a secret value. Nothing leaves the install unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `LOCKSMITH_LOG` | `RUST_LOG`, else `info` | Which events are logged on stdout, as a level or a filter: `debug`, or `info,ls_control_plane=debug`. Each of the other places logs go has a filter of its own, which defaults to this one. |
+| `RUST_LOG` | `info` | The same filter, read when `LOCKSMITH_LOG` is unset. No level logs a secret value. |
+| `LOCKSMITH_LOG_FORMAT` | `text` | `json` prints one JSON object per line on stdout, with OpenTelemetry field names (`timestamp`, `severity_text`, `body`, `attributes`, `trace_id`, `span_id`, `service.name`), for a log collector to read. `text` prints a line for people. |
+| `LOCKSMITH_LOG_DIR` | unset: no files | A folder to also write logs to, one JSON object per line, in files that rotate (`locksmith-api.ndjson`, `locksmith-gateway.ndjson`). Only the service's own user can read them. In compose, use a folder on the `data` volume, such as `/data/logs`. |
+| `LOCKSMITH_LOG_FILE` | `LOCKSMITH_LOG` | The filter of the log files, for example `debug` to keep more on disk than on stdout. |
+| `LOCKSMITH_LOG_FILE_MAX_MB` | `100` | A log file this many megabytes long is closed and a new one started. |
+| `LOCKSMITH_LOG_FILE_MAX_FILES` | `10` | How many closed log files each service keeps. The oldest is deleted first. |
+| `LOCKSMITH_LOG_FILE_MAX_AGE_DAYS` | `14` | Closed log files older than this many days are deleted. `0` keeps them however old. |
+| `LOCKSMITH_LOG_RING_SIZE` | `10000` | How many recent events each service keeps in memory, for the console's Diagnostics page, the log export API and `smith support-bundle`. They are lost when the service restarts. `0` turns it off. |
+| `LOCKSMITH_LOG_RING` | `LOCKSMITH_LOG` | The filter of the events kept in memory. |
+| `LOCKSMITH_LOG_PERSONAL_DATA` | `0` | `1` keeps email addresses, IP addresses and user agents in logs. Unset or `0`, they are replaced with `[REDACTED]` everywhere logs go. |
+| `LOCKSMITH_LOG_REDACT_FIELDS` | unset: built-in rules only | More redaction for logs and telemetry, comma-separated: a name (any field whose name contains it is replaced with `[REDACTED]`) or `re:` and a regular expression (its matches are replaced in every message and value). It only adds to the built-in rules, which always redact passwords, tokens, keys and other secret values. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset: no export | An OpenTelemetry collector to send traces, logs and metrics to, for example your own at `http://collector:4318`. Every exported value passes the same redaction as the logs. |
+| `LOCKSMITH_LOG_OTLP` | `LOCKSMITH_LOG` | The filter of the logs and traces sent to `OTEL_EXPORTER_OTLP_ENDPOINT`. |
+| `OTEL_EXPORTER_OTLP_HEADERS` *secret* | unset | Headers sent with every export, `name=value` pairs separated by commas, for example the collector's API key. |
 
 ## Email (optional)
 

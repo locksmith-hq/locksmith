@@ -33,7 +33,8 @@ export interface PasswordFieldProps extends Omit<ComponentProps<"div">, "onChang
   onChange?: (e: ChangeEvent<HTMLInputElement>) => void;
 }
 
-// A field for typing or pasting a secret: masked until its lock is opened, never spell-checked.
+// A field for typing or pasting a secret: masked until its lock is opened, never spell-checked. Session Replay blocks
+// the field whole (`data-sentry-block`), so a recording never holds what was typed, even with its lock open.
 export function PasswordField({
   label,
   value,
@@ -53,7 +54,7 @@ export function PasswordField({
   const [shown, show] = useState(false);
   return (
     <LabeledField id={id} label={label} help={help} error={error} required={required} disabled={disabled} {...rest}>
-      <InputGroup>
+      <InputGroup data-sentry-block>
         <InputGroupInput
           id={id}
           type={shown ? "text" : "password"}

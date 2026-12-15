@@ -2136,7 +2136,9 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                   ? "Locksmith emailed them this link. You can also send it yourself: it is shown once here and works for 7 days."
                   : "It is shown once and works for 7 days. Locksmith does not email it: whoever opens it and signs in with that address joins the workspace."}
               </p>
-              <code className="block break-all">{link.url}</code>
+              <code className="block break-all" data-sentry-block>
+                {link.url}
+              </code>
               <Button variant="outline" size="sm" type="button" style={{ marginTop: 12 }} onClick={() => setLink(null)}>
                 Close
               </Button>
@@ -4352,7 +4354,8 @@ export function Agents({ db }: { db: Db }) {
               <CodeBlockCopyButton value={agentLoginCommand(agentAddresses())} />
             </CodeBlockActions>
           </CodeBlock>
-          <InputGroup>
+          {/* Blocked in Session Replay: the agent's access key. */}
+          <InputGroup data-sentry-block>
             <InputGroupInput
               readOnly
               aria-label={`Access key for ${once}`}

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { exportFilterOf, levelOf, logFilterOf, matchesLog, sampleLogs } from "./diagnostics";
+import { exportFilterOf, levelOf, logFilterOf, matchesLog, sampleLogs } from "./diagnosticsRules";
 
 const NOW = Date.parse("2026-12-15T12:00:00Z") / 1000;
 

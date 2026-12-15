@@ -20,12 +20,14 @@ export interface SecretProps extends Omit<ComponentProps<"span">, "children"> {
   defaultRevealed?: boolean;
 }
 
-// A secret value: sealed (always twelve asterisks, so the length does not leak) until it is unlocked.
+// A secret value: sealed (always twelve asterisks, so the length does not leak) until it is unlocked. Session Replay
+// blocks it whole (`data-sentry-block`): a recording shows an empty box of the same size, revealed or not. The value is
+// never put in an attribute (title, aria-label, data-*), which replay masking does not cover.
 export function Secret({ value, label = "value", defaultRevealed = false, className, ...props }: SecretProps) {
   const t = useLabels();
   const [shown, show] = useState(defaultRevealed);
   return (
-    <span data-slot="secret" className={cn("ls-copyid ls-secret", className)} {...props}>
+    <span data-slot="secret" data-sentry-block className={cn("ls-copyid ls-secret", className)} {...props}>
       {shown ? (
         <span>{value}</span>
       ) : (

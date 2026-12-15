@@ -260,10 +260,9 @@ export function InviteUsers({
                     {withLinks && (
                       <TableCell>
                         {r.url && (
-                          <span className="flex items-center gap-1">
-                            <code className="block max-w-56 truncate text-[12px]" title={r.url}>
-                              {r.url}
-                            </code>
+                          // Blocked in Session Replay, and never in a title: the link holds its token.
+                          <span className="flex items-center gap-1" data-sentry-block>
+                            <code className="block max-w-56 truncate text-[12px]">{r.url}</code>
                             <CopyButton value={r.url} label={`invite link for ${r.email}`} />
                           </span>
                         )}

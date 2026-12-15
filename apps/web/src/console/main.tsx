@@ -3,9 +3,21 @@
 // VITE_OIDC_ISSUER (client VITE_OIDC_CLIENT_ID), or, with no issuer, as the organization in VITE_DEV_ORG (dev auth only).
 // Without VITE_API_URL it runs on the sample data in ./data.ts.
 // VITE_API_URL=/ means this origin: `vite` proxies /v1 to the API (vite.config.ts).
+// With VITE_SENTRY_DSN set at build time it reports errors, traces and error replays to Sentry
+// (@locksmith/browser-telemetry); without it nothing loads or is sent.
 import { StrictMode } from "react";
+import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { createClient } from "@locksmith/control-plane-client";
+import {
+  apiTargets,
+  ErrorBoundary,
+  reportError,
+  sentryDsn,
+  sessionBaggageFetch,
+  sessionId,
+  startTelemetry,
+} from "@locksmith/browser-telemetry";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import "../app.css";
 import "./kit-compat.css";
@@ -19,8 +31,13 @@ import { codeApi, EmailCodePage, InviteRefusedPage, METHOD_NOT_ALLOWED, problemT
 import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
 import { localZone } from "./time";
+import { CrashScreen } from "./CrashScreen";
 
-const root = createRoot(document.getElementById("root")!);
+const reactRoot = createRoot(document.getElementById("root")!);
+/** Every screen renders inside the root error boundary: a render error shows a calm page, not a blank one. */
+const root = {
+  render: (node: ReactNode) => reactRoot.render(<ErrorBoundary fallback={<CrashScreen />}>{node}</ErrorBoundary>),
+};
 // A self-hosted build reads its settings from the server first (./runtimeSettings.ts); a cloud build has them built in.
 let settingsFailed: unknown;
 await loadSettings().catch((e: unknown) => (settingsFailed = e));
@@ -32,6 +49,13 @@ const clientId: string | undefined = setting("VITE_OIDC_CLIENT_ID");
 // "1" when the API sits behind CloudFront origin access control on this origin (the dev console on AWS).
 if (import.meta.env.VITE_API_SIGNED_ORIGIN === "1")
   globalThis.fetch = signedOriginFetch(globalThis.fetch.bind(globalThis), "/v1");
+// One id per tab ties together everything this person does; it goes in `baggage` to our own API only. Trace headers
+// and the id go to this origin's /v1, and, in a build with Sentry, to the configured API origin (whose CORS allows
+// them). A build without Sentry sends the id to this origin only, so an API elsewhere sees no new header.
+const session = sessionId();
+const traceTargets = apiTargets(sentryDsn(import.meta.env) ? url : undefined);
+await startTelemetry({ env: import.meta.env, propagateTo: traceTargets, tags: { "ls.session_id": session } });
+globalThis.fetch = sessionBaggageFetch(globalThis.fetch.bind(globalThis), traceTargets, session);
 
 /**
  * Who an open invite is for, and to which workspace and role; undefined for an unknown, used or expired link, or when
@@ -302,6 +326,7 @@ try {
     );
   }
 } catch (e) {
+  reportError(e);
   // Never fall back to sample data here: it would look like the organization's own.
   root.render(
     <Alert variant="destructive" className="m-6 w-auto">

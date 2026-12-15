@@ -250,7 +250,9 @@ function Machines({ project, say }: PageProps) {
         <Card variant="panel" className="panel once block" role="status">
           <h2>Copy the token for {once} now</h2>
           <p>It is shown once and cannot be retrieved again. Store it only in the machine's own secret store.</p>
-          <code className="block">lsm_sample_not_real</code>
+          <code className="block" data-sentry-block>
+            lsm_sample_not_real
+          </code>
           <Button variant="outline" size="sm" className="ac-top" type="button" onClick={() => setOnce(null)}>
             I have copied it
           </Button>

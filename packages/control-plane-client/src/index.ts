@@ -49,6 +49,35 @@ export interface AuditFilter {
   /** Text in the code, actor, target or attributes, or the agent's or secret's name or member's email. */
   q?: string;
 }
+/** One log event the API process kept in memory (`GET /v1/admin/diagnostics/logs`), redacted when it was logged. */
+export type DiagnosticLog = Omit<components["schemas"]["DiagnosticLog"], "attributes"> & {
+  /** The event's fields, redacted: strings, numbers and booleans. */
+  attributes: Record<string, unknown>;
+};
+export type DiagnosticLogPage = Omit<components["schemas"]["DiagnosticLogPage"], "items"> & { items: DiagnosticLog[] };
+/** Filters of the diagnostics routes; they combine with AND. */
+export interface DiagnosticLogFilter {
+  /** RFC 3339: events at or after it. */
+  from?: string;
+  /** RFC 3339: events before it. */
+  to?: string;
+  /** `trace`, `debug`, `info`, `warn`, `error`, `critical`. */
+  level?: string[];
+  service?: string;
+  /** The critical flow, e.g. `secret.read`. */
+  flow?: string;
+  trace_id?: string;
+  session_id?: string;
+  /** Text in the message or an attribute, case-insensitive. */
+  q?: string;
+}
+export type DiagnosticExportFormat = "ndjson" | "otlp-json" | "csv";
+/** A downloaded log export: the file's name as the server named it, its type and its text. */
+export interface DiagnosticExport {
+  name: string;
+  type: string;
+  text: string;
+}
 export type Org = components["schemas"]["Org"];
 /** A hold on the whole workspace: what it stops and why (billing, an admin, a security quarantine, a quota). */
 export type WorkspaceHold = components["schemas"]["Hold"];
@@ -589,6 +618,17 @@ export interface Client {
   liftHold(key: string): Promise<void>;
   /** Whether a newer Locksmith release is out, as a self-hosted server last read it (owners and admins). */
   getInstallUpdate(): Promise<InstallUpdate>;
+  /**
+   * One page of the API process's recent log events, newest first (`diagnostics.export`: owners and admins, on a
+   * self-hosted install). Pass the previous page's `next` as `cursor`.
+   */
+  listDiagnosticLogs(opts?: {
+    cursor?: string | null;
+    limit?: number;
+    filter?: DiagnosticLogFilter;
+  }): Promise<DiagnosticLogPage>;
+  /** Every recent log event the filter finds, oldest first, as a file; the server records the export in the ledger. */
+  exportDiagnosticLogs(format: DiagnosticExportFormat, filter?: DiagnosticLogFilter): Promise<DiagnosticExport>;
   /** The caller's notifications, newest first (the server brings them up to date first). */
   listNotifications(opts?: { unread?: boolean }): Promise<NotificationPage>;
   /** Mark one of the caller's notifications read, or all of them when no id is given. */
@@ -620,6 +660,14 @@ export interface Client {
   setMyAvatar(avatar: string | null): Promise<Me>;
   /** Set a project's picture (project admins), or remove it with null. */
   setProjectAvatar(projectId: string, avatar: string | null): Promise<Project>;
+}
+
+/** The diagnostics filters as query values: lists joined with commas, empty ones left out. */
+export function diagnosticQuery(filter: DiagnosticLogFilter): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(filter))
+    if (Array.isArray(v) ? v.length : v) out[k] = Array.isArray(v) ? v.join(",") : String(v);
+  return out;
 }
 
 /**
@@ -996,6 +1044,22 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       await run(c.DELETE("/v1/orgs/current/holds/{key}", { params: { path: { key } } }));
     },
     getInstallUpdate: () => run(c.GET("/v1/install/update")),
+    listDiagnosticLogs: ({ cursor, limit, filter = {} } = {}) =>
+      run(
+        c.GET("/v1/admin/diagnostics/logs", {
+          params: { query: { ...diagnosticQuery(filter), ...(limit ? { limit } : {}), ...q(cursor ?? null) } },
+        }),
+      ),
+    exportDiagnosticLogs: async (format, filter = {}) => {
+      const r = await c.GET("/v1/admin/diagnostics/logs/export", {
+        params: { query: { ...diagnosticQuery(filter), format } },
+        parseAs: "text",
+      });
+      const text = await run(Promise.resolve(r));
+      const disposition = r.response.headers.get("content-disposition") ?? "";
+      const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `locksmith-logs.${format === "csv" ? "csv" : "json"}`;
+      return { name, type: r.response.headers.get("content-type") ?? "text/plain", text: text ?? "" };
+    },
     listNotifications: (opts) =>
       run(c.GET("/v1/notifications", { params: { query: opts?.unread ? { unread: "true" } : {} } })),
     markNotificationsRead: async (id) => {

@@ -120,6 +120,7 @@ import { Settings } from "./Settings";
 import { PageSearch } from "./PageSearch";
 import { searchEntries } from "./page-search";
 import { Activity, ActivityLog, WorkspaceActivity } from "./Activity";
+import { Diagnostics } from "./Diagnostics";
 import { Grants } from "./Grants";
 import { AgentPlatforms } from "./AgentPlatforms";
 import { ShareSheet, Sharing } from "./Sharing";
@@ -1559,6 +1560,8 @@ export function Console() {
                       <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
                     ) : page === "activity" && isAdmin ? (
                       <WorkspaceActivity />
+                    ) : page === "diagnostics" && isAdmin && selfHosted() ? (
+                      <Diagnostics say={say} />
                     ) : page === "members" && route[1] === "user" ? (
                       <UserPage
                         key={route[2] ?? ""}

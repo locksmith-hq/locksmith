@@ -171,6 +171,19 @@ impl Started {
     }
 }
 
+/// A callback that signed nobody in: back to the console's start page, with no session cookie.
+fn refused(r: &Reply) {
+    assert_eq!(r.status, StatusCode::FOUND, "{}", r.text);
+    assert_eq!(r.headers["location"], "/");
+    assert!(
+        r.headers
+            .get_all("set-cookie")
+            .iter()
+            .all(|v| !v.to_str().unwrap().starts_with("__Host-ls_session=")),
+        "no session"
+    );
+}
+
 fn cookie_of(r: &Reply) -> String {
     let set = r.headers["set-cookie"].to_str().unwrap();
     assert!(set.contains("HttpOnly") && set.contains("Secure"), "{set}");
@@ -260,16 +273,12 @@ async fn a_sign_in_state_works_once() {
     s.issue("alice", 600).await;
     let started = s.login("/").await;
     s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
-    s.callback(&started, "c0de")
-        .await
-        .expect(StatusCode::BAD_REQUEST);
+    refused(&s.callback(&started, "c0de").await);
     let made_up = Started {
         state: "made-up".to_owned(),
         browser: started.browser.clone(),
     };
-    s.callback(&made_up, "c0de")
-        .await
-        .expect(StatusCode::BAD_REQUEST);
+    refused(&s.callback(&made_up, "c0de").await);
 }
 
 #[tokio::test]
@@ -282,24 +291,15 @@ async fn a_callback_link_signs_in_only_the_browser_that_started_it() {
         state: hers.state.clone(),
         browser: "__Host-ls_signin=someone-elses".to_owned(),
     };
-    let r = s
-        .callback(&victim, "c0de")
-        .await
-        .expect(StatusCode::BAD_REQUEST);
-    assert!(
-        r.headers
-            .get_all("set-cookie")
-            .iter()
-            .all(|v| !v.to_str().unwrap().starts_with("__Host-ls_session=")),
-        "no session for the other browser"
-    );
+    refused(&s.callback(&victim, "c0de").await);
     // No sign-in cookie at all: refused too.
     let hers = s.login("/").await;
-    s.world
-        .anonymous()
-        .get(&format!("/v1/auth/callback?code=c0de&state={}", hers.state))
-        .await
-        .expect(StatusCode::BAD_REQUEST);
+    refused(
+        &s.world
+            .anonymous()
+            .get(&format!("/v1/auth/callback?code=c0de&state={}", hers.state))
+            .await,
+    );
     assert!(
         s.idp
             .received_requests()
@@ -337,11 +337,7 @@ async fn a_refused_code_signs_nobody_in() {
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})))
         .mount(&s.idp)
         .await;
-    let r = s
-        .callback(&started, "bad")
-        .await
-        .expect(StatusCode::UNAUTHORIZED);
-    assert!(r.headers.get("set-cookie").is_none());
+    refused(&s.callback(&started, "bad").await);
 }
 
 #[tokio::test]
@@ -580,4 +576,29 @@ async fn the_2fa_code_moves_the_session_to_a_new_id() {
     s.with_cookie(&moved, Method::GET, "/v1/orgs/current", false)
         .await
         .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_mcp_consent_takes_the_cookie_and_the_agent_sign_in_does_not() {
+    let s = setup().await;
+    let cookie = s.sign_in("alice").await;
+    // The consent is the person's: signed in by the cookie, it gets past authentication (an empty body is a
+    // validation error, not a 401).
+    let r = s
+        .with_cookie(&cookie, Method::POST, "/v1/oauth/authorize", true)
+        .await;
+    assert!(
+        r.status.is_client_error() && r.status != StatusCode::UNAUTHORIZED,
+        "{}",
+        r.status
+    );
+    // The agent sign-in routes ignore the cookie.
+    let r = s
+        .with_cookie(&cookie, Method::POST, "/v1/oauth/token", false)
+        .await;
+    assert_ne!(
+        r.status,
+        StatusCode::FORBIDDEN,
+        "no CSRF check: the cookie is not read there"
+    );
 }

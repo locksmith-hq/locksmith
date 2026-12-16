@@ -557,6 +557,14 @@ fn own_cookie(path: &str) -> bool {
         || path.starts_with("/v1/auth/logout")
 }
 
+/// Whether a request to `path` may be authenticated by the session cookie: every `/v1` route but
+/// the agent sign-in for MCP clients under `/v1/oauth`, which is bearer only. The consent the
+/// console posts there (`/v1/oauth/authorize`) is the person's, so it takes the cookie. `/mcp` and
+/// `/internal` are outside `/v1`.
+fn by_cookie(path: &str) -> bool {
+    path.starts_with("/v1/") && (!path.starts_with("/v1/oauth") || path == "/v1/oauth/authorize")
+}
+
 /// Where the 2FA code is entered: a cookie session moves to a new id after it (no fixation).
 const CODE_VERIFY_PATH: &str = "/v1/me/sign-in-code/verify";
 
@@ -567,9 +575,7 @@ pub async fn attach(State(state): State<AppState>, mut req: Request, next: Next)
         return next.run(req).await;
     };
     let path = req.uri().path();
-    // `/v1/oauth` is the agent sign-in for MCP clients, bearer only; `/mcp` and `/internal` are
-    // outside `/v1`.
-    if !path.starts_with("/v1/") || path.starts_with("/v1/oauth") {
+    if !by_cookie(path) {
         return next.run(req).await;
     }
     if cookie(req.headers()).is_none() {
@@ -689,5 +695,23 @@ mod tests {
             assert!(c.contains(part), "{part}");
         }
         assert!(!c.contains("Domain"));
+    }
+
+    #[test]
+    fn the_cookie_serves_v1_and_the_mcp_consent_but_not_the_agent_sign_in() {
+        for yes in ["/v1/me", "/v1/orgs/current", "/v1/oauth/authorize"] {
+            assert!(by_cookie(yes), "{yes}");
+        }
+        for no in [
+            "/v1/oauth/token",
+            "/v1/oauth/register",
+            "/v1/oauth/jwks.json",
+            "/v1/oauth/authorize/extra",
+            "/mcp",
+            "/internal/x",
+            "/v1",
+        ] {
+            assert!(!by_cookie(no), "{no}");
+        }
     }
 }

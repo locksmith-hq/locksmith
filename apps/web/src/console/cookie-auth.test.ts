@@ -1,0 +1,179 @@
+import { beforeEach, expect, test, vi } from "vitest";
+import { createCookieAuth, csrfFetch, NOT_STARTED, WAKE_WAIT_MS } from "./auth";
+
+const ISS = "http://localhost:8180/realms/locksmith";
+const json = (b: unknown, status = 200) =>
+  new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+
+let nav: string[];
+let calls: { url: string; method: string; headers: Headers }[];
+let me: () => Response;
+let signIn: () => Response;
+
+const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = String(input);
+  const method = init?.method ?? "GET";
+  calls.push({ url, method, headers: new Headers(init?.headers) });
+  if (url === "/v1/me") return me();
+  if (url === "/v1/auth/sign-in") return signIn();
+  if (url.startsWith("/v1/")) return new Response(null, { status: 204 });
+  return json({}, 404);
+};
+
+const mk = (over: Partial<Parameters<typeof createCookieAuth>[0]> = {}) =>
+  createCookieAuth({
+    issuer: ISS,
+    clientId: "locksmith-web",
+    redirectUri: "http://localhost:3000/",
+    navigate: (u) => nav.push(u),
+    fetch: fetchMock as typeof fetch,
+    ...over,
+  });
+const posted = (path: string) => calls.filter((c) => c.url === path && c.method === "POST");
+
+beforeEach(() => {
+  nav = [];
+  calls = [];
+  me = () => json({ email: "ada@example.com", display_name: "Ada" });
+  signIn = () => new Response(null, { status: 204 });
+  sessionStorage.clear();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
+
+test("a reload with a live session stays signed in: no trip to the issuer and no second sign-in record", async () => {
+  // A token-era resume marker must not send the reload to the issuer either.
+  localStorage.setItem("locksmith.console.resume", "google");
+  const a = mk();
+  await a.start();
+  expect(a.getState()).toEqual({
+    status: "signed-in",
+    user: { accessToken: "", email: "ada@example.com", name: "Ada" },
+  });
+  expect(nav).toEqual([]);
+  expect(posted("/v1/auth/sign-in")).toHaveLength(0);
+  expect(a.token()).toBeUndefined();
+  expect(localStorage.getItem("locksmith.console.resume")).toBeNull();
+});
+
+test("no session: the sign-in page, with no notice", async () => {
+  me = () => json({}, 401);
+  const a = mk();
+  await a.start();
+  expect(a.getState()).toEqual({ status: "signed-out", notice: undefined });
+  expect(nav).toEqual([]);
+});
+
+test("signing in goes to the API's login with the return path and hints, then records one sign-in", async () => {
+  window.history.replaceState(null, "", "/secrets?env=prod#/x");
+  await mk().signIn("google", "ada@example.com");
+  const to = new URL(nav[0]!, "http://localhost:3000");
+  expect(to.pathname).toBe("/v1/auth/login");
+  expect(Object.fromEntries(to.searchParams)).toEqual({
+    return_to: "/secrets?env=prod#/x",
+    kc_idp_hint: "google",
+    login_hint: "ada@example.com",
+    ls_theme: "system",
+  });
+  // Back from the issuer (the API's callback sent the browser here): the sign-in is recorded once.
+  const a = mk();
+  await a.start();
+  expect(a.getState().status).toBe("signed-in");
+  expect(posted("/v1/auth/sign-in")).toHaveLength(1);
+  expect(posted("/v1/auth/sign-in")[0]!.headers.get("x-locksmith-csrf")).toBe("1");
+  // The next reload records nothing.
+  await mk().start();
+  expect(posted("/v1/auth/sign-in")).toHaveLength(1);
+});
+
+test("Cognito: identity_provider, no theme, and no sign-up (its /signup page is not behind the API's login)", async () => {
+  const a = mk({ hostedDomain: "https://auth.example.com" });
+  expect(a.signUp).toBeUndefined();
+  expect(a.providers).toEqual(["google", "email"]);
+  await a.signIn("google");
+  const q = new URL(nav[0]!, "http://x").searchParams;
+  expect(q.get("identity_provider")).toBe("Google");
+  expect(q.has("ls_theme")).toBe(false);
+  expect(q.has("resource")).toBe(false);
+});
+
+test("Keycloak sign-up asks the issuer for its registration page", async () => {
+  await mk().signUp!("new@example.com");
+  const q = new URL(nav[0]!, "http://x").searchParams;
+  expect(q.get("prompt")).toBe("create");
+  expect(q.get("login_hint")).toBe("new@example.com");
+});
+
+test("a refused sign-in ends the new session and says why", async () => {
+  await mk().signIn("email");
+  signIn = () => json({ type: "urn:locksmith:problem:not-invited", detail: "Ask for an invite." }, 403);
+  const a = mk();
+  await a.start();
+  expect(a.getState()).toEqual({ status: "signed-out", notice: "Ask for an invite." });
+  expect(posted("/v1/auth/logout")).toHaveLength(1);
+});
+
+test("back from a failed sign-in (the callback sent the browser to /): says so", async () => {
+  await mk().signIn("email");
+  me = () => json({}, 401);
+  const a = mk();
+  await a.start();
+  expect(a.getState()).toEqual({ status: "signed-out", notice: "Sign-in failed. Try again." });
+});
+
+test("an admission link records its sign-in itself, after using the link", async () => {
+  window.history.replaceState(null, "", "/#/invite/abc123");
+  await mk().signIn("email");
+  await mk().start();
+  expect(posted("/v1/auth/sign-in")).toHaveLength(0);
+});
+
+test("a waking database is waited for, then the start page says so", async () => {
+  me = () => new Response(null, { status: 503 });
+  let t = 0;
+  const a = mk({ now: () => t, sleep: async (ms) => void (t += ms) });
+  await a.start();
+  expect(t).toBeGreaterThanOrEqual(WAKE_WAIT_MS);
+  expect(a.getState()).toEqual({ status: "signed-out", notice: NOT_STARTED });
+});
+
+test("signing out ends the API session, then the issuer's", async () => {
+  const a = mk();
+  await a.start();
+  await a.signOut();
+  expect(a.getState().status).toBe("signed-out");
+  expect(posted("/v1/auth/sign-out")).toHaveLength(1);
+  expect(posted("/v1/auth/logout")).toHaveLength(1);
+  expect(nav).toEqual([
+    `${ISS}/protocol/openid-connect/logout?client_id=locksmith-web&post_logout_redirect_uri=http%3A%2F%2Flocalhost%3A3000%2F`,
+  ]);
+  calls = [];
+  nav = [];
+  const c = mk({ hostedDomain: "https://auth.example.com" });
+  await c.signOut();
+  expect(nav).toEqual([
+    "https://auth.example.com/logout?client_id=locksmith-web&logout_uri=http%3A%2F%2Flocalhost%3A3000%2F",
+  ]);
+});
+
+test("a 401 later sends a signed-in person back to the sign-in page", async () => {
+  const a = mk();
+  await a.start();
+  const seen = vi.fn();
+  a.subscribe(seen);
+  a.ended!();
+  expect(seen).toHaveBeenCalledWith({ status: "signed-out", notice: "Your session expired. Sign in again." });
+});
+
+test("the CSRF header goes on this origin's /v1 changes only", async () => {
+  const inner = vi.fn(async (_i: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 }));
+  const f = csrfFetch(inner as typeof fetch, "/v1", "http://localhost:3000");
+  const sent = (n: number) => new Headers(inner.mock.calls[n]![1]?.headers).get("x-locksmith-csrf");
+  await f("/v1/secrets", { method: "POST", headers: { "content-type": "application/json" } });
+  await f("/v1/secrets");
+  await f("http://localhost:8180/realms/x/token", { method: "POST" });
+  await f("/assets/x.js", { method: "POST" });
+  await f(new Request("http://localhost:3000/v1/x", { method: "DELETE" }));
+  expect([sent(0), sent(1), sent(2), sent(3), sent(4)]).toEqual(["1", null, null, null, "1"]);
+  expect(new Headers(inner.mock.calls[0]![1]?.headers).get("content-type")).toBe("application/json");
+});

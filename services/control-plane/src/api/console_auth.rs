@@ -81,11 +81,8 @@ pub struct Callback {
     summary = "Finish a cookie sign-in",
     params(Callback),
     responses(
-        (status = 302, description = "Signed in: the session cookie is set"),
-        (status = 400, description = "The sign-in expired, was used, or was started in another browser"),
-        (status = 401, description = "The issuer refused the code or the person"),
+        (status = 302, description = "Signed in: to the return path, with the session cookie set. Not signed in (the sign-in expired, was used or started in another browser, or the issuer or the store refused or failed): to the console's start page, which says the sign-in failed"),
         (status = 404, description = "Cookie sign-in is not configured"),
-        (status = 503, description = "The issuer or the session store is unavailable"),
     ),
 )]
 pub async fn callback(
@@ -123,7 +120,14 @@ pub async fn callback(
     .instrument(flow.span().clone())
     .await;
     crate::flows::end_api(flow, &result);
-    result
+    // The browser arrives here from the issuer, so a failure goes back to the console, which says the
+    // sign-in failed, never to a JSON page.
+    Ok(result.unwrap_or_else(|_| {
+        let mut r = redirect("/");
+        r.headers_mut()
+            .append(header::SET_COOKIE, clear_sign_in_cookie());
+        r
+    }))
 }
 
 /// `POST /v1/auth/logout`: end this browser's session. Always clears the cookie.

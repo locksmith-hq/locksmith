@@ -116,7 +116,7 @@ export function Mcp() {
       <div className="wrap">
         <div className="mcp-top">
           <div className="head">
-            <h2 id="mcp-h" className="icon-title icon-title-top">
+            <h2 id="mcp-h" className="icon-title">
               <McpIcon />
               <span>{MCP.title}</span>
             </h2>

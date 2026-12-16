@@ -15,7 +15,9 @@ use super::*;
 
 const U: Uuid = Uuid::from_u128(1);
 const V: Uuid = Uuid::from_u128(2);
-const KEY: &str = "0123456789abcdef0123456789abcdef-test-only";
+/// 32 bytes, base64 (test only).
+const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+const OTHER_KEY: &str = "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoM=";
 
 fn now() -> OffsetDateTime {
     OffsetDateTime::now_utc()
@@ -136,6 +138,17 @@ fn the_shared_store_refuses_a_weak_key_or_a_bad_environment() {
         RedisSessions::new(url, None, &SecretString::from("short"), "dev").err(),
         Some(redis_backend::BadSetting::Key)
     );
+    // 32 characters of hex are 16 bytes: too weak.
+    assert_eq!(
+        RedisSessions::new(
+            url,
+            None,
+            &SecretString::from("0123456789abcdef0123456789abcdef"),
+            "dev"
+        )
+        .err(),
+        Some(redis_backend::BadSetting::Key)
+    );
     for env in ["", "Prod", "a}b", "dev:", &"x".repeat(17)] {
         assert_eq!(
             RedisSessions::new(url, None, &key, env).err(),
@@ -243,10 +256,7 @@ async fn valkey_holds_no_readable_id_user_or_payload() {
 #[tokio::test]
 async fn valkey_keeps_environments_apart() {
     let v = Valkey::start().await;
-    let (dev, prod) = (
-        v.sessions("dev", KEY),
-        v.sessions("prod", "prod-key-of-at-least-thirty-two-bytes"),
-    );
+    let (dev, prod) = (v.sessions("dev", KEY), v.sessions("prod", OTHER_KEY));
     let t = now();
     let id = dev.create(U, b"x", t).await.unwrap();
     assert!(prod.touch(&id, t).await.unwrap().is_none());
@@ -385,4 +395,15 @@ async fn valkey_keeps_an_ended_session_dead_when_its_value_is_written_back() {
     put(&mut c, &kd, &vd).await;
     assert!(s.touch(&d, t).await.unwrap().is_none());
     assert!(s.touch(&rotated, t).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn valkey_keeps_no_mark_for_an_id_that_was_never_a_session() {
+    let v = Valkey::start().await;
+    let s = v.sessions("dev", KEY);
+    for _ in 0..5 {
+        s.end(&SessionId::new().unwrap()).await.unwrap();
+    }
+    assert_eq!(s.end_all(U).await.unwrap(), 0);
+    assert!(v.keys().await.is_empty(), "{:?}", v.keys().await);
 }

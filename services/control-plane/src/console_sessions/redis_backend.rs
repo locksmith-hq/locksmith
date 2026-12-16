@@ -11,7 +11,10 @@
 //!   one script that first compares the stored value with the one read, so two instances cannot
 //!   clobber each other.
 //! - A session ended early (sign out, rotation) leaves a revocation mark until the longest session
-//!   could have ended, so a value someone saved and writes back under its key stays dead.
+//!   could have ended, so a value written back under its key by something that cannot delete keys
+//!   (a replayed command log, a partial restore) stays dead. It does not stop someone holding the
+//!   store's password: they can delete the mark as easily as write the value. Only state the store
+//!   cannot rewrite (in Postgres) would.
 
 use hmac::{Hmac, KeyInit, Mac};
 use ls_crypto::SecretKey32;
@@ -33,7 +36,7 @@ const NONCE_LEN: usize = 12;
 pub enum BadSetting {
     Url,
     Ca,
-    /// Shorter than 32 bytes.
+    /// Not standard base64 of at least 32 bytes.
     Key,
     /// Not a short lowercase name (`dev`, `prod`).
     Env,
@@ -54,8 +57,8 @@ pub struct RedisSessions {
 }
 
 impl RedisSessions {
-    /// Ready to connect; the first call opens the connection. `key` names and seals every entry
-    /// (one per environment, held only by the API); `env` keeps environments sharing the store
+    /// Ready to connect; the first call opens the connection. `key` (standard base64 of at least
+    /// 32 random bytes) names and seals every entry (one per environment, held only by the API); `env` keeps environments sharing the store
     /// apart.
     pub fn new(
         url: &str,
@@ -63,7 +66,13 @@ impl RedisSessions {
         key: &SecretString,
         env: &str,
     ) -> Result<Self, BadSetting> {
-        let key = key.expose_secret().as_bytes();
+        use base64::Engine as _;
+        // Decoded, so the length counts key bytes, not characters (32 hex characters are 16 bytes).
+        let key = zeroize::Zeroizing::new(
+            base64::engine::general_purpose::STANDARD
+                .decode(key.expose_secret().trim())
+                .map_err(|_| BadSetting::Key)?,
+        );
         if key.len() < MIN_KEY_BYTES {
             return Err(BadSetting::Key);
         }
@@ -82,8 +91,8 @@ impl RedisSessions {
         Ok(Self {
             store,
             prefix: format!("ls:{{{env}}}:"),
-            hmac_key: ls_crypto::kdf::hkdf(key, "locksmith.console-sessions.hmac.v1"),
-            seal_key: ls_crypto::kdf::hkdf(key, "locksmith.console-sessions.seal.v1"),
+            hmac_key: ls_crypto::kdf::hkdf(&key, "locksmith.console-sessions.hmac.v1"),
+            seal_key: ls_crypto::kdf::hkdf(&key, "locksmith.console-sessions.seal.v1"),
             create: Script::new(CREATE_LUA),
             touch: Script::new(TOUCH_LUA),
             swap: Script::new(SWAP_LUA),
@@ -286,10 +295,10 @@ if redis.call('PTTL', KEYS[3]) < tonumber(ARGV[6]) then redis.call('PEXPIRE', KE
 return 1
 ";
 
-/// KEYS: the session, its revocation mark. ARGV: the mark's TTL (ms). Ends the session.
+/// KEYS: the session, its revocation mark. ARGV: the mark's TTL (ms). Ends the session; marks it
+/// only if there was one, so made-up ids leave nothing behind.
 const END_LUA: &str = r"
-redis.call('DEL', KEYS[1])
-redis.call('SET', KEYS[2], '1', 'NX', 'PX', ARGV[1])
+if redis.call('DEL', KEYS[1]) == 1 then redis.call('SET', KEYS[2], '1', 'NX', 'PX', ARGV[1]) end
 return 1
 ";
 
@@ -298,8 +307,10 @@ return 1
 const END_ALL_LUA: &str = r"
 local n = 0
 for _, m in ipairs(redis.call('SMEMBERS', KEYS[1])) do
-  n = n + redis.call('DEL', ARGV[1] .. m)
-  redis.call('SET', ARGV[2] .. m, '1', 'NX', 'PX', ARGV[3])
+  if redis.call('DEL', ARGV[1] .. m) == 1 then
+    n = n + 1
+    redis.call('SET', ARGV[2] .. m, '1', 'NX', 'PX', ARGV[3])
+  end
 end
 redis.call('DEL', KEYS[1])
 return n

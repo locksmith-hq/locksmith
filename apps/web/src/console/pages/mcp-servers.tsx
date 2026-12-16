@@ -116,6 +116,9 @@ import {
   slugify,
   subjectInText,
   subjectLabel,
+  isSkill,
+  skillName,
+  skillNotices,
   toolNotices,
   toolsInReviewOrder,
   toolsToReview,
@@ -1167,45 +1170,68 @@ function ServerList({ say }: { say: (note: string) => void }) {
 
 const TABS = [
   ["tools", "Tools"],
+  ["skills", "Skills"],
   ["rules", "Access rules"],
   ["check", "Check access"],
   ["settings", "Settings"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
+/** What the Tools and Skills tabs say: a skill is reviewed like a tool, but read only and never held. */
+const KINDS = {
+  tool: {
+    title: "Tools",
+    column: "Tool",
+    one: "tool",
+    empty: "No tools seen yet. They appear the first time an agent lists this server's tools through the gateway.",
+    changed: "Changed, calls held",
+  },
+  skill: {
+    title: "Skills",
+    column: "Skill",
+    one: "skill",
+    empty:
+      "No skills seen yet. They appear the first time an agent lists this server's skills through the gateway. A skill is instructions and files an agent reads, so a rule allows or hides it by the name skill.<name>.",
+    changed: "New version, hidden",
+  },
+} as const;
+
 function ToolsTab({
   server,
   tools,
   setTools,
   say,
+  kind = "tool",
 }: {
   server: McpServer;
   tools: McpServerTool[];
   setTools: (f: (t: McpServerTool[]) => McpServerTool[]) => void;
   say: (note: string) => void;
+  kind?: keyof typeof KINDS;
 }) {
   const admin = setsRules();
-  const notices = toolNotices(tools, admin);
+  const words = KINDS[kind];
+  const notices = kind === "skill" ? skillNotices(tools, admin) : toolNotices(tools, admin);
   const review = (t: McpServerTool, risk: McpToolRisk) =>
     call((r) => r.reviewMcpTool(server.id, t.name, risk)).then(
       (next) => {
         setTools((l) => l.map((x) => (x.name === t.name ? next : x)));
         say(
           risk === "unreviewed"
-            ? `${t.name} is back to not reviewed`
-            : `${t.name} is now a ${riskLabel(risk).toLowerCase()} tool`,
+            ? `${skillName(t)} is back to not reviewed`
+            : `${skillName(t)} is now a ${riskLabel(risk).toLowerCase()} ${kind}`,
         );
       },
       (e: Error) => warn(e.message),
     );
   return (
     <>
-      <Head title="Tools" />
+      <Head title={words.title} />
       {/* One notice for everything waiting on a review, its reasons as lines, rather than a stack of boxes. */}
       {notices.length > 0 && (
         <Alert className="mb-4">
           <AlertTitle>
-            {plural(tools.filter((t) => t.risk === "unreviewed" || changedSinceReview(t)).length, "tool")} to review
+            {plural(tools.filter((t) => t.risk === "unreviewed" || changedSinceReview(t)).length, words.one)} to review
           </AlertTitle>
           <AlertDescription>
             <ul className="m-0 grid list-disc gap-1 pl-4">
@@ -1217,15 +1243,13 @@ function ToolsTab({
         </Alert>
       )}
       {tools.length === 0 ? (
-        <Empty icon="s_terminal">
-          No tools seen yet. They appear the first time an agent lists this server's tools through the gateway.
-        </Empty>
+        <Empty icon="s_terminal">{words.empty}</Empty>
       ) : (
         <div className="table-wrap">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Tool</TableHead>
+                <TableHead>{words.column}</TableHead>
                 <TableHead>Server's hints</TableHead>
                 <TableHead>Risk</TableHead>
                 <TableHead>Reviewed</TableHead>
@@ -1240,14 +1264,14 @@ function ToolsTab({
                 >
                   <TableCell>
                     <span className="grid gap-0.5">
-                      <span className="mono strong">{t.name}</span>
+                      <span className="mono strong">{skillName(t)}</span>
                       {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
                       {/* The server's own words about the tool: shown as plain text, never as markup. */}
                       {changedSinceReview(t) ? (
                         <>
                           <span>
                             <Pill tone="warning" title={`Changed ${ago(secs(t.changed_at!))}`}>
-                              Changed, calls held
+                              {words.changed}
                             </Pill>
                           </span>
                           <DescriptionChange before={t.previous_description} now={t.description} />
@@ -1274,7 +1298,7 @@ function ToolsTab({
                   <TableCell>
                     {admin ? (
                       <Dropdown
-                        aria-label={`Risk of ${t.name}`}
+                        aria-label={`Risk of ${skillName(t)}`}
                         value={t.risk}
                         onChange={(v) => void review(t, v as McpToolRisk)}
                       >
@@ -2418,6 +2442,11 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
   useEffect(load, [load]);
   const tabs = TABS.filter(([k]) => k !== "settings" || admin);
   const at: Tab = tabs.some(([k]) => k === tab) ? tab : "tools";
+  // One list from the API: a server's skills are the entries named `skill.<name>`.
+  const plainTools = tools.filter((t) => !isSkill(t));
+  const skills = tools.filter(isSkill);
+  const unreviewed = (k: "tools" | "skills") =>
+    (k === "tools" ? plainTools : skills).filter((t) => t.risk === "unreviewed").length;
   const [checking, setChecking] = useState(false);
   const checkNow = () => {
     if (!server) return;
@@ -2474,9 +2503,7 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
           label: (
             <>
               {label}
-              {k === "tools" && tools.some((t) => t.risk === "unreviewed") && (
-                <span className="n">{tools.filter((t) => t.risk === "unreviewed").length}</span>
-              )}
+              {(k === "tools" || k === "skills") && unreviewed(k) > 0 && <span className="n">{unreviewed(k)}</span>}
               {k === "rules" && <span className="n">{rules.length}</span>}
             </>
           ),
@@ -2490,7 +2517,8 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
       <Problem message={part} />
       {/* The server's name is the page title: each tab's header is level 2 and drops a title that repeats its tab. */}
       <UnderTabs.Provider value={[server.display_name, ...tabs.map(([, label]) => label)]}>
-        {at === "tools" && <ToolsTab server={server} tools={tools} setTools={setTools} say={say} />}
+        {at === "tools" && <ToolsTab server={server} tools={plainTools} setTools={setTools} say={say} />}
+        {at === "skills" && <ToolsTab server={server} tools={skills} setTools={setTools} say={say} kind="skill" />}
         {at === "rules" && (
           <RulesTab server={server} setServer={setServer} tools={tools} rules={rules} setRules={setRules} say={say} />
         )}

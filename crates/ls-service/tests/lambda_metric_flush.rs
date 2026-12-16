@@ -1,5 +1,5 @@
 //! On AWS Lambda the process is frozen between invocations, so the periodic metrics push rarely
-//! runs: the request middleware pushes the request's metrics before answering. Its own process,
+//! runs: the request middleware (`flush_metrics_after`, or `trace_requests`) pushes the request's metrics before answering. Its own process,
 //! because it installs the global subscriber and meter.
 
 use std::time::Duration;
@@ -23,10 +23,18 @@ async fn count() -> &'static str {
     "ok"
 }
 
-fn pushed(metrics: &InMemoryMetricExporter) -> bool {
+async fn count_traced() -> &'static str {
+    telemetry::meter()
+        .u64_counter("lambda_flush_traced_test")
+        .build()
+        .add(1, &[]);
+    "ok"
+}
+
+fn pushed(metrics: &InMemoryMetricExporter, name: &str) -> bool {
     metrics.get_finished_metrics().unwrap().iter().any(|rm| {
         rm.scope_metrics()
-            .any(|sm| sm.metrics().any(|m| m.name() == "lambda_flush_test"))
+            .any(|sm| sm.metrics().any(|m| m.name() == name))
     })
 }
 
@@ -59,7 +67,22 @@ async fn on_lambda_each_request_pushes_its_metrics() {
         .unwrap();
     assert!(res.status().is_success());
     assert!(
-        pushed(&metrics),
+        pushed(&metrics, "lambda_flush_test"),
         "the request's counter was pushed before the answer"
+    );
+
+    // The gateway and core path: `trace_requests` flushes by itself. Same process, since the
+    // global meter is already set.
+    let app = Router::new()
+        .route("/count", get(count_traced))
+        .layer(axum::middleware::from_fn(telemetry::trace_requests));
+    let res = app
+        .oneshot(Request::get("/count").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert!(res.status().is_success());
+    assert!(
+        pushed(&metrics, "lambda_flush_traced_test"),
+        "trace_requests pushed the request's counter before the answer"
     );
 }

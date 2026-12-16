@@ -46,7 +46,11 @@ struct Rule {
 /// row is written.
 async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<u64, sql::Error> {
     let cursor: Option<i64> =
-        sql::query_scalar("SELECT last_seq FROM notification_cursors WHERE org_id = $1 FOR UPDATE")
+        // SKIP LOCKED: when another pass holds the cursor it is doing this work, so an inbox read
+        // does not queue behind it until the request times out (408).
+        sql::query_scalar(
+            "SELECT last_seq FROM notification_cursors WHERE org_id = $1 FOR UPDATE SKIP LOCKED",
+        )
             .bind(org_id)
             .fetch_optional(&mut *c)
             .await?;

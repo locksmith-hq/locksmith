@@ -224,7 +224,7 @@
 [data-slot="switch-thumb"] { --keyhole: #8a857b; width: 20px; height: 18px; border-radius: var(--radius-md); background-color: #fff; box-shadow: inset 0 -2px 0 rgba(30, 25, 15, 0.16), 0 1px 1px rgba(30, 25, 15, 0.2);
   background-image: radial-gradient(circle at 50% 38%, var(--keyhole) 0 2.3px, transparent 2.8px), linear-gradient(var(--keyhole), var(--keyhole));
   background-size: 100% 100%, 2.4px 5px; background-position: 0 0, 50% 72%; background-repeat: no-repeat;
-  translate: 4px 0; transform: none; transition: translate var(--duration-base) var(--ease-bolt); }
+  translate: 4px 0; transition: translate var(--duration-base) var(--ease-bolt); }
 [data-slot="switch"][data-state="checked"] [data-slot="switch-thumb"] { --keyhole: #007a73; translate: 22px 0; }
 /* `data-plain` on the Switch leaves the keyhole off the bolt, for dense lists of switches. */
 [data-slot="switch"][data-plain] [data-slot="switch-thumb"] { background-image: none; }

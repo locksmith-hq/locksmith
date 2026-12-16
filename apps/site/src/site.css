@@ -156,6 +156,11 @@
   .more { margin-top: 32px; }
   /* A two-line title: the claim, then its stake on a quieter line. */
   .head h2 .stake { display: block; color: var(--ink-soft); }
+  /* A section title that opens with its mark: the note pins' brand dot, sized to the title. */
+  .head h2:has(> .head-mark) { display: flex; align-items: center; gap: 16px; }
+  .head-mark { flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 999px; background: var(--brand-weak); color: var(--brand-text); }
+  .head-mark svg { width: 22px; height: 22px; }
+  @media (min-width: 1024px) { .head h2:has(> .head-mark) { gap: 20px; } .head-mark { width: 56px; height: 56px; } .head-mark svg { width: 28px; height: 28px; } }
   .head p { max-width: 62ch; margin-top: 12px; font-size: 18px; line-height: 28px; color: var(--ink-soft); text-wrap: pretty; }
   @media (min-width: 1024px) {
     h2 { line-height: 1.08; }

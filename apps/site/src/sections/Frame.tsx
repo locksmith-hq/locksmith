@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Activity, KeyRound, LayoutDashboard, ScrollText, Ticket, Waypoints } from "lucide-react";
+import { Activity, KeyRound, LayoutDashboard, ScrollText, SquareTerminal, Ticket, Waypoints } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
 import { HoldToConfirm } from "@locksmith-hq/ui/hold-to-confirm";
 import { Facts } from "@locksmith-hq/ui/facts";
@@ -10,6 +10,7 @@ import { ScopeChip } from "@locksmith-hq/ui/scope-chip";
 import { Timeline } from "@locksmith-hq/ui/timeline";
 import { AgentLogo } from "../Agents";
 import { FRAME } from "../content";
+import { HeadMark } from "./HeadMark";
 
 const MIN = 60 * 1000;
 
@@ -53,7 +54,10 @@ export function Frame() {
     <section id="product" className="ground-surface" aria-labelledby="product-h">
       <div className="wrap">
         <div className="head">
-          <h2 id="product-h">{FRAME.title}</h2>
+          <h2 id="product-h">
+            <HeadMark icon={SquareTerminal} />
+            {FRAME.title}
+          </h2>
           <p>{FRAME.lead}</p>
         </div>
         <div className="app-corners">

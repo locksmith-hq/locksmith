@@ -6,6 +6,7 @@ import type { LucideIcon } from "lucide-react";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { SECRETS } from "../content";
+import { HeadMark } from "./HeadMark";
 
 const ROWS = [
   ["STRIPE_SECRET_KEY", 4, "2 days ago"],
@@ -76,7 +77,10 @@ export function Secrets() {
     <section id="secrets" className="ground-surface" aria-labelledby="secrets-h">
       <div className="wrap">
         <div className="head">
-          <h2 id="secrets-h">{SECRETS.title}</h2>
+          <h2 id="secrets-h">
+            <HeadMark icon={KeyRound} />
+            {SECRETS.title}
+          </h2>
         </div>
         <div className="annotated">
           <div className="panel sheet" data-ui>

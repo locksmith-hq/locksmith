@@ -10,6 +10,7 @@ import { AgentLogo } from "../Agents";
 import { MCP } from "../content";
 import { bare, story, TOOLS } from "../policy";
 import type { Tool } from "../policy";
+import { HeadMark, McpMark } from "./HeadMark";
 
 const ROW = 54;
 // The vault's radius, in pixels.
@@ -115,7 +116,10 @@ export function Mcp() {
       <div className="wrap">
         <div className="mcp-top">
           <div className="head">
-            <h2 id="mcp-h">{MCP.title}</h2>
+            <h2 id="mcp-h">
+              <HeadMark icon={McpMark} />
+              {MCP.title}
+            </h2>
             <p>{MCP.lead}</p>
           </div>
           <ul className="mcp-rules">

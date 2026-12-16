@@ -2,6 +2,8 @@ import { useRef } from "react";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { READERS } from "../content";
 import { ease, useScene } from "../scene";
+import { Eye } from "lucide-react";
+import { HeadMark } from "./HeadMark";
 
 // A cheap, steady hash of two integers to 0..1: which glyph a cell shows, and when it changes.
 const hash = (a: number, b: number) => {
@@ -72,7 +74,10 @@ export function Readers() {
     <section id="security" aria-labelledby="security-h">
       <div className="wrap">
         <div className="head">
-          <h2 id="security-h">{READERS.title}</h2>
+          <h2 id="security-h">
+            <HeadMark icon={Eye} />
+            {READERS.title}
+          </h2>
         </div>
         <CipherField />
         <ul className="readers" aria-label="Who can read a stored secret value">

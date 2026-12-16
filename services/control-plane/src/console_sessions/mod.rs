@@ -13,6 +13,7 @@
 
 mod memory;
 mod redis_backend;
+pub mod web;
 
 use std::time::Duration;
 

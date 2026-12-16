@@ -76,6 +76,33 @@ pub const ENV_OIDC_ISSUER: &str = "LOCKSMITH_OIDC_ISSUER";
 pub const ENV_OIDC_AUDIENCE: &str = "LOCKSMITH_OIDC_AUDIENCE";
 /// T1: where the issuer publishes its JWKS (an `http` or `https` URL).
 pub const ENV_OIDC_JWKS_URL: &str = "LOCKSMITH_OIDC_JWKS_URL";
+/// The console's OAuth client at the issuer, for cookie sign-in (design console-sessions-bff-redis).
+/// Set: this API signs the console in itself and keeps its tokens in a session
+/// (`/v1/auth/login`); it then needs the issuer settings, [`ENV_CONSOLE_URL`] and the two URLs
+/// below. Unset: the console signs in with bearer tokens only.
+pub const ENV_OIDC_CLIENT_ID: &str = "LOCKSMITH_OIDC_CLIENT_ID";
+/// That client's secret, for a confidential client (Cognito). Unset: a public client. Secret
+/// value: never logged.
+pub const ENV_OIDC_CLIENT_SECRET: &str = "LOCKSMITH_OIDC_CLIENT_SECRET";
+/// The issuer's authorization endpoint, as the browser reaches it.
+pub const ENV_OIDC_AUTHORIZE_URL: &str = "LOCKSMITH_OIDC_AUTHORIZE_URL";
+/// The issuer's token endpoint, as this API reaches it.
+pub const ENV_OIDC_TOKEN_URL: &str = "LOCKSMITH_OIDC_TOKEN_URL";
+/// The issuer's token revocation endpoint (RFC 7009), to end the refresh token on sign-out.
+/// Optional.
+pub const ENV_OIDC_REVOKE_URL: &str = "LOCKSMITH_OIDC_REVOKE_URL";
+/// The `resource` (RFC 8707) cookie sign-in asks for, when the issuer needs one to put the API in
+/// the audience (Cognito). Optional.
+pub const ENV_OIDC_RESOURCE: &str = "LOCKSMITH_OIDC_RESOURCE";
+/// Where console sessions are kept when several API instances share them: a Redis-protocol store,
+/// `rediss://[user]:password@host:port` (plain `redis://` only on loopback). Unset: this
+/// process's memory. Secret value (it holds the password): never logged.
+pub const ENV_SESSION_STORE_URL: &str = "LOCKSMITH_SESSION_STORE_URL";
+/// The key that names and seals session entries in that store: at least 32 bytes, random, one per
+/// environment. Required with [`ENV_SESSION_STORE_URL`]. Secret value: never logged.
+pub const ENV_SESSION_STORE_KEY: &str = "LOCKSMITH_SESSION_STORE_KEY";
+/// Optional PEM bundle of the CAs to trust for that store, instead of the OS trust store.
+pub const ENV_SESSION_STORE_CA_PEM: &str = "LOCKSMITH_SESSION_STORE_CA_PEM";
 /// D4, local development only: `1` lets workload issuers live on loopback or private addresses
 /// (and plain http), for a stub issuer. Cloud metadata addresses stay refused.
 pub const ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS: &str = "LOCKSMITH_WORKLOAD_ALLOW_PRIVATE_ISSUERS";
@@ -247,6 +274,8 @@ pub struct Config {
     /// The mail transport for notification email (N1): SMTP, else the queue. `None`: no email
     /// channel.
     pub mail: Option<MailConfig>,
+    /// Cookie sign-in for the console. `None` when `LOCKSMITH_OIDC_CLIENT_ID` is unset.
+    pub console_sessions: Option<ConsoleSessionsConfig>,
     /// The web console's origins allowed by CORS (`LOCKSMITH_WEB_ORIGINS`). Public values only.
     pub web_origins: Vec<String>,
     /// `single` for a self-hosted install with one workspace ([`crate::install`]).
@@ -474,6 +503,8 @@ impl Config {
         };
         let agent_oauth = agent_oauth_from(&get)?;
         let mail = mail_from(&get)?;
+        let console_sessions =
+            console_sessions_from(&get, human_auth.is_some(), agent_oauth.is_some())?;
 
         let workload_issuers = IssuerAccess {
             allow_private_hosts: match get(ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS).as_deref() {
@@ -569,6 +600,7 @@ impl Config {
             core,
             agent_oauth,
             mail,
+            console_sessions,
             web_origins,
         })
     }
@@ -595,6 +627,97 @@ fn human_auth_from(
         issuer,
         audience,
         jwks_url,
+    }))
+}
+
+/// Cookie sign-in settings. No `Debug` or `Clone`: they hold the client secret and the store's
+/// password.
+pub struct ConsoleSessionsConfig {
+    pub client: crate::console_sessions::web::ClientConfig,
+    /// `None`: sessions in this process's memory.
+    pub store: Option<SessionStoreConfig>,
+}
+
+/// The shared session store. No `Debug` or `Clone`.
+pub struct SessionStoreConfig {
+    pub url: SecretString,
+    pub key: SecretString,
+    pub ca_pem: Option<String>,
+    /// `LOCKSMITH_ENVIRONMENT` (default `development`): keeps environments sharing a store apart.
+    pub environment: String,
+}
+
+/// `LOCKSMITH_OIDC_CLIENT_ID` and what goes with it, or none.
+fn console_sessions_from(
+    get: &impl Fn(&str) -> Option<String>,
+    has_issuer: bool,
+    has_console_url: bool,
+) -> Result<Option<ConsoleSessionsConfig>, ConfigError> {
+    let value = |var: &'static str| {
+        get(var)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let Some(client_id) = value(ENV_OIDC_CLIENT_ID) else {
+        return Ok(None);
+    };
+    if !has_issuer {
+        return Err(ConfigError::Missing(ENV_OIDC_ISSUER));
+    }
+    if !has_console_url {
+        return Err(ConfigError::Missing(ENV_CONSOLE_URL));
+    }
+    let url = |var: &'static str| -> Result<String, ConfigError> {
+        let v = value(var).ok_or(ConfigError::Missing(var))?;
+        if is_http_url(&v) {
+            Ok(v)
+        } else {
+            Err(ConfigError::Invalid(var))
+        }
+    };
+    let authorize_url = url(ENV_OIDC_AUTHORIZE_URL)?;
+    let token_url = url(ENV_OIDC_TOKEN_URL)?;
+    let revoke_url = match value(ENV_OIDC_REVOKE_URL) {
+        Some(_) => Some(url(ENV_OIDC_REVOKE_URL)?),
+        None => None,
+    };
+    let store = match value(ENV_SESSION_STORE_URL) {
+        None => None,
+        Some(store_url) => {
+            ls_redis::check_url(&store_url)
+                .map_err(|_| ConfigError::Invalid(ENV_SESSION_STORE_URL))?;
+            let key = get(ENV_SESSION_STORE_KEY)
+                .filter(|v| !v.is_empty())
+                .ok_or(ConfigError::Missing(ENV_SESSION_STORE_KEY))?;
+            if key.len() < 32 {
+                return Err(ConfigError::Invalid(ENV_SESSION_STORE_KEY));
+            }
+            let ca_pem = value(ENV_SESSION_STORE_CA_PEM);
+            if let Some(pem) = &ca_pem {
+                ls_redis::check_ca(pem)
+                    .map_err(|_| ConfigError::Invalid(ENV_SESSION_STORE_CA_PEM))?;
+            }
+            Some(SessionStoreConfig {
+                url: SecretString::from(store_url),
+                key: SecretString::from(key),
+                ca_pem,
+                environment: get(ls_service::telemetry::ENVIRONMENT_ENV)
+                    .map(|v| v.trim().to_owned())
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(|| "development".to_owned()),
+            })
+        }
+    };
+    Ok(Some(ConsoleSessionsConfig {
+        client: crate::console_sessions::web::ClientConfig {
+            client_id,
+            client_secret: value(ENV_OIDC_CLIENT_SECRET).map(SecretString::from),
+            authorize_url,
+            token_url,
+            revoke_url,
+            resource: value(ENV_OIDC_RESOURCE),
+        },
+        store,
     }))
 }
 
@@ -963,6 +1086,66 @@ mod tests {
         assert_eq!(
             c.mcp_resource_url.as_deref(),
             Some("https://hub.example/mcp")
+        );
+    }
+
+    #[test]
+    fn cookie_sign_in_needs_its_issuer_urls_and_a_keyed_store() {
+        let err = |extra: &[(&'static str, &'static str)]| {
+            Config::from_lookup(lookup(&with(extra))).err()
+        };
+        let ok = |extra: &[(&'static str, &'static str)]| {
+            Config::from_lookup(lookup(&with(extra)))
+                .ok()
+                .unwrap()
+                .console_sessions
+        };
+        assert!(ok(&[]).is_none());
+        let issuer = [
+            (ENV_OIDC_ISSUER, "https://idp.example/realms/x"),
+            (ENV_OIDC_AUDIENCE, "api"),
+            (ENV_OIDC_JWKS_URL, "https://idp.example/certs"),
+        ];
+        let client = (ENV_OIDC_CLIENT_ID, "locksmith-web");
+        let console = (ENV_CONSOLE_URL, "https://console.example.com");
+        let urls = [
+            (ENV_OIDC_AUTHORIZE_URL, "https://idp.example/auth"),
+            (ENV_OIDC_TOKEN_URL, "https://idp.example/token"),
+        ];
+        assert_eq!(err(&[client]), Some(ConfigError::Missing(ENV_OIDC_ISSUER)));
+        let mut v = issuer.to_vec();
+        v.push(client);
+        assert_eq!(err(&v), Some(ConfigError::Missing(ENV_CONSOLE_URL)));
+        v.push(console);
+        assert_eq!(err(&v), Some(ConfigError::Missing(ENV_OIDC_AUTHORIZE_URL)));
+        v.extend(urls);
+        let c = ok(&v).unwrap();
+        assert!(c.store.is_none(), "memory by default");
+        assert!(c.client.client_secret.is_none());
+        let mut bad = v.clone();
+        bad.push((ENV_OIDC_REVOKE_URL, "not a url"));
+        assert_eq!(err(&bad), Some(ConfigError::Invalid(ENV_OIDC_REVOKE_URL)));
+        v.push((
+            ENV_SESSION_STORE_URL,
+            "rediss://default:pw@store.example:6379",
+        ));
+        assert_eq!(err(&v), Some(ConfigError::Missing(ENV_SESSION_STORE_KEY)));
+        let mut short = v.clone();
+        short.push((ENV_SESSION_STORE_KEY, "short"));
+        assert_eq!(
+            err(&short),
+            Some(ConfigError::Invalid(ENV_SESSION_STORE_KEY))
+        );
+        v.push((ENV_SESSION_STORE_KEY, "0123456789abcdef0123456789abcdef"));
+        v.push(("LOCKSMITH_ENVIRONMENT", "prod"));
+        let store = ok(&v).unwrap().store.unwrap();
+        assert_eq!(store.environment, "prod");
+        let mut plain = v.clone();
+        plain.push((ENV_SESSION_STORE_URL, "redis://store.example:6379"));
+        plain.retain(|(k, val)| *k != ENV_SESSION_STORE_URL || val.starts_with("redis://"));
+        assert_eq!(
+            err(&plain),
+            Some(ConfigError::Invalid(ENV_SESSION_STORE_URL))
         );
     }
 

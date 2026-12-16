@@ -32,6 +32,7 @@ import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
 import { localZone } from "./time";
 import { CrashScreen } from "./CrashScreen";
+import { paid } from "./paid";
 
 const reactRoot = createRoot(document.getElementById("root")!);
 /** Every screen renders inside the root error boundary: a render error shows a calm page, not a blank one. */
@@ -90,6 +91,14 @@ async function previewInvite(base: string, token: string): Promise<InviteInfo | 
 /** The build has single sign-on: its paid pages include the setup page (git-ignored and empty in the open build). */
 const hasSingleSignOn = Object.keys(import.meta.glob("./paid/sso.tsx")).length > 0;
 
+/** The build's gate for signed-out visitors (git-ignored and absent in the open build): see `Paid.Gate`. */
+const gateFile = Object.values(import.meta.glob("./paid/gate.tsx"))[0];
+const hasGate = gateFile !== undefined;
+async function loadGate() {
+  await gateFile?.();
+  return paid.Gate;
+}
+
 /** Reads the control plane when one is configured. False when the person has to sign in first. */
 async function open(): Promise<boolean> {
   // Unset or empty (an unset repository variable reaches the build as "") means sample data; "/" means this origin.
@@ -115,9 +124,21 @@ async function open(): Promise<boolean> {
   // An invite link's page names the address it is for and hands it to the issuer's page (no sign-in needed to ask).
   const inviteToken = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
   const invited = inviteToken ? previewInvite(base, inviteToken) : Promise.resolve(undefined);
-  const page = (notice?: string) => {
+  const signIn = (notice?: string) => {
     root.render(<SignIn auth={auth} notice={notice} />);
     void invited.then((invite) => invite && root.render(<SignIn auth={auth} notice={notice} invite={invite} />));
+  };
+  // A build with a gate (the cloud's waiting list) shows it to a signed-out visitor first. An invite link and an MCP
+  // client signing its agent in go straight to the sign-in page.
+  const page = (notice?: string) => {
+    if (!hasGate || inviteToken || location.pathname === "/connect") return signIn(notice);
+    void loadGate()
+      .then((Gate) =>
+        root.render(
+          Gate ? <Gate notice={notice} showSignIn={() => signIn()} /> : <SignIn auth={auth} notice={notice} />,
+        ),
+      )
+      .catch(() => signIn(notice));
   };
   root.render(<Loader fill label="Signing in" />);
   await auth.start();

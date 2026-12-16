@@ -38,3 +38,14 @@ The gateway is also an MCP server at `<gateway>/mcp`. An MCP client signs in thr
 lists the keys it may use and asks the gateway to make requests with them. The gateway can also front a company's
 own MCP servers and hold their credentials, so the agent's MCP file holds none: see [MCP servers](mcp-servers.md) for
 connecting one and deciding who may call its tools, and `smith mcp bridge` in the [CLI reference](../reference/cli.md).
+
+It also serves Locksmith's own skills, for clients that read MCP skills:
+
+| Skill | What it teaches the agent |
+|---|---|
+| `locksmith-relay` | Use a secret through the relay: list the keys it may use, send the request, and what each refusal means. |
+| `locksmith-access` | Ask its user for access to a secret or a tool, without asking anyone to paste a secret. |
+| `locksmith-held-calls` | Handle a call held for a person's approval or refused by an access rule. |
+
+They are the same on every install and hold no workspace data. A company's own skills come from its servers, through
+[Smith MCP](mcp-servers.md#skills-from-a-server).

@@ -12,7 +12,12 @@ for (const file of globSync("**/index.html", { cwd: join(here, "dist") })) {
   const html = readFileSync(out, "utf8");
   if (!html.includes(EMPTY)) throw new Error(`prerender: ${file} has no empty #root`);
   const route = `/${file.replace(/index\.html$/, "")}`;
-  writeFileSync(out, html.replace(EMPTY, `<div id="root">${await render(route)}</div>`));
+  const body = await render(route);
+  // A function, so `$&` or `$$` in the page's text is not read as a replacement pattern.
+  writeFileSync(
+    out,
+    html.replace(EMPTY, () => `<div id="root">${body}</div>`),
+  );
   console.log(`prerender: ${route}`);
 }
 rmSync(join(here, ".ssr"), { recursive: true, force: true });

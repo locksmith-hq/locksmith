@@ -45,7 +45,8 @@ use reqwest::header::HeaderName;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ClientConfig, ClientRequest,
     ElicitRequestParams, ElicitResult, ElicitationCreateRequestMethod, Implementation,
-    InputRequiredResult, ListToolsResult, PaginatedRequestParams,
+    InputRequiredResult, ListSkillsResult, ListToolsResult, PaginatedRequestParams,
+    ReadResourceRequestParams, ReadResourceResult,
 };
 // Sampling and roots are deprecated in rmcp (SEP-2577); the gateway only refuses them.
 #[expect(deprecated, reason = "refused, never served")]
@@ -88,6 +89,10 @@ pub enum Forward {
     ListTools(Option<PaginatedRequestParams>),
     /// The call, and the elicitation modes the upstream may use for it.
     CallTool(CallToolRequestParams, super::elicit::Modes),
+    /// One page of `skills/list` (SEP-2640): asked on MCP 2026-07-28 first.
+    ListSkills(Option<PaginatedRequestParams>),
+    /// `resources/read` of a skill's file; the answer is checked for the credential, never edited.
+    ReadSkillFile(ReadResourceRequestParams),
 }
 
 /// The upstream's answer to a [`Forward`], redacted by [`forward`].
@@ -98,6 +103,10 @@ pub enum Answer {
     Call(CallToolResult),
     /// The upstream needs the user's input before the call completes (MCP 2026-07-28).
     InputRequired(InputRequiredResult),
+    /// A page of skills; empty when the upstream does not serve skills.
+    Skills(ListSkillsResult),
+    /// A skill file, exactly as the upstream sent it.
+    SkillFile(ReadResourceResult),
 }
 
 /// A `tools/call`'s answer: done, or questions for the user.
@@ -136,6 +145,8 @@ pub enum HopError {
     Unsupported,
     /// One of the user's answers holds the stored credential: not sent.
     SecretInAnswer,
+    /// A skill file holds the stored credential: withheld whole, never edited.
+    SecretInSkill,
     /// The exchange took longer than [`TIMEOUT`].
     Timeout,
     /// The answer could not be scanned (too large, not serializable, or the value is too short
@@ -161,6 +172,7 @@ impl HopError {
             Self::OauthRequired => "upstream_oauth_required",
             Self::Unsupported => "upstream_unsupported",
             Self::SecretInAnswer => "input_answer_holds_secret",
+            Self::SecretInSkill => "skill_contains_secret",
             Self::Timeout => "upstream_timeout",
             Self::RedactionFailed => "redaction_failed",
             Self::Internal => "internal",
@@ -177,6 +189,48 @@ pub async fn list_tools(
 ) -> Result<ListToolsResult, HopError> {
     match forward(deps, upstream, agent, Forward::ListTools(params)).await? {
         Answer::Tools(t) => Ok(t),
+        _ => Err(HopError::Upstream),
+    }
+}
+
+/// Every page of the upstream's `skills/list`, at most [`MAX_SKILL_PAGES`]; none when it serves no skills.
+pub async fn list_skills(
+    deps: &HopDeps<'_>,
+    upstream: &McpUpstream,
+    agent: AgentIdentity,
+) -> Result<Vec<rmcp::model::Skill>, HopError> {
+    let mut skills = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_SKILL_PAGES {
+        let params = cursor
+            .take()
+            .map(|c| PaginatedRequestParams::default().with_cursor(Some(c)));
+        let page = match forward(deps, upstream, agent, Forward::ListSkills(params)).await? {
+            Answer::Skills(s) => s,
+            _ => return Err(HopError::Upstream),
+        };
+        skills.extend(page.skills);
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(skills),
+        }
+    }
+    Ok(skills)
+}
+
+/// Most `skills/list` pages read from one upstream.
+pub const MAX_SKILL_PAGES: usize = 10;
+
+/// `resources/read` of one skill file.
+pub async fn read_skill_file(
+    deps: &HopDeps<'_>,
+    upstream: &McpUpstream,
+    agent: AgentIdentity,
+    uri: &str,
+) -> Result<ReadResourceResult, HopError> {
+    let params = ReadResourceRequestParams::new(uri);
+    match forward(deps, upstream, agent, Forward::ReadSkillFile(params)).await? {
+        Answer::SkillFile(r) => Ok(r),
         _ => Err(HopError::Upstream),
     }
 }
@@ -297,8 +351,11 @@ async fn run(
         Forward::CallTool(_, modes) => *modes,
         _ => super::elicit::Modes::default(),
     };
+    // Skills exist on 2026-07-28 only; a call whose agent takes questions needs it too.
+    let modern =
+        wanted.any() || matches!(request, Forward::ListSkills(_) | Forward::ReadSkillFile(_));
     let exchange = async move {
-        let (mut service, modes) = connect(transport, wanted).await.map_err(|e| {
+        let (mut service, modes) = connect(transport, wanted, modern).await.map_err(|e| {
             let error = refused(&e);
             tracing::warn!(error = error.slug(), "upstream initialize failed");
             error
@@ -326,6 +383,22 @@ async fn run(
                 Ok(_) => Err(HopError::Unsupported),
                 Err(e) => Err(failed(e)),
             },
+            // A server without the skills extension has none to list.
+            Forward::ListSkills(params) => match service.peer().list_skills(params).await {
+                Ok(page) => Ok(Answer::Skills(page)),
+                Err(ServiceError::McpError(e))
+                    if e.code == rmcp::model::ErrorCode::METHOD_NOT_FOUND =>
+                {
+                    Ok(Answer::Skills(ListSkillsResult::default()))
+                }
+                Err(e) => Err(failed(e)),
+            },
+            Forward::ReadSkillFile(params) => service
+                .peer()
+                .read_resource(params)
+                .await
+                .map(Answer::SkillFile)
+                .map_err(failed),
         };
         let _ = service.close_with_timeout(CLOSE_TIMEOUT).await;
         answer
@@ -346,6 +419,7 @@ async fn run(
 async fn connect(
     transport: impl Fn() -> StreamableHttpClientTransport<reqwest::Client>,
     wanted: super::elicit::Modes,
+    modern: bool,
 ) -> Result<
     (
         rmcp::service::RunningService<RoleClient, HopClient>,
@@ -354,7 +428,7 @@ async fn connect(
     Box<rmcp::service::ClientInitializeError>,
 > {
     use rmcp::{ClientLifecycleMode, ClientServiceExt as _};
-    if wanted.any() {
+    if modern {
         let modern = ClientLifecycleMode::Discover {
             preferred_versions: vec![rmcp::model::ProtocolVersion::V_2026_07_28],
         };
@@ -398,6 +472,20 @@ fn redact(redactor: &Redactor, answer: Answer) -> Result<Answer, HopError> {
         Answer::Tools(t) => Answer::Tools(go(redactor, &t)?),
         Answer::Call(c) => Answer::Call(go(redactor, &c)?),
         Answer::InputRequired(r) => Answer::InputRequired(go(redactor, &r)?),
+        Answer::Skills(s) => Answer::Skills(go(redactor, &s)?),
+        // A skill file is never edited (its digest would no longer match): one holding the credential is withheld.
+        Answer::SkillFile(f) => {
+            let raw = serde_json::to_vec(&f).map_err(|_| HopError::RedactionFailed)?;
+            if raw.len() > MAX_MESSAGE {
+                return Err(HopError::RedactionFailed);
+            }
+            let found = !redactor.find(&raw).is_empty();
+            drop(raw);
+            if found {
+                return Err(HopError::SecretInSkill);
+            }
+            Answer::SkillFile(f)
+        }
     })
 }
 

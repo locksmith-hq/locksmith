@@ -36,6 +36,8 @@ const KIND_LABEL: Record<string, string> = {
   "mcp.upstream_outcome": "Upstream MCP tool answered",
   "mcp.input_required": "Upstream MCP tool asked the user",
   "mcp.input_answered": "User answered an upstream MCP tool",
+  "mcp.skill_load": "Upstream MCP skill loaded",
+  "mcp.skill_file_read": "Upstream MCP skill file read",
   "mcp.server_added": "MCP server added",
   "mcp.server_changed": "MCP server changed",
   "mcp.server_removed": "MCP server removed",

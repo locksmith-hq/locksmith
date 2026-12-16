@@ -179,6 +179,12 @@ pub mod kind {
     /// The agent's client came back with answers to a relayed question: outcome `ok` with the user's action
     /// (`accept`, `decline`, `cancel`), or `denied` when the answers were refused. Never the answers.
     pub const MCP_INPUT_ANSWERED: Code = Code::new("mcp.input_answered");
+    /// An agent loaded an upstream server's skill through Smith MCP (`skills/get`): `ok`, or `denied` when the rules
+    /// hide or deny it. Records the skill as `skill.<name>` in `tool`; never its content.
+    pub const MCP_SKILL_LOAD: Code = Code::new("mcp.skill_load");
+    /// An agent read one of a skill's files through Smith MCP: `ok`, `denied` (not an allowed skill's file, a file
+    /// that is not what its digest says, or one holding the server's credential), or `error`. Never the content.
+    pub const MCP_SKILL_FILE_READ: Code = Code::new("mcp.skill_file_read");
     /// The gateway issued a short-lived credential to an agent (MCP
     /// `issue_short_lived_credential`, decision H1-2). Records the credential's id, the secret it
     /// is scoped to and its expiry, never the credential.
@@ -454,6 +460,8 @@ pub mod kind {
         MCP_UPSTREAM_OUTCOME,
         MCP_INPUT_REQUIRED,
         MCP_INPUT_ANSWERED,
+        MCP_SKILL_LOAD,
+        MCP_SKILL_FILE_READ,
         CREDENTIAL_ISSUED,
         MCP_ISSUER_REVOKE,
         SESSION_REVOKED,

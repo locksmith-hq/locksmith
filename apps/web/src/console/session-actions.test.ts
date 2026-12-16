@@ -120,6 +120,22 @@ describe("session actions", () => {
     expect(resultOf(secret)).toBe("Refused: the server's form asked for a credential");
   });
 
+  it("reads a skill file refused for holding the credential", () => {
+    const read = toAction(
+      event({
+        kind: "mcp.skill_file_read",
+        outcome: "denied",
+        attrs: {
+          upstream: { text: "docs" },
+          tool: { text: "skill.deploy" },
+          reason: { code: "skill_contains_secret" },
+        },
+      }),
+    );
+    expect(titleOf(read)).toBe("docs MCP skill deploy file");
+    expect(resultOf(read)).toBe("Refused: the skill's file holds the server's stored credential");
+  });
+
   it("turns the picked types and results into a server filter", () => {
     expect(actionFilterOf([], [])).toEqual({});
     expect(actionFilterOf(["Git", "MCP tools"], ["Refused or failed"])).toEqual({

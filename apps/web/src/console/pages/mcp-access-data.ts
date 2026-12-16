@@ -192,6 +192,10 @@ const REASONS: Record<string, string> = {
   input_state_invalid: "The answer came back for another call, or too late.",
   input_answer_invalid: "The answers did not fit the questions.",
   input_answer_holds_secret: "An answer held the server's stored credential.",
+  skill_unknown: "No allowed skill has that file.",
+  skill_changed: "The skill's file is not what its version says.",
+  skill_too_large: "The skill is over the size limits.",
+  skill_contains_secret: "The skill's file holds the server's stored credential.",
 };
 
 /** Why a call was refused or failed, in words. */

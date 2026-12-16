@@ -170,6 +170,10 @@ export function titleOf(a: Action): string {
       return `${a.upstream ?? "Upstream"} MCP tool ${a.tool ?? "unknown"} asked the user`;
     case "mcp.input_answered":
       return `User answered ${a.upstream ?? "upstream"} MCP tool ${a.tool ?? "unknown"}`;
+    case "mcp.skill_load":
+      return `${a.upstream ?? "Upstream"} MCP skill ${(a.tool ?? "unknown").replace(/^skill\./, "")}`;
+    case "mcp.skill_file_read":
+      return `${a.upstream ?? "Upstream"} MCP skill ${(a.tool ?? "unknown").replace(/^skill\./, "")} file`;
     case "credential.issued":
       return "Short-lived credential issued";
     case "agent.refused":
@@ -188,6 +192,10 @@ export function resultOf(a: Action): string {
   if (a.kind === "mcp.upstream_call" && a.outcome === "denied") {
     if (a.decision === "hold") return "Held, not run: the tool changed since its review, or a rule asks for approval";
     return a.reason ? `Refused: ${clause(callReason(a.reason))}` : "Refused";
+  }
+  if ((a.kind === "mcp.skill_load" || a.kind === "mcp.skill_file_read") && a.outcome !== "ok") {
+    const why = a.reason ? `: ${clause(callReason(a.reason))}` : "";
+    return a.outcome === "error" ? `Failed${why}` : `Refused${why}`;
   }
   if ((a.kind === "mcp.input_required" || a.kind === "mcp.input_answered") && a.outcome === "denied")
     return a.reason ? `Refused: ${clause(callReason(a.reason))}` : "Refused";

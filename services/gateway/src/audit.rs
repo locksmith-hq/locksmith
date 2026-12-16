@@ -312,6 +312,10 @@ pub enum McpUpstreamPhase {
     InputRequired,
     /// `mcp.input_answered`: the agent came back with the user's answers; `ok`, or `denied` when they were refused.
     InputAnswered,
+    /// `mcp.skill_load`: an agent loaded a skill (`skills/get`); `ok`, or `denied`.
+    SkillLoad,
+    /// `mcp.skill_file_read`: an agent read one of a skill's files; `ok`, `denied`, or `error` when the hop failed.
+    SkillFileRead,
 }
 
 impl McpUpstreamPhase {
@@ -321,6 +325,8 @@ impl McpUpstreamPhase {
             Self::Outcome => "outcome",
             Self::InputRequired => "input_required",
             Self::InputAnswered => "input_answered",
+            Self::SkillLoad => "skill_load",
+            Self::SkillFileRead => "skill_file_read",
         }
     }
 }
@@ -377,6 +383,8 @@ pub enum McpUpstreamReason {
     Hop(HopError),
     /// Questions or answers were refused by the elicitation checks.
     Input(crate::mcp_upstream::elicit::ElicitError),
+    /// A skill or its file was refused by the skill checks.
+    Skill(crate::mcp_upstream::skills::SkillError),
 }
 
 impl McpUpstreamReason {
@@ -390,6 +398,7 @@ impl McpUpstreamReason {
             Self::CatalogueUnavailable => "catalogue_unavailable",
             Self::Hop(e) => e.slug(),
             Self::Input(e) => e.slug(),
+            Self::Skill(e) => e.slug(),
         }
     }
 }

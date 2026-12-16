@@ -1,0 +1,113 @@
+//! The skill checks of Smith MCP: what is offered from an upstream's list, which file a URI names, and the size and
+//! digest of a file.
+
+use rmcp::model::{
+    ReadResourceResult, ResourceContents, Skill, SkillFrontmatter, SkillResource, SkillResources,
+};
+
+use super::*;
+
+fn skill(name: &str, files: &[(&str, &[u8])]) -> Skill {
+    Skill::new(
+        format!("skill://{name}/SKILL.md"),
+        SkillFrontmatter::new(name, format!("How to {name}.")),
+        SkillResources::Files(
+            files
+                .iter()
+                .map(|(path, bytes)| {
+                    SkillResource::from_bytes(format!("skill://{name}/{path}"), bytes)
+                })
+                .collect(),
+        ),
+    )
+}
+
+fn text(uri: &str, body: &str) -> ReadResourceResult {
+    ReadResourceResult::new(vec![ResourceContents::TextResourceContents {
+        uri: uri.to_owned(),
+        mime_type: None,
+        text: body.to_owned(),
+        meta: None,
+    }])
+}
+
+#[test]
+fn the_list_keeps_valid_first_named_skills_and_dynamic_ones_only_when_allowed() {
+    let dynamic = Skill::new(
+        "skill://live/SKILL.md",
+        SkillFrontmatter::new("live", "Changes."),
+        SkillResources::Dynamic,
+    );
+    let listed = vec![
+        skill("deploy", &[("SKILL.md", b"# Deploy")]),
+        skill("deploy", &[("SKILL.md", b"# Other")]),
+        skill("Bad Name", &[("SKILL.md", b"x")]),
+        dynamic.clone(),
+    ];
+    let kept: Vec<String> = screen(listed.clone(), false)
+        .iter()
+        .map(|s| s.name().to_owned())
+        .collect();
+    assert_eq!(kept, ["deploy"]);
+    let kept: Vec<String> = screen(listed, true)
+        .iter()
+        .map(|s| s.name().to_owned())
+        .collect();
+    assert_eq!(kept, ["deploy", "live"]);
+    // At most 100 skills.
+    let many = (0..150)
+        .map(|i| skill(&format!("s{i}"), &[("SKILL.md", b"x")]))
+        .collect();
+    assert_eq!(screen(many, false).len(), MAX_SKILLS);
+}
+
+#[test]
+fn a_skill_is_a_read_only_catalogue_entry_whose_version_changes_with_its_files() {
+    let one = skill("deploy", &[("SKILL.md", b"# Deploy")]);
+    let two = skill("deploy", &[("SKILL.md", b"# Deploy v2")]);
+    let e = &entries(std::slice::from_ref(&one))[0];
+    assert_eq!(e.name, "skill.deploy");
+    assert_eq!(e.read_only_hint, Some(true));
+    assert_eq!(e.description.as_deref(), Some("How to deploy."));
+    assert_ne!(version(&one), version(&two));
+    assert!(ls_mcp_server::upstream::valid_tool_name(&e.name));
+}
+
+#[test]
+fn only_a_file_an_allowed_skill_names_is_served_and_it_must_match_its_digest() {
+    let skills = vec![skill(
+        "deploy",
+        &[("SKILL.md", b"# Deploy"), ("run.sh", b"echo hi")],
+    )];
+    let (s, f) = file(&skills, "skill://deploy/run.sh").unwrap();
+    assert_eq!(s.name(), "deploy");
+    let f = f.unwrap();
+    assert_eq!(
+        check(
+            &text("skill://deploy/run.sh", "echo hi"),
+            "skill://deploy/run.sh",
+            Some(f)
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        check(
+            &text("skill://deploy/run.sh", "echo bye"),
+            "skill://deploy/run.sh",
+            Some(f)
+        ),
+        Err(SkillError::Changed)
+    );
+    // Another URI in the answer, or a file the list does not name, is refused.
+    assert_eq!(
+        check(
+            &text("skill://deploy/other", "echo hi"),
+            "skill://deploy/run.sh",
+            Some(f)
+        ),
+        Err(SkillError::Changed)
+    );
+    assert!(file(&skills, "skill://deploy/secret.txt").is_none());
+    assert!(file(&skills, "file:///etc/passwd").is_none());
+    assert!(file(&skills, "skill://other/SKILL.md").is_none());
+}

@@ -57,8 +57,10 @@ use ls_mcp_server::upstream::{
     Decisions, HeldAnswer, HeldQuery, ToolDecision, ToolPolicy, ToolQuery, args_preview,
 };
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, InitializeRequestParams, InitializeResult,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, GetSkillRequestParams, GetSkillResult,
+    InitializeRequestParams, InitializeResult, ListResourcesResult, ListSkillsResult,
+    ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ServerCapabilities,
+    ServerConfig, Skill,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -74,6 +76,7 @@ pub mod hop;
 pub mod list;
 pub mod policy;
 pub mod rules;
+pub mod skills;
 
 use crate::app::AppState;
 use crate::auth::AgentIdentity;
@@ -495,9 +498,83 @@ impl UpstreamMcp {
     }
 }
 
+impl UpstreamMcp {
+    /// The skills this agent may use: the upstream's list, screened ([`skills::screen`]), each decided by the
+    /// server's rules as `skill.<name>`. Only `allow` keeps a skill: a skill is read, never held for approval.
+    /// Fetched for each request: skills change rarely and an agent lists them once per session.
+    async fn allowed_skills(
+        &self,
+        agent: AgentIdentity,
+    ) -> Result<(Vec<Skill>, Decisions), McpError> {
+        let listed = match hop::list_skills(&self.deps(), &self.upstream, agent).await {
+            Ok(l) => l,
+            Err(e) => {
+                if let Some(reason) = link_failure(e) {
+                    self.link(agent, Some(reason)).await;
+                }
+                return Err(Self::hop_error(e));
+            }
+        };
+        let screened = skills::screen(listed, self.upstream.user_input.dynamic_skills);
+        let empty = Decisions {
+            reachable: false,
+            tools: Default::default(),
+        };
+        if screened.is_empty() {
+            return Ok((Vec::new(), empty));
+        }
+        let query = ToolQuery {
+            org: agent.org_id.to_string(),
+            agent: agent.agent_id.to_string(),
+            upstream: self.upstream.name.clone(),
+            catalogue: skills::entries(&screened),
+        };
+        let decisions = match self.policy.decide_detailed(&query).await {
+            Ok(d) if d.reachable => d,
+            Ok(_) => return Ok((Vec::new(), empty)),
+            Err(e) => {
+                tracing::warn!(upstream = %self.upstream.name, reason = e.code, "skill policy unavailable");
+                return Ok((Vec::new(), empty));
+            }
+        };
+        let allowed = screened
+            .into_iter()
+            .filter(|s| {
+                decisions
+                    .tools
+                    .get(&skills::entry_name(s))
+                    .is_some_and(|v| v.decision == ToolDecision::Allow)
+            })
+            .collect();
+        Ok((allowed, decisions))
+    }
+
+    /// The refusal of a skill an agent may not use, as the audit records it: hidden, denied, or not listed at all.
+    fn skill_refusal(decisions: &Decisions, name: &str) -> McpUpstreamReason {
+        match decisions.tools.get(name).map(|v| v.decision) {
+            Some(ToolDecision::Deny) => McpUpstreamReason::Deny,
+            Some(_) => McpUpstreamReason::Hide,
+            None => McpUpstreamReason::UnknownTool,
+        }
+    }
+}
+
+/// A skill or file the agent cannot have, as it sees it: the same answer whether it is hidden, denied or missing.
+fn unknown_skill() -> McpError {
+    McpError::invalid_params("skill_unknown", None)
+}
+
 impl ServerHandler for UpstreamMcp {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
+        // Resources only for skills' files: `resources/list` stays empty, so no other upstream resource is exposed.
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .enable_skills()
+                .build(),
+        )
+        .with_instructions(
             "Locksmith gateway proxy for an upstream MCP server. The upstream credential stays in the gateway.",
         )
     }
@@ -542,6 +619,119 @@ impl ServerHandler for UpstreamMcp {
             tools,
             ..ListToolsResult::default()
         })
+    }
+
+    async fn list_skills(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, McpError> {
+        let agent = Self::agent(&context)?;
+        if blocked(&context).is_some() {
+            return Ok(ListSkillsResult::default());
+        }
+        let (skills, _) = self.allowed_skills(agent).await?;
+        Ok(ListSkillsResult {
+            skills,
+            ..ListSkillsResult::default()
+        })
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, McpError> {
+        let agent = Self::agent(&context)?;
+        if blocked(&context).is_some() {
+            return Err(unknown_skill());
+        }
+        let audit = CallAudit::new(&self.relay, agent, &self.upstream.name);
+        let (allowed, decisions) = self.allowed_skills(agent).await?;
+        let name = rmcp::model::skill_name_from_uri(&request.uri)
+            .map(|n| format!("{}{n}", skills::PREFIX))
+            .unwrap_or_else(|| "unknown".to_owned());
+        let Some(skill) = allowed.into_iter().find(|s| s.uri == request.uri) else {
+            audit
+                .skill(
+                    McpUpstreamPhase::SkillLoad,
+                    &name,
+                    Some(Self::skill_refusal(&decisions, &name)),
+                )
+                .await;
+            return Err(unknown_skill());
+        };
+        audit.skill(McpUpstreamPhase::SkillLoad, &name, None).await;
+        // Each agent's rules decide what it sees, so a client keeps the answer for this user only.
+        Ok(GetSkillResult::new(skill).with_cache_scope(rmcp::model::CacheScope::Private))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        Self::agent(&context)?;
+        Ok(ListResourcesResult::default())
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, McpError> {
+        let agent = Self::agent(&context)?;
+        if blocked(&context).is_some() {
+            return Err(unknown_skill());
+        }
+        let audit = CallAudit::new(&self.relay, agent, &self.upstream.name);
+        let (allowed, decisions) = self.allowed_skills(agent).await?;
+        let name = rmcp::model::skill_name_from_uri(&request.uri)
+            .map(|n| format!("{}{n}", skills::PREFIX))
+            .unwrap_or_else(|| "unknown".to_owned());
+        let Some((_, expected)) = skills::file(&allowed, &request.uri) else {
+            let reason = match decisions.tools.get(&name) {
+                Some(v) if v.decision == ToolDecision::Allow => {
+                    McpUpstreamReason::Skill(skills::SkillError::Unknown)
+                }
+                _ => Self::skill_refusal(&decisions, &name),
+            };
+            audit
+                .skill(McpUpstreamPhase::SkillFileRead, &name, Some(reason))
+                .await;
+            return Err(unknown_skill());
+        };
+        let answer =
+            match hop::read_skill_file(&self.deps(), &self.upstream, agent, &request.uri).await {
+                Ok(a) => a,
+                Err(e) => {
+                    audit
+                        .skill(
+                            McpUpstreamPhase::SkillFileRead,
+                            &name,
+                            Some(McpUpstreamReason::Hop(e)),
+                        )
+                        .await;
+                    if let Some(reason) = link_failure(e) {
+                        self.link(agent, Some(reason)).await;
+                    }
+                    return Err(Self::hop_error(e));
+                }
+            };
+        if let Err(e) = skills::check(&answer, &request.uri, expected) {
+            audit
+                .skill(
+                    McpUpstreamPhase::SkillFileRead,
+                    &name,
+                    Some(McpUpstreamReason::Skill(e)),
+                )
+                .await;
+            return Err(McpError::invalid_params(e.slug(), None));
+        }
+        audit
+            .skill(McpUpstreamPhase::SkillFileRead, &name, None)
+            .await;
+        Ok(answer.into())
     }
 
     async fn call_tool(
@@ -971,6 +1161,7 @@ pub(crate) fn link_failure(e: hop::HopError) -> Option<&'static str> {
         | HopError::Upstream
         | HopError::Unsupported
         | HopError::SecretInAnswer
+        | HopError::SecretInSkill
         | HopError::RedactionFailed
         | HopError::Internal => None,
     }

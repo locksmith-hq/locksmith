@@ -5205,14 +5205,14 @@ export interface components {
          * @description Which of the two upstream-call ledger events a request appends.
          * @enum {string}
          */
-        McpUpstreamPhase: "call" | "outcome" | "input_required" | "input_answered";
+        McpUpstreamPhase: "call" | "outcome" | "input_required" | "input_answered" | "skill_load" | "skill_file_read";
         /**
          * @description Why an upstream call was refused or failed: a closed set of static codes. The first group is
          *     a refusal (phase `call`, outcome `denied`); the rest is a failure after the call was forwarded
          *     (phase `outcome`, outcome `error`; the gateway's hop error slugs).
          * @enum {string}
          */
-        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "upstream_unavailable" | "redaction_failed" | "internal" | "input_request_unsupported" | "input_mode_not_allowed" | "input_asks_for_secret" | "input_link_refused" | "input_too_large" | "input_state_invalid" | "input_answer_invalid" | "input_answer_holds_secret";
+        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "upstream_unavailable" | "redaction_failed" | "internal" | "input_request_unsupported" | "input_mode_not_allowed" | "input_asks_for_secret" | "input_link_refused" | "input_too_large" | "input_state_invalid" | "input_answer_invalid" | "input_answer_holds_secret" | "skill_unknown" | "skill_changed" | "skill_too_large" | "skill_contains_secret";
         /** @description The signed-in user's profile. */
         Me: {
             /** @description The user asks for a code by email at every sign-in (`PUT /v1/me/sign-in-code/setting`). */

@@ -17,6 +17,7 @@ pub(crate) mod agents;
 mod announcements;
 pub(crate) mod audit;
 mod bindings;
+mod console_auth;
 pub(crate) mod default_environments;
 pub mod diagnostics;
 mod entitlements;
@@ -231,6 +232,10 @@ pub fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(workload_tokens::exchange))
         .routes(routes!(session::sign_in))
+        .routes(routes!(console_auth::login))
+        .routes(routes!(console_auth::callback))
+        .routes(routes!(console_auth::logout))
+        .routes(routes!(console_auth::logout_all))
         .routes(routes!(session::sign_out))
         .routes(routes!(me::get, me::patch))
         .routes(routes!(me_setup::get, me_setup::patch))

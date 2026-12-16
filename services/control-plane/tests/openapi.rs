@@ -476,6 +476,12 @@ const NO_TOKEN: &[&str] = &[
     "reset_password",
     "request_password_reset",
     "claim_setup",
+    // The console's cookie sign-in: login and callback take no credential; logout and logout-all
+    // take the session cookie, never a bearer token.
+    "auth_login",
+    "auth_callback",
+    "auth_logout",
+    "auth_logout_all",
 ];
 
 #[test]

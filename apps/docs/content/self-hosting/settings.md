@@ -63,6 +63,15 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_OIDC_ISSUER` | *compose*: `LOCKSMITH_AUTH_URL/realms/locksmith` | The sign-in issuer (`iss`) user tokens must carry. Set together with the audience and the JWKS URL, or not at all. |
 | `LOCKSMITH_OIDC_AUDIENCE` | *compose*: `locksmith-api` | The audience (`aud`) user tokens must include. |
 | `LOCKSMITH_OIDC_JWKS_URL` | *compose*: Keycloak inside the compose network | Where the server fetches the issuer's signing keys. An `http` or `https` URL the container can reach. |
+| `LOCKSMITH_OIDC_CLIENT_ID` | unset | The console's client at the issuer, for cookie sign-in: set, the server signs the console in itself and keeps the issuer's tokens in a session, so the browser holds only an `HttpOnly` cookie. Needs the issuer settings, `LOCKSMITH_CONSOLE_URL`, `LOCKSMITH_OIDC_AUTHORIZE_URL` and `LOCKSMITH_OIDC_TOKEN_URL`; the issuer must allow `LOCKSMITH_CONSOLE_URL/v1/auth/callback` as a redirect. Unset: the console signs in with bearer tokens. |
+| `LOCKSMITH_OIDC_CLIENT_SECRET` *secret* | unset | That client's secret, for a confidential client. Unset: a public client. |
+| `LOCKSMITH_OIDC_AUTHORIZE_URL` | unset | The issuer's authorization endpoint, as the browser reaches it. Required with `LOCKSMITH_OIDC_CLIENT_ID`. |
+| `LOCKSMITH_OIDC_TOKEN_URL` | unset | The issuer's token endpoint, as the server reaches it. Required with `LOCKSMITH_OIDC_CLIENT_ID`. |
+| `LOCKSMITH_OIDC_REVOKE_URL` | unset | The issuer's token revocation endpoint, to end the refresh token when someone signs out. Optional. |
+| `LOCKSMITH_OIDC_RESOURCE` | unset | The `resource` cookie sign-in asks the issuer for, when the issuer needs one to put the API in the audience. |
+| `LOCKSMITH_SESSION_STORE_URL` *secret* | unset: sessions are kept in the server's memory | A Redis or Valkey store for console sessions, shared by several servers: `rediss://user:password@host:port` (plain `redis://` only on this machine). A session lost from the store only means signing in again. |
+| `LOCKSMITH_SESSION_STORE_KEY` *secret* | unset | Standard base64 of at least 32 random bytes (`openssl rand -base64 32`) that name and seal the entries in that store, one per environment. Required with `LOCKSMITH_SESSION_STORE_URL`. |
+| `LOCKSMITH_SESSION_STORE_CA_PEM` | unset: the system's trusted CAs | PEM certificates to trust for that store, when its provider signs with its own CA. |
 | `LOCKSMITH_ISSUER_ADMIN_URL` | *compose*: Keycloak inside the compose network | Where the server reaches the sign-in service's admin API, to set a new password from a reset link. Unset: no password reset. |
 | `LOCKSMITH_ISSUER_ADMIN_REALM` | *compose*: `locksmith` | The realm the server sets passwords in. |
 | `LOCKSMITH_ISSUER_ADMIN_CLIENT_ID` | *compose*: `locksmith-server` | The server's admin client at the sign-in service. It may only manage users. |

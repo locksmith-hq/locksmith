@@ -228,6 +228,68 @@ export const settings = [
     meaning: "Where the server fetches the issuer's signing keys. An `http` or `https` URL the container can reach.",
   },
   {
+    name: "LOCKSMITH_OIDC_CLIENT_ID",
+    group: "server",
+    default: "unset",
+    meaning:
+      "The console's client at the issuer, for cookie sign-in: set, the server signs the console in itself and keeps the issuer's tokens in a session, so the browser holds only an `HttpOnly` cookie. Needs the issuer settings, `LOCKSMITH_CONSOLE_URL`, `LOCKSMITH_OIDC_AUTHORIZE_URL` and `LOCKSMITH_OIDC_TOKEN_URL`; the issuer must allow `LOCKSMITH_CONSOLE_URL/v1/auth/callback` as a redirect. Unset: the console signs in with bearer tokens.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_CLIENT_SECRET",
+    group: "server",
+    secret: true,
+    default: "unset",
+    meaning: "That client's secret, for a confidential client. Unset: a public client.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_AUTHORIZE_URL",
+    group: "server",
+    default: "unset",
+    meaning:
+      "The issuer's authorization endpoint, as the browser reaches it. Required with `LOCKSMITH_OIDC_CLIENT_ID`.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_TOKEN_URL",
+    group: "server",
+    default: "unset",
+    meaning: "The issuer's token endpoint, as the server reaches it. Required with `LOCKSMITH_OIDC_CLIENT_ID`.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_REVOKE_URL",
+    group: "server",
+    default: "unset",
+    meaning: "The issuer's token revocation endpoint, to end the refresh token when someone signs out. Optional.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_RESOURCE",
+    group: "server",
+    default: "unset",
+    meaning:
+      "The `resource` cookie sign-in asks the issuer for, when the issuer needs one to put the API in the audience.",
+  },
+  {
+    name: "LOCKSMITH_SESSION_STORE_URL",
+    group: "server",
+    secret: true,
+    default: "unset: sessions are kept in the server's memory",
+    meaning:
+      "A Redis or Valkey store for console sessions, shared by several servers: `rediss://user:password@host:port` (plain `redis://` only on this machine). A session lost from the store only means signing in again.",
+  },
+  {
+    name: "LOCKSMITH_SESSION_STORE_KEY",
+    group: "server",
+    secret: true,
+    default: "unset",
+    meaning:
+      "Standard base64 of at least 32 random bytes (`openssl rand -base64 32`) that name and seal the entries in that store, one per environment. Required with `LOCKSMITH_SESSION_STORE_URL`.",
+  },
+  {
+    name: "LOCKSMITH_SESSION_STORE_CA_PEM",
+    group: "server",
+    default: "unset: the system's trusted CAs",
+    meaning: "PEM certificates to trust for that store, when its provider signs with its own CA.",
+  },
+  {
     name: "LOCKSMITH_ISSUER_ADMIN_URL",
     group: "server",
     default: "*compose*: Keycloak inside the compose network",

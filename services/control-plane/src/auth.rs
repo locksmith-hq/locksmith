@@ -438,7 +438,7 @@ pub(crate) async fn sign_in_gate(
 
 /// Verify the bearer token in an `Authorization` value and resolve its user (T1): `401` for any
 /// bad token, `403` for an unverified email. A first sign-in creates the user and personal org.
-async fn human_login(
+pub(crate) async fn human_login(
     state: &AppState,
     authorization: &[u8],
 ) -> Result<(human::HumanIdentity, users::ResolvedUser), ApiError> {

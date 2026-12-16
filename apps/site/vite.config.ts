@@ -23,6 +23,8 @@ export default defineConfig({
       ],
     },
   },
+  // The kit ships source with CSS imports, so the prerender bundle (prerender.mjs) builds it in.
+  ssr: { noExternal: ["@locksmith-hq/ui"] },
   server: { port: 5174, strictPort: true },
   test: { environment: "jsdom", setupFiles: ["./src/setup.ts"], globals: true },
 });

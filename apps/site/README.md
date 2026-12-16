@@ -37,3 +37,16 @@ Without `VITE_WAITLIST_URL` the form tells the visitor that the list is not conn
 ## Hosting
 
 Cloudflare serves `dist/` as Workers static assets (`wrangler.jsonc`, headers in `public/_headers`). Cloudflare Workers Builds builds `main` from the repository root and deploys it; the repository holds no Cloudflare or cloud token.
+
+The Workers Builds settings of the `locksmith-site` Worker (the Cloudflare dashboard holds them, so change them there and here together):
+
+| Setting | Value |
+|---|---|
+| Branch | `main`, root directory `/`, no preview builds |
+| Build command | `npm ci --no-audit --no-fund && npx turbo run build --filter=@locksmith/site` |
+| Deploy command | `npx --yes wrangler@4.174.0 deploy -c apps/site/wrangler.jsonc` (wrangler pinned; bump it on purpose) |
+| Build variables | `VITE_WAITLIST_URL` (the prod waiting list URL), `NODE_VERSION=24` |
+| Watch paths | `apps/site/*`, `design-system/*`, `packages/*`, `package.json`, `package-lock.json`, `turbo.json` |
+
+A build starts when such a path changes on `main`. It does not wait for this repository's CI after the merge: `main` only takes PRs whose required checks passed, so what deploys is already tested.
+

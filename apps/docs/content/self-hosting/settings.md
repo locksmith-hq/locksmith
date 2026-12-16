@@ -80,7 +80,7 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_WORKLOAD_RATE_PER_POLICY` | `60` | Workload token exchanges allowed per policy per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_RATE_PER_SOURCE` | `30` | Workload token exchanges allowed per source address per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_JTI_CACHE_ENTRIES` | `100000` | How many external token ids the replay check remembers. |
-| `LOCKSMITH_ENVIRONMENT` | `development` | The environment name on exported telemetry (`deployment.environment`), for example `production`. The gateway reads it too. |
+| `LOCKSMITH_ENVIRONMENT` | `development` | The environment name on exported telemetry (`deployment.environment.name`, also sent as `deployment.environment`), for example `production`. The critical-flow alerts are kept apart per environment by it. The gateway reads it too. |
 | `LOCKSMITH_EDITION` | `free` | The edition name on exported telemetry (`locksmith.edition`). The gateway reads it too. |
 | `LOCKSMITH_UPDATE_CHECK` | `1` | `1`: once a day the server reads the public list of Locksmith releases from GitHub, and the console tells owners and admins when a newer one is out. The request is an anonymous `GET` that sends nothing about the install. `0` turns it off, for example on an install with no way out to the internet. |
 | `LOCKSMITH_MCP_REGISTRY` | `1` | `1`: once a day the server reads the public list of servers in the official MCP Registry, and keeps the remote ones for Smith MCP's directory, with their logos. The requests are anonymous `GET`s that send nothing about the install. `0` turns it off; the directory then shows Locksmith's curated servers only. |

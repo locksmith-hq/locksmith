@@ -682,6 +682,11 @@ fn console_sessions_from(
         None => None,
     };
     let store = match value(ENV_SESSION_STORE_URL) {
+        // On Lambda every instance has its own memory: a session made on one would be unknown to
+        // the next, and people would be signed out at random. (The runtime sets this name.)
+        None if get("AWS_LAMBDA_FUNCTION_NAME").is_some_and(|v| !v.trim().is_empty()) => {
+            return Err(ConfigError::Missing(ENV_SESSION_STORE_URL));
+        }
         None => None,
         Some(store_url) => {
             ls_redis::check_url(&store_url)
@@ -1128,6 +1133,13 @@ mod tests {
         v.extend(urls);
         let c = ok(&v).unwrap();
         assert!(c.store.is_none(), "memory by default");
+        let mut lambda = v.clone();
+        lambda.push(("AWS_LAMBDA_FUNCTION_NAME", "console-api"));
+        assert_eq!(
+            err(&lambda),
+            Some(ConfigError::Missing(ENV_SESSION_STORE_URL)),
+            "no memory store on Lambda"
+        );
         assert!(c.client.client_secret.is_none());
         let mut bad = v.clone();
         bad.push((ENV_OIDC_REVOKE_URL, "not a url"));

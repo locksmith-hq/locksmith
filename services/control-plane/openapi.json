@@ -17029,7 +17029,7 @@
             "description": "Signed in: the session cookie is set"
           },
           "400": {
-            "description": "The sign-in expired, was used, or the issuer refused it"
+            "description": "The sign-in expired, was used, or was started in another browser"
           },
           "401": {
             "description": "The issuer refused the code or the person"

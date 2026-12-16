@@ -20,7 +20,8 @@ use super::agents::no_store;
 use crate::app::AppState;
 use crate::console_sessions::Unavailable;
 use crate::console_sessions::web::{
-    ConsoleSessions, LoginHints, clear_cookie, session_id, set_cookie,
+    ConsoleSessions, LoginHints, SIGN_IN_COOKIE, clear_cookie, clear_sign_in_cookie, cookie_named,
+    session_id, set_cookie, set_sign_in_cookie,
 };
 use crate::problem::ApiError;
 
@@ -55,8 +56,11 @@ pub async fn login(
     State(state): State<AppState>,
     Query(hints): Query<LoginHints>,
 ) -> Result<Response, ApiError> {
-    let url = sessions(&state)?.begin(&hints).await?;
-    Ok(redirect(&url))
+    let (url, browser) = sessions(&state)?.begin(&hints).await?;
+    let mut r = redirect(&url);
+    r.headers_mut()
+        .append(header::SET_COOKIE, set_sign_in_cookie(&browser));
+    Ok(r)
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -78,7 +82,7 @@ pub struct Callback {
     params(Callback),
     responses(
         (status = 302, description = "Signed in: the session cookie is set"),
-        (status = 400, description = "The sign-in expired, was used, or the issuer refused it"),
+        (status = 400, description = "The sign-in expired, was used, or was started in another browser"),
         (status = 401, description = "The issuer refused the code or the person"),
         (status = 404, description = "Cookie sign-in is not configured"),
         (status = 503, description = "The issuer or the session store is unavailable"),
@@ -86,6 +90,7 @@ pub struct Callback {
 )]
 pub async fn callback(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<Callback>,
 ) -> Result<Response, ApiError> {
     let sessions = sessions(&state)?;
@@ -103,13 +108,16 @@ pub async fn callback(
                 "The sign-in did not finish. Sign in again.",
             ));
         };
-        let (tokens, return_to) = sessions.finish(st, code).await?;
+        let browser = cookie_named(&headers, SIGN_IN_COOKIE);
+        let (tokens, return_to) = sessions.finish(st, code, browser).await?;
         let bearer = zeroize::Zeroizing::new(format!("Bearer {}", tokens.access));
         let (_, user) = crate::auth::human_login(&state, bearer.as_bytes()).await?;
         let id = sessions.create(user.user_id, &tokens).await?;
         tracing::info!(user_id = %user.user_id, "console session started");
         let mut r = redirect(&return_to);
         r.headers_mut().append(header::SET_COOKIE, set_cookie(&id));
+        r.headers_mut()
+            .append(header::SET_COOKIE, clear_sign_in_cookie());
         Ok(r)
     }
     .instrument(flow.span().clone())

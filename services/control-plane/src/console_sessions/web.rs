@@ -29,6 +29,10 @@ use crate::problem::ApiError;
 
 /// The session cookie. `__Host-`: only this origin can set it (no `Domain`, `Path=/`, `Secure`).
 pub const COOKIE: &str = "__Host-ls_session";
+/// Ties a sign-in to the browser that started it: set by `/v1/auth/login`, required by
+/// `/v1/auth/callback`, so a callback link someone else started cannot sign this browser in to
+/// their account (login CSRF).
+pub const SIGN_IN_COOKIE: &str = "__Host-ls_signin";
 /// Every request that changes something and authenticates by cookie sends this header with `1`.
 /// A cross-site form cannot set a header, and CORS refuses one from a script on another origin.
 pub const CSRF_HEADER: &str = "x-locksmith-csrf";
@@ -130,6 +134,9 @@ struct Pending {
     /// Where the console goes once signed in (a path on its own origin).
     #[serde(rename = "r")]
     return_to: String,
+    /// SHA-256 of the sign-in cookie the starting browser got (hex).
+    #[serde(rename = "b")]
+    browser: String,
 }
 
 impl Drop for Pending {
@@ -182,8 +189,8 @@ impl ConsoleSessions {
     }
 
     /// Starts a sign-in: keeps its state and PKCE verifier, and returns the issuer's URL to send
-    /// the browser to.
-    pub async fn begin(&self, hints: &LoginHints) -> Result<String, ApiError> {
+    /// the browser to and the sign-in cookie to give it ([`SIGN_IN_COOKIE`]).
+    pub async fn begin(&self, hints: &LoginHints) -> Result<(String, Zeroizing<String>), ApiError> {
         let return_to = match hints.return_to.as_deref() {
             None | Some("") => "/".to_owned(),
             Some(p) => safe_return_to(p)
@@ -191,9 +198,11 @@ impl ConsoleSessions {
                 .to_owned(),
         };
         let state = random_token().ok_or_else(unavailable)?;
+        let browser = Zeroizing::new(random_token().ok_or_else(unavailable)?);
         let pending = Pending {
             verifier: random_token().ok_or_else(unavailable)?,
             return_to,
+            browser: digest_hex(&browser),
         };
         let challenge = {
             use base64::Engine as _;
@@ -247,15 +256,17 @@ impl ConsoleSessions {
                 }
             }
         }
-        Ok(url.into())
+        Ok((url.into(), browser))
     }
 
-    /// Finishes a sign-in: the state must be one this API issued and not yet used. Returns the
-    /// issuer's tokens and where the console goes next.
+    /// Finishes a sign-in: the state must be one this API issued and not yet used, and `browser`
+    /// the sign-in cookie of the browser that started it. Returns the issuer's tokens and where
+    /// the console goes next.
     pub(crate) async fn finish(
         &self,
         state: &str,
         code: &str,
+        browser: Option<&str>,
     ) -> Result<(Tokens, String), ApiError> {
         let now = OffsetDateTime::now_utc();
         let pending = self
@@ -267,6 +278,15 @@ impl ConsoleSessions {
             .ok_or_else(|| {
                 ApiError::validation("This sign-in expired or was already used. Sign in again.")
             })?;
+        let same_browser = browser.is_some_and(|b| {
+            use subtle::ConstantTimeEq as _;
+            bool::from(digest_hex(b).as_bytes().ct_eq(pending.browser.as_bytes()))
+        });
+        if !same_browser {
+            return Err(ApiError::validation(
+                "This sign-in was started in another browser. Sign in again.",
+            ));
+        }
         let tokens = self
             .token_request(&[
                 ("grant_type", "authorization_code"),
@@ -334,7 +354,20 @@ impl ConsoleSessions {
                 Ok(Tokens::decode(winner.payload.expose())
                     .map(|t| Zeroizing::new(t.access.clone())))
             }
+            // Refused while the current token still works: most likely another request just
+            // used the same refresh token (an issuer that rotates them). Serve the current token;
+            // a refresh token that really ended shows once the access token expires.
+            Err(IssuerError::Refused) if fresh_until > now => {
+                Ok(Some(Zeroizing::new(tokens.access.clone())))
+            }
             Err(IssuerError::Refused) => {
+                // Refreshed by another request meanwhile: use its token.
+                if let Some(now_stored) = self.store.touch(id, now).await?
+                    && now_stored.payload.expose() != session.payload.expose()
+                {
+                    return Ok(Tokens::decode(now_stored.payload.expose())
+                        .map(|t| Zeroizing::new(t.access.clone())));
+                }
                 self.store.end(id).await?;
                 Ok(None)
             }
@@ -457,12 +490,43 @@ pub fn safe_return_to(path: &str) -> Option<&str> {
 
 /// The session id in the request's cookies, as sent (not checked).
 fn cookie(headers: &HeaderMap) -> Option<&str> {
+    cookie_named(headers, COOKIE)
+}
+
+/// The value of the cookie `name`, as sent.
+pub fn cookie_named<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
-        .find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+        .find_map(|c| c.trim().strip_prefix(name)?.strip_prefix('='))
+}
+
+/// `Set-Cookie` for the sign-in cookie: lives as long as the sign-in may take.
+pub fn set_sign_in_cookie(value: &str) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{SIGN_IN_COOKIE}={value}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age={}",
+        super::OAUTH_TTL.as_secs()
+    ))
+    .unwrap_or_else(|_| clear_sign_in_cookie())
+}
+
+/// `Set-Cookie` that removes the sign-in cookie.
+pub fn clear_sign_in_cookie() -> HeaderValue {
+    HeaderValue::from_static("__Host-ls_signin=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0")
+}
+
+/// SHA-256 of `v`, hex.
+fn digest_hex(v: &str) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(v.as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            use std::fmt::Write as _;
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 /// The session id cookie of a request, if it has a valid shape.
@@ -539,8 +603,9 @@ pub async fn attach(State(state): State<AppState>, mut req: Request, next: Next)
     let token = match sessions.access_token(&id, now).await {
         Ok(Some(t)) => t,
         Ok(None) => return signed_out(),
-        // Fail closed: the store or the issuer cannot vouch for the session now.
-        Err(Unavailable) => return ApiError::unauthenticated().into_response(),
+        // Fail closed, but not as "signed out": the store or the issuer cannot vouch for the
+        // session now, and the console retries instead of starting a new sign-in.
+        Err(Unavailable) => return unavailable().into_response(),
     };
     let Ok(value) = HeaderValue::from_str(&format!("Bearer {}", token.as_str())) else {
         return signed_out();

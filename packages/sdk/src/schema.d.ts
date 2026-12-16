@@ -11606,7 +11606,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The sign-in expired, was used, or the issuer refused it */
+            /** @description The sign-in expired, was used, or was started in another browser */
             400: {
                 headers: {
                     [name: string]: unknown;

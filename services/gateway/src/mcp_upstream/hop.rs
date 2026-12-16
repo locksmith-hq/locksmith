@@ -351,7 +351,7 @@ async fn connect(
         rmcp::service::RunningService<RoleClient, HopClient>,
         super::elicit::Modes,
     ),
-    rmcp::service::ClientInitializeError,
+    Box<rmcp::service::ClientInitializeError>,
 > {
     use rmcp::{ClientLifecycleMode, ClientServiceExt as _};
     if wanted.any() {
@@ -367,7 +367,8 @@ async fn connect(
         tracing::debug!("upstream does not speak 2026-07-28, questions not relayed");
     }
     let none = super::elicit::Modes::default();
-    Ok((HopClient(none).serve(transport()).await?, none))
+    let service = HopClient(none).serve(transport()).await.map_err(Box::new)?;
+    Ok((service, none))
 }
 
 /// Every upstream message passes through the redactor (design decision 11): the answer is

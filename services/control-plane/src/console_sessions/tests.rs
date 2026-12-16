@@ -340,3 +340,49 @@ async fn valkey_caps_the_idle_time_at_the_end() {
         .await;
     assert!(old.is_err() || s.touch(&old.unwrap(), now()).await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn valkey_keeps_an_ended_session_dead_when_its_value_is_written_back() {
+    let v = Valkey::start().await;
+    let s = v.sessions("dev", KEY);
+    let t = now();
+    let mut c = v.conn().await;
+    let saved = |id: &SessionId| s.session_key(&s.session_member(id));
+    let get = async |c: &mut redis::aio::MultiplexedConnection, k: &str| -> Vec<u8> {
+        redis::cmd("GET").arg(k).query_async(c).await.unwrap()
+    };
+    let put = async |c: &mut redis::aio::MultiplexedConnection, k: &str, v: &[u8]| {
+        let _: () = redis::cmd("SET")
+            .arg(k)
+            .arg(v)
+            .query_async(c)
+            .await
+            .unwrap();
+    };
+
+    // Signed out.
+    let a = s.create(U, b"a", t).await.unwrap();
+    let ka = saved(&a);
+    let va = get(&mut c, &ka).await;
+    s.end(&a).await.unwrap();
+    put(&mut c, &ka, &va).await;
+    assert!(s.touch(&a, t).await.unwrap().is_none());
+
+    // Signed out everywhere.
+    let b = s.create(U, b"b", t).await.unwrap();
+    let kb = saved(&b);
+    let vb = get(&mut c, &kb).await;
+    assert_eq!(s.end_all(U).await.unwrap(), 1);
+    put(&mut c, &kb, &vb).await;
+    assert!(s.touch(&b, t).await.unwrap().is_none());
+
+    // Rotated: the id from before the 2FA code does not come back.
+    let d = s.create(U, b"d", t).await.unwrap();
+    let kd = saved(&d);
+    let vd = get(&mut c, &kd).await;
+    let read = s.touch(&d, t).await.unwrap().unwrap();
+    let rotated = s.rotate(&d, &read, b"proven", t).await.unwrap().unwrap();
+    put(&mut c, &kd, &vd).await;
+    assert!(s.touch(&d, t).await.unwrap().is_none());
+    assert!(s.touch(&rotated, t).await.unwrap().is_some());
+}

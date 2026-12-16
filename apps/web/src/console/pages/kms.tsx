@@ -461,7 +461,7 @@ function NotFound({ what, list, href, name }: { what: string; list: string; href
   return (
     <section className="kms-page">
       <Crumbs trail={[[list, href], [name]]} />
-      <Head title={`No ${what} named ${name}`} sub={`It may have been removed, or the address is mistyped.`}>
+      <Head title={`No ${what} named ${name}`}>
         <Button asChild>
           <a href={href}>Back to {list.toLowerCase()}</a>
         </Button>
@@ -533,7 +533,7 @@ function Keys({ say, sub }: PageProps) {
   });
   return (
     <section className="kms-page">
-      <Head title="Keys" sub="The encryption and signing keys Locksmith holds for your apps.">
+      <Head title="Keys">
         <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Create key
@@ -662,10 +662,7 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
     <section className="kms-page kms-stack">
       <div>
         <Crumbs trail={[["Keys", back], [k.name]]} />
-        <Head
-          title={k.name}
-          sub={`${USAGE_LABEL[info.usage]} key, ${info.name}. It is held inside Locksmith and never shown.`}
-        >
+        <Head title={k.name}>
           <Button type="button" disabled={!k.enabled || !!k.deleteAt} onClick={() => kms.rotate(k)}>
             <Icon name="rotate" />
             Rotate now
@@ -924,7 +921,7 @@ function ClientDetail({ name, say }: { name: string; say: (n: string) => void })
     <section className="kms-page kms-stack">
       <div>
         <Crumbs trail={[["Clients", back], [c.name]]} />
-        <Head title={c.name} sub={c.about} />
+        <Head title={c.name} />
       </div>
       <Card variant="panel" className="panel block">
         <h2>About</h2>
@@ -1065,7 +1062,7 @@ function Clients({ say, sub }: PageProps) {
   });
   return (
     <section className="kms-page">
-      <Head title="Clients" sub="The apps, jobs and agents that may use keys, and what each one may do with them.">
+      <Head title="Clients">
         <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add client
@@ -1147,10 +1144,7 @@ function Activity({ say }: PageProps) {
   const kms = useKms(say);
   return (
     <section className="kms-page">
-      <Head
-        title="Activity"
-        sub="Every encrypt, decrypt, sign and verify request, and every change made in this console."
-      />
+      <Head title="Activity" />
       <LogView rows={kms.rows} now={NOW} links={kms.links} empty={<Empty icon="doc">No key activity yet.</Empty>} />
     </section>
   );
@@ -1190,7 +1184,7 @@ function Settings({ say }: PageProps) {
         setDraft(null);
       }}
     >
-      <Head title="Settings" sub="Rules that apply to every key in this workspace, and what your plan allows." />
+      <Head title="Settings" />
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-plan">
         <h2 id="kms-plan">Plan usage</h2>
         <div className="grid gap-4 sm:grid-cols-2">

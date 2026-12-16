@@ -245,10 +245,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
   return (
     <section>
       <Crumbs trail={trail} />
-      <Head
-        title={`Session of ${agentTitle(s.agent, agent)}`}
-        sub="What this agent did through Locksmith in this session: each call, the secret it used and how it ended. Values, request bodies, paths and tokens are never recorded."
-      >
+      <Head title={`Session of ${agentTitle(s.agent, agent)}`}>
         {isLiveSession && (
           <Button
             variant="outline"

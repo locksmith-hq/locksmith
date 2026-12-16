@@ -3,7 +3,7 @@ name = "ls-redis"
 description = "One shared connection to a Redis-protocol store (Upstash, Valkey), over TLS with the workspace policy, failing closed."
 edition.workspace = true
 version.workspace = true
-license.workspace = true
+license = "AGPL-3.0-only"
 publish.workspace = true
 
 [lints]

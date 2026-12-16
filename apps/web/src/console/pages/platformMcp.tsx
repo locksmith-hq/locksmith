@@ -48,13 +48,6 @@ function ConnectGallery({ layer }: { layer: Layer }) {
     );
   return <Gallery where={layer === "agent" ? "cloud" : layer} url={url ?? "smith mcp"} />;
 }
-const LEDE: Record<Layer, string> = {
-  hub: "Lets a user's AI assistant read and manage Locksmith with that user's own permissions. It never returns a secret value.",
-  agent:
-    "What a coding agent uses to do its job: use keys through the gateway, run commands through relays, ask for access. It never receives a stored secret value.",
-  local:
-    "The same agent tools on a developer's own machine, talking to the Locksmith desktop app. No cloud and no network address.",
-};
 const SIGNIN: Record<Layer, string> = {
   hub: "A user signs in with their Locksmith account in the browser the first time; the assistant then acts with that user's permissions and nothing more.",
   agent: "Each agent signs in with the token it was given when it was enrolled. The token names the agent, not a user.",
@@ -128,10 +121,7 @@ function Overview() {
   const onCount = (l: Layer) => tools.filter((t) => t.layer === l && t.on).length;
   return (
     <>
-      <Head
-        title="Connect AI tools"
-        sub="Connect your AI tools to Locksmith. They use your secrets through Locksmith and never see the values."
-      />
+      <Head title="Connect AI tools" />
       <Tabs at="" />
 
       <h2 className="pf-h">Connect an AI tool</h2>
@@ -235,7 +225,7 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
     );
   return (
     <>
-      <Head title={NAME[layer]} sub={LEDE[layer]} />
+      <Head title={NAME[layer]} />
       <Tabs at={layer} />
 
       <Card variant="panel" className="panel pf-block block">
@@ -442,10 +432,7 @@ function Clients({ say }: { say: PageProps["say"] }) {
   };
   return (
     <>
-      <Head
-        title="MCP clients"
-        sub="Every AI tool connected to Locksmith right now, across the three layers. Disconnecting one ends it at once."
-      />
+      <Head title="MCP clients" />
       <Tabs at="clients" />
       {note && (
         <p className="pf-note" role="status">

@@ -235,7 +235,7 @@ function Overview({ say }: PageProps) {
   const busy = pki.state === "loading";
   return (
     <section>
-      <Head title="Certificates" sub="Your own certificate authorities and the certificates they issued.">
+      <Head title="Certificates">
         <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
       </Head>
       <div className="ct-stats">
@@ -414,7 +414,7 @@ function CertList({ say }: { say: Say }) {
   const any = Object.values(f).some((v) => v.length) || q.trim() !== "";
   return (
     <section>
-      <Head title="Certificates" sub="Every certificate your authorities issued, the soonest to end first.">
+      <Head title="Certificates">
         <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
       </Head>
       <FilterBar
@@ -617,7 +617,7 @@ function CertDetail({ id, say }: { id: string; say: Say }) {
   return (
     <section>
       <Crumbs trail={[["Certificates", href("certificates")], [mainName(c)]]} />
-      <Head title={mainName(c)} sub={<Status s={st} />}>
+      <Head title={mainName(c)}>
         {st !== "Revoked" && st !== "Expired" && (
           <Button variant="outline" className="text-(--destructive-text)" onClick={() => setRevoking(c)}>
             Revoke
@@ -905,10 +905,7 @@ function AuthList({ say }: { say: Say }) {
   });
   return (
     <section>
-      <Head
-        title="Authorities"
-        sub="A root signs intermediates, and intermediates sign certificates. Each signs with its own key, held by Locksmith."
-      >
+      <Head title="Authorities">
         <Button onClick={() => setMaking(true)} disabled={pki.state !== "ready"}>
           New authority
         </Button>
@@ -1280,7 +1277,7 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
   return (
     <section>
       <Crumbs trail={[["Authorities", href("authorities")], [a.name]]} />
-      <Head title={a.name} sub={<Status s={st} />}>
+      <Head title={a.name}>
         {st === "Active" && (
           <Button variant="outline" className="text-(--destructive-text)" onClick={() => setOff(a)}>
             Turn off

@@ -990,10 +990,7 @@ function Bindings({ say }: PageProps) {
 
   return (
     <section>
-      <Head
-        title="Bindings"
-        sub="Each domain and the secrets the gateway may send to it. A known service's key is bound when it is saved. Outside production, any other secret is bound to the first https address an agent uses it with; in production it needs a binding added here. Agents still need a grant."
-      >
+      <Head title="Bindings">
         <Button variant="outline" asChild>
           <a href="#/access/activity/blocked">
             <Icon name="shield" />

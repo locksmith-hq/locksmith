@@ -10,6 +10,8 @@
 //! - A key is created only with `SET NX` and never changes owner. Changing a live session runs
 //!   one script that first compares the stored value with the one read, so two instances cannot
 //!   clobber each other.
+//! - A session ended early (sign out, rotation) leaves a revocation mark until the longest session
+//!   could have ended, so a value someone saved and writes back under its key stays dead.
 
 use hmac::{Hmac, KeyInit, Mac};
 use ls_crypto::SecretKey32;
@@ -47,6 +49,7 @@ pub struct RedisSessions {
     create: Script,
     touch: Script,
     swap: Script,
+    end: Script,
     end_all: Script,
 }
 
@@ -84,6 +87,7 @@ impl RedisSessions {
             create: Script::new(CREATE_LUA),
             touch: Script::new(TOUCH_LUA),
             swap: Script::new(SWAP_LUA),
+            end: Script::new(END_LUA),
             end_all: Script::new(END_ALL_LUA),
         })
     }
@@ -104,6 +108,11 @@ impl RedisSessions {
 
     pub(super) fn session_key(&self, member: &str) -> String {
         format!("{}sess:{member}", self.prefix)
+    }
+
+    /// The mark left by a session ended early: a value written back under its key stays dead.
+    fn revoked_key(&self, member: &str) -> String {
+        format!("{}revoked:{member}", self.prefix)
     }
 
     fn user_key(&self, user_id: Uuid) -> String {
@@ -182,6 +191,7 @@ impl RedisSessions {
         let (old_key, new_key) = (self.session_key(&old_member), self.session_key(&new_member));
         let value = self.seal_session(&new_key, old.user_id, payload, millis(old.ends_at))?;
         let user_key = self.user_key(old.user_id);
+        let revoked = self.revoked_key(&old_member);
         let done: i64 = self
             .store
             .run(|mut c| {
@@ -189,6 +199,7 @@ impl RedisSessions {
                 inv.key(&old_key)
                     .key(&new_key)
                     .key(&user_key)
+                    .key(&revoked)
                     .arg(old.stamp.as_slice())
                     .arg(value.as_slice())
                     .arg(ttl_ms)
@@ -241,9 +252,10 @@ if redis.call('PTTL', KEYS[2]) < tonumber(ARGV[4]) then redis.call('PEXPIRE', KE
 return 1
 ";
 
-/// KEYS: the session. ARGV: now (ms), idle (ms). Returns the value with its idle time started
-/// again (never past its end), or false.
+/// KEYS: the session, its revocation mark. ARGV: now (ms), idle (ms). Returns the value with its
+/// idle time started again (never past its end), or false.
 const TOUCH_LUA: &str = r"
+if redis.call('EXISTS', KEYS[2]) == 1 then redis.call('DEL', KEYS[1]) return false end
 local v = redis.call('GET', KEYS[1])
 if not v then return false end
 local stop = tonumber(string.match(v, '^(%d+):'))
@@ -254,10 +266,12 @@ redis.call('PEXPIRE', KEYS[1], ttl)
 return v
 ";
 
-/// KEYS: the old session, the new one (the same key to update in place), the user's set.
-/// ARGV: the value read, the new value, TTL (ms), old member, new member, set TTL (ms).
-/// Returns 1 done, 0 the session changed or ended, or the new key was taken.
+/// KEYS: the old session, the new one (the same key to update in place), the user's set, the
+/// old session's revocation mark. ARGV: the value read, the new value, TTL (ms), old member, new
+/// member, set TTL (ms, also the mark's). Returns 1 done, 0 the session changed or ended, or the
+/// new key was taken.
 const SWAP_LUA: &str = r"
+if redis.call('EXISTS', KEYS[4]) == 1 then return 0 end
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 if KEYS[1] == KEYS[2] then
   redis.call('SET', KEYS[1], ARGV[2], 'XX', 'PX', ARGV[3])
@@ -265,18 +279,27 @@ if KEYS[1] == KEYS[2] then
 end
 if not redis.call('SET', KEYS[2], ARGV[2], 'NX', 'PX', ARGV[3]) then return 0 end
 redis.call('DEL', KEYS[1])
+redis.call('SET', KEYS[4], '1', 'NX', 'PX', ARGV[6])
 redis.call('SREM', KEYS[3], ARGV[4])
 redis.call('SADD', KEYS[3], ARGV[5])
 if redis.call('PTTL', KEYS[3]) < tonumber(ARGV[6]) then redis.call('PEXPIRE', KEYS[3], ARGV[6]) end
 return 1
 ";
 
-/// KEYS: the user's set. ARGV: the session key prefix. Ends every session in the set; returns
-/// how many were live.
+/// KEYS: the session, its revocation mark. ARGV: the mark's TTL (ms). Ends the session.
+const END_LUA: &str = r"
+redis.call('DEL', KEYS[1])
+redis.call('SET', KEYS[2], '1', 'NX', 'PX', ARGV[1])
+return 1
+";
+
+/// KEYS: the user's set. ARGV: the session key prefix, the revocation mark prefix, the mark's
+/// TTL (ms). Ends every session in the set; returns how many were live.
 const END_ALL_LUA: &str = r"
 local n = 0
 for _, m in ipairs(redis.call('SMEMBERS', KEYS[1])) do
   n = n + redis.call('DEL', ARGV[1] .. m)
+  redis.call('SET', ARGV[2] .. m, '1', 'NX', 'PX', ARGV[3])
 end
 redis.call('DEL', KEYS[1])
 return n
@@ -323,12 +346,16 @@ impl SessionStore for RedisSessions {
         id: &SessionId,
         now: OffsetDateTime,
     ) -> Result<Option<Session>, Unavailable> {
-        let key = self.session_key(&self.session_member(id));
+        let member = self.session_member(id);
+        let (key, revoked) = (self.session_key(&member), self.revoked_key(&member));
         let value: Option<Vec<u8>> = self
             .store
             .run(|mut c| {
                 let mut inv = self.touch.prepare_invoke();
-                inv.key(&key).arg(millis(now)).arg(millis_of(super::IDLE));
+                inv.key(&key)
+                    .key(&revoked)
+                    .arg(millis(now))
+                    .arg(millis_of(super::IDLE));
                 async move { inv.invoke_async(&mut c).await }
             })
             .await?;
@@ -367,11 +394,13 @@ impl SessionStore for RedisSessions {
     }
 
     async fn end(&self, id: &SessionId) -> Result<(), Unavailable> {
-        let key = self.session_key(&self.session_member(id));
+        let member = self.session_member(id);
+        let (key, revoked) = (self.session_key(&member), self.revoked_key(&member));
         self.store
             .run(|mut c| {
-                let key = key.clone();
-                async move { redis::cmd("DEL").arg(key).query_async::<i64>(&mut c).await }
+                let mut inv = self.end.prepare_invoke();
+                inv.key(&key).key(&revoked).arg(millis_of(ABSOLUTE));
+                async move { inv.invoke_async::<i64>(&mut c).await }
             })
             .await?;
         Ok(())
@@ -380,10 +409,14 @@ impl SessionStore for RedisSessions {
     async fn end_all(&self, user_id: Uuid) -> Result<usize, Unavailable> {
         let user_key = self.user_key(user_id);
         let prefix = format!("{}sess:", self.prefix);
+        let revoked = self.revoked_key("");
         self.store
             .run(|mut c| {
                 let mut inv = self.end_all.prepare_invoke();
-                inv.key(&user_key).arg(&prefix);
+                inv.key(&user_key)
+                    .arg(&prefix)
+                    .arg(&revoked)
+                    .arg(millis_of(ABSOLUTE));
                 async move { inv.invoke_async(&mut c).await }
             })
             .await

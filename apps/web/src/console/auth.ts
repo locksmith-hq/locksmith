@@ -430,7 +430,7 @@ export function createAuth(cfg: AuthConfig): AuthService {
 }
 
 /** The header the API requires, with the session cookie, on every request that changes something (CSRF). */
-export const CSRF_HEADER = "x-locksmith-csrf";
+const CSRF_HEADER = "x-locksmith-csrf";
 
 /**
  * Wraps `inner` so a request that changes something (not GET or HEAD) to `apiPrefix` on this origin carries

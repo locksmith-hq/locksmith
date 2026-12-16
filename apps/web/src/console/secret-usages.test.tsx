@@ -77,6 +77,7 @@ test("home warns owners and admins about each server that needs a fix", async ()
       auth: "secret_header",
       secret_id: null,
       credential_hidden: false,
+      user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
       check_problem: null,
     },
     { id: "s3", display_name: "Docs", status: "paused", enabled: false, auth: "none", secret_id: null },

@@ -138,6 +138,25 @@ test("a patch holds only what changed, and the credential whole", () => {
   expect(serverPatch(s, { ...formFromServer(s), url: "https://elsewhere.example" })).toEqual({});
 });
 
+test("links need hosts, and the hosts go as typed, cleaned", () => {
+  const s = sampleState("sec1").servers[0]!;
+  const f = formFromServer(s);
+  expect(f).toMatchObject({ forms: true, links: false, linkHosts: "" });
+  expect(formProblems({ ...f, links: true })).toEqual({ linkHosts: "Name the hosts links may open." });
+  expect(formProblems({ ...f, links: true, linkHosts: "https://auth.vendor.io" })).toEqual({
+    linkHosts: "https://auth.vendor.io is not a host name like example.com or *.example.com.",
+  });
+  expect(formProblems({ ...f, links: true, linkHosts: "xn--80ak6aa92e.com" })).toHaveProperty("linkHosts");
+  const typed = { ...f, links: true, linkHosts: " *.Vendor.io,\nauth.example.com\n*.vendor.io " };
+  expect(formProblems(typed)).toEqual({});
+  expect(serverPatch(s, typed)).toEqual({
+    user_input: { forms: true, links: true, link_domains: ["*.vendor.io", "auth.example.com"], dynamic_skills: false },
+  });
+  expect(serverPatch(s, { ...f, forms: false })).toEqual({
+    user_input: { forms: false, links: false, link_domains: [], dynamic_skills: false },
+  });
+});
+
 test("slugs are lower case and unique", () => {
   expect(slugify("My Docs Server!")).toBe("my-docs-server");
   expect(slugify("", ["server"])).toBe("server-2");

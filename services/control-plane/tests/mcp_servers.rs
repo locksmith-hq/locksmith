@@ -118,6 +118,54 @@ async fn an_owner_connects_lists_changes_and_removes_servers_with_a_ledger_event
     }
 }
 
+/// What a server may ask the user: forms on and links off at first; links need a host; admins and stewards change it.
+#[tokio::test]
+async fn questions_from_a_server_are_forms_only_until_links_name_their_hosts() {
+    let w = world().await;
+    let x = workspace(&w, "user-input").await;
+    let olga = || as_in(&w, "olga", x.id);
+    let made = olga()
+        .post(SERVERS, custom("linear", x.secrets[0]))
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    assert_eq!(
+        made["user_input"],
+        json!({ "forms": true, "links": false, "link_domains": [], "dynamic_skills": false })
+    );
+    let path = format!("{SERVERS}/{}", made["id"].as_str().unwrap());
+    let set = |v: Value| json!({ "user_input": v });
+    // Links with no host, a URL in place of a host, punycode and one label are refused.
+    for bad in [
+        json!({ "forms": true, "links": true, "link_domains": [], "dynamic_skills": false }),
+        json!({ "forms": true, "links": true, "link_domains": ["https://auth.vendor.io"] }),
+        json!({ "forms": true, "links": true, "link_domains": ["xn--80ak6aa92e.com"] }),
+        json!({ "forms": true, "links": true, "link_domains": ["localhost"] }),
+    ] {
+        let r = olga().patch(&path, set(bad.clone())).await;
+        problem(&r, StatusCode::BAD_REQUEST, "validation");
+    }
+    let changed = olga()
+        .patch(
+            &path,
+            set(json!({ "forms": false, "links": true, "link_domains": [" *.Vendor.io ", "auth.example.com", "*.vendor.io"] })),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(
+        changed["user_input"],
+        json!({ "forms": false, "links": true, "link_domains": ["*.vendor.io", "auth.example.com"], "dynamic_skills": false })
+    );
+    // Other fields leave it as it is.
+    let renamed = olga()
+        .patch(&path, json!({ "display_name": "Linear" }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(renamed["user_input"], changed["user_input"]);
+}
+
 #[tokio::test]
 async fn connect_saves_a_server_only_after_the_gateway_listed_its_tools() {
     let check = std::sync::Arc::new(FakeCheck::default());

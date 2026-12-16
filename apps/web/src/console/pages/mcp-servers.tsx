@@ -18,6 +18,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@loc
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Spinner } from "@locksmith-hq/ui/spinner";
+import { Textarea } from "@locksmith-hq/ui/textarea";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { AvatarUpload } from "@locksmith-hq/ui/avatar-upload";
@@ -258,6 +259,7 @@ const sampleApi: Api = {
       check_problem: null,
       disconnected_at: null,
       credential_hidden: false,
+      user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
       created_by: viewer()?.email ?? null,
       created_at: now(),
       updated_at: now(),
@@ -279,6 +281,7 @@ const sampleApi: Api = {
       ...(p.enabled != null ? { enabled: p.enabled, status: p.enabled ? "active" : "paused" } : {}),
       ...(p.project_grant_max != null ? { project_grant_max: p.project_grant_max } : {}),
       ...(p.default_access != null ? { default_access: p.default_access } : {}),
+      ...(p.user_input != null ? { user_input: p.user_input } : {}),
       ...(c
         ? {
             auth: c.auth,
@@ -611,6 +614,69 @@ function GrantMaxField({
       </Dropdown>
       <FieldDescription>{GRANT_MAX_ABOUT}</FieldDescription>
     </Field>
+  );
+}
+
+/** What the server may ask the agent's user mid-call (MCP elicitation), passed on by Smith MCP. */
+function UserInputFields({ f, set, error }: { f: ServerForm; set: (p: Partial<ServerForm>) => void; error?: string }) {
+  return (
+    <FieldSet>
+      <FieldLegend>Questions to the user</FieldLegend>
+      <FieldDescription>
+        What the server may ask the agent's user during a call. Forms that ask for a password, token or key are always
+        refused.
+      </FieldDescription>
+      <Item variant="outline">
+        <ItemContent>
+          <ItemTitle>Forms</ItemTitle>
+          <ItemDescription>Pick an option or fill in a field.</ItemDescription>
+        </ItemContent>
+        <ItemActions>
+          <Switch label="Forms" checked={f.forms} onChange={(forms) => set({ forms })} />
+        </ItemActions>
+      </Item>
+      <Item variant="outline">
+        <ItemContent>
+          <ItemTitle>Links</ItemTitle>
+          <ItemDescription>Open a page, such as a sign-in, on the hosts below only.</ItemDescription>
+        </ItemContent>
+        <ItemActions>
+          <Switch label="Links" checked={f.links} onChange={(links) => set({ links })} />
+        </ItemActions>
+      </Item>
+      {(f.links || f.linkHosts.trim()) && (
+        <Field data-invalid={!!error || undefined}>
+          <FieldLabel htmlFor="mcp-link-hosts">Link hosts</FieldLabel>
+          <Textarea
+            id="mcp-link-hosts"
+            className="mono"
+            rows={3}
+            placeholder={"auth.example.com\n*.example.com"}
+            value={f.linkHosts}
+            aria-invalid={!!error || undefined}
+            onChange={(e) => set({ linkHosts: e.target.value })}
+          />
+          {error ? (
+            <FieldError>{error}</FieldError>
+          ) : (
+            <FieldDescription>One per line. *.example.com covers every name under it.</FieldDescription>
+          )}
+        </Field>
+      )}
+      <Item variant="outline">
+        <ItemContent>
+          <ItemTitle>Dynamic skills</ItemTitle>
+          <ItemDescription>Serve skills whose files change without a digest the gateway can check.</ItemDescription>
+        </ItemContent>
+        <ItemActions>
+          <Switch
+            label="Dynamic skills"
+            checked={f.dynamicSkills}
+            onChange={(dynamicSkills) => set({ dynamicSkills })}
+          />
+        </ItemActions>
+      </Item>
+    </FieldSet>
   );
 }
 
@@ -2191,6 +2257,7 @@ function SettingsTab({
           <FieldDescription className="-mt-4">Uses version {f.secretVersion} of the secret.</FieldDescription>
         )}
         <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
+        <UserInputFields f={f} set={set} error={errs.linkHosts} />
         {failed && (
           <Alert variant="destructive">
             <AlertDescription>{failed}</AlertDescription>

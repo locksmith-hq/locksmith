@@ -372,6 +372,7 @@ async fn the_gateway_reads_the_named_orgs_bindings_as_its_document_and_nothing_e
         "name": "linear", "server_id": server_id, "url": "https://mcp.example.com/mcp",
         "require_secret_grant": false, "secret_id": x.s2, "version": 1,
         "header": "Authorization", "template": "Bearer {secret}",
+        "user_input": { "forms": true, "links": false, "link_domains": [], "dynamic_skills": false },
     });
     let aws = json!({
         "secret_id": x.s1, "role_arn": "arn:aws:iam::123456789012:role/deploy",

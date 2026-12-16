@@ -9,9 +9,9 @@
     "directory": "./dist",
     // /pricing -> /pricing/, /pricing/ is served from pricing/index.html.
     "html_handling": "auto-trailing-slash",
-    "not_found_handling": "none"
+    "not_found_handling": "none",
   },
   // The *.workers.dev address stays on for checks and answers with noindex (public/_headers).
   "workers_dev": true,
-  "preview_urls": false
+  "preview_urls": false,
 }

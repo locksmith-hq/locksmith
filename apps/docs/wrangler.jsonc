@@ -9,9 +9,9 @@
     "directory": "./dist",
     // /a/b -> /a/b/, /a/b/ is served from a/b/index.html.
     "html_handling": "auto-trailing-slash",
-    "not_found_handling": "404-page"
+    "not_found_handling": "404-page",
   },
   // The *.workers.dev address stays on for checks and answers with noindex (public/_headers).
   "workers_dev": true,
-  "preview_urls": false
+  "preview_urls": false,
 }

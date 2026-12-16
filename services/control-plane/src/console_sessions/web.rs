@@ -582,7 +582,11 @@ pub async fn attach(State(state): State<AppState>, mut req: Request, next: Next)
         return next.run(req).await;
     }
     if req.headers().contains_key(header::AUTHORIZATION) {
-        return ApiError::unauthenticated().into_response();
+        // Refused, and the cookie goes: a console back on bearer tokens (cookie sessions turned off)
+        // would otherwise send a cookie it cannot clear with every request until it expires.
+        let mut r = ApiError::unauthenticated().into_response();
+        r.headers_mut().append(header::SET_COOKIE, clear_cookie());
+        return r;
     }
     let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     if !safe

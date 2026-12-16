@@ -344,12 +344,20 @@ async fn a_refused_code_signs_nobody_in() {
 async fn a_cookie_and_a_bearer_token_together_are_refused() {
     let s = setup().await;
     let cookie = s.sign_in("alice").await;
-    s.world
+    let r = s
+        .world
         .as_("alice")
         .header("cookie", &cookie)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::UNAUTHORIZED);
+    // The cookie is cleared, so a console back on bearer tokens recovers on its next request.
+    assert!(
+        r.headers["set-cookie"]
+            .to_str()
+            .unwrap()
+            .starts_with("__Host-ls_session=;")
+    );
 }
 
 #[tokio::test]

@@ -404,7 +404,7 @@ export const formFromServer = (s: McpServer): ServerForm => ({
 export type FormField = "displayName" | "slug" | "url" | "secret" | "header" | "template" | "linkHosts";
 
 /** The hosts as typed: trimmed, lower-cased, without blanks or repeats, in order. */
-export const hostsOf = (text: string): string[] => [
+const hostsOf = (text: string): string[] => [
   ...new Set(
     text
       .split(/[\s,]+/)
@@ -416,7 +416,7 @@ export const hostsOf = (text: string): string[] => [
 const HOST_LABEL = /^(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** `example.com` or `*.example.com`, as the API takes it. */
-export const validLinkHost = (h: string) => {
+const validLinkHost = (h: string) => {
   const host = h.startsWith("*.") ? h.slice(2) : h;
   return host.length <= 253 && host.includes(".") && host.split(".").every((l) => HOST_LABEL.test(l));
 };

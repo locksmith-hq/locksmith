@@ -7,8 +7,6 @@ rules:
       - claude-mention.yml
       # workflow_run: these run only after a `ci` or Release run of a push to main (or a tag), never for a pull
       # request's code, and check out that commit, not a branch a contributor controls.
-      - docs-deploy.yml
-      - site-deploy.yml
       - release-retry.yml
   artipacked:
     ignore:

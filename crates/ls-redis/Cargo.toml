@@ -1,0 +1,25 @@
+[package]
+name = "ls-redis"
+description = "One shared connection to a Redis-protocol store (Upstash, Valkey), over TLS with the workspace policy, failing closed."
+edition.workspace = true
+version.workspace = true
+license = "AGPL-3.0-only"
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Only the RESP protocol and its multiplexed connection: TCP and TLS are opened here with the
+# workspace's rustls policy (ls-http), so no second TLS stack or trust store comes in.
+redis = { version = "1.8.5", default-features = false, features = ["tokio-comp", "script"] }
+ls-http = { path = "../ls-http" }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+tokio = { workspace = true, features = ["net", "sync", "time", "rt"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tracing = { workspace = true }
+url = "2"
+zeroize = "1.9.1"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

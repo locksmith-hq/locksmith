@@ -18,28 +18,19 @@
 //! Fail closed: when the store does not answer within [`OP_TIMEOUT`], or answers something
 //! unusable, nothing is issued and no credential resolves ([`StoreError::Unavailable`]).
 //!
-//! The connection is TLS (`rediss://`), opened by the gateway itself with the workspace's rustls
-//! policy ([`ls_http::tls_config`]: aws-lc-rs, post-quantum key exchange first, the OS trust
-//! store), or with the CA bundle a provider hands out ([`ENV_CA_PEM`]). Plain `redis://` is
-//! accepted only to a loopback address (tests, a local stack). One connection per process is
-//! reused across requests; a connection a frozen Lambda lost is replaced on the next call.
+//! The connection (TLS with the workspace's rustls policy, or the CA bundle in [`ENV_CA_PEM`];
+//! plain `redis://` only to a loopback address; one per process, replaced when lost) is
+//! [`ls_redis::Store`], shared with the console's session store.
 //!
 //! Every key carries one hash tag (`{v1}`), so the store also works on a clustered service
 //! (ElastiCache Serverless, Valkey cluster): all keys sit in one slot, and the scripts that touch
 //! several keys stay legal. The data is small (well under 1 KB per live credential).
 
-use std::net::IpAddr;
-use std::sync::Arc;
-use std::time::Duration;
-
 use hmac::{Hmac, KeyInit, Mac};
-use redis::aio::MultiplexedConnection;
-use redis::{AsyncConnectionConfig, RedisConnectionInfo, Script};
+use ls_redis::redis::{self, Script};
 use secrecy::{ExposeSecret, SecretString};
 use sha2::Sha256;
 use time::OffsetDateTime;
-use tokio::sync::Mutex;
-use url::Url;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -55,11 +46,7 @@ pub const ENV_KEY: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_KEY";
 /// provider that signs with its own CA).
 pub const ENV_CA_PEM: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CA_PEM";
 
-/// Longest wait for the store per call, connecting and the one retry included; past it the call
-/// fails closed.
-pub const OP_TIMEOUT: Duration = Duration::from_secs(2);
-/// After a failed connection, calls fail at once for this long instead of each trying again.
-const RECONNECT_BACKOFF: Duration = Duration::from_secs(1);
+pub use ls_redis::OP_TIMEOUT;
 
 /// Shortest key accepted for [`ENV_KEY`].
 const MIN_KEY_BYTES: usize = 32;
@@ -107,7 +94,7 @@ impl StoreSettings {
             return Ok(None);
         };
         let url = SecretString::from(url.trim().to_owned());
-        Target::parse(url.expose_secret())?;
+        ls_redis::check_url(url.expose_secret()).map_err(|_| SettingsError::Invalid(ENV_URL))?;
         let key = get(ENV_KEY)
             .filter(|v| !v.trim().is_empty())
             .ok_or(SettingsError::Missing(ENV_KEY))?;
@@ -116,7 +103,7 @@ impl StoreSettings {
         }
         let ca_pem = get(ENV_CA_PEM).filter(|v| !v.trim().is_empty());
         if let Some(pem) = &ca_pem {
-            root_store(pem)?;
+            ls_redis::check_ca(pem).map_err(|_| SettingsError::Invalid(ENV_CA_PEM))?;
         }
         Ok(Some(Self {
             url,
@@ -127,112 +114,15 @@ impl StoreSettings {
 
     /// The host the store answers on (logs only: no user, password or path).
     pub fn host(&self) -> String {
-        Target::parse(self.url.expose_secret())
-            .map(|t| format!("{}:{}", t.host, t.port))
-            .unwrap_or_default()
+        ls_redis::host(self.url.expose_secret())
     }
-}
-
-/// Where the store is and how to sign in. No `Debug`: it holds the password.
-struct Target {
-    host: String,
-    port: u16,
-    tls: bool,
-    info: RedisConnectionInfo,
-}
-
-impl Target {
-    fn parse(url: &str) -> Result<Self, SettingsError> {
-        let bad = SettingsError::Invalid(ENV_URL);
-        let u = Url::parse(url).map_err(|_| bad)?;
-        let tls = match u.scheme() {
-            "rediss" => true,
-            "redis" => false,
-            _ => return Err(bad),
-        };
-        let host = u.host_str().filter(|h| !h.is_empty()).ok_or(bad)?;
-        let host = host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_owned();
-        // Plain text only to this machine: a store across a network is always TLS.
-        if !tls && !is_loopback(&host) {
-            return Err(bad);
-        }
-        if u.query().is_some() || u.fragment().is_some() {
-            return Err(bad);
-        }
-        let db = match u.path().trim_start_matches('/') {
-            "" => 0,
-            d => d.parse::<i64>().map_err(|_| bad)?,
-        };
-        let mut info = RedisConnectionInfo::default().set_db(db);
-        let user = percent_decode(u.username()).ok_or(bad)?;
-        if !user.is_empty() {
-            info = info.set_username(user.as_str());
-        }
-        if let Some(p) = u.password() {
-            let p = percent_decode(p).ok_or(bad)?;
-            info = info.set_password(p.as_str());
-        }
-        Ok(Self {
-            host,
-            port: u.port().unwrap_or(6379),
-            tls,
-            info,
-        })
-    }
-}
-
-fn is_loopback(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
-}
-
-fn percent_decode(s: &str) -> Option<Zeroizing<String>> {
-    let mut out = Zeroizing::new(Vec::with_capacity(s.len()));
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' {
-            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out.to_vec()).ok().map(Zeroizing::new)
-}
-
-fn root_store(pem: &str) -> Result<rustls::RootCertStore, SettingsError> {
-    use rustls::pki_types::CertificateDer;
-    use rustls::pki_types::pem::PemObject as _;
-    let mut store = rustls::RootCertStore::empty();
-    for cert in CertificateDer::pem_slice_iter(pem.as_bytes()) {
-        let cert = cert.map_err(|_| SettingsError::Invalid(ENV_CA_PEM))?;
-        store
-            .add(cert)
-            .map_err(|_| SettingsError::Invalid(ENV_CA_PEM))?;
-    }
-    if store.is_empty() {
-        return Err(SettingsError::Invalid(ENV_CA_PEM));
-    }
-    Ok(store)
 }
 
 /// The shared store. Build one per process ([`RedisTokens::new`]) and hand it to every org's
 /// [`crate::short_lived::ShortLivedStore`].
 pub struct RedisTokens {
-    target: Target,
-    tls: Option<Arc<rustls::ClientConfig>>,
+    store: ls_redis::Store,
     key: Zeroizing<Vec<u8>>,
-    /// The process's connection and its generation: a failed call clears the slot only while it
-    /// still holds the connection that failed, never one another caller opened since.
-    conn: Mutex<(u64, Option<MultiplexedConnection>)>,
-    /// Until when calls fail at once after a failed connection ([`RECONNECT_BACKOFF`]).
-    down_until: std::sync::Mutex<Option<std::time::Instant>>,
     insert: Script,
     drop_agent: Script,
 }
@@ -240,28 +130,18 @@ pub struct RedisTokens {
 impl RedisTokens {
     /// Ready to connect; the first operation opens the connection.
     pub fn new(settings: &StoreSettings) -> Result<Self, SettingsError> {
-        let target = Target::parse(settings.url.expose_secret())?;
-        let tls = if !target.tls {
-            None
-        } else if let Some(pem) = &settings.ca_pem {
-            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-            let config = rustls::ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .map_err(|_| SettingsError::Invalid(ENV_CA_PEM))?
-                .with_root_certificates(root_store(pem)?)
-                .with_no_client_auth();
-            Some(Arc::new(config))
-        } else {
-            Some(Arc::new(
-                ls_http::tls_config().map_err(|_| SettingsError::Invalid(ENV_URL))?,
-            ))
-        };
+        let store = ls_redis::Store::new(
+            "short_lived_credentials",
+            settings.url.expose_secret(),
+            settings.ca_pem.as_deref(),
+        )
+        .map_err(|e| match e {
+            ls_redis::Invalid::Url => SettingsError::Invalid(ENV_URL),
+            ls_redis::Invalid::Ca => SettingsError::Invalid(ENV_CA_PEM),
+        })?;
         Ok(Self {
-            target,
-            tls,
+            store,
             key: Zeroizing::new(settings.key.expose_secret().as_bytes().to_vec()),
-            conn: Mutex::new((0, None)),
-            down_until: std::sync::Mutex::new(None),
             insert: Script::new(INSERT_LUA),
             drop_agent: Script::new(DROP_LUA),
         })
@@ -305,137 +185,17 @@ impl RedisTokens {
         body.try_into().ok()
     }
 
-    async fn connect(&self) -> Result<MultiplexedConnection, StoreError> {
-        let addr = (self.target.host.as_str(), self.target.port);
-        let tcp = tokio::time::timeout(OP_TIMEOUT, tokio::net::TcpStream::connect(addr))
-            .await
-            .map_err(|_| StoreError::Unavailable)?
-            .map_err(|_| StoreError::Unavailable)?;
-        let _ = tcp.set_nodelay(true);
-        let config = AsyncConnectionConfig::new()
-            .set_connection_timeout(Some(OP_TIMEOUT))
-            .set_response_timeout(Some(OP_TIMEOUT));
-        let (conn, driver) = match &self.tls {
-            None => {
-                let (c, d) = MultiplexedConnection::new_with_config(&self.target.info, tcp, config)
-                    .await
-                    .map_err(|_| StoreError::Unavailable)?;
-                (
-                    c,
-                    Box::pin(d) as std::pin::Pin<Box<dyn Future<Output = ()> + Send>>,
-                )
-            }
-            Some(tls) => {
-                let name = rustls::pki_types::ServerName::try_from(self.target.host.clone())
-                    .map_err(|_| StoreError::Unavailable)?;
-                let stream = tokio::time::timeout(
-                    OP_TIMEOUT,
-                    tokio_rustls::TlsConnector::from(tls.clone()).connect(name, tcp),
-                )
-                .await
-                .map_err(|_| StoreError::Unavailable)?
-                .map_err(|_| StoreError::Unavailable)?;
-                let (c, d) =
-                    MultiplexedConnection::new_with_config(&self.target.info, stream, config)
-                        .await
-                        .map_err(|_| StoreError::Unavailable)?;
-                (
-                    c,
-                    Box::pin(d) as std::pin::Pin<Box<dyn Future<Output = ()> + Send>>,
-                )
-            }
-        };
-        tokio::spawn(driver);
-        Ok(conn)
-    }
-
-    fn backing_off(&self) -> bool {
-        let down = self.down_until.lock().unwrap_or_else(|e| e.into_inner());
-        down.is_some_and(|until| std::time::Instant::now() < until)
-    }
-
-    /// The process's connection, opened if there is none. Right after a failed connection, fails
-    /// at once ([`RECONNECT_BACKOFF`]), so callers queued behind it do not each wait in turn.
-    async fn connection(&self) -> Result<(u64, MultiplexedConnection), StoreError> {
-        if self.backing_off() {
-            return Err(StoreError::Unavailable);
-        }
-        let mut slot = self.conn.lock().await;
-        if let Some(c) = slot.1.as_ref() {
-            return Ok((slot.0, c.clone()));
-        }
-        if self.backing_off() {
-            return Err(StoreError::Unavailable);
-        }
-        let c = match tokio::time::timeout(OP_TIMEOUT, self.connect()).await {
-            Ok(Ok(c)) => c,
-            Ok(Err(e)) => return Err(self.connect_failed(e)),
-            Err(_) => return Err(self.connect_failed(StoreError::Unavailable)),
-        };
-        slot.0 += 1;
-        slot.1 = Some(c.clone());
-        Ok((slot.0, c))
-    }
-
-    /// Forget connection `generation`, if it is still the current one.
-    async fn forget(&self, generation: u64) {
-        let mut slot = self.conn.lock().await;
-        if slot.0 == generation {
-            slot.1 = None;
-        }
-    }
-
-    fn connect_failed(&self, e: StoreError) -> StoreError {
-        tracing::warn!("short-lived credential store: connection failed");
-        *self.down_until.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(std::time::Instant::now() + RECONNECT_BACKOFF);
-        e
-    }
-
-    /// Run `op` on the connection, within [`OP_TIMEOUT`] in all (connecting and the retry
-    /// included). A connection that broke (a Lambda instance thawed after the store closed it)
-    /// is replaced and `op` tried once more; any other failure is [`StoreError::Unavailable`].
+    /// A command on the shared connection; a store that fails or does not answer in time is
+    /// [`StoreError::Unavailable`].
     async fn run<T, F, Fut>(&self, op: F) -> Result<T, StoreError>
     where
-        F: Fn(MultiplexedConnection) -> Fut,
+        F: Fn(redis::aio::MultiplexedConnection) -> Fut,
         Fut: Future<Output = redis::RedisResult<T>>,
     {
-        let used = std::sync::atomic::AtomicU64::new(0);
-        let attempts = async {
-            for attempt in 0..2 {
-                let (generation, conn) = self.connection().await?;
-                used.store(generation, std::sync::atomic::Ordering::SeqCst);
-                match op(conn).await {
-                    Ok(v) => return Ok(v),
-                    Err(e) if attempt == 0 && (e.is_io_error() || e.is_connection_dropped()) => {
-                        self.forget(generation).await;
-                    }
-                    Err(e) => {
-                        tracing::warn!(kind = ?e.kind(), "short-lived credential store: command failed");
-                        if e.is_io_error() || e.is_connection_dropped() || e.is_timeout() {
-                            self.forget(generation).await;
-                        }
-                        return Err(StoreError::Unavailable);
-                    }
-                }
-            }
-            Err(StoreError::Unavailable)
-        };
-        match tokio::time::timeout(OP_TIMEOUT, attempts).await {
-            Ok(r) => r,
-            Err(_) => {
-                tracing::warn!("short-lived credential store: no answer in time");
-                // The connection may be stuck mid-reply; the next call opens a new one.
-                let generation = used.load(std::sync::atomic::Ordering::SeqCst);
-                if let Ok(mut slot) = self.conn.try_lock()
-                    && generation != 0
-                    && slot.0 == generation
-                {
-                    slot.1 = None;
-                }
-                Err(StoreError::Unavailable)
-            }
-        }
+        self.store
+            .run(op)
+            .await
+            .map_err(|ls_redis::Unavailable| StoreError::Unavailable)
     }
 }
 

@@ -30,6 +30,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 | `crates/ls-proxy` | Rust lib | `just test ls-proxy` | no | `just test-rust` |  |
 | `crates/ls-providers` | Rust lib | `just test ls-providers` | no | `just test-rust` | Secrets-provider integrations: manifests, the Provider trait, HTTP adapter, sync/import runtime; conformance suite in `tests/` |
 | `crates/ls-redact` | Rust lib | `just test ls-redact` | no | `just test-rust` |  |
+| `crates/ls-redis` | Rust lib | `just test ls-redis` | no | `just test-rust` | The shared Redis connection (gateway short-lived credentials, console sessions); the backends' valkey tests run in their own crates (Docker) |
 | `crates/ls-seal-wasm` | Rust lib (WebAssembly) | `just test ls-seal-wasm` | no | `packages/seal` | ls-envelope sealing for the browser; `scripts/seal-wasm.sh` rebuilds `packages/seal/wasm` |
 | `crates/ls-service` | Rust lib | `just test ls-service` | no | `just test-rust` | What every Locksmith HTTP service shares: bearer parsing, readiness, telemetry |
 | `crates/ls-tenant-lint` | Rust lib | `just test ls-tenant-lint` | no | `just test-rust` |  |

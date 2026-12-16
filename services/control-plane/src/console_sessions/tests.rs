@@ -1,0 +1,409 @@
+//! Console sessions: the same contract on both backends, and what only the shared store must hold
+//! (no readable key or value, environments apart, safe under eviction) against a real `valkey:8`
+//! (testcontainers, needs Docker).
+
+use std::time::Duration as StdDuration;
+
+use ls_redis::redis;
+use secrecy::SecretString;
+use testcontainers::core::{IntoContainerPort, WaitFor};
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, GenericImage, ImageExt};
+use time::Duration;
+
+use super::*;
+
+const U: Uuid = Uuid::from_u128(1);
+const V: Uuid = Uuid::from_u128(2);
+/// 32 bytes, base64 (test only).
+const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+const OTHER_KEY: &str = "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoM=";
+
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+}
+
+/// What every backend must do.
+async fn contract(s: &dyn SessionStore) {
+    let t = now();
+    let id = s.create(U, b"first", t).await.unwrap();
+    let read = s.touch(&id, t).await.unwrap().expect("live");
+    assert_eq!(read.user_id, U);
+    assert_eq!(read.payload.expose(), b"first");
+    assert_eq!(
+        read.ends_at.unix_timestamp(),
+        (t + ABSOLUTE).unix_timestamp()
+    );
+
+    // An id that was never issued, or not shaped like one, is nobody's session.
+    let stranger = SessionId::new().unwrap();
+    assert!(s.touch(&stranger, t).await.unwrap().is_none());
+    assert!(SessionId::from_cookie("short").is_none());
+    assert!(SessionId::from_cookie(&"a".repeat(42)).is_none());
+    assert!(SessionId::from_cookie(&format!("{}=", "a".repeat(42))).is_none());
+    assert!(SessionId::from_cookie(id.cookie_value()).is_some());
+
+    // Update in place, then a writer holding the old read loses.
+    assert!(s.update(&id, &read, b"second", t).await.unwrap());
+    assert!(!s.update(&id, &read, b"stale", t).await.unwrap());
+    let read = s.touch(&id, t).await.unwrap().unwrap();
+    assert_eq!(read.payload.expose(), b"second");
+
+    // Rotation: a new id, the old one ends, the end and user stay.
+    let new = s.rotate(&id, &read, b"proven", t).await.unwrap().unwrap();
+    assert_ne!(new.cookie_value(), id.cookie_value());
+    assert!(s.touch(&id, t).await.unwrap().is_none(), "old id ended");
+    let after = s.touch(&new, t).await.unwrap().unwrap();
+    assert_eq!(after.payload.expose(), b"proven");
+    assert_eq!(
+        after.ends_at.unix_timestamp(),
+        read.ends_at.unix_timestamp()
+    );
+    assert!(
+        s.rotate(&id, &read, b"again", t).await.unwrap().is_none(),
+        "a read rotates once"
+    );
+
+    // Sign out, and sign out everywhere.
+    s.end(&new).await.unwrap();
+    assert!(s.touch(&new, t).await.unwrap().is_none());
+    let a = s.create(U, b"a", t).await.unwrap();
+    let b = s.create(U, b"b", t).await.unwrap();
+    let other = s.create(V, b"v", t).await.unwrap();
+    assert_eq!(s.end_all(U).await.unwrap(), 2);
+    assert!(s.touch(&a, t).await.unwrap().is_none());
+    assert!(s.touch(&b, t).await.unwrap().is_none());
+    assert!(
+        s.touch(&other, t).await.unwrap().is_some(),
+        "another user's session stays"
+    );
+
+    // A sign-in state works once, and is never overwritten.
+    assert!(s.put_sign_in("state-1", b"pkce", t).await.unwrap());
+    assert!(!s.put_sign_in("state-1", b"other", t).await.unwrap());
+    assert_eq!(
+        s.take_sign_in("state-1", t)
+            .await
+            .unwrap()
+            .unwrap()
+            .expose(),
+        b"pkce"
+    );
+    assert!(s.take_sign_in("state-1", t).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn memory_keeps_the_contract() {
+    contract(&MemorySessions::default()).await;
+}
+
+#[tokio::test]
+async fn memory_ends_a_session_at_its_idle_time_and_its_end() {
+    let s = MemorySessions::default();
+    let t = now();
+    let id = s.create(U, b"x", t).await.unwrap();
+    // Used just before its idle time runs out: it goes on.
+    let later = t + Duration::hours(11);
+    assert!(s.touch(&id, later).await.unwrap().is_some());
+    assert!(
+        s.touch(&id, later + Duration::hours(13))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // Used every few hours: it still ends at its absolute end.
+    let id = s.create(U, b"x", t).await.unwrap();
+    let mut at = t;
+    while at < t + ABSOLUTE - Duration::hours(6) {
+        at += Duration::hours(6);
+        assert!(s.touch(&id, at).await.unwrap().is_some());
+    }
+    assert!(s.touch(&id, t + ABSOLUTE).await.unwrap().is_none());
+    // A sign-in left too long is gone.
+    s.put_sign_in("st", b"p", t).await.unwrap();
+    assert!(
+        s.take_sign_in("st", t + Duration::minutes(11))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn the_shared_store_refuses_a_weak_key_or_a_bad_environment() {
+    let url = "redis://127.0.0.1:1";
+    let key = SecretString::from(KEY);
+    assert!(RedisSessions::new(url, None, &key, "dev").is_ok());
+    assert_eq!(
+        RedisSessions::new(url, None, &SecretString::from("short"), "dev").err(),
+        Some(redis_backend::BadSetting::Key)
+    );
+    // 32 characters of hex are 16 bytes: too weak.
+    assert_eq!(
+        RedisSessions::new(
+            url,
+            None,
+            &SecretString::from("0123456789abcdef0123456789abcdef"),
+            "dev"
+        )
+        .err(),
+        Some(redis_backend::BadSetting::Key)
+    );
+    for env in ["", "Prod", "a}b", "dev:", &"x".repeat(17)] {
+        assert_eq!(
+            RedisSessions::new(url, None, &key, env).err(),
+            Some(redis_backend::BadSetting::Env),
+            "{env}"
+        );
+    }
+    assert_eq!(
+        RedisSessions::new("redis://store.example", None, &key, "dev").err(),
+        Some(redis_backend::BadSetting::Url)
+    );
+}
+
+#[tokio::test]
+async fn an_unreachable_store_fails_closed() {
+    let s =
+        RedisSessions::new("redis://127.0.0.1:1", None, &SecretString::from(KEY), "dev").unwrap();
+    let t = now();
+    assert!(s.create(U, b"x", t).await.is_err());
+    assert!(s.touch(&SessionId::new().unwrap(), t).await.is_err());
+    assert!(s.take_sign_in("st", t).await.is_err());
+}
+
+struct Valkey {
+    _container: ContainerAsync<GenericImage>,
+    port: u16,
+}
+
+impl Valkey {
+    async fn start() -> Self {
+        let container = GenericImage::new("valkey/valkey", "8-alpine")
+            .with_exposed_port(6379.tcp())
+            .with_wait_for(WaitFor::message_on_stdout("Ready to accept connections"))
+            .with_startup_timeout(StdDuration::from_secs(120))
+            .start()
+            .await
+            .expect("start valkey:8 (is Docker running?)");
+        let port = container.get_host_port_ipv4(6379.tcp()).await.unwrap();
+        Self {
+            _container: container,
+            port,
+        }
+    }
+
+    fn sessions(&self, env: &str, key: &str) -> RedisSessions {
+        RedisSessions::new(&self.url(), None, &SecretString::from(key), env).unwrap()
+    }
+
+    fn url(&self) -> String {
+        format!("redis://127.0.0.1:{}", self.port)
+    }
+
+    async fn conn(&self) -> redis::aio::MultiplexedConnection {
+        ls_redis::Store::new("test", &self.url(), None)
+            .unwrap()
+            .connection()
+            .await
+            .unwrap()
+            .1
+    }
+
+    async fn keys(&self) -> Vec<String> {
+        redis::cmd("KEYS")
+            .arg("*")
+            .query_async(&mut self.conn().await)
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn valkey_keeps_the_contract() {
+    let v = Valkey::start().await;
+    contract(&v.sessions("dev", KEY)).await;
+}
+
+#[tokio::test]
+async fn valkey_holds_no_readable_id_user_or_payload() {
+    let v = Valkey::start().await;
+    let s = v.sessions("dev", KEY);
+    let t = now();
+    let id = s.create(U, b"refresh-token-canary", t).await.unwrap();
+    s.put_sign_in("state-canary", b"pkce-canary", t)
+        .await
+        .unwrap();
+    let keys = v.keys().await;
+    assert_eq!(keys.len(), 3, "{keys:?}");
+    let mut c = v.conn().await;
+    for k in &keys {
+        assert!(k.starts_with("ls:{dev}:"), "{k}");
+        assert!(!k.contains(id.cookie_value()) && !k.contains("state-canary"));
+        assert!(!k.contains(&U.to_string()));
+        let kind: String = redis::cmd("TYPE").arg(k).query_async(&mut c).await.unwrap();
+        if kind == "string" {
+            let value: Vec<u8> = redis::cmd("GET").arg(k).query_async(&mut c).await.unwrap();
+            for canary in [&b"canary"[..], U.as_bytes(), id.cookie_value().as_bytes()] {
+                assert!(!value.windows(canary.len()).any(|w| w == canary), "{k}");
+            }
+            let ttl: i64 = redis::cmd("PTTL").arg(k).query_async(&mut c).await.unwrap();
+            assert!(ttl > 0, "every entry expires: {k}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn valkey_keeps_environments_apart() {
+    let v = Valkey::start().await;
+    let (dev, prod) = (v.sessions("dev", KEY), v.sessions("prod", OTHER_KEY));
+    let t = now();
+    let id = dev.create(U, b"x", t).await.unwrap();
+    assert!(prod.touch(&id, t).await.unwrap().is_none());
+    assert_eq!(prod.end_all(U).await.unwrap(), 0);
+    assert!(dev.touch(&id, t).await.unwrap().is_some());
+    // The same key in another environment still names other entries.
+    let same_key = v.sessions("prod", KEY);
+    assert!(same_key.touch(&id, t).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn valkey_refuses_an_entry_moved_or_altered() {
+    let v = Valkey::start().await;
+    let s = v.sessions("dev", KEY);
+    let t = now();
+    let a = s.create(U, b"user-u", t).await.unwrap();
+    let b = s.create(V, b"user-v", t).await.unwrap();
+    let mut c = v.conn().await;
+    let (ka, kb) = (
+        s.session_key(&s.session_member(&a)),
+        s.session_key(&s.session_member(&b)),
+    );
+    // V's session copied under U's key does not open: U's cookie does not become V.
+    let vb: Vec<u8> = redis::cmd("GET")
+        .arg(&kb)
+        .query_async(&mut c)
+        .await
+        .unwrap();
+    let _: () = redis::cmd("SET")
+        .arg(&ka)
+        .arg(&vb)
+        .query_async(&mut c)
+        .await
+        .unwrap();
+    assert!(s.touch(&a, t).await.unwrap().is_none());
+    // A later end written in plain text does not open either.
+    let mut moved = vb.clone();
+    moved[0] = b'9';
+    let _: () = redis::cmd("SET")
+        .arg(&kb)
+        .arg(&moved)
+        .query_async(&mut c)
+        .await
+        .unwrap();
+    assert!(s.touch(&b, t).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn valkey_fails_safe_when_entries_are_evicted() {
+    let v = Valkey::start().await;
+    let s = v.sessions("dev", KEY);
+    let t = now();
+    let id = s.create(U, b"x", t).await.unwrap();
+    let read = s.touch(&id, t).await.unwrap().unwrap();
+    s.put_sign_in("st", b"p", t).await.unwrap();
+    let _: () = redis::cmd("FLUSHALL")
+        .query_async(&mut v.conn().await)
+        .await
+        .unwrap();
+    assert!(s.touch(&id, t).await.unwrap().is_none(), "sign in again");
+    assert!(
+        !s.update(&id, &read, b"y", t).await.unwrap(),
+        "an update does not bring it back"
+    );
+    assert!(s.rotate(&id, &read, b"y", t).await.unwrap().is_none());
+    assert!(
+        s.take_sign_in("st", t).await.unwrap().is_none(),
+        "start the sign-in again"
+    );
+    assert!(v.keys().await.is_empty(), "nothing written back");
+}
+
+#[tokio::test]
+async fn valkey_caps_the_idle_time_at_the_end() {
+    let v = Valkey::start().await;
+    let s = v.sessions("dev", KEY);
+    // Signed in almost a week ago: the key lives only until the end, not another 12 hours.
+    let signed_in = now() - ABSOLUTE + Duration::minutes(30);
+    let id = s.create(U, b"x", signed_in).await.unwrap();
+    assert!(s.touch(&id, now()).await.unwrap().is_some());
+    let key = s.session_key(&s.session_member(&id));
+    let ttl: i64 = redis::cmd("PTTL")
+        .arg(&key)
+        .query_async(&mut v.conn().await)
+        .await
+        .unwrap();
+    assert!(ttl <= 30 * 60 * 1000 && ttl > 25 * 60 * 1000, "{ttl}");
+    // Past the end, nothing.
+    let old = s
+        .create(U, b"x", now() - ABSOLUTE - Duration::minutes(1))
+        .await;
+    assert!(old.is_err() || s.touch(&old.unwrap(), now()).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn valkey_keeps_an_ended_session_dead_when_its_value_is_written_back() {
+    let v = Valkey::start().await;
+    let s = v.sessions("dev", KEY);
+    let t = now();
+    let mut c = v.conn().await;
+    let saved = |id: &SessionId| s.session_key(&s.session_member(id));
+    let get = async |c: &mut redis::aio::MultiplexedConnection, k: &str| -> Vec<u8> {
+        redis::cmd("GET").arg(k).query_async(c).await.unwrap()
+    };
+    let put = async |c: &mut redis::aio::MultiplexedConnection, k: &str, v: &[u8]| {
+        let _: () = redis::cmd("SET")
+            .arg(k)
+            .arg(v)
+            .query_async(c)
+            .await
+            .unwrap();
+    };
+
+    // Signed out.
+    let a = s.create(U, b"a", t).await.unwrap();
+    let ka = saved(&a);
+    let va = get(&mut c, &ka).await;
+    s.end(&a).await.unwrap();
+    put(&mut c, &ka, &va).await;
+    assert!(s.touch(&a, t).await.unwrap().is_none());
+
+    // Signed out everywhere.
+    let b = s.create(U, b"b", t).await.unwrap();
+    let kb = saved(&b);
+    let vb = get(&mut c, &kb).await;
+    assert_eq!(s.end_all(U).await.unwrap(), 1);
+    put(&mut c, &kb, &vb).await;
+    assert!(s.touch(&b, t).await.unwrap().is_none());
+
+    // Rotated: the id from before the 2FA code does not come back.
+    let d = s.create(U, b"d", t).await.unwrap();
+    let kd = saved(&d);
+    let vd = get(&mut c, &kd).await;
+    let read = s.touch(&d, t).await.unwrap().unwrap();
+    let rotated = s.rotate(&d, &read, b"proven", t).await.unwrap().unwrap();
+    put(&mut c, &kd, &vd).await;
+    assert!(s.touch(&d, t).await.unwrap().is_none());
+    assert!(s.touch(&rotated, t).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn valkey_keeps_no_mark_for_an_id_that_was_never_a_session() {
+    let v = Valkey::start().await;
+    let s = v.sessions("dev", KEY);
+    for _ in 0..5 {
+        s.end(&SessionId::new().unwrap()).await.unwrap();
+    }
+    assert_eq!(s.end_all(U).await.unwrap(), 0);
+    assert!(v.keys().await.is_empty(), "{:?}", v.keys().await);
+}

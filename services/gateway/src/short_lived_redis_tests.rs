@@ -48,30 +48,16 @@ fn settings_unset_is_none_and_a_store_needs_its_key() {
 }
 
 #[test]
-fn plain_text_is_only_for_this_machine() {
-    for ok in [
-        "rediss://default:pw@store.example:6379",
-        "rediss://:pw@store.example",
-        "redis://127.0.0.1:6379",
-        "redis://localhost:6379/2",
-        "redis://[::1]:6379",
-    ] {
-        assert!(Target::parse(ok).is_ok(), "{ok}");
-    }
-    for bad in [
-        "redis://store.example:6379",
-        "redis://10.0.0.5:6379",
-        "https://store.example",
-        "rediss://store.example/notadb",
-        "rediss://store.example?x=1",
-        "not a url",
-    ] {
-        assert_eq!(
-            Target::parse(bad).err(),
-            Some(SettingsError::Invalid(ENV_URL)),
-            "{bad}"
-        );
-    }
+fn a_url_the_store_refuses_names_the_variable() {
+    // The rules themselves are tested in ls-redis.
+    assert_eq!(
+        StoreSettings::from_lookup(lookup(&[
+            (ENV_URL, "redis://10.0.0.5:6379"),
+            (ENV_KEY, KEY)
+        ]))
+        .err(),
+        Some(SettingsError::Invalid(ENV_URL))
+    );
 }
 
 #[test]
@@ -317,7 +303,7 @@ async fn valkey_keeps_no_token_and_refuses_a_forged_entry() {
     one.insert(&m, t).await.unwrap();
     let token = m.token().expose_secret().to_owned();
     // Read everything the store holds: neither the token nor its SHA-256 is in it.
-    let (_, mut c) = raw.connection().await.unwrap();
+    let (_, mut c) = raw.store.connection().await.unwrap();
     let keys: Vec<String> = redis::cmd("KEYS")
         .arg("*")
         .query_async(&mut c)
@@ -402,7 +388,7 @@ async fn valkey_refuses_a_copied_back_entry_after_a_revoke() {
     one.insert(&m, t).await.unwrap();
     let token = m.token().expose_secret().to_owned();
     let raw = v.backend();
-    let (_, mut c) = raw.connection().await.unwrap();
+    let (_, mut c) = raw.store.connection().await.unwrap();
     let keys: Vec<String> = redis::cmd("KEYS")
         .arg("*:c:*")
         .query_async(&mut c)
@@ -495,6 +481,6 @@ async fn valkey_replaces_a_dropped_connection() {
     drop(one);
 }
 
-async fn one_connection(v: &Valkey) -> MultiplexedConnection {
-    v.backend().connection().await.unwrap().1
+async fn one_connection(v: &Valkey) -> redis::aio::MultiplexedConnection {
+    v.backend().store.connection().await.unwrap().1
 }

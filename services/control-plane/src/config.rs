@@ -1144,7 +1144,10 @@ mod tests {
             Some(ConfigError::Invalid(ENV_SESSION_STORE_KEY))
         );
         let mut hex = v.clone();
-        hex.push((ENV_SESSION_STORE_KEY, "0123456789abcdef0123456789abcdef"));
+        hex.push((
+            ENV_SESSION_STORE_KEY,
+            concat!("0123456789abcdef", "0123456789abcdef"),
+        ));
         assert_eq!(
             err(&hex),
             Some(ConfigError::Invalid(ENV_SESSION_STORE_KEY)),

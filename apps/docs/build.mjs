@@ -58,6 +58,64 @@ export function checkNav(pages, sections, order) {
   return problems;
 }
 
+/** Search results show a page's description: every page needs one of its own. */
+export function checkDescriptions(pages) {
+  const problems = [];
+  const seen = new Map();
+  for (const p of pages) {
+    const d = p.description?.trim();
+    if (!d) problems.push(`${p.file} has no description`);
+    else if (seen.has(d)) problems.push(`${p.file} has the same description as ${seen.get(d)}`);
+    else seen.set(d, p.file);
+  }
+  return problems;
+}
+
+/** Where the docs share the site's preview image (the docs have none of their own). */
+export const SHARE_IMAGE = "https://www.withlocksmith.com/share.png";
+
+/** JSON for a <script> element: `<` escaped, so no value can close the element. */
+const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
+
+/**
+ * The <head> tags of one page: description, share tags, canonical address and structured data. `canonical` null
+ * (the 404 page) means noindex and no structured data. `crumbs` is the breadcrumb trail, empty on the home page.
+ */
+export function headTags({ title, description, canonical, updated, crumbs }) {
+  const tags = [
+    `<meta name="description" content="${escapeAttr(description)}" />`,
+    `<meta property="og:title" content="${escapeAttr(title)}" />`,
+    `<meta property="og:description" content="${escapeAttr(description)}" />`,
+    `<meta property="og:type" content="${crumbs?.length ? "article" : "website"}" />`,
+    `<meta property="og:site_name" content="Locksmith docs" />`,
+    `<meta property="og:image" content="${SHARE_IMAGE}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+  ];
+  if (!canonical) return [...tags, `<meta name="robots" content="noindex" />`].join("\n    ");
+  const data = crumbs.length
+    ? [
+        {
+          "@type": "TechArticle",
+          headline: crumbs.at(-1).name,
+          description,
+          url: canonical,
+          ...(updated ? { dateModified: updated } : {}),
+          isPartOf: { "@type": "WebSite", name: "Locksmith docs", url: crumbs[0].url },
+        },
+        {
+          "@type": "BreadcrumbList",
+          itemListElement: crumbs.map((c, i) => ({ "@type": "ListItem", position: i + 1, name: c.name, item: c.url })),
+        },
+      ]
+    : [{ "@type": "WebSite", name: "Locksmith docs", url: canonical }];
+  return [
+    ...tags,
+    `<meta property="og:url" content="${escapeAttr(canonical)}" />`,
+    `<link rel="canonical" href="${escapeAttr(canonical)}" />`,
+    `<script type="application/ld+json">${scriptJson({ "@context": "https://schema.org", "@graph": data })}</script>`,
+  ].join("\n    ");
+}
+
 /** Links inside the site that point at a page or an anchor that does not exist. */
 export function checkLinks(rendered, base) {
   const problems = [];
@@ -150,27 +208,37 @@ async function build() {
   const { SECTIONS, readingOrder, locate } = server;
 
   const pages = readPages({ withDates: true });
-  const problems = checkNav(pages, SECTIONS, readingOrder(SECTIONS));
+  const problems = [...checkNav(pages, SECTIONS, readingOrder(SECTIONS)), ...checkDescriptions(pages)];
 
   const template = readFileSync(join(dist, "index.html"), "utf8");
   const pageUrl = (route) => `${site}${base.replace(/\/$/, "")}${route}`;
-  const fill = (route, { html, title, description }, canonical) =>
+  const firstPage = (section) => section.groups.map((g) => g.items[0]?.route).find(Boolean);
+  /** Home › section › page, for the search result's breadcrumb. */
+  const crumbs = (page) => {
+    if (page.route === "/") return [];
+    const section = locate(page.route)?.section;
+    return [
+      { name: "Docs", url: pageUrl("/") },
+      ...(section && firstPage(section) !== page.route
+        ? [{ name: section.title, url: pageUrl(firstPage(section)) }]
+        : []),
+      { name: page.title, url: pageUrl(page.route) },
+    ];
+  };
+  const fill = (route, rendered, page) =>
     template
-      .replace("<title>Locksmith docs</title>", `<title>${escapeAttr(title)}</title>`)
+      .replace("<title>Locksmith docs</title>", `<title>${escapeAttr(rendered.title)}</title>`)
       .replace(
         "<!--head-->",
-        [
-          `<meta name="description" content="${escapeAttr(description)}" />`,
-          `<meta property="og:title" content="${escapeAttr(title)}" />`,
-          `<meta property="og:description" content="${escapeAttr(description)}" />`,
-          `<meta property="og:type" content="article" />`,
-          canonical
-            ? `<link rel="canonical" href="${escapeAttr(canonical)}" />`
-            : `<meta name="robots" content="noindex" />`,
-        ].join("\n    "),
+        headTags({
+          ...rendered,
+          canonical: page && pageUrl(page.route),
+          updated: page?.updated,
+          crumbs: page ? crumbs(page) : [],
+        }),
       )
       .replace("<!--route-->", escapeAttr(route))
-      .replace("<!--app-->", html);
+      .replace("<!--app-->", rendered.html);
 
   const copyBody = (page) => absoluteLinks(page.body.replace(/^# .+\n+/m, ""), page.file, pageUrl);
   const rendered = [];
@@ -179,7 +247,7 @@ async function build() {
     rendered.push({ route: page.route, html: out.html });
     const file = join(dist, page.route, "index.html");
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, fill(page.route, out, pageUrl(page.route)));
+    writeFileSync(file, fill(page.route, out, page));
     // The page as Markdown, for agents and "View as Markdown".
     const md = join(dist, mdPath(page.route));
     mkdirSync(dirname(md), { recursive: true });

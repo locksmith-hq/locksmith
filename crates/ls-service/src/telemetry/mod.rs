@@ -133,6 +133,10 @@ const METRIC_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 /// the response leaves the function; the push goes to the collector extension on loopback, which
 /// forwards it after the invocation. Bounded by [`METRIC_FLUSH_TIMEOUT`]; a failure is dropped
 /// like any other export failure.
+///
+/// The per-request flush runs once the response headers are ready, so a metric recorded while a
+/// streamed body is still being written, or by a background task (such as the audit checkpoint
+/// pass), goes out with the next flush. A background task that records a metric calls this itself.
 pub async fn flush_metrics() {
     let Some(provider) = LAMBDA_METERS.get() else {
         return;

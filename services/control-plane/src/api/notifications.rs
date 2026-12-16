@@ -141,6 +141,9 @@ fn owner_only(org: &OrgBinding) -> Result<(), ApiError> {
 }
 
 /// The caller's newest notifications.
+/// How long an inbox read waits for the notification pass before it answers without it.
+const CATCH_UP_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 #[utoipa::path(
     get,
     path = "/v1/notifications",
@@ -165,8 +168,24 @@ pub async fn list(
         Some("true") => true,
         Some(_) => return Err(ApiError::validation("`unread` must be true or false")),
     };
-    notify::catch_up(state.db(), org.org_id, state.mailer(), state.console_url()).await;
     let org_id = org.org_id;
+    // The pass runs on its own task: a slow one (mail, a backlog) finishes in the background
+    // instead of being cut off by the request timeout, and the read answers with what is there.
+    let (db, mailer, url) = (
+        state.db().clone(),
+        state.mailer().cloned(),
+        state.console_url().map(str::to_owned),
+    );
+    let pass = tokio::spawn(async move {
+        notify::catch_up(&db, org_id, mailer.as_ref(), url.as_deref()).await;
+    });
+    if tokio::time::timeout(CATCH_UP_WAIT, pass).await.is_err() {
+        tracing::warn!(
+            org_id = %org_id,
+            duration_ms = CATCH_UP_WAIT.as_millis() as u64,
+            "notify catch-up outlasted the inbox read"
+        );
+    }
     let page = state
         .db()
         .with_org(org, move |c| {

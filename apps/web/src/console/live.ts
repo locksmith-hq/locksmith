@@ -864,6 +864,17 @@ export const remote = {
         );
       throw e;
     }
+    // The ledger names secrets from this list (refName), so a new one joins it at once, not at the next sign-in.
+    seed.secrets.unshift({
+      id: s.id,
+      project,
+      env,
+      name,
+      version: 1,
+      updated: Math.floor(Date.now() / 1000),
+      lastUsed: null,
+      grants: [],
+    });
     return s.id;
   },
   /** The next version of a secret, sealed in this browser the same way. Returns its number. */

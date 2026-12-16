@@ -43,8 +43,8 @@ test("a project in scope: its pages and their tabs keep today's addresses", () =
   // Project Settings is one page with no tabs: its environments are on it.
   expect(navModel(input()).projectSettings?.sections.map((s) => s.href)).toEqual(["#/projects/acme-api/settings"]);
   expect(where("secrets/acme-api/rotation")).toEqual(["Secret Management", "Lifecycle", "Rotation"]);
-  expect(where("projects/acme-api/settings")).toEqual(["Administration", "Project Settings", "Project Settings"]);
-  expect(where("projects")).toEqual(["Administration", "Projects", "Projects"]);
+  expect(where("projects/acme-api/settings")).toEqual([undefined, "Project Settings", "Project Settings"]);
+  expect(where("projects")).toEqual([undefined, "Projects", "Projects"]);
   expect(where("secrets/acme-api/syncs")).toEqual(["Secret Management", "Lifecycle", "Syncs"]);
   expect(where("secrets/acme-api")).toEqual(["Secret Management", "Secrets", "Secrets"]);
   expect(where("secrets/acme-api/secrets/prod")).toEqual(["Secret Management", "Secrets", "Secrets"]);
@@ -90,7 +90,6 @@ test("Administration: admin pages only for admins", () => {
   expect(labels(true)).toEqual([
     "Connect AI tools",
     "User Management",
-    "Projects",
     "Environments",
     "Plan and billing",
     "Activity",
@@ -105,7 +104,7 @@ test("Administration: admin pages only for admins", () => {
     "diagnostics",
   );
   expect(where("members/user/bob%40example.com")).toEqual(["Administration", "User Management", "User Management"]);
-  expect(where("projects/new")).toEqual(["Administration", "Projects", "Projects"]);
+  expect(where("projects/new")).toEqual([undefined, "Projects", "Projects"]);
 });
 
 test("Home and Notifications have no product; pages outside the menu have no place", () => {
@@ -240,9 +239,11 @@ test("Administration > Settings: one tab each for General, Authentication, Singl
   expect(where("settings/holds", { holds: false })).toEqual(["Administration", "Settings", "General"]);
 });
 
-test("Integrations is its own sidebar item under Notifications, at the same address", () => {
+test("Projects and Integrations are their own sidebar items under Notifications, at the same address", () => {
   const n = navModel(input());
-  expect(n.top.map((t) => t.id)).toEqual(["home", "notifications", "integrations"]);
+  expect(n.top.map((t) => t.id)).toEqual(["home", "notifications", "projects", "integrations"]);
+  expect(navModel(input({ isAdmin: false })).top.map((t) => t.id)).toEqual(["home", "notifications", "integrations"]);
+  expect(n.workspace.pages.some((p) => p.id === "projects")).toBe(false);
   expect(n.workspace.pages.some((p) => p.id === "integrations")).toBe(false);
   expect(at("integrations")?.section.href).toBe("#/integrations");
   expect(at("integrations")?.product).toBeUndefined();

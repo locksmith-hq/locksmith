@@ -1,0 +1,17 @@
+// The landing page on Cloudflare Workers static assets: only files, no Worker code. Cloudflare's Workers Builds
+// (connected to this repository through Cloudflare's GitHub app, so the repository holds no token) builds main from
+// the repository root and runs `npx wrangler deploy -c apps/site/wrangler.jsonc`; VITE_WAITLIST_URL is a build
+// variable there. Headers and long caching of the hashed files are in public/_headers.
+{
+  "name": "locksmith-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // /pricing -> /pricing/, /pricing/ is served from pricing/index.html.
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  },
+  // The *.workers.dev address stays on for checks and answers with noindex (public/_headers).
+  "workers_dev": true,
+  "preview_urls": false
+}

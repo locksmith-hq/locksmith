@@ -32,4 +32,8 @@ npm test --workspace apps/site
 
 The form posts `{"email": "...", "source": "site"}` as JSON to the address in `VITE_WAITLIST_URL`, set at build time. Any 2xx answer means saved; 400 or 422 means the address was refused; 429 means slow down. The endpoint must allow the site's origin (CORS) for `POST` with a `content-type` header.
 
-Without `VITE_WAITLIST_URL` the form tells the visitor that the list is not connected and saves nothing. The endpoint and the hosting are not in this repository.
+Without `VITE_WAITLIST_URL` the form tells the visitor that the list is not connected and saves nothing. The endpoint is not in this repository.
+
+## Hosting
+
+Cloudflare serves `dist/` as Workers static assets (`wrangler.jsonc`, headers in `public/_headers`). Cloudflare Workers Builds builds `main` from the repository root and deploys it; the repository holds no Cloudflare or cloud token.

@@ -1,5 +1,35 @@
 # @locksmith-hq/ui
 
+## 0.4.0
+
+### Minor Changes
+
+- 1a7695b: `ComboboxContent` takes `container`, so its list can open inside a modal dialog, which takes pointer events from anything outside it.
+- 127a1e8: Dialog: `size="wide"` on DialogContent makes a 640px dialog for a list or a table (Invite users), next to the default 440px.
+- 0956028: EmptyState: a compact empty state shows an icon in place of the small vault dial, which read as the loader. Pass `icon` for what the slot holds, or it shows one for its kind.
+- - fix(ui): the off switch keeps its 4px gap after minifying (#1184)
+  - feat(console): Sentry error tracking with masked replay and end-to-end trace headers (#1160)
+  - feat(mcp): requests and approvals for Smith MCP (#1159)
+  - feat(ui): clamp long tool descriptions and show MCP servers as Connected (#1154)
+  - fix(ui): hover keeps invalid and focus borders, light well, Play restarts RelayPath
+  - fix(ui): one name for reveal toggles, step heading level, slide track shadow token
+  - feat(ui): open dialog and sheet in a frame on their docs pages; labels dim once
+  - feat(ui): state previews on every kit page, and state and contrast fixes across the kit
+  - feat(console): find users to invite by name or email as you type
+  - feat(console): invite many users at once, with one role for all or one each (#1110)
+  - feat(console): Locksmith Setup chapters, tours and colours, docs chips in forms, connection statuses (#1101)
+  - fix(ui): switch thumb keeps a 4px gap from the track's edge
+  - feat(console): Add connection panel with every sync target, and UI fixes from a live walk (#1094)
+  - fix(console): trial 7 and UX review fixes (#1090)
+  - feat(console): folded sidebar shows tooltips and each product's pages (#1086)
+  - fix(ui): compact empty states show an icon, not the loader's dial (#1068)
+  - fix(design-system): picture tile shows an image mark before a name is typed (#1062)
+- ecc1951: PageTabs: tabs that are links to pages, drawn like the line Tabs, with the open one marked as the current page. FilterBar: `collapsed` puts the filters behind one Filter button and shows each pick as a removable chip. A `--scope-text` token gives the scope chip's text enough contrast in both themes.
+
+### Patch Changes
+
+- 51cd3d9: PictureAvatar and AvatarUpload: with no name yet, show an image mark instead of "?" or made-up initials.
+
 ## 0.3.0
 
 ### Minor Changes

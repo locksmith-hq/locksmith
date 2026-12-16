@@ -112,6 +112,51 @@ pub fn meter() -> Meter {
     opentelemetry::global::meter(METER_NAME)
 }
 
+/// The meter provider to flush after each request, set when [`Options::flush_metrics_per_request`]
+/// is on (AWS Lambda; see [`flush_metrics`]).
+static LAMBDA_METERS: std::sync::OnceLock<SdkMeterProvider> = std::sync::OnceLock::new();
+
+/// Whether this process runs in AWS Lambda, where the runtime sets `AWS_LAMBDA_FUNCTION_NAME`.
+fn on_lambda(lookup: impl Fn(&str) -> Option<String>) -> bool {
+    lookup("AWS_LAMBDA_FUNCTION_NAME").is_some_and(|v| !v.trim().is_empty())
+}
+
+/// How long a request waits for its metrics to reach the local collector.
+const METRIC_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Push the metrics recorded so far when [`Options::flush_metrics_per_request`] is on (AWS Lambda);
+/// otherwise it does nothing.
+///
+/// Metrics are otherwise pushed on a timer ([`Options::metric_interval`]), but Lambda freezes the
+/// process between invocations, so the timer rarely fires and counters such as the critical-flow
+/// counter would never arrive. [`trace_requests`] calls this when the handler has answered, before
+/// the response leaves the function; the push goes to the collector extension on loopback, which
+/// forwards it after the invocation. Bounded by [`METRIC_FLUSH_TIMEOUT`]; a failure is dropped
+/// like any other export failure.
+///
+/// The per-request flush runs once the response headers are ready, so a metric recorded while a
+/// streamed body is still being written, or by a background task (such as the audit checkpoint
+/// pass), goes out with the next flush. A background task that records a metric calls this itself.
+pub async fn flush_metrics() {
+    let Some(provider) = LAMBDA_METERS.get() else {
+        return;
+    };
+    let provider = provider.clone();
+    let push = tokio::task::spawn_blocking(move || provider.force_flush());
+    let _ = tokio::time::timeout(METRIC_FLUSH_TIMEOUT, push).await;
+}
+
+/// Axum middleware for a service whose request span comes from elsewhere (the control plane's
+/// `TraceLayer`): answer, then [`flush_metrics`]. [`trace_requests`] does the same itself.
+pub async fn flush_metrics_after(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let res = next.run(req).await;
+    flush_metrics().await;
+    res
+}
+
 /// Tunables; the defaults are what the service runs with.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -137,6 +182,10 @@ pub struct Options {
     /// Applied to every sink's filter, whatever the settings say (the gateway caps rmcp's
     /// logs this way).
     pub cap_filter: fn(EnvFilter) -> EnvFilter,
+    /// Push metrics at the end of every request ([`flush_metrics`]). On by default on AWS
+    /// Lambda (`AWS_LAMBDA_FUNCTION_NAME` set), where the process is frozen between
+    /// invocations and the timed push rarely runs; off elsewhere.
+    pub flush_metrics_per_request: bool,
 }
 
 impl Default for Options {
@@ -154,6 +203,7 @@ impl Default for Options {
             logs,
             invalid_settings,
             cap_filter: |f| f,
+            flush_metrics_per_request: on_lambda(|k| std::env::var(k).ok()),
         }
     }
 }
@@ -793,6 +843,9 @@ where
     opentelemetry::global::set_text_map_propagator(propagation::propagator());
     if let Some(m) = providers.as_ref().and_then(|p| p.metrics.as_ref()) {
         opentelemetry::global::set_meter_provider(m.clone());
+        if opts.flush_metrics_per_request {
+            let _ = LAMBDA_METERS.set(m.clone());
+        }
     }
 
     if setup.build_failed {
@@ -863,6 +916,23 @@ mod tests {
         assert!(!is_internal("tower_http::trace::on_failure"));
         assert!(!is_internal("ls_control_plane::app"));
         assert!(!is_internal("opentelemetryish"));
+    }
+
+    #[test]
+    fn lambda_is_detected_by_its_function_name() {
+        assert!(on_lambda(
+            |k| (k == "AWS_LAMBDA_FUNCTION_NAME").then(|| "api".to_owned())
+        ));
+        assert!(!on_lambda(
+            |k| (k == "AWS_LAMBDA_FUNCTION_NAME").then(|| " ".to_owned())
+        ));
+        assert!(!on_lambda(|_| None));
+    }
+
+    #[tokio::test]
+    async fn flush_without_lambda_meters_is_a_no_op() {
+        // Nothing is set outside Lambda, so this returns at once.
+        flush_metrics().await;
     }
 
     #[test]

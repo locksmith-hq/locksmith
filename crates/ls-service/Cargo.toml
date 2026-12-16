@@ -30,6 +30,8 @@ time = { version = "0.3.55", features = ["formatting", "parsing"] }
 uuid = { workspace = true }
 # The process-wide rustls provider installed before the OTLP client is built (see `init`).
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+# Runs the blocking metrics push of `flush_metrics` off the request's task, with a time limit.
+tokio = { workspace = true, features = ["rt", "time"] }
 
 [dev-dependencies]
 opentelemetry_sdk = { version = "0.33.1", features = ["testing"] }

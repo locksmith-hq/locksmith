@@ -732,7 +732,10 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
     ));
     #[cfg(not(feature = "test-uuid-responses"))]
     drop(edge);
-    outer
+    // Outermost: on Lambda, push the request's metrics before the function is frozen (no-op elsewhere).
+    outer.layer(axum::middleware::from_fn(
+        ls_service::telemetry::flush_metrics_after,
+    ))
 }
 
 /// The full application.

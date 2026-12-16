@@ -169,6 +169,13 @@ pub mod kind {
     pub const MCP_UPSTREAM_CALL: Code = Code::new("mcp.upstream_call");
     /// How a forwarded MCP upstream call ended (`ok` or `error`), linked by `attempt_id`.
     pub const MCP_UPSTREAM_OUTCOME: Code = Code::new("mcp.upstream_outcome");
+    /// An upstream tool call asked the agent's user a question through Smith MCP (MCP `input_required`): outcome
+    /// `ok` when relayed, `denied` when refused. Records the round, how many forms, links and fields it held and the
+    /// first link's host; never the question's words or the answers.
+    pub const MCP_INPUT_REQUIRED: Code = Code::new("mcp.input_required");
+    /// The agent's client came back with answers to a relayed question: outcome `ok` with the user's action
+    /// (`accept`, `decline`, `cancel`), or `denied` when the answers were refused. Never the answers.
+    pub const MCP_INPUT_ANSWERED: Code = Code::new("mcp.input_answered");
     /// The gateway issued a short-lived credential to an agent (MCP
     /// `issue_short_lived_credential`, decision H1-2). Records the credential's id, the secret it
     /// is scoped to and its expiry, never the credential.
@@ -441,6 +448,8 @@ pub mod kind {
         MCP_CALL,
         MCP_UPSTREAM_CALL,
         MCP_UPSTREAM_OUTCOME,
+        MCP_INPUT_REQUIRED,
+        MCP_INPUT_ANSWERED,
         CREDENTIAL_ISSUED,
         MCP_ISSUER_REVOKE,
         SESSION_REVOKED,
@@ -728,6 +737,13 @@ pub mod attr {
     pub const RECORDS: Code = Code::new("records");
     pub const BYTES: Code = Code::new("bytes");
     pub const REDACTED: Code = Code::new("redacted");
+    /// A relayed MCP question: its round (from 1) and how many forms, links and form fields it held, as integers.
+    pub const ROUND: Code = Code::new("round");
+    pub const FORMS: Code = Code::new("forms");
+    pub const LINKS: Code = Code::new("links");
+    pub const FIELDS: Code = Code::new("fields");
+    /// What the user did with a relayed question (`accept`, `decline`, `cancel`).
+    pub const ACTION: Code = Code::new("action");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -816,6 +832,11 @@ pub mod attr {
         RECORDS,
         BYTES,
         REDACTED,
+        ROUND,
+        FORMS,
+        LINKS,
+        FIELDS,
+        ACTION,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

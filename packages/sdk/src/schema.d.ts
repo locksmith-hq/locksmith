@@ -4796,6 +4796,28 @@ export interface components {
          */
         McpDefaultEffect: "allow" | "approve" | "hide";
         /**
+         * @description What the user did with a relayed question.
+         * @enum {string}
+         */
+        McpInputAction: "accept" | "decline" | "cancel";
+        /** @description Counts of a relayed MCP question, as the gateway records them. */
+        McpInputDetail: {
+            action?: components["schemas"]["McpInputAction"] | null;
+            /** Format: int32 */
+            fields: number;
+            /** Format: int32 */
+            forms: number;
+            /** @description The host of the first link (a DNS name or address). */
+            link_host?: string | null;
+            /** Format: int32 */
+            links: number;
+            /**
+             * Format: int32
+             * @description The round of the call, from 1.
+             */
+            round: number;
+        };
+        /**
          * @description Which MCP server a tool or client belongs to.
          * @enum {string}
          */
@@ -5112,14 +5134,14 @@ export interface components {
          * @description Which of the two upstream-call ledger events a request appends.
          * @enum {string}
          */
-        McpUpstreamPhase: "call" | "outcome";
+        McpUpstreamPhase: "call" | "outcome" | "input_required" | "input_answered";
         /**
          * @description Why an upstream call was refused or failed: a closed set of static codes. The first group is
          *     a refusal (phase `call`, outcome `denied`); the rest is a failure after the call was forwarded
          *     (phase `outcome`, outcome `error`; the gateway's hop error slugs).
          * @enum {string}
          */
-        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "upstream_unavailable" | "redaction_failed" | "internal";
+        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "upstream_unavailable" | "redaction_failed" | "internal" | "input_request_unsupported" | "input_mode_not_allowed" | "input_asks_for_secret" | "input_link_refused" | "input_too_large" | "input_state_invalid" | "input_answer_invalid" | "input_answer_holds_secret";
         /** @description The signed-in user's profile. */
         Me: {
             /** @description The user asks for a code by email at every sign-in (`PUT /v1/me/sign-in-code/setting`). */
@@ -5525,6 +5547,7 @@ export interface components {
              */
             attempt_id?: string | null;
             decision: components["schemas"]["McpUpstreamDecision"];
+            input?: components["schemas"]["McpInputDetail"] | null;
             outcome: components["schemas"]["McpUpstreamOutcome"];
             phase: components["schemas"]["McpUpstreamPhase"];
             reason?: components["schemas"]["McpUpstreamReason"] | null;

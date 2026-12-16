@@ -147,6 +147,8 @@ Read by `locksmith serve gateway` (the `gateway` service). Set them in `compose.
 | `LOCKSMITH_GATEWAY_INTERNAL_HOSTS` | *compose*: `LOCKSMITH_INTERNAL_HOSTS`; otherwise empty | The internal hosts and networks bindings may reach (see `LOCKSMITH_INTERNAL_HOSTS`). A wrong entry stops the gateway at start, naming this setting. |
 | `LOCKSMITH_GATEWAY_PUBLIC_URL` | unset | The gateway's public `https` URL. Set, MCP clients that call the gateway's `/mcp` are told where to sign in, and `/mcp` accepts its host in the `Host` header. |
 | `LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER` | the gateway forwards `/v1/oauth` to the server | The agent sign-in issuer MCP clients should use, when they reach the server's `/v1/oauth` directly. Needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. |
+| `LOCKSMITH_GATEWAY_CONSOLE_URL` | unset | The console's address (`https`). Set, an agent whose call waits for approval gets a link to the request, and one whose server has no credential gets a link to the server's settings. |
+| `LOCKSMITH_GATEWAY_MCP_STATE_KEY` *secret* | derived from the gateway's key or its service token | At least 32 random bytes, base64. Seals the state of a question a server asks through Smith MCP, so any gateway instance can take the answer. |
 | `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS` | loopback and the host of `LOCKSMITH_GATEWAY_PUBLIC_URL` | More host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header, besides loopback and the public URL's host. |
 
 <!-- settings-reference:end -->

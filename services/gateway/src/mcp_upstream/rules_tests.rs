@@ -28,6 +28,7 @@ fn decisions_path() -> String {
 
 fn server(name: &str) -> McpUpstream {
     McpUpstream {
+        user_input: Default::default(),
         name: name.to_owned(),
         url: "https://mcp.example.com/mcp".to_owned(),
         server_id: Some(SERVER),
@@ -44,6 +45,7 @@ fn server(name: &str) -> McpUpstream {
 
 fn fixed(name: &str) -> McpUpstream {
     McpUpstream {
+        user_input: Default::default(),
         server_id: None,
         secret_id: Some(Uuid::from_u128(5)),
         header: Some("Authorization".to_owned()),

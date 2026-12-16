@@ -1167,6 +1167,12 @@ pub enum McpUpstreamPhase {
     Call,
     /// `mcp.upstream_outcome`: how a forwarded call ended (`ok` or `error`); needs `attempt_id`.
     Outcome,
+    /// `mcp.input_required`: the upstream asked the agent's user a question, relayed (`ok`) or refused (`denied`
+    /// with an `input_*` reason); needs `input`.
+    InputRequired,
+    /// `mcp.input_answered`: the agent's client came back with answers, taken (`ok`, with `input.action`) or
+    /// refused (`denied` with an `input_*` reason); needs `input`.
+    InputAnswered,
 }
 
 /// The decision the gateway's tool policy took for an upstream call.
@@ -1223,6 +1229,22 @@ pub enum McpUpstreamReason {
     UpstreamUnavailable,
     RedactionFailed,
     Internal,
+    /// A question the gateway does not relay (not an elicitation, or malformed).
+    InputRequestUnsupported,
+    /// A question in a mode the client did not declare, or links the server's settings do not allow.
+    InputModeNotAllowed,
+    /// A form that asks for a credential or card data.
+    InputAsksForSecret,
+    /// A link that is not https, holds credentials, or leads to a host the settings do not allow.
+    InputLinkRefused,
+    /// Over the limits on questions, rounds, fields or size.
+    InputTooLarge,
+    /// The sealed state the client sent back is missing, expired, forged or for another call.
+    InputStateInvalid,
+    /// Answers that do not fit the questions asked.
+    InputAnswerInvalid,
+    /// An answer that holds the server's stored credential.
+    InputAnswerHoldsSecret,
 }
 
 impl McpUpstreamReason {
@@ -1247,7 +1269,31 @@ impl McpUpstreamReason {
             Self::UpstreamUnavailable => Code::new("upstream_unavailable"),
             Self::RedactionFailed => Code::new("redaction_failed"),
             Self::Internal => Code::new("internal"),
+            Self::InputRequestUnsupported => Code::new("input_request_unsupported"),
+            Self::InputModeNotAllowed => Code::new("input_mode_not_allowed"),
+            Self::InputAsksForSecret => Code::new("input_asks_for_secret"),
+            Self::InputLinkRefused => Code::new("input_link_refused"),
+            Self::InputTooLarge => Code::new("input_too_large"),
+            Self::InputStateInvalid => Code::new("input_state_invalid"),
+            Self::InputAnswerInvalid => Code::new("input_answer_invalid"),
+            Self::InputAnswerHoldsSecret => Code::new("input_answer_holds_secret"),
         }
+    }
+
+    /// A reason for refusing a relayed question or its answers. `input_answer_holds_secret` is also a failure
+    /// after forwarding: the gateway's hop refuses such answers before the upstream sees them.
+    fn is_input(self) -> bool {
+        matches!(
+            self,
+            Self::InputRequestUnsupported
+                | Self::InputModeNotAllowed
+                | Self::InputAsksForSecret
+                | Self::InputLinkRefused
+                | Self::InputTooLarge
+                | Self::InputStateInvalid
+                | Self::InputAnswerInvalid
+                | Self::InputAnswerHoldsSecret
+        )
     }
 
     /// A reason for a refusal (`denied`), as against a failure after forwarding (`error`).
@@ -1314,6 +1360,62 @@ pub struct NewMcpUpstreamCall {
     /// The MCP access rule that decided the call, when an org server's rules did.
     #[serde(default)]
     pub rule_id: Option<Uuid>,
+    /// What a relayed question held, or what the user did with it: counts and a host only, never the words or
+    /// the answers. Required with the two input phases, refused with the others.
+    #[serde(default)]
+    pub input: Option<McpInputDetail>,
+}
+
+/// Counts of a relayed MCP question, as the gateway records them.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpInputDetail {
+    /// The round of the call, from 1.
+    #[schema(minimum = 1, maximum = 64)]
+    pub round: u32,
+    #[schema(maximum = 64)]
+    pub forms: u32,
+    #[schema(maximum = 64)]
+    pub links: u32,
+    #[schema(maximum = 1024)]
+    pub fields: u32,
+    /// The host of the first link (a DNS name or address).
+    #[serde(default)]
+    #[schema(max_length = 253)]
+    pub link_host: Option<String>,
+    /// On `input_answered` only: what the user did.
+    #[serde(default)]
+    pub action: Option<McpInputAction>,
+}
+
+/// What the user did with a relayed question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum McpInputAction {
+    Accept,
+    Decline,
+    Cancel,
+}
+
+impl McpInputAction {
+    fn code(self) -> Code {
+        match self {
+            Self::Accept => Code::new("accept"),
+            Self::Decline => Code::new("decline"),
+            Self::Cancel => Code::new("cancel"),
+        }
+    }
+}
+
+/// Whether `host` is a plain host name or address as a URL parser gives it: lowercase letters, digits, `.`, `-`,
+/// and `:`/`[`/`]` for IPv6, at most 253 bytes.
+fn valid_host(host: &str) -> bool {
+    (1..=253).contains(&host.len())
+        && host.bytes().all(|b| {
+            b.is_ascii_lowercase()
+                || b.is_ascii_digit()
+                || matches!(b, b'.' | b'-' | b':' | b'[' | b']')
+        })
 }
 
 /// Whether `name` is a configured upstream name: `[a-z0-9-]{1,32}`.
@@ -1360,8 +1462,37 @@ impl NewMcpUpstreamCall {
                     && self.reason.is_some_and(|r| !r.is_refusal())
                     && self.attempt_id.is_some()
             }
+            // A relayed question or its answers: taken, or refused for an `input_*` reason.
+            (
+                McpUpstreamPhase::InputRequired | McpUpstreamPhase::InputAnswered,
+                McpUpstreamOutcome::Ok | McpUpstreamOutcome::Denied,
+            ) => {
+                self.decision == McpUpstreamDecision::Allow
+                    && self.attempt_id.is_none()
+                    && match self.outcome {
+                        McpUpstreamOutcome::Ok => self.reason.is_none(),
+                        _ => self.reason.is_some_and(McpUpstreamReason::is_input),
+                    }
+            }
             _ => false,
         };
+        let input_phase = matches!(
+            self.phase,
+            McpUpstreamPhase::InputRequired | McpUpstreamPhase::InputAnswered
+        );
+        let input_fits = match &self.input {
+            None => !input_phase,
+            Some(i) => {
+                input_phase
+                    && (1..=64).contains(&i.round)
+                    && i.forms <= 64
+                    && i.links <= 64
+                    && i.fields <= 1024
+                    && i.link_host.as_deref().is_none_or(valid_host)
+                    && (i.action.is_none() || self.phase == McpUpstreamPhase::InputAnswered)
+            }
+        };
+        let fits = fits && input_fits;
         if !fits {
             return Err(ApiError::validation(
                 "`phase`, `outcome`, `decision`, `reason` and `attempt_id` do not fit together",
@@ -1388,10 +1519,27 @@ impl NewMcpUpstreamCall {
         if let Some(r) = self.rule_id {
             attrs = attrs.id(attr::RULE_ID, r);
         }
+        if let Some(i) = &self.input {
+            attrs = attrs
+                .int(attr::ROUND, i64::from(i.round))
+                .int(attr::FORMS, i64::from(i.forms))
+                .int(attr::LINKS, i64::from(i.links))
+                .int(attr::FIELDS, i64::from(i.fields));
+            if let Some(h) = &i.link_host {
+                let host = Text::parse(h)
+                    .map_err(|_| ApiError::validation("`link_host` is not recordable"))?;
+                attrs = attrs.text(attr::HOST, host);
+            }
+            if let Some(a) = i.action {
+                attrs = attrs.code(attr::ACTION, a.code());
+            }
+        }
         let event = Event {
             kind: match self.phase {
                 McpUpstreamPhase::Call => kind::MCP_UPSTREAM_CALL,
                 McpUpstreamPhase::Outcome => kind::MCP_UPSTREAM_OUTCOME,
+                McpUpstreamPhase::InputRequired => kind::MCP_INPUT_REQUIRED,
+                McpUpstreamPhase::InputAnswered => kind::MCP_INPUT_ANSWERED,
             },
             actor: Actor::Agent(self.agent_id),
             target: Some(Target::Org(org_id)),
@@ -1405,7 +1553,7 @@ impl NewMcpUpstreamCall {
         };
         let once = match self.phase {
             McpUpstreamPhase::Outcome => self.attempt_id,
-            McpUpstreamPhase::Call => None,
+            _ => None,
         };
         Ok((event, once))
     }
@@ -1692,5 +1840,116 @@ mod mcp_upstream_call_tests {
         assert_eq!(attrs["rule_id"]["id"], rule.to_string(), "{attrs}");
         let (event, _) = call(None).into_event(Uuid::from_u128(2)).unwrap();
         assert!(event.attrs.stored().to_json().get("rule_id").is_none());
+    }
+
+    fn input(
+        phase: &str,
+        outcome: &str,
+        reason: Option<&str>,
+        detail: serde_json::Value,
+    ) -> NewMcpUpstreamCall {
+        let mut body = serde_json::json!({
+            "phase": phase,
+            "agent_id": Uuid::from_u128(1),
+            "upstream": "docs",
+            "tool": "read",
+            "decision": "allow",
+            "outcome": outcome,
+            "input": detail,
+        });
+        if let Some(r) = reason {
+            body["reason"] = r.into();
+        }
+        serde_json::from_value(body).unwrap()
+    }
+
+    #[test]
+    fn a_relayed_question_records_counts_and_the_link_host_only() {
+        let detail = serde_json::json!({"round": 2, "forms": 1, "links": 1, "fields": 3, "link_host": "auth.vendor.io"});
+        let (event, once) = input("input_required", "ok", None, detail)
+            .into_event(Uuid::from_u128(2))
+            .unwrap();
+        assert_eq!(event.kind, kind::MCP_INPUT_REQUIRED);
+        assert!(once.is_none());
+        let attrs = event.attrs.stored().to_json().to_string();
+        for want in ["round", "forms", "links", "fields", "auth.vendor.io"] {
+            assert!(attrs.contains(want), "{want}: {attrs}");
+        }
+        let answered = serde_json::json!({"round": 1, "forms": 1, "links": 0, "fields": 1, "action": "decline"});
+        let (event, _) = input("input_answered", "ok", None, answered)
+            .into_event(Uuid::from_u128(2))
+            .unwrap();
+        assert_eq!(event.kind, kind::MCP_INPUT_ANSWERED);
+        assert!(
+            event
+                .attrs
+                .stored()
+                .to_json()
+                .to_string()
+                .contains("decline")
+        );
+    }
+
+    #[test]
+    fn input_events_that_do_not_fit_are_refused() {
+        let ok = serde_json::json!({"round": 1, "forms": 1, "links": 0, "fields": 1});
+        let org = Uuid::from_u128(2);
+        // A refusal needs an input reason, and an input reason fits only an input phase.
+        assert!(
+            input("input_required", "denied", Some("deny"), ok.clone())
+                .into_event(org)
+                .is_err()
+        );
+        assert!(
+            input(
+                "input_required",
+                "denied",
+                Some("input_asks_for_secret"),
+                ok.clone()
+            )
+            .into_event(org)
+            .is_ok()
+        );
+        assert!(
+            input("input_required", "ok", Some("input_too_large"), ok.clone())
+                .into_event(org)
+                .is_err()
+        );
+        assert!(
+            input(
+                "input_answered",
+                "error",
+                Some("input_answer_invalid"),
+                ok.clone()
+            )
+            .into_event(org)
+            .is_err()
+        );
+        // An action only on answers; round from 1; a host that is a host.
+        let acted = serde_json::json!({"round": 1, "forms": 1, "links": 0, "fields": 1, "action": "accept"});
+        assert!(
+            input("input_required", "ok", None, acted)
+                .into_event(org)
+                .is_err()
+        );
+        let zero = serde_json::json!({"round": 0, "forms": 1, "links": 0, "fields": 1});
+        assert!(
+            input("input_required", "ok", None, zero)
+                .into_event(org)
+                .is_err()
+        );
+        let path = serde_json::json!({"round": 1, "forms": 0, "links": 1, "fields": 0, "link_host": "a.io/x?y"});
+        assert!(
+            input("input_required", "ok", None, path)
+                .into_event(org)
+                .is_err()
+        );
+        // The input detail belongs to the input phases only, and they need it.
+        let mut plain = call(None);
+        plain.input = serde_json::from_value(ok).ok();
+        assert!(plain.into_event(org).is_err());
+        let mut bare = input("input_required", "ok", None, serde_json::json!(null));
+        bare.input = None;
+        assert!(bare.into_event(org).is_err());
     }
 }

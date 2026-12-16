@@ -77,6 +77,7 @@ pub(super) fn grant(secret_id: Uuid, mode: &str, expires_at: Option<OffsetDateTi
 
 fn upstream(name: &str, secret_id: Uuid) -> McpUpstream {
     McpUpstream {
+        user_input: Default::default(),
         name: name.to_owned(),
         url: "https://upstream.test/mcp".to_owned(),
         server_id: None,

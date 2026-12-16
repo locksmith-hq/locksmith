@@ -25,6 +25,8 @@ pub struct AppState {
     relay: Option<Arc<Relay>>,
     mcp: Option<Arc<McpEndpoint>>,
     tool_policy: Option<Arc<dyn ToolPolicy>>,
+    /// Smith MCP's elicitation relay: the round state's sealer and the console's address.
+    elicitation: Arc<mcp_upstream::elicit::Elicitation>,
 }
 
 impl AppState {
@@ -34,6 +36,7 @@ impl AppState {
             relay: None,
             mcp: None,
             tool_policy: None,
+            elicitation: Arc::new(mcp_upstream::elicit::Elicitation::ephemeral()),
         }
     }
 
@@ -54,6 +57,17 @@ impl AppState {
     pub fn with_tool_policy(mut self, policy: Arc<dyn ToolPolicy>) -> Self {
         self.tool_policy = Some(policy);
         self
+    }
+
+    /// Seal Smith MCP's round state with this deployment's key and link to its console (without it: a key of this
+    /// process only, and no links of the gateway's own).
+    pub fn with_elicitation(mut self, elicitation: Arc<mcp_upstream::elicit::Elicitation>) -> Self {
+        self.elicitation = elicitation;
+        self
+    }
+
+    pub fn elicitation(&self) -> Arc<mcp_upstream::elicit::Elicitation> {
+        self.elicitation.clone()
     }
 
     pub fn tool_policy(&self) -> Option<Arc<dyn ToolPolicy>> {

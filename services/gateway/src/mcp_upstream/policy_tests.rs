@@ -49,6 +49,7 @@ fn upstream_binding(
     rules: &[(&str, ToolDecision)],
 ) -> McpUpstream {
     McpUpstream {
+        user_input: Default::default(),
         name: name.to_owned(),
         url: "https://upstream.test/mcp".to_owned(),
         server_id: None,

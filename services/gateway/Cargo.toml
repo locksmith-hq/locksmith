@@ -41,6 +41,8 @@ ls-envelope = { path = "../../crates/ls-envelope" }
 ls-kms = { path = "../../crates/ls-kms" }
 ls-pki = { path = "../../crates/ls-pki" }
 ls-redact = { path = "../../crates/ls-redact" }
+# Sealed MCP request state (AES-256-GCM, HKDF-SHA256): design smith-mcp-elicitation-and-skills.
+ls-crypto = { path = "../../crates/ls-crypto" }
 ls-proxy = { path = "../../crates/ls-proxy" }
 # TLS policy lives in ls-http.
 ls-http = { path = "../../crates/ls-http" }

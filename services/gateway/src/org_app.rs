@@ -44,6 +44,8 @@ pub struct Shared {
     pub mcp_stateless: bool,
     /// OAuth discovery for MCP clients (c1-connect-agent).
     pub mcp_oauth: Option<crate::mcp_endpoint::McpOAuth>,
+    /// Smith MCP's elicitation relay ([`crate::mcp_upstream::elicit`]), the same for every org.
+    pub elicitation: Arc<crate::mcp_upstream::elicit::Elicitation>,
     pub aws: AwsOptions,
     pub upkeep: UpkeepMode,
     /// Pin a granted secret with no binding on its first `https` relay (GW-2): the shared
@@ -176,7 +178,8 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
         AppState::new(shared.readiness.clone())
             .with_relay(relay.clone())
             .with_mcp(mcp)
-            .with_tool_policy(tool_policy),
+            .with_tool_policy(tool_policy)
+            .with_elicitation(shared.elicitation.clone()),
     );
     if let Some(upkeep) = upkeep {
         router = router.layer(axum::middleware::from_fn_with_state(upkeep, upkeep::layer));

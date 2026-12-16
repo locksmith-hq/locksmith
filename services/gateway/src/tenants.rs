@@ -325,6 +325,7 @@ mod tests {
                 "https://gw.test",
                 Some("https://console.test/v1/oauth"),
             ),
+            elicitation: Arc::new(crate::mcp_upstream::elicit::Elicitation::ephemeral()),
             aws: Default::default(),
             upkeep: UpkeepMode::Request,
             first_use_pins: true,

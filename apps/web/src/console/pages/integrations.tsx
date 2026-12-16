@@ -60,7 +60,10 @@ export function LiveIntegrations() {
 
   return (
     <section>
-      <Head title="Integrations">
+      <Head
+        title="Integrations"
+        sub="Every project's connections to other systems. A connection signs in with one of its project's secrets; its syncs are set up on that project's Syncs page."
+      >
         {first && (
           <Button type="button" onClick={() => setAdding(true)}>
             <Icon name="plus" />

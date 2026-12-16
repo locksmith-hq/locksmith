@@ -53,7 +53,10 @@ function History({ project, say }: PageProps) {
   }
   return (
     <section>
-      <Head title="History" />
+      <Head
+        title="History"
+        sub={`Every change to the secrets and lifecycle settings in ${p}: who did it and what changed. Values are never shown.`}
+      />
       <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
         <ToggleGroup type="single" value={String(env)} aria-label="Environment">
           {["All", ...envsOf(p)].map((e) => (
@@ -185,7 +188,10 @@ function Syncs({ project, say }: PageProps) {
   };
   return (
     <section>
-      <Head title="Syncs">
+      <Head
+        title="Syncs"
+        sub={`Keep copies of ${p} secrets where your apps run. Locksmith pushes again each time a secret changes.`}
+      >
         <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add sync

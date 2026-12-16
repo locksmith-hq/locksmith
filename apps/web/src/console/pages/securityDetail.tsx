@@ -6,7 +6,7 @@ import { Input } from "@locksmith-hq/ui/input";
 import { Label } from "@locksmith-hq/ui/label";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { useState } from "react";
-import { Crumbs, Empty, Head, Icon } from "../kit";
+import { Crumbs, Empty, Head, Icon, ago } from "../kit";
 import { dismiss, href, mask, reopen, resolve, sevLabel, useWorld } from "./securityStore";
 
 export function FindingView({ id, say }: { id: string; say: (note: string) => void }) {
@@ -34,7 +34,7 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
   return (
     <section>
       <Crumbs trail={[["Findings", href("findings")], [f.kind]]} />
-      <Head title={f.kind}>
+      <Head title={f.kind} sub={`Found in ${f.srcName}, first seen ${ago(f.first)}. The value is always hidden here.`}>
         {open ? (
           <Button
             type="button"

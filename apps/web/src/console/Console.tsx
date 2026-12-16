@@ -480,7 +480,7 @@ function Account({
   };
   return (
     <section>
-      <Head title="User settings" />
+      <Head title="User settings" sub="These follow you across every workspace you belong to." />
       <Card variant="panel" className="panel form mb-4">
         <h2>Picture</h2>
         <p className="text-muted-foreground">Shown in the sidebar and to the other users of your workspaces.</p>
@@ -1492,6 +1492,7 @@ export function Console() {
                       <HubPage sub={route[1]} say={say} />
                     ) : page === "upgrade" && offersUpgrade() ? (
                       <Upgrade
+                        name={ws.name}
                         plan={planOf[at]!}
                         setPlan={(p) => {
                           setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
@@ -1549,7 +1550,10 @@ export function Console() {
                       <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
                     ) : page === "sm" && route[1] === "activity" ? (
                       <section>
-                        <Head title="Activity" />
+                        <Head
+                          title="Activity"
+                          sub="Changes to secrets and who may read them, across the projects you can open. Agent activity is in the Agent Gateway."
+                        />
                         <ActivityLog area="secrets" scope={visible.map((p) => p.id)} />
                       </section>
                     ) : page === "sm" ? (
@@ -1731,7 +1735,14 @@ function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
   const mine = <T extends { project: string }>(xs: T[]) => (project ? xs.filter((x) => x.project === project) : xs);
   return (
     <section className="hub">
-      <Head title={org ? `${name} home` : "Your home"} />
+      <Head
+        title={org ? `${name} home` : "Your home"}
+        sub={
+          org
+            ? `What your agents and secrets are doing across the ${orgNoun()}.`
+            : "What your agents and secrets are doing. Only you can see this workspace."
+        }
+      />
       <McpAttention />
       <Dashboard
         sessions={mine(db.sessions)}
@@ -1797,7 +1808,7 @@ function Soon({
   const what = item ? `${item[1]} in ${p.name}` : p.name;
   return (
     <section>
-      <Head title={item ? item[1] : p.name} />
+      <Head title={item ? item[1] : p.name} sub={seed.about[`${key}/${tab}`] ?? p.blurb} />
       <EmptyState
         title={offline ? `${what} is not available in this release` : `${what} is planned and not available yet`}
       >
@@ -1834,7 +1845,10 @@ function Integrations({ say }: { say: (note: string) => void }) {
   };
   return (
     <section>
-      <Head title="Integrations">
+      <Head
+        title="Integrations"
+        sub="Connections to the systems outside Locksmith. Set one up here once; each product then picks it from a list."
+      >
         <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
           <Icon name="plus" />
           Add connection
@@ -2039,7 +2053,10 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
   };
   return (
     <section>
-      <Head title="User Management">
+      <Head
+        title="User Management"
+        sub={`Who is in this ${orgNoun()}, what their role lets them do, and which projects they can open.`}
+      >
         {at === "users" && manager && (
           <Button
             type="button"
@@ -2348,7 +2365,7 @@ function ProjectMembers({ acl, id }: { acl: Acl; id: string }) {
   if (!locked && Page) return <Page acl={acl} id={id} />;
   return (
     <section>
-      <Head title="Members" />
+      <Head title="Members" sub={`Users who can open ${id}, and their role in it.`} />
       <Locked feature="groups" />
     </section>
   );
@@ -2434,7 +2451,10 @@ function SignInTo({ at, from, signIn }: { at: number; from: string; signIn: (i: 
     );
   return (
     <section>
-      <Head title={`Sign in to ${w.name}`} />
+      <Head
+        title={`Sign in to ${w.name}`}
+        sub={`${w.name} is ${w.org ? "an organization" : "a personal workspace"} with its own account. You are signed out of ${from} and sign in again to continue.`}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" onClick={() => signIn(at)}>
           Sign in to {w.name}
@@ -2460,7 +2480,10 @@ function Welcome({ create }: { create: (w: (typeof seed.workspaces)[number]) => 
         location.hash = "#/home";
       }}
     >
-      <Head title="Create a workspace" />
+      <Head
+        title="Create a workspace"
+        sub="A workspace holds your projects, agents and users. You can add users later, so start with whichever fits today."
+      />
       <ToggleGroup type="single" value={String(who)} aria-label="Who is this workspace for">
         {WHO.map((w, i) => (
           <ToggleGroupItem key={w} size="sm" value={String(i)} onClick={() => setWho(i)}>
@@ -2619,7 +2642,10 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
   const { view, pager } = usePaging(rows, q, "secret");
   return (
     <section>
-      <Head title="Secrets" />
+      <Head
+        title="Secrets"
+        sub="Every secret in the projects you can open. Pick a project in the switcher at the top to work in one."
+      />
       {mine.length === 0 ? (
         acl.isAdmin ? (
           <EmptyState
@@ -2710,7 +2736,7 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
   const [revoking, setRevoking] = useState<(typeof rows)[number] | null>(null);
   return (
     <section>
-      <Head title="Access" />
+      <Head title="Access" sub={`Every agent that can use a secret in ${id}, across its environments.`} />
       {revoking && (
         <ConfirmDialog
           danger
@@ -2832,7 +2858,10 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
   return (
     // As wide as the workspace's Settings page: a name field the width of the screen reads as a paragraph.
     <section className="max-w-[860px]">
-      <Head title="Project Settings" />
+      <Head
+        title="Project Settings"
+        sub={`The name, picture, description and environments of ${p.id}, and deleting it.`}
+      />
       <Card variant="panel" className="panel form mb-4">
         <form className="contents" onSubmit={save}>
           <h2>Name and description</h2>
@@ -3147,7 +3176,14 @@ function Projects({
   }, [startNaming]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section>
-      <Head title={all ? "Projects" : "Secret Management"}>
+      <Head
+        title={all ? "Projects" : "Secret Management"}
+        sub={
+          acl.isAdmin
+            ? `A project groups the secrets of one codebase, split by environment. As ${orgNoun() === "workspace" ? "a workspace" : "an organization"} admin you see every project.`
+            : `A project groups the secrets of one codebase, split by environment. You see the ${plural(mine.length, "project")} you were added to.`
+        }
+      >
         {acl.isAdmin && (
           <Button
             type="button"
@@ -3291,7 +3327,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   if (tab === "activity")
     return (
       <section>
-        <Head title="Activity" />
+        <Head title="Activity" sub={`Changes to the secrets in ${id} and who may read them.`} />
         <ActivityLog area="secrets" scope={[id]} />
       </section>
     );
@@ -3411,8 +3447,46 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
 
   return (
     <section>
-      {/* The tab header has no title of its own, so the environment switcher shares the actions' row. */}
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      <Head title="Secrets">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setImporting(true);
+            warmSeal(id, env);
+          }}
+          disabled={importing || !canEdit || prodLocked}
+          title={
+            role === "Viewer"
+              ? "Viewers cannot import secrets"
+              : prodLocked
+                ? `${env} is a production environment. The workspace owner or the project's admin can give you production access.`
+                : undefined
+          }
+        >
+          <Icon name="upload" />
+          Import
+        </Button>
+        <Button
+          type="button"
+          onClick={() => {
+            setAdding(true);
+            warmSeal(id, env);
+          }}
+          disabled={adding || !canEdit || prodLocked}
+          title={
+            role === "Viewer"
+              ? "Viewers cannot add secrets"
+              : prodLocked
+                ? `${env} is a production environment. The workspace owner or the project's admin can give you production access.`
+                : undefined
+          }
+        >
+          <Icon name="plus" />
+          Add secret
+        </Button>
+      </Head>
+      <div className="mb-4 flex flex-wrap items-center gap-4">
         <ToggleGroup type="single" value={env ?? ""} aria-label="Environment">
           {p.envs.map((v) => (
             <ToggleGroupItem
@@ -3429,47 +3503,6 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <span data-tour="actions" className="ml-auto inline-flex flex-wrap items-center gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              setImporting(true);
-              warmSeal(id, env);
-            }}
-            disabled={importing || !canEdit || prodLocked}
-            title={
-              role === "Viewer"
-                ? "Viewers cannot import secrets"
-                : prodLocked
-                  ? `${env} is a production environment. The workspace owner or the project's admin can give you production access.`
-                  : undefined
-            }
-          >
-            <Icon name="upload" />
-            Import
-          </Button>
-          <Button
-            type="button"
-            onClick={() => {
-              setAdding(true);
-              warmSeal(id, env);
-            }}
-            disabled={adding || !canEdit || prodLocked}
-            title={
-              role === "Viewer"
-                ? "Viewers cannot add secrets"
-                : prodLocked
-                  ? `${env} is a production environment. The workspace owner or the project's admin can give you production access.`
-                  : undefined
-            }
-          >
-            <Icon name="plus" />
-            Add secret
-          </Button>
-        </span>
-      </div>
-      <div className="mb-4 flex">
         <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-80 [&_[data-slot=input]]:pl-9 max-[860px]:[&_[data-slot=input]]:w-full max-[860px]:flex-1 max-[860px]:basis-full">
           <span className="sr-only">Find a secret</span>
           <Icon name="search" />
@@ -4260,7 +4293,10 @@ export function Agents({ db }: { db: Db }) {
   const a = chosen;
   return (
     <section>
-      <Head title="Agents">
+      <Head
+        title="Agents"
+        sub="An agent is a user's coding tool connected from its MCP client, or a service you enroll. It uses secrets through the gateway and never receives a value."
+      >
         {/* With no agent the empty state carries the one next step, and there is nothing to filter. */}
         {db.agents.length ? (
           <Button type="button" onClick={() => setAdding(true)} disabled={adding}>

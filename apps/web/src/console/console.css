@@ -222,8 +222,7 @@ a.brand .ls-wordmark { font-size: 1em; }
 /* Phone: the page action drops under the heading, and request rows stack. */
 @media (max-width: 860px) {
   :is(.screen-head, .ls-screen-head) { flex-wrap: wrap; align-items: flex-start; }
-  /* A tab header with no title keeps its actions on the right. */
-  :is(.screen-head, .ls-screen-head) > div:not(:empty) { flex-basis: 100%; }
+  :is(.screen-head, .ls-screen-head) > div { flex-basis: 100%; }
   .req .row { grid-template-columns: minmax(0, 1fr); }
 }
 

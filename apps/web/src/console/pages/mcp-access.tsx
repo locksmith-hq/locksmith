@@ -189,7 +189,7 @@ export function AccessMapPage(_: PageProps) {
   if (!admin)
     return (
       <section>
-        <Head title="Access map" />
+        <Head title="Access map" sub="Which agents reach which MCP tools, across every server." />
         <Empty icon="token">
           Owners and admins see the whole map. Your own agents are under <a href="#/access/mcp-mine">My access</a>, and
           a project's under its MCP tab.
@@ -199,7 +199,10 @@ export function AccessMapPage(_: PageProps) {
   const totals = map ? mapTotals(map) : null;
   return (
     <section>
-      <Head title="Access map" />
+      <Head
+        title="Access map"
+        sub="Which agents reach which MCP tools, across every server, as the rules decide now. Open an agent to see each tool, or a server to change its rules."
+      />
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <Field className="w-64">
           <FieldLabel htmlFor="map-project">Project</FieldLabel>
@@ -236,7 +239,10 @@ export function McpMine(_: PageProps) {
   const [map, rules] = data ?? [null, null];
   return (
     <section>
-      <Head title="My access">
+      <Head
+        title="My access"
+        sub="What your agents may call on each MCP server, and the rules that name you, your groups or your agents."
+      >
         {ask && (
           <Button asChild variant="outline">
             <a href="#/access/mcp-requests">Ask for access</a>
@@ -281,7 +287,10 @@ export function ProjectMcp({ project }: PageProps) {
   const [map, rules] = data ?? [null, null];
   return (
     <section>
-      <Head title="MCP tools" />
+      <Head
+        title="MCP tools"
+        sub={`The MCP tools ${name}'s agents reach, and the rules that name ${name}. A rule for a project covers every agent working in it.`}
+      />
       <Problem message={failed} />
       {!data && !failed && <Loader />}
       {rules && map && (
@@ -379,7 +388,10 @@ export function McpActivity({ sub }: PageProps) {
   const serverId = (slug: string) => servers?.find((s) => s.slug === slug)?.id;
   return (
     <section>
-      <Head title="Tool calls" />
+      <Head
+        title="Tool calls"
+        sub="Every MCP tool call agents made through the gateway, what the rules decided, and how it ended. The gateway never records arguments or results."
+      />
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <Field className="w-56">
           <FieldLabel htmlFor="calls-agent">Agent</FieldLabel>

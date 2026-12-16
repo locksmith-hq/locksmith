@@ -87,7 +87,12 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
   const Wrap = embedded ? "div" : "section";
   return (
     <Wrap className={embedded ? "mb-4" : undefined}>
-      {!embedded && <Head title="Environments" />}
+      {!embedded && (
+        <Head
+          title="Environments"
+          sub={`What ${p.id} can keep secrets in. It started with the workspace's default environments; changes here are ${p.id}'s alone.`}
+        />
+      )}
       <div className="grid gap-4">
         <Card variant="panel" className="panel form">
           <h2>Environments</h2>

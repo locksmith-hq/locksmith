@@ -676,7 +676,10 @@ export function Activity({ session, blocked }: { session?: string; blocked?: boo
   const { project } = useScope();
   return (
     <section>
-      <Head title="Activity" />
+      <Head
+        title="Activity"
+        sub="What agents did through the gateway, and changes to agents, sessions, grants and bindings. Filters search the whole ledger."
+      />
       <ActivityLog
         key={`${session ?? ""}${blocked ? ":blocked" : ""}`}
         area="gateway"
@@ -692,7 +695,10 @@ export function Activity({ session, blocked }: { session?: string; blocked?: boo
 export function WorkspaceActivity() {
   return (
     <section>
-      <Head title="Activity" />
+      <Head
+        title="Activity"
+        sub="Sign-ins, users and invites, groups and roles, and workspace settings. Secrets and the agent gateway each have their own Activity."
+      />
       <ActivityLog area="workspace" />
     </section>
   );

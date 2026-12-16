@@ -316,7 +316,14 @@ export function Diagnostics({ say }: { say: (note: string) => void }) {
 
   return (
     <section>
-      <Head title="Diagnostics">
+      <Head
+        title="Diagnostics"
+        sub={
+          page
+            ? `The server's most recent log events, kept in memory until it restarts (${page.held.toLocaleString()} of up to ${page.capacity.toLocaleString()}). Secrets are always redacted.`
+            : "The server's most recent log events, kept in memory until it restarts. Secrets are always redacted."
+        }
+      >
         <Button type="button" variant="outline" size="sm" onClick={() => setExporting(true)} disabled={!!failed}>
           <Download />
           Export logs

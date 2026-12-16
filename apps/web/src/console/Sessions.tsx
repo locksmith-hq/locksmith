@@ -167,7 +167,10 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
 
   return (
     <section>
-      <Head title="Sessions">
+      <Head
+        title="Sessions"
+        sub="Every agent session on one screen: who it is, what it runs in and what it uses. A session is a 15-minute token. Revoking one stops that token; to keep an agent out, block it on its agent page."
+      >
         {/* With no session there is nothing to revoke or filter: the empty state carries the one next step. */}
         {empty ? null : (
           <Button

@@ -333,7 +333,10 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
 
   return (
     <section>
-      <Head title="Grants">
+      <Head
+        title="Grants"
+        sub="Who may use which secret: users and their agents, and service agents. A grant never hands anyone the value."
+      >
         <Button type="button" onClick={() => setGiving(true)}>
           <Icon name="plus" />
           Give access

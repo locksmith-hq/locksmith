@@ -59,7 +59,10 @@ export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; 
   const grants = db.secrets.reduce((n, s) => n + s.grants.filter((g) => !isPerson(g.agent)).length, 0);
   return (
     <section className="settings">
-      <Head title="Policies" />
+      <Head
+        title="Policies"
+        sub="How the gateway treats agents in this workspace, and the switch that stops them all."
+      />
 
       <Card variant="panel" className="panel block" role="region" aria-labelledby="gw-access">
         <h2 id="gw-access">Who can use what</h2>

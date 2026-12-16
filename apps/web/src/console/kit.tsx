@@ -142,10 +142,20 @@ export type Pages = Record<string, ComponentType<PageProps>>;
 export const UnderTabs = createContext<string[] | null>(null);
 
 /**
- * Page title and the page's main action(s) on the right. An icon, such as a server's logo, sits left of the
- * title on its line.
+ * Page title, one-line explanation, and the page's main action(s) on the right. An icon, such as a server's
+ * logo, sits left of the title on its line, and the line under them starts at the icon's edge.
  */
-export const Head = ({ title, icon, children }: { title: string; icon?: ReactNode; children?: ReactNode }) => {
+export const Head = ({
+  title,
+  sub,
+  icon,
+  children,
+}: {
+  title: string;
+  sub?: ReactNode;
+  icon?: ReactNode;
+  children?: ReactNode;
+}) => {
   const tabs = useContext(UnderTabs);
   const repeats = tabs?.some((t) => t.toLowerCase() === title.toLowerCase());
   const actions = children && (
@@ -156,12 +166,12 @@ export const Head = ({ title, icon, children }: { title: string; icon?: ReactNod
   );
   if (!icon || repeats)
     return (
-      <PageHeader title={repeats ? undefined : title} level={tabs ? 2 : 1}>
+      <PageHeader title={repeats ? undefined : title} level={tabs ? 2 : 1} lede={sub}>
         {actions}
       </PageHeader>
     );
   // The kit's header takes a plain title, so with an icon the same markup is built here: the icon and the title on
-  // one line.
+  // one line, and the line under them starting at the icon's edge.
   const Heading = tabs ? "h2" : "h1";
   return (
     <div data-slot="page-header" data-level={tabs ? 2 : 1} className="ls-screen-head">
@@ -172,6 +182,7 @@ export const Head = ({ title, icon, children }: { title: string; icon?: ReactNod
           </span>
           <Heading>{title}</Heading>
         </div>
+        {sub ? <p className="ls-lede">{sub}</p> : null}
       </div>
       {actions}
     </div>

@@ -875,7 +875,7 @@ export function Console() {
       return "all";
     }
   });
-  // A project's own settings live under Administration: #/projects/<project>/<environments|settings>, for its admins.
+  // A project's own settings live under Projects: #/projects/<project>/<environments|settings>, for its admins.
   const settingsOf =
     page === "projects" && route[1] && route[1] !== "new"
       ? seed.projects.find((p) => p.id === route[1] && acl.roleIn(p.id) === "Admin")
@@ -909,7 +909,7 @@ export function Console() {
     if (page === "secrets" && !route[1] && scope !== "all") location.replace(`#/secrets/${part(scope)}`);
   }, [page, route[1], scope]);
   // Old addresses of a project's settings (#/secrets/<project>/environments|settings, #/projects/<project>/environments)
-  // move to its one Project Settings page under Administration.
+  // move to its one Project Settings page under Projects.
   useEffect(() => {
     if (
       (page === "secrets" && route[1] && (route[2] === "environments" || route[2] === "settings")) ||
@@ -943,12 +943,12 @@ export function Console() {
     holds: !(seed.live.on && seed.signInRules.personal),
   });
   const here = current(nav, route);
-  // A page no project scopes, so the project switcher would change nothing there: Administration (but a project's own
+  // A page no project scopes, so the project switcher would change nothing there: Administration, Projects (but a project's own
   // settings), Integrations, the gateway's Policies, and the products that do not read the scope (Certificates, Access
   // Broker, Security), and creating or switching a workspace.
   const workspaceWide =
-    (here?.product?.id === "workspace" && here.page !== nav.projectSettings) ||
-    here?.section.id === "integrations" ||
+    here?.product?.id === "workspace" ||
+    ["integrations", "projects"].includes(here?.section.id ?? "") ||
     (here?.product?.id === "access" && here.page.id === "settings") ||
     ["certs", "broker", "scan"].includes(here?.product?.id ?? "") ||
     ["welcome", "switch"].includes(route[0] ?? "");
@@ -1160,7 +1160,14 @@ export function Console() {
             <SidebarMenuItem key={t.id}>
               {/* Folded, the label comes back as a tooltip on hover and keyboard focus. */}
               <SidebarMenuButton asChild tooltip={t.label}>
-                <a href={t.href} aria-current={here?.section === t ? "page" : undefined}>
+                <a
+                  href={t.href}
+                  aria-current={
+                    here?.section === t || (t.id === "projects" && here?.page === nav.projectSettings)
+                      ? "page"
+                      : undefined
+                  }
+                >
                   <Icon name={t.icon} />
                   <span className="min-w-0 flex-1 truncate">{t.label}</span>
                   {count(t.id === "notifications" ? unread || undefined : undefined)}
@@ -1185,10 +1192,7 @@ export function Console() {
                 </SidebarGroupLabel>
               )}
               {list.map((p) => {
-                const open = (pg: (typeof p.pages)[number]) =>
-                  here?.page === pg || (pg.id === "projects" && here?.page === nav.projectSettings)
-                    ? "page"
-                    : undefined;
+                const open = (pg: (typeof p.pages)[number]) => (here?.page === pg ? "page" : undefined);
                 return (
                   // Only the product holding the open page is open: opening another closes it, both animated.
                   <Collapsible key={p.id} asChild open={here?.product === p}>
@@ -3207,7 +3211,7 @@ function Projects({
               <a
                 key={p.id}
                 className="row proj-row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
-                // Administration's Projects list opens a project's settings; Secret Management opens its secrets.
+                // The Projects list opens a project's settings; Secret Management opens its secrets.
                 href={all ? `#/projects/${part(p.id)}/settings` : `#/secrets/${part(p.id)}`}
               >
                 <PictureAvatar name={p.id} src={p.avatar} shape="square" />

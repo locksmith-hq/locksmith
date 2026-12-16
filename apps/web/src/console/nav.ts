@@ -28,7 +28,7 @@ export interface Nav {
   products: NavProduct[];
   planned: NavProduct[];
   workspace: NavProduct;
-  /** A project's own settings, for its admins: under Administration (unlisted), opened from Projects or the project switcher. */
+  /** A project's own settings, for its admins: under Projects (unlisted), opened from Projects or the project switcher. */
   projectSettings?: Page;
 }
 export interface Here {
@@ -159,7 +159,6 @@ export function navModel({
     ...(isAdmin
       ? [
           ws("members", "User Management", "sessions"),
-          ws("projects", "Projects", "s_folder"),
           ws("environments", "Environments", "s_layers"),
           ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "clock")] : []),
           ws("activity", "Activity", "doc"),
@@ -182,6 +181,8 @@ export function navModel({
     top: [
       { id: "home", label: "Home", href: "#/home", icon: "grid" },
       { id: "notifications", label: "Notifications", href: "#/notifications", icon: "alert" },
+      // Workspace admins' list of projects, in the main menu (its address is unchanged).
+      ...(isAdmin ? [{ id: "projects", label: "Projects", href: "#/projects", icon: "s_folder" as IconName }] : []),
       // Connections every product uses, so not under Administration (its address is unchanged).
       { id: "integrations", label: "Integrations", href: "#/integrations", icon: "s_code" },
     ],
@@ -219,8 +220,7 @@ export function current(nav: Nav, route: string[]): Here | undefined {
       }
   for (const section of nav.projectSettings?.sections ?? []) {
     const len = parts(section.href).length;
-    if (leads(section.href) && (!best || len > best.len))
-      best = { product: nav.workspace, page: nav.projectSettings!, section, len };
+    if (leads(section.href) && (!best || len > best.len)) best = { page: nav.projectSettings!, section, len };
   }
   if (best) return { product: best.product, page: best.page, section: best.section };
   // A product's bare address (#/access, #/secrets/<p>, #/app/<id>) is its first page.
@@ -255,9 +255,9 @@ const BOTH: Record<string, string> = { secrets: "#/secrets", activity: "#/sm/act
 /**
  * Where the console goes when the viewer picks another scope in the project switcher: the same page and tab in the
  * new scope, so its data reloads for that scope. Undefined means stay on this address: a page that is not addressed
- * by project (Home, Sessions, Grants, the Administration pages) reads the scope from ScopeContext and reloads in place.
+ * by project (Home, Projects, Sessions, Grants, the Administration pages) reads the scope from ScopeContext and reloads in place.
  * - Project Settings is the one page addressed by project: it opens the new project's settings (for its admins);
- *   All projects, or a project the viewer does not manage, goes back to Administration > Projects.
+ *   All projects, or a project the viewer does not manage, goes back to Projects.
  * - Secret Management: the open tab when the new scope has it, else Secrets.
  * - One session's page belongs to one project, so it goes back to the list.
  */

@@ -167,6 +167,8 @@ pub async fn trace_requests(req: Request, next: Next) -> Response {
         "http.response.status_code",
         i64::from(res.status().as_u16()),
     );
+    // On Lambda, push this request's metrics before the function is frozen (no-op elsewhere).
+    super::flush_metrics().await;
     res
 }
 

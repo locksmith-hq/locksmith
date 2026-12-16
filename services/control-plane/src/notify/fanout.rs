@@ -714,8 +714,12 @@ async fn payload(
         (None, None, Some(which.to_owned()))
     } else if kind == Kind::McpServerNeedsAttention {
         // Why, as a code the words switch on.
-        let why = text_attr(ev.try_get("attrs")?, "reason")
-            .filter(|r| r == "secret_deleted" || r == "disconnected" || r == "credential_refused");
+        let why = text_attr(ev.try_get("attrs")?, "reason").filter(|r| {
+            matches!(
+                r.as_str(),
+                "secret_deleted" | "disconnected" | "credential_refused" | "skill_withheld"
+            )
+        });
         (None, None, why)
     } else if kind == Kind::McpRequestOpened {
         // What was asked, read from the request itself.

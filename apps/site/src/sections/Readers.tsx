@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { Eye } from "lucide-react";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { READERS } from "../content";
 import { ease, useScene } from "../scene";
@@ -72,7 +73,10 @@ export function Readers() {
     <section id="security" aria-labelledby="security-h">
       <div className="wrap">
         <div className="head">
-          <h2 id="security-h">{READERS.title}</h2>
+          <h2 id="security-h" className="icon-title">
+            <Eye aria-hidden="true" />
+            {READERS.title}
+          </h2>
         </div>
         <CipherField />
         <ul className="readers" aria-label="Who can read a stored secret value">

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useInView } from "motion/react";
 import type { CSSProperties } from "react";
 import { Ban, Bot, KeyRound, ShieldCheck, ShieldX, TriangleAlert } from "lucide-react";
+import { McpIcon } from "@locksmith-hq/ui/kind-icon";
 import { Label } from "@locksmith-hq/ui/label";
 import { Mark } from "@locksmith-hq/ui/mark";
 import { Switch } from "@locksmith-hq/ui/switch";
@@ -115,7 +116,10 @@ export function Mcp() {
       <div className="wrap">
         <div className="mcp-top">
           <div className="head">
-            <h2 id="mcp-h">{MCP.title}</h2>
+            <h2 id="mcp-h" className="icon-title icon-title-top">
+              <McpIcon />
+              <span>{MCP.title}</span>
+            </h2>
             <p>{MCP.lead}</p>
           </div>
           <ul className="mcp-rules">

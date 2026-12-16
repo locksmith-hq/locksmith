@@ -673,6 +673,9 @@
      title's colour is clipped to its gradient). */
   .icon-title { display: flex; align-items: center; gap: 0.3em; }
   .icon-title > svg { flex: none; width: 0.85em; height: 0.85em; color: var(--brand-text); stroke-width: 2.25; }
+  /* A title that wraps: the icon sits on its first line. */
+  .icon-title-top { align-items: flex-start; }
+  .icon-title-top > svg { margin-top: calc((1lh - 0.85em) / 2); }
   .pq h2 { font-size: 40px; line-height: 1.02; letter-spacing: -0.03em; }
   /* The owner's choice: the title fades from the text colour into the brand and agent colours, and the light moves
      slowly across it. */

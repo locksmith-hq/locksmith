@@ -1886,6 +1886,57 @@ mod input {
         let _ = client.cancel().await;
     }
 
+    /// A sealed state is never proof of an approval: an approval of one call lets round 1 through, and the next
+    /// round asks the control plane again, so sending a state back cannot run a held call twice.
+    #[tokio::test]
+    async fn a_held_call_asks_for_its_approval_on_every_round() {
+        let rig = rig("approve", Default::default(), None).await;
+        let held = format!("/internal/v1/gateway/mcp-servers/{SERVER_ID}/held-calls");
+        Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path(held.clone()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "pass"})))
+            .up_to_n_times(1)
+            .mount(&rig.cp)
+            .await;
+        Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path(held.clone()))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    json!({"outcome": "waiting", "request_id": "mrq_83nure423j33nq"}),
+                ),
+            )
+            .mount(&rig.cp)
+            .await;
+        let client = agent(&rig, caps(json!({ "elicitation": { "form": {} } }))).await;
+        let asked = input_required(
+            client
+                .peer()
+                .call_tool_once(CallToolRequestParams::new("pick"))
+                .await
+                .expect("round 1 passes on the approval"),
+        );
+        let answer = json!({ "q": { "action": "accept", "content": { "repo": "acme/api" } } });
+        // The approval was spent by round 1: round 2 (or the same state sent again) waits for a new one.
+        for _ in 0..2 {
+            let e = client
+                .peer()
+                .call_tool_once(retry("pick", &asked, answer.clone()))
+                .await
+                .unwrap_err();
+            assert!(e.to_string().contains("approval_required"), "{e}");
+        }
+        let asks = rig
+            .cp
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path() == held)
+            .count();
+        assert_eq!(asks, 3, "every round asked for its approval");
+        let _ = client.cancel().await;
+    }
+
     /// A held call that waits for a person: a client that opens links gets one to the request, once.
     #[tokio::test]
     async fn a_held_call_links_to_its_request_once() {

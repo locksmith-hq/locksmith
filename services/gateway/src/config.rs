@@ -80,8 +80,6 @@ pub const ENV_LOCAL_KEK: &str = "LOCKSMITH_LOCAL_KEK";
 /// The API's install mode (`ls_control_plane::install`): `single` for a self-hosted install with
 /// one workspace. The gateway reads it only to accept [`ENV_INTERNAL_HOSTS`] in [`OrgMode::Token`].
 pub const ENV_INSTALL: &str = "LOCKSMITH_INSTALL";
-/// Comma- or space-separated hosts and networks a self-hosted gateway may reach although they
-/// are not public ([`crate::internal_hosts`]). Empty by default: nothing internal is reachable.
 /// The console's address (`https://console.example`). Set, Smith MCP sends an agent's user links of its own: to the
 /// request of a call that waits for an approval, and to a server's settings when its credential is missing. Unset, no
 /// such link is sent. Optional.
@@ -90,6 +88,8 @@ pub const ENV_CONSOLE_URL: &str = "LOCKSMITH_GATEWAY_CONSOLE_URL";
 /// instance of one deployment must have the same. Unset, the key is derived from [`ENV_LOCAL_KEK`] on a self-hosted
 /// install, else from the service token. Optional.
 pub const ENV_MCP_STATE_KEY: &str = "LOCKSMITH_GATEWAY_MCP_STATE_KEY";
+/// Comma- or space-separated hosts and networks a self-hosted gateway may reach although they
+/// are not public ([`crate::internal_hosts`]). Empty by default: nothing internal is reachable.
 pub const ENV_INTERNAL_HOSTS: &str = "LOCKSMITH_GATEWAY_INTERNAL_HOSTS";
 
 /// Shortest accepted bearer token, in bytes. Shorter values are rejected, not accepted as a

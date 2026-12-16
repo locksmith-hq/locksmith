@@ -492,8 +492,6 @@ pub struct State {
     pub args: String,
     /// The access rule that allowed the call, if one did.
     pub rule: Option<String>,
-    /// An approval already let this call through: later rounds do not ask again.
-    pub approved: bool,
     /// Rounds so far, this one included.
     pub round: u32,
     /// Input requests so far over every round.

@@ -329,7 +329,6 @@ fn state() -> State {
         tool: "create_issue".into(),
         args: "ab".repeat(32),
         rule: None,
-        approved: true,
         round: 1,
         asked_total: 1,
         asked: asked_form(),

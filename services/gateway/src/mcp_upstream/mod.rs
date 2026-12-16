@@ -662,12 +662,8 @@ impl ServerHandler for UpstreamMcp {
         let rule = verdict.and_then(|v| v.rule_id.clone());
         // The rule that decided the call goes on every event of it (an id, else nothing).
         let audit = audit.with_rule(rule.as_deref().and_then(|id| id.parse::<Uuid>().ok()));
-        // An approval that let an earlier round through covers every round of this call (the state is bound to its
-        // arguments), unless the gateway's own question was the approval link: then the approval decides now.
-        let approved_before = state
-            .as_ref()
-            .is_some_and(|s| s.approved && s.own.is_none());
-        let mut approved = false;
+        // Every round asks again: a sealed state is never proof of an approval, since it could be sent back while
+        // it lasts. A tool approved for a while passes each round; an approval of one call is spent by the first.
         match verdict.map(|v| v.decision) {
             Some(ToolDecision::Allow) => {}
             Some(ToolDecision::Deny) => {
@@ -676,7 +672,6 @@ impl ServerHandler for UpstreamMcp {
                     .await;
                 return Err(tool_denied());
             }
-            Some(ToolDecision::Hold) if approved_before => approved = true,
             Some(ToolDecision::Hold) => {
                 // Refused now unless a person already approved it: the call is never parked waiting.
                 let query = HeldQuery {
@@ -730,7 +725,6 @@ impl ServerHandler for UpstreamMcp {
                         .await;
                     return Err(refusal);
                 }
-                approved = true;
             }
             Some(ToolDecision::Hide) | None => {
                 audit
@@ -823,7 +817,6 @@ impl ServerHandler for UpstreamMcp {
             tool: tool.clone(),
             args,
             rule,
-            approved,
             round,
             asked_total: asked_total + asked.len() as u32,
             asked,
@@ -927,7 +920,6 @@ impl UpstreamMcp {
             tool: tool.to_owned(),
             args: args.to_owned(),
             rule: None,
-            approved: false,
             round: 1,
             asked_total: 1,
             asked: std::collections::BTreeMap::from([(

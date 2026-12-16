@@ -11039,7 +11039,7 @@
         "description": "What a server may ask the agent's user through Smith MCP: forms, and links to the listed hosts.",
         "properties": {
           "dynamic_skills": {
-            "description": "Serve the server's skills whose files have no digests to check (`dynamic`).",
+            "description": "Serve the server's skills whose files have no digests to check (`dynamic`). Required like the others: the\nobject replaces the stored one whole, so leaving it out never turns it off unnoticed.",
             "type": "boolean"
           },
           "forms": {

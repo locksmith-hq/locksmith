@@ -7225,7 +7225,10 @@ export interface components {
         };
         /** @description What a server may ask the agent's user through Smith MCP: forms, and links to the listed hosts. */
         UserInput: {
-            /** @description Serve the server's skills whose files have no digests to check (`dynamic`). */
+            /**
+             * @description Serve the server's skills whose files have no digests to check (`dynamic`). Required like the others: the
+             *     object replaces the stored one whole, so leaving it out never turns it off unnoticed.
+             */
             dynamic_skills: boolean;
             /** @description Pass the server's forms on (a form asking for a credential is always refused). */
             forms: boolean;

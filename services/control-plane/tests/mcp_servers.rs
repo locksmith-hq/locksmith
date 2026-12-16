@@ -136,19 +136,68 @@ async fn questions_from_a_server_are_forms_only_until_links_name_their_hosts() {
     let path = format!("{SERVERS}/{}", made["id"].as_str().unwrap());
     let set = |v: Value| json!({ "user_input": v });
     // Links with no host, a URL in place of a host, punycode and one label are refused.
+    // A wildcard over a public suffix (anyone can register a name there) and more than 50 hosts are refused too.
+    let many: Vec<String> = (0..51).map(|i| format!("h{i}.example.com")).collect();
+    let input = |domains: Value| json!({ "forms": true, "links": true, "link_domains": domains, "dynamic_skills": false });
     for bad in [
-        json!({ "forms": true, "links": true, "link_domains": [], "dynamic_skills": false }),
-        json!({ "forms": true, "links": true, "link_domains": ["https://auth.vendor.io"] }),
-        json!({ "forms": true, "links": true, "link_domains": ["xn--80ak6aa92e.com"] }),
-        json!({ "forms": true, "links": true, "link_domains": ["localhost"] }),
+        input(json!([])),
+        input(json!(["https://auth.vendor.io"])),
+        input(json!(["xn--80ak6aa92e.com"])),
+        input(json!(["localhost"])),
+        input(json!(["*.com"])),
+        input(json!(["*.co.uk"])),
+        input(json!(["*.github.io"])),
+        input(json!(many)),
     ] {
         let r = olga().patch(&path, set(bad.clone())).await;
         problem(&r, StatusCode::BAD_REQUEST, "validation");
     }
+    // Every field is required: leaving `dynamic_skills` out never turns it off unnoticed.
+    let r = olga()
+        .patch(
+            &path,
+            set(json!({ "forms": true, "links": false, "link_domains": [] })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // Duplicates are dropped before the count: 60 entries naming 50 hosts fit.
+    let repeated: Vec<String> = (0..60)
+        .map(|i| format!("h{}.example.com", i % 50))
+        .collect();
+    let fits = olga()
+        .patch(&path, set(input(json!(repeated))))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(
+        fits["user_input"]["link_domains"].as_array().unwrap().len(),
+        50
+    );
+    // A plain member changes nothing; a steward of the server may.
+    let carol = member(&w, x.id, "carol", "member").await;
+    let sam = member(&w, x.id, "sam", "member").await;
+    let off =
+        json!({ "forms": false, "links": false, "link_domains": [], "dynamic_skills": false });
+    as_in(&w, "carol", x.id)
+        .patch(&path, set(off.clone()))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let _ = carol;
+    let stewards = group_of(&w, x.id, "linear stewards", &[sam]).await;
+    let server = w.internal_id(made["id"].as_str().unwrap()).await;
+    w.exec(
+        "UPDATE mcp_servers SET steward_group_id = $2 WHERE id = $1",
+        &[server, stewards],
+    )
+    .await;
+    as_in(&w, "sam", x.id)
+        .patch(&path, set(off))
+        .await
+        .expect(StatusCode::OK);
     let changed = olga()
         .patch(
             &path,
-            set(json!({ "forms": false, "links": true, "link_domains": [" *.Vendor.io ", "auth.example.com", "*.vendor.io"] })),
+            set(json!({ "forms": false, "links": true, "link_domains": [" *.Vendor.io ", "auth.example.com", "*.vendor.io"], "dynamic_skills": false })),
         )
         .await
         .expect(StatusCode::OK)

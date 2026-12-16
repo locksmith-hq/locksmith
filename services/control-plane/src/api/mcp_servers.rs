@@ -194,9 +194,8 @@ pub struct UserInput {
     /// `example.com` or `*.example.com` (any name under it), lowercase, at most 50.
     #[schema(max_items = 50)]
     pub link_domains: Vec<String>,
-    /// Serve the server's skills whose files have no digests to check (`dynamic`).
-    #[serde(default)]
-    #[schema(required = true)]
+    /// Serve the server's skills whose files have no digests to check (`dynamic`). Required like the others: the
+    /// object replaces the stored one whole, so leaving it out never turns it off unnoticed.
     pub dynamic_skills: bool,
 }
 
@@ -205,7 +204,13 @@ const MAX_LINK_DOMAINS: usize = 50;
 
 /// `example.com` or `*.example.com`: lowercase DNS labels, at least two, no punycode (as the gateway checks them).
 fn valid_link_domain(pattern: &str) -> bool {
-    let host = pattern.strip_prefix("*.").unwrap_or(pattern);
+    let wildcard = pattern.strip_prefix("*.");
+    let host = wildcard.unwrap_or(pattern);
+    // `*.github.io` or `*.co.uk` would allow any site anyone can register there: a wildcard needs a parent that is
+    // not a public suffix (the Public Suffix List).
+    if wildcard.is_some_and(|parent| psl::suffix_str(parent) == Some(parent)) {
+        return false;
+    }
     host.len() <= 253
         && host.contains('.')
         && host.split('.').all(|label| {
@@ -236,7 +241,7 @@ fn user_input(mut input: UserInput) -> Result<UserInput, ApiError> {
     }
     if let Some(bad) = domains.iter().find(|d| !valid_link_domain(d)) {
         return Err(ApiError::validation(format!(
-            "`{bad}` is not a host name like `example.com` or `*.example.com`"
+            "`{bad}` is not a host name like `example.com` or `*.example.com` (a `*.` needs a name under a public suffix such as `.com` or `.github.io`)"
         )));
     }
     if input.links && domains.is_empty() {

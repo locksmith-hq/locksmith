@@ -1,0 +1,450 @@
+//! Console sessions in a store every API instance shares (Redis, Valkey, Upstash).
+//!
+//! - Keys are `ls:{<env>}:<kind>:<hmac>`: `<env>` keeps environments that share one store apart,
+//!   the braces keep one environment's keys in one cluster slot (the scripts touch several), and
+//!   the id is an HMAC of the real identifier under this environment's key, so the store's keys
+//!   name no cookie, OAuth state or user.
+//! - Values are sealed (AES-256-GCM) with the key name as associated data: the store's operator,
+//!   a leaked password or another environment sees only ciphertext, and an entry copied under
+//!   another key fails to open and reads as absent.
+//! - A key is created only with `SET NX` and never changes owner. Changing a live session runs
+//!   one script that first compares the stored value with the one read, so two instances cannot
+//!   clobber each other.
+
+use hmac::{Hmac, KeyInit, Mac};
+use ls_crypto::SecretKey32;
+use ls_crypto::aead::{Aad, Sealed};
+use ls_redis::redis::{self, Script};
+use secrecy::{ExposeSecret, SecretString};
+use sha2::Sha256;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use super::{ABSOLUTE, OAUTH_TTL, Session, SessionId, SessionStore, Unavailable, ttl};
+
+/// Shortest key accepted for the store's key.
+const MIN_KEY_BYTES: usize = 32;
+const NONCE_LEN: usize = 12;
+
+/// A setting [`RedisSessions::new`] refused. Names the setting, never its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BadSetting {
+    Url,
+    Ca,
+    /// Shorter than 32 bytes.
+    Key,
+    /// Not a short lowercase name (`dev`, `prod`).
+    Env,
+}
+
+/// The shared session store.
+pub struct RedisSessions {
+    store: ls_redis::Store,
+    /// `ls:{<env>}:`
+    prefix: String,
+    hmac_key: SecretKey32,
+    seal_key: SecretKey32,
+    create: Script,
+    touch: Script,
+    swap: Script,
+    end_all: Script,
+}
+
+impl RedisSessions {
+    /// Ready to connect; the first call opens the connection. `key` names and seals every entry
+    /// (one per environment, held only by the API); `env` keeps environments sharing the store
+    /// apart.
+    pub fn new(
+        url: &str,
+        ca_pem: Option<&str>,
+        key: &SecretString,
+        env: &str,
+    ) -> Result<Self, BadSetting> {
+        let key = key.expose_secret().as_bytes();
+        if key.len() < MIN_KEY_BYTES {
+            return Err(BadSetting::Key);
+        }
+        let env_ok = !env.is_empty()
+            && env.len() <= 16
+            && env
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !env_ok {
+            return Err(BadSetting::Env);
+        }
+        let store = ls_redis::Store::new("console_sessions", url, ca_pem).map_err(|e| match e {
+            ls_redis::Invalid::Url => BadSetting::Url,
+            ls_redis::Invalid::Ca => BadSetting::Ca,
+        })?;
+        Ok(Self {
+            store,
+            prefix: format!("ls:{{{env}}}:"),
+            hmac_key: ls_crypto::kdf::hkdf(key, "locksmith.console-sessions.hmac.v1"),
+            seal_key: ls_crypto::kdf::hkdf(key, "locksmith.console-sessions.seal.v1"),
+            create: Script::new(CREATE_LUA),
+            touch: Script::new(TOUCH_LUA),
+            swap: Script::new(SWAP_LUA),
+            end_all: Script::new(END_ALL_LUA),
+        })
+    }
+
+    /// HMAC of `id` under this environment's key, hex: what the store sees instead of `id`.
+    fn hide(&self, kind: &str, id: &[u8]) -> String {
+        let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(self.hmac_key.expose())
+            .unwrap_or_else(|_| unreachable!("HMAC accepts every key length"));
+        m.update(kind.as_bytes());
+        m.update(&[0]);
+        m.update(id);
+        hex(&m.finalize().into_bytes())
+    }
+
+    pub(super) fn session_member(&self, id: &SessionId) -> String {
+        self.hide("sess", id.cookie_value().as_bytes())
+    }
+
+    pub(super) fn session_key(&self, member: &str) -> String {
+        format!("{}sess:{member}", self.prefix)
+    }
+
+    fn user_key(&self, user_id: Uuid) -> String {
+        format!(
+            "{}user-sess:{}",
+            self.prefix,
+            self.hide("user", user_id.as_bytes())
+        )
+    }
+
+    fn sign_in_key(&self, state: &str) -> String {
+        format!(
+            "{}oauth:{}",
+            self.prefix,
+            self.hide("oauth", state.as_bytes())
+        )
+    }
+
+    /// `<ends_at ms>:<nonce><ciphertext>`: the end stays readable to the scripts (it caps the
+    /// TTL) and is bound into the seal, so it cannot be moved.
+    fn seal_session(
+        &self,
+        key: &str,
+        user_id: Uuid,
+        payload: &[u8],
+        ends_ms: i64,
+    ) -> Result<Vec<u8>, Unavailable> {
+        let head = format!("{ends_ms}:");
+        let mut plain = zeroize::Zeroizing::new(Vec::with_capacity(16 + payload.len()));
+        plain.extend_from_slice(user_id.as_bytes());
+        plain.extend_from_slice(payload);
+        let sealed = ls_crypto::aead::seal(&self.seal_key, &plain, &session_aad(key, &head))
+            .map_err(|_| Unavailable)?;
+        let mut out = head.into_bytes();
+        out.extend_from_slice(&sealed.nonce);
+        out.extend_from_slice(&sealed.ct);
+        Ok(out)
+    }
+
+    fn open_session(&self, key: &str, value: Vec<u8>) -> Option<Session> {
+        let colon = value.iter().position(|b| *b == b':')?;
+        let head = std::str::from_utf8(&value[..=colon]).ok()?;
+        let ends_ms: i64 = head[..colon].parse().ok()?;
+        let body = &value[colon + 1..];
+        let (nonce, ct) = body.split_at_checked(NONCE_LEN)?;
+        let sealed = Sealed {
+            nonce: nonce.try_into().ok()?,
+            ct: ct.to_vec(),
+        };
+        let plain = ls_crypto::aead::open(&self.seal_key, &sealed, &session_aad(key, head)).ok()?;
+        let (user, payload) = plain.expose().split_at_checked(16)?;
+        Some(Session {
+            user_id: Uuid::from_slice(user).ok()?,
+            payload: ls_crypto::SecretBytes::new(payload.to_vec()),
+            ends_at: OffsetDateTime::from_unix_timestamp_nanos(i128::from(ends_ms) * 1_000_000)
+                .ok()?,
+            stamp: value,
+        })
+    }
+
+    /// Writes the session under a new or the same id, if `old` is still what is stored.
+    async fn swap(
+        &self,
+        id: &SessionId,
+        old: &Session,
+        new_id: Option<&SessionId>,
+        payload: &[u8],
+        now: OffsetDateTime,
+    ) -> Result<bool, Unavailable> {
+        let ttl_ms = millis_of(ttl(now, old.ends_at));
+        if ttl_ms == 0 {
+            return Ok(false);
+        }
+        let old_member = self.session_member(id);
+        let new_member = new_id.map_or_else(|| old_member.clone(), |n| self.session_member(n));
+        let (old_key, new_key) = (self.session_key(&old_member), self.session_key(&new_member));
+        let value = self.seal_session(&new_key, old.user_id, payload, millis(old.ends_at))?;
+        let user_key = self.user_key(old.user_id);
+        let done: i64 = self
+            .store
+            .run(|mut c| {
+                let mut inv = self.swap.prepare_invoke();
+                inv.key(&old_key)
+                    .key(&new_key)
+                    .key(&user_key)
+                    .arg(old.stamp.as_slice())
+                    .arg(value.as_slice())
+                    .arg(ttl_ms)
+                    .arg(&old_member)
+                    .arg(&new_member)
+                    .arg(millis_of(ABSOLUTE));
+                async move { inv.invoke_async(&mut c).await }
+            })
+            .await?;
+        Ok(done == 1)
+    }
+}
+
+fn session_aad(key: &str, head: &str) -> Aad {
+    Aad::new()
+        .field(b"locksmith.console-session.v1")
+        .field(key.as_bytes())
+        .field(head.as_bytes())
+}
+
+fn sign_in_aad(key: &str) -> Aad {
+    Aad::new()
+        .field(b"locksmith.console-sign-in.v1")
+        .field(key.as_bytes())
+}
+
+fn hex(b: &[u8]) -> String {
+    use std::fmt::Write as _;
+    b.iter()
+        .fold(String::with_capacity(b.len() * 2), |mut s, x| {
+            let _ = write!(s, "{x:02x}");
+            s
+        })
+}
+
+fn millis(t: OffsetDateTime) -> i64 {
+    i64::try_from(t.unix_timestamp_nanos() / 1_000_000).unwrap_or(i64::MAX)
+}
+
+fn millis_of(d: std::time::Duration) -> i64 {
+    i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// KEYS: the session, the user's set. ARGV: value, TTL (ms), member, set TTL (ms).
+/// Returns 1 stored, 0 the key was taken.
+const CREATE_LUA: &str = r"
+if not redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then return 0 end
+redis.call('SADD', KEYS[2], ARGV[3])
+if redis.call('PTTL', KEYS[2]) < tonumber(ARGV[4]) then redis.call('PEXPIRE', KEYS[2], ARGV[4]) end
+return 1
+";
+
+/// KEYS: the session. ARGV: now (ms), idle (ms). Returns the value with its idle time started
+/// again (never past its end), or false.
+const TOUCH_LUA: &str = r"
+local v = redis.call('GET', KEYS[1])
+if not v then return false end
+local stop = tonumber(string.match(v, '^(%d+):'))
+if not stop then return false end
+local ttl = math.min(tonumber(ARGV[2]), stop - tonumber(ARGV[1]))
+if ttl <= 0 then redis.call('DEL', KEYS[1]) return false end
+redis.call('PEXPIRE', KEYS[1], ttl)
+return v
+";
+
+/// KEYS: the old session, the new one (the same key to update in place), the user's set.
+/// ARGV: the value read, the new value, TTL (ms), old member, new member, set TTL (ms).
+/// Returns 1 done, 0 the session changed or ended, or the new key was taken.
+const SWAP_LUA: &str = r"
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+if KEYS[1] == KEYS[2] then
+  redis.call('SET', KEYS[1], ARGV[2], 'XX', 'PX', ARGV[3])
+  return 1
+end
+if not redis.call('SET', KEYS[2], ARGV[2], 'NX', 'PX', ARGV[3]) then return 0 end
+redis.call('DEL', KEYS[1])
+redis.call('SREM', KEYS[3], ARGV[4])
+redis.call('SADD', KEYS[3], ARGV[5])
+if redis.call('PTTL', KEYS[3]) < tonumber(ARGV[6]) then redis.call('PEXPIRE', KEYS[3], ARGV[6]) end
+return 1
+";
+
+/// KEYS: the user's set. ARGV: the session key prefix. Ends every session in the set; returns
+/// how many were live.
+const END_ALL_LUA: &str = r"
+local n = 0
+for _, m in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+  n = n + redis.call('DEL', ARGV[1] .. m)
+end
+redis.call('DEL', KEYS[1])
+return n
+";
+
+#[async_trait::async_trait]
+impl SessionStore for RedisSessions {
+    async fn create(
+        &self,
+        user_id: Uuid,
+        payload: &[u8],
+        now: OffsetDateTime,
+    ) -> Result<SessionId, Unavailable> {
+        let ends_at = now + ABSOLUTE;
+        let id = SessionId::new().ok_or(Unavailable)?;
+        let member = self.session_member(&id);
+        let key = self.session_key(&member);
+        let value = self.seal_session(&key, user_id, payload, millis(ends_at))?;
+        let user_key = self.user_key(user_id);
+        let ttl_ms = millis_of(ttl(now, ends_at));
+        let stored: i64 = self
+            .store
+            .run(|mut c| {
+                let mut inv = self.create.prepare_invoke();
+                inv.key(&key)
+                    .key(&user_key)
+                    .arg(value.as_slice())
+                    .arg(ttl_ms)
+                    .arg(&member)
+                    .arg(millis_of(ABSOLUTE));
+                async move { inv.invoke_async(&mut c).await }
+            })
+            .await?;
+        // 256 random bits never collide; a taken key means something is wrong: refuse.
+        if stored == 1 {
+            Ok(id)
+        } else {
+            Err(Unavailable)
+        }
+    }
+
+    async fn touch(
+        &self,
+        id: &SessionId,
+        now: OffsetDateTime,
+    ) -> Result<Option<Session>, Unavailable> {
+        let key = self.session_key(&self.session_member(id));
+        let value: Option<Vec<u8>> = self
+            .store
+            .run(|mut c| {
+                let mut inv = self.touch.prepare_invoke();
+                inv.key(&key).arg(millis(now)).arg(millis_of(super::IDLE));
+                async move { inv.invoke_async(&mut c).await }
+            })
+            .await?;
+        let Some(value) = value else {
+            return Ok(None);
+        };
+        let Some(session) = self.open_session(&key, value) else {
+            tracing::warn!("console session failed its seal check; refused");
+            return Ok(None);
+        };
+        Ok((session.ends_at > now).then_some(session))
+    }
+
+    async fn update(
+        &self,
+        id: &SessionId,
+        old: &Session,
+        payload: &[u8],
+        now: OffsetDateTime,
+    ) -> Result<bool, Unavailable> {
+        self.swap(id, old, None, payload, now).await
+    }
+
+    async fn rotate(
+        &self,
+        id: &SessionId,
+        old: &Session,
+        payload: &[u8],
+        now: OffsetDateTime,
+    ) -> Result<Option<SessionId>, Unavailable> {
+        let new = SessionId::new().ok_or(Unavailable)?;
+        Ok(self
+            .swap(id, old, Some(&new), payload, now)
+            .await?
+            .then_some(new))
+    }
+
+    async fn end(&self, id: &SessionId) -> Result<(), Unavailable> {
+        let key = self.session_key(&self.session_member(id));
+        self.store
+            .run(|mut c| {
+                let key = key.clone();
+                async move { redis::cmd("DEL").arg(key).query_async::<i64>(&mut c).await }
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn end_all(&self, user_id: Uuid) -> Result<usize, Unavailable> {
+        let user_key = self.user_key(user_id);
+        let prefix = format!("{}sess:", self.prefix);
+        self.store
+            .run(|mut c| {
+                let mut inv = self.end_all.prepare_invoke();
+                inv.key(&user_key).arg(&prefix);
+                async move { inv.invoke_async(&mut c).await }
+            })
+            .await
+    }
+
+    async fn put_sign_in(
+        &self,
+        state: &str,
+        payload: &[u8],
+        _now: OffsetDateTime,
+    ) -> Result<bool, Unavailable> {
+        let key = self.sign_in_key(state);
+        let sealed = ls_crypto::aead::seal(&self.seal_key, payload, &sign_in_aad(&key))
+            .map_err(|_| Unavailable)?;
+        let mut value = sealed.nonce.to_vec();
+        value.extend_from_slice(&sealed.ct);
+        let stored: Option<String> = self
+            .store
+            .run(|mut c| {
+                let (key, value) = (key.clone(), value.clone());
+                async move {
+                    redis::cmd("SET")
+                        .arg(key)
+                        .arg(value)
+                        .arg("NX")
+                        .arg("PX")
+                        .arg(millis_of(OAUTH_TTL))
+                        .query_async(&mut c)
+                        .await
+                }
+            })
+            .await?;
+        Ok(stored.is_some())
+    }
+
+    async fn take_sign_in(
+        &self,
+        state: &str,
+        _now: OffsetDateTime,
+    ) -> Result<Option<ls_crypto::SecretBytes>, Unavailable> {
+        let key = self.sign_in_key(state);
+        let value: Option<Vec<u8>> = self
+            .store
+            .run(|mut c| {
+                let key = key.clone();
+                async move { redis::cmd("GETDEL").arg(key).query_async(&mut c).await }
+            })
+            .await?;
+        let Some(value) = value else {
+            return Ok(None);
+        };
+        let opened = value.split_at_checked(NONCE_LEN).and_then(|(n, ct)| {
+            let sealed = Sealed {
+                nonce: n.try_into().ok()?,
+                ct: ct.to_vec(),
+            };
+            ls_crypto::aead::open(&self.seal_key, &sealed, &sign_in_aad(&key)).ok()
+        });
+        if opened.is_none() {
+            tracing::warn!("console sign-in state failed its seal check; refused");
+        }
+        Ok(opened)
+    }
+}

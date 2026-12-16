@@ -3176,12 +3176,14 @@ dependencies = [
 name = "ls-control-plane"
 version = "0.1.1"
 dependencies = [
+ "async-trait",
  "axum",
  "base64 0.23.1",
  "der",
  "ed25519-dalek",
  "futures-util",
  "hex",
+ "hmac 0.13.0",
  "http",
  "http-body-util",
  "jiff 1.0.3",
@@ -3203,6 +3205,7 @@ dependencies = [
  "ls-pki",
  "ls-providers",
  "ls-proxy",
+ "ls-redis",
  "ls-service",
  "ls-tenant-lint",
  "moka",
@@ -3408,11 +3411,11 @@ dependencies = [
  "ls-providers",
  "ls-proxy",
  "ls-redact",
+ "ls-redis",
  "ls-service",
  "pgwire",
  "proptest",
  "rcgen",
- "redis",
  "reqwest",
  "rmcp",
  "rustls",
@@ -3629,6 +3632,20 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "zeroize",
+]
+
+[[package]]
+name = "ls-redis"
+version = "0.1.1"
+dependencies = [
+ "ls-http",
+ "redis",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "url",
  "zeroize",
 ]
 

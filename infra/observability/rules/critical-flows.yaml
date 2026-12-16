@@ -19,7 +19,7 @@ groups:
             datasourceUid: loki
             model:
               refId: A
-              expr: 'sum(count_over_time({service_name=~".+"} | critical_flow="audit.append" | (detected_level=~"critical|fatal" or critical="true") [5m]))'
+              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="audit.append" | (detected_level=~"critical|fatal" or critical="true") [5m]))'
               instant: true
               range: false
               queryType: instant
@@ -65,7 +65,7 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              expr: '(sum(increase(locksmith_critical_flow_total{flow="audit.checkpoint",outcome=~"failure|abandoned"}[15m])) or vector(0)) / sum(increase(locksmith_critical_flow_total{flow="audit.checkpoint"}[15m]))'
+              expr: '(sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="audit.checkpoint",outcome=~"failure|abandoned"}[15m])) or (sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="audit.checkpoint"}[15m])) * 0)) / sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="audit.checkpoint"}[15m]))'
               instant: true
               range: false
               queryType: instant
@@ -111,7 +111,7 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              expr: '(sum(increase(locksmith_critical_flow_total{flow="auth.sign_in",outcome=~"failure|abandoned"}[10m])) or vector(0)) / sum(increase(locksmith_critical_flow_total{flow="auth.sign_in"}[10m]))'
+              expr: '(sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="auth.sign_in",outcome=~"failure|abandoned"}[10m])) or (sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="auth.sign_in"}[10m])) * 0)) / sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="auth.sign_in"}[10m]))'
               instant: true
               range: false
               queryType: instant
@@ -157,7 +157,7 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              expr: '(sum(increase(locksmith_critical_flow_total{flow="gateway.relay",outcome=~"failure|abandoned"}[5m])) or vector(0)) / sum(increase(locksmith_critical_flow_total{flow="gateway.relay"}[5m]))'
+              expr: '(sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="gateway.relay",outcome=~"failure|abandoned"}[5m])) or (sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="gateway.relay"}[5m])) * 0)) / sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="gateway.relay"}[5m]))'
               instant: true
               range: false
               queryType: instant
@@ -203,7 +203,7 @@ groups:
             datasourceUid: loki
             model:
               refId: A
-              expr: 'sum(count_over_time({service_name=~".+"} | critical_flow="kms.operation" | (detected_level=~"critical|fatal" or critical="true") [5m]))'
+              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="kms.operation" | (detected_level=~"critical|fatal" or critical="true") [5m]))'
               instant: true
               range: false
               queryType: instant
@@ -249,7 +249,7 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              expr: '(sum(increase(locksmith_critical_flow_total{flow="mcp.tool_call",outcome=~"failure|abandoned"}[10m])) or vector(0)) / sum(increase(locksmith_critical_flow_total{flow="mcp.tool_call"}[10m]))'
+              expr: '(sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="mcp.tool_call",outcome=~"failure|abandoned"}[10m])) or (sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="mcp.tool_call"}[10m])) * 0)) / sum by (deployment_environment_name) (increase(locksmith_critical_flow_total{flow="mcp.tool_call"}[10m]))'
               instant: true
               range: false
               queryType: instant
@@ -295,7 +295,7 @@ groups:
             datasourceUid: loki
             model:
               refId: A
-              expr: 'sum(count_over_time({service_name=~".+"} | critical_flow="secret.read" | (detected_level=~"critical|fatal" or critical="true") [5m]))'
+              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="secret.read" | (detected_level=~"critical|fatal" or critical="true") [5m]))'
               instant: true
               range: false
               queryType: instant
@@ -341,7 +341,7 @@ groups:
             datasourceUid: loki
             model:
               refId: A
-              expr: 'sum(count_over_time({service_name=~".+"} | critical_flow="secret.write" | (detected_level=~"critical|fatal" or critical="true") [5m]))'
+              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="secret.write" | (detected_level=~"critical|fatal" or critical="true") [5m]))'
               instant: true
               range: false
               queryType: instant

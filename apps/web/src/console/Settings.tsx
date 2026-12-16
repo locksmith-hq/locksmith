@@ -436,7 +436,11 @@ export function Settings({
           setNeedsCode(null);
           retry?.();
         }}
-        cancel={() => setNeedsCode(null)}
+        cancel={() => {
+          setNeedsCode(null);
+          // Turning on 2FA was not saved (the API asked for a code first), so the switch goes back to what is saved.
+          setS((x) => ({ ...x, emailCode: saved.emailCode }));
+        }}
       />
 
       {dirty && (

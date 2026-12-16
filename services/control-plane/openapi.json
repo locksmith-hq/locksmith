@@ -16994,6 +16994,187 @@
         ]
       }
     },
+    "/v1/auth/callback": {
+      "get": {
+        "operationId": "auth_callback",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Set by the issuer when the person did not sign in (cancelled, refused).",
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Signed in: the session cookie is set"
+          },
+          "400": {
+            "description": "The sign-in expired, was used, or the issuer refused it"
+          },
+          "401": {
+            "description": "The issuer refused the code or the person"
+          },
+          "404": {
+            "description": "Cookie sign-in is not configured"
+          },
+          "503": {
+            "description": "The issuer or the session store is unavailable"
+          }
+        },
+        "summary": "Finish a cookie sign-in",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/login": {
+      "get": {
+        "operationId": "auth_login",
+        "parameters": [
+          {
+            "description": "Path on the console to come back to (`/…`); default `/`.",
+            "in": "query",
+            "name": "return_to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cognito: the provider to sign in with (`Google`).",
+            "in": "query",
+            "name": "identity_provider",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Keycloak: the provider to sign in with (`google`, `github`).",
+            "in": "query",
+            "name": "kc_idp_hint",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The email to fill in on the issuer's page.",
+            "in": "query",
+            "name": "login_hint",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`create` opens the issuer's sign-up page; `login` asks again even with a session there.",
+            "in": "query",
+            "name": "prompt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The console's appearance for the issuer's page (`light`, `dark`, `system`).",
+            "in": "query",
+            "name": "ls_theme",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "To the issuer's sign-in page"
+          },
+          "400": {
+            "description": "A hint or the return path is not valid"
+          },
+          "404": {
+            "description": "Cookie sign-in is not configured"
+          },
+          "503": {
+            "description": "The session store is unavailable"
+          }
+        },
+        "summary": "Sign in to the console with a cookie session",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "operationId": "auth_logout",
+        "responses": {
+          "204": {
+            "description": "Signed out; the cookie is cleared"
+          },
+          "403": {
+            "description": "The CSRF header is missing"
+          },
+          "404": {
+            "description": "Cookie sign-in is not configured"
+          },
+          "503": {
+            "description": "The session store is unavailable"
+          }
+        },
+        "summary": "End the console's cookie session",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/logout-all": {
+      "post": {
+        "operationId": "auth_logout_all",
+        "responses": {
+          "204": {
+            "description": "Every session ended; the cookie is cleared"
+          },
+          "401": {
+            "description": "No live session"
+          },
+          "403": {
+            "description": "The CSRF header is missing"
+          },
+          "404": {
+            "description": "Cookie sign-in is not configured"
+          },
+          "503": {
+            "description": "The session store is unavailable"
+          }
+        },
+        "summary": "End all of the person's console sessions",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/sign-in": {
       "post": {
         "operationId": "auth_sign_in",

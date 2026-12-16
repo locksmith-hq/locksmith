@@ -1006,6 +1006,8 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
   ]);
   expect(got).toEqual(["s2"]);
   expect(JSON.stringify(calls)).not.toContain("plain-value");
+  // The ledger names the new secret at once, not "A hidden or removed secret" until the next sign-in.
+  expect(refName("secret:s2")).toBe("shop/prod/API_KEY");
 
   // A key the pinned signer did not sign: the just-created metadata is deleted again, and the page says why.
   // The environment's key was fetched once for the page, so this write does not fetch it again.

@@ -90,7 +90,12 @@ export function Upgrade({
                   </Button>
                 )}
                 {above &&
-                  (p.id === "Enterprise" ? (
+                  // The plan switch reaches every plan, Enterprise too; without it Enterprise is a sales talk.
+                  (changePlan && seed.live.on && !paid.billing ? (
+                    <Button type="button" disabled={changing !== null} onClick={() => change(p.id)}>
+                      {changing === p.id ? `Moving to ${p.id}…` : `Upgrade to ${p.id}`}
+                    </Button>
+                  ) : p.id === "Enterprise" ? (
                     salesLink() && (
                       <Button asChild variant="outline">
                         <a href={salesLink()}>Talk to us</a>
@@ -99,10 +104,6 @@ export function Upgrade({
                   ) : paid.billing ? (
                     <Button asChild>
                       <a href="#/billing">Upgrade to {p.id}</a>
-                    </Button>
-                  ) : changePlan && seed.live.on ? (
-                    <Button type="button" disabled={changing !== null} onClick={() => change(p.id)}>
-                      {changing === p.id ? `Moving to ${p.id}…` : `Upgrade to ${p.id}`}
                     </Button>
                   ) : seed.live.on ? null : (
                     <Button type="button" onClick={() => setPlan(p.id)}>

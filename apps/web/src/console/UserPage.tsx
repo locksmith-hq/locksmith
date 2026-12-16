@@ -461,7 +461,7 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
   return (
     <section>
       <Crumbs trail={trail} />
-      <Head title={u.name} sub="This user's details, the projects they can open, their groups and their agents." />
+      <Head title={u.name} />
       <div className="grid items-start gap-5 min-[960px]:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
         <Panel title="Details" sub="Membership in this workspace" label="Details">
           <div className="mb-4 flex items-center gap-3">

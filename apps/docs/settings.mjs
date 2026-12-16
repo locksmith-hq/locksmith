@@ -286,6 +286,13 @@ export const settings = [
     meaning: "`1` or `0` to show or hide the sign-up link on the sign-in page.",
   },
   {
+    name: "LOCKSMITH_CONSOLE_FAVICONS",
+    group: "server",
+    default: "on",
+    meaning:
+      "`0` turns off the Bindings page's domain icons. When on, the viewer's browser asks Google's favicon service for the icon of each public domain that has a binding; private names, IP addresses and AWS accounts are never sent.",
+  },
+  {
     name: "LOCKSMITH_CONSOLE_OIDC_PROVIDERS",
     group: "server",
     default: "`email`",

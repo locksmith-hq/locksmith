@@ -15,6 +15,7 @@ const runtimeNames = {
   VITE_GATEWAY_URL: "gatewayUrl",
   VITE_HUB_MCP_URL: "hubMcpUrl",
   VITE_OIDC_PROVIDERS: "oidcProviders",
+  VITE_FAVICONS: "favicons",
 } as const;
 
 type SettingName = keyof typeof runtimeNames;

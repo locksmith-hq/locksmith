@@ -10,21 +10,13 @@ import { FEATURES, offersUpgrade, type PlanId } from "./plans";
 // Sample data: the console is not connected to a payment provider.
 const CARD = { brand: "Visa", last4: "4242", expires: "08/2028", email: "billing@acme.example" };
 
-export function PlanAndBilling({
-  name,
-  plan,
-}: {
-  ws: number;
-  name: string;
-  plan: PlanId;
-  setPlan: (p: PlanId) => void;
-}) {
+export function PlanAndBilling({ plan }: { ws: number; name: string; plan: PlanId; setPlan: (p: PlanId) => void }) {
   // A real workspace has no payment method until billing is connected; the sample card is for sample data only.
   const paying = plan !== "Free" && !seed.live.on;
   const adds = Object.values(FEATURES).filter((f) => f.plan === plan);
   return (
     <section>
-      <Head title="Plan and billing" sub={`The plan ${name} is on, and how it pays.`} />
+      <Head title="Plan and billing" />
       <div className="grid gap-4">
         <Card variant="panel" className="panel block">
           <h2>

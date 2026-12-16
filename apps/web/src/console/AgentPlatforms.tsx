@@ -132,10 +132,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
   }));
   return (
     <section>
-      <Head
-        title="Agent platforms"
-        sub="Platforms whose agents sign in with a short-lived grant the platform signs. Nothing is stored for them. Each agent on a platform becomes an agent here the first time it signs in, with the default access you set."
-      >
+      <Head title="Agent platforms">
         <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add platform

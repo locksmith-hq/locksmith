@@ -266,13 +266,13 @@ if [ "$WEB" = 1 ]; then
   (cd apps/web && VITE_API_URL=/ API_PROXY="$API_PROXY" ${KEYCLOAK_PROXY:+KEYCLOAK_PROXY="$KEYCLOAK_PROXY"} \
     exec npx vite --port 5173 --strictPort) >"$logs/web.log" 2>&1 &
   pids+=($!)
-  wait_for http://127.0.0.1:5173/ "the web console" "$logs/web.log"
+  wait_for http://localhost:5173/ "the web console" "$logs/web.log"
 fi
 
 if [ "$SITE" = 1 ]; then
   (cd apps/site && exec npm run dev) >"$logs/site.log" 2>&1 &
   pids+=($!)
-  wait_for http://127.0.0.1:5174/ "the site" "$logs/site.log"
+  wait_for http://localhost:5174/ "the site" "$logs/site.log"
 fi
 
 echo "dev-stack '$preset' is up. Logs: $logs/*.log"

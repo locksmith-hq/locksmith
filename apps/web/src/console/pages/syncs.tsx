@@ -529,7 +529,7 @@ export function LiveSyncs({ project, say }: PageProps) {
   if (denied)
     return (
       <section>
-        <Head title="Syncs" sub="Copy this project's environments to where your apps run." />
+        <Head title="Syncs" />
         <Empty icon="lock">
           <b>Only the project's admins manage syncs.</b> Workspace owners and admins can too. Ask one of them to add a
           sync or to run one; the secrets you can open are unchanged.
@@ -539,10 +539,7 @@ export function LiveSyncs({ project, say }: PageProps) {
 
   return (
     <section>
-      <Head
-        title="Syncs"
-        sub="Copy this project's environments to where your apps run. Only the values that changed are written."
-      >
+      <Head title="Syncs">
         <Button type="button" variant="outline" onClick={() => setSheet("connect")}>
           <Icon name="plus" />
           Connect a system

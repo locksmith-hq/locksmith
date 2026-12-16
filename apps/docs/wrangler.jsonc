@@ -1,6 +1,6 @@
 // The docs site on Cloudflare Workers static assets: only files, no Worker code. Cloudflare's Workers Builds
 // (connected to this repository through Cloudflare's GitHub app, so the repository holds no token) builds main from
-// the repository root and runs `npx wrangler deploy -c apps/docs/wrangler.jsonc`; DOCS_SITE_URL and VITE_WAITLIST_URL are build
+// the repository root and runs `npx --yes wrangler@4.174.0 deploy -c apps/docs/wrangler.jsonc` (settings in README.md); DOCS_SITE_URL and VITE_WAITLIST_URL are build
 // variables there. Headers and long caching of the hashed files are in public/_headers.
 {
   "name": "locksmith-docs",

@@ -15,7 +15,7 @@ The Workers Builds settings of the `locksmith-docs` Worker (the Cloudflare dashb
 | Branch | `main`, root directory `/`, no preview builds |
 | Build command | `npm ci --no-audit --no-fund && npx turbo run build --filter='@locksmith/docs^...' && DOCS_BASE=/ npm run build -w @locksmith/docs` |
 | Deploy command | `npx --yes wrangler@4.174.0 deploy -c apps/docs/wrangler.jsonc` (wrangler pinned; bump it on purpose) |
-| Build variables | `DOCS_SITE_URL=https://docs.withlocksmith.com`, `NODE_VERSION=24` |
+| Build variables | `DOCS_SITE_URL=https://docs.withlocksmith.com`, `VITE_WAITLIST_URL` (the prod waiting list URL), `NODE_VERSION=24` |
 | Watch paths | `apps/docs/*`, `design-system/*`, `packages/*`, `package.json`, `package-lock.json`, `turbo.json` |
 
 The build runs in two steps on purpose: turbo passes only declared environment variables to its tasks, so `DOCS_SITE_URL` would not reach the docs build if turbo ran it. Turbo builds the docs' dependencies, then npm builds the docs with the variables in place.

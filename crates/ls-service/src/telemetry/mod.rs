@@ -17,8 +17,9 @@
 //! console prints it as `CRITICAL`, and it is exported with OTel severity `FATAL` (21) and the
 //! text `CRITICAL`.
 //!
-//! The resource carries `service.name`, `service.version`, `deployment.environment`
-//! ([`ENVIRONMENT_ENV`], default `development`), `cloud.region` (`AWS_REGION`, when set) and
+//! The resource carries `service.name`, `service.version`, `deployment.environment.name` and,
+//! for older dashboards, `deployment.environment` (both [`ENVIRONMENT_ENV`], default
+//! `development`; the alert rules of `ls-flows` group by the first), `cloud.region` (`AWS_REGION`, when set) and
 //! `locksmith.edition` ([`EDITION_ENV`], default `free`); `OTEL_RESOURCE_ATTRIBUTES` overrides
 //! any of them except `service.name`.
 //!
@@ -95,7 +96,8 @@ pub const INTERNAL_LOG_INTERVAL: Duration = Duration::from_secs(60);
 pub const EXPORT_FAILURE_MESSAGE: &str = "OTLP export failed (details withheld)";
 
 /// The deployment environment (`production`, `staging`, ...), exported as
-/// `deployment.environment`.
+/// `deployment.environment.name` (the current semantic convention, which the critical-flow
+/// alert rules group by) and `deployment.environment`.
 pub const ENVIRONMENT_ENV: &str = "LOCKSMITH_ENVIRONMENT";
 
 /// The edition (`free`, `enterprise`, `cloud`), exported as `locksmith.edition`.
@@ -304,12 +306,11 @@ fn resource(service_name: &'static str, lookup: impl Fn(&str) -> Option<String>)
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty())
     };
+    let environment = setting(ENVIRONMENT_ENV).unwrap_or_else(|| "development".to_owned());
     let mut ours = vec![
         KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
-        KeyValue::new(
-            "deployment.environment",
-            setting(ENVIRONMENT_ENV).unwrap_or_else(|| "development".to_owned()),
-        ),
+        KeyValue::new("deployment.environment.name", environment.clone()),
+        KeyValue::new("deployment.environment", environment),
         KeyValue::new(
             "locksmith.edition",
             setting(EDITION_ENV).unwrap_or_else(|| "free".to_owned()),
@@ -883,6 +884,10 @@ mod tests {
             get(&defaults, "deployment.environment").as_deref(),
             Some("development")
         );
+        assert_eq!(
+            get(&defaults, "deployment.environment.name").as_deref(),
+            Some("development")
+        );
         assert_eq!(get(&defaults, "locksmith.edition").as_deref(), Some("free"));
         assert_eq!(get(&defaults, "cloud.region"), None);
 
@@ -894,6 +899,10 @@ mod tests {
         });
         assert_eq!(
             get(&set, "deployment.environment").as_deref(),
+            Some("production")
+        );
+        assert_eq!(
+            get(&set, "deployment.environment.name").as_deref(),
             Some("production")
         );
         assert_eq!(get(&set, "locksmith.edition").as_deref(), Some("cloud"));

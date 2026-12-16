@@ -11,6 +11,10 @@
 //!   while the service reported any flow run at all (so an idle or stopped install stays quiet).
 //! - [`Trigger::SentryIssue`]: no Grafana rule; Sentry alerts on the console's issue.
 //!
+//! Every query keeps the [`ENV_LABEL`] of the service that reported it, so each environment (dev, prod, an
+//! on-premise install) alerts on its own and the alert says which one failed. A service that sends no
+//! environment gives one series with the label empty, as before.
+//!
 //! The output is deterministic: flows in id order, fixed key order, no timestamps.
 
 use std::fmt::Write as _;
@@ -35,6 +39,10 @@ impl Datasources {
     };
 }
 
+/// The OpenTelemetry resource attribute `deployment.environment.name` as Loki and Prometheus name it. Every
+/// query sums by it, so it becomes a label of the alert.
+pub const ENV_LABEL: &str = "deployment_environment_name";
+
 /// The rule group's folder in Grafana.
 pub const FOLDER: &str = "Critical flows";
 
@@ -50,7 +58,7 @@ pub fn rule_uid(flow: &CriticalFlow) -> String {
 /// The LogQL query counting a flow's failure events over `[5m]`.
 pub fn loki_failures(flow: &CriticalFlow) -> String {
     format!(
-        "sum(count_over_time({{service_name=~\".+\"}} | critical_flow=\"{id}\" | (detected_level=~\"critical|fatal\" or critical=\"true\") [5m]))",
+        "sum by ({ENV_LABEL}) (count_over_time({{service_name=~\".+\"}} | critical_flow=\"{id}\" | (detected_level=~\"critical|fatal\" or critical=\"true\") [5m]))",
         id = flow.id
     )
 }
@@ -59,7 +67,7 @@ pub fn loki_failures(flow: &CriticalFlow) -> String {
 pub fn promql_ratio(flow: &CriticalFlow, window_secs: u64) -> String {
     let w = duration(window_secs);
     format!(
-        "(sum(increase({COUNTER}{{flow=\"{id}\",outcome=~\"failure|abandoned\"}}[{w}])) or vector(0)) / sum(increase({COUNTER}{{flow=\"{id}\"}}[{w}]))",
+        "(sum by ({ENV_LABEL}) (increase({COUNTER}{{flow=\"{id}\",outcome=~\"failure|abandoned\"}}[{w}])) or (sum by ({ENV_LABEL}) (increase({COUNTER}{{flow=\"{id}\"}}[{w}])) * 0)) / sum by ({ENV_LABEL}) (increase({COUNTER}{{flow=\"{id}\"}}[{w}]))",
         id = flow.id
     )
 }
@@ -68,7 +76,7 @@ pub fn promql_ratio(flow: &CriticalFlow, window_secs: u64) -> String {
 pub fn promql_absent(flow: &CriticalFlow, window_secs: u64) -> String {
     let w = duration(window_secs);
     format!(
-        "((sum(increase({COUNTER}{{flow=\"{id}\",outcome=\"ok\"}}[{w}])) or vector(0)) == bool 0) and on() (sum(increase({COUNTER}[{w}])) > 0)",
+        "((sum by ({ENV_LABEL}) (increase({COUNTER}{{flow=\"{id}\",outcome=\"ok\"}}[{w}])) or (sum by ({ENV_LABEL}) (increase({COUNTER}[{w}])) * 0)) == bool 0) and on({ENV_LABEL}) (sum by ({ENV_LABEL}) (increase({COUNTER}[{w}])) > 0)",
         id = flow.id
     )
 }
@@ -275,7 +283,25 @@ mod tests {
     fn absent_needs_traffic_and_no_ok_run() {
         let expr = promql_absent(&AUDIT_CHECKPOINT, 25 * 3600);
         assert!(expr.contains(r#"outcome="ok"}[25h]"#), "{expr}");
-        assert!(expr.contains("and on()"), "{expr}");
+        assert!(
+            expr.contains("and on(deployment_environment_name)"),
+            "{expr}"
+        );
+    }
+
+    #[test]
+    fn every_query_keeps_the_environment() {
+        let out = render(crate::all(), Datasources::LOCAL);
+        for line in out.lines().filter(|l| l.trim_start().starts_with("expr:")) {
+            assert!(
+                line.contains("sum by (deployment_environment_name)"),
+                "{line}"
+            );
+            assert!(
+                !line.contains("sum(") && !line.contains("vector(0)"),
+                "{line}"
+            );
+        }
     }
 
     #[test]

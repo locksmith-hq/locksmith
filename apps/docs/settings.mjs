@@ -342,7 +342,7 @@ export const settings = [
     group: "server",
     default: "`development`",
     meaning:
-      "The environment name on exported telemetry (`deployment.environment`), for example `production`. The gateway reads it too.",
+      "The environment name on exported telemetry (`deployment.environment.name`, also sent as `deployment.environment`), for example `production`. The critical-flow alerts are kept apart per environment by it. The gateway reads it too.",
   },
   {
     name: "LOCKSMITH_EDITION",

@@ -267,7 +267,7 @@ export function toolNotices(tools: readonly McpServerTool[], admin: boolean): st
  * A server's skills reach the access rules as catalogue entries named `skill.<name>` (the gateway's
  * `mcp_upstream::skills`): the Skills tab shows them and the Tools tab leaves them out.
  */
-export const SKILL_PREFIX = "skill.";
+const SKILL_PREFIX = "skill.";
 export const isSkill = (t: Pick<McpServerTool, "name">): boolean => t.name.startsWith(SKILL_PREFIX);
 /** A skill's own name, without the prefix it has as a rule target. */
 export const skillName = (t: Pick<McpServerTool, "name">): string =>

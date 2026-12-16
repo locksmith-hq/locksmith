@@ -40,6 +40,7 @@ import { useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { write } from "../live";
+import { setting } from "../runtimeSettings";
 import { viewerIsAdmin } from "./mcp-servers";
 import { Empty, Head, Icon, NOW, ago, type PageProps, type Pages, warn } from "../kit";
 import {
@@ -65,6 +66,9 @@ import {
   HEADER_AUTH,
   secretsOf,
   sourceLabel,
+  domainMatches,
+  domainSources,
+  faviconUrl,
   isInternalHost,
   specOf,
   uniqueName,
@@ -799,18 +803,15 @@ function SecretChip({ s, fallback }: { s: Secret | undefined; fallback: string }
   );
 }
 
-/** The domain's kinds as icons with names. */
-/**
- * The domain's favicon from Google's favicon service (allowed by the console's CSP), or the binding kind's icon when
- * the host is internal, which is never sent to Google, or when the favicon does not load.
- */
-function DomainIcon({ host, kind }: { host: string; kind: BindingKind }) {
+/** The domain's favicon, or the binding kind's icon when it is not sent (see `faviconUrl`) or does not load. */
+function DomainIcon({ domain }: { domain: Domain }) {
   const [failed, setFailed] = useState(false);
-  const name = host.replace(/^\*\./, "").replace(/:\d+$/, "");
-  if (failed || isInternalHost(name)) return <KindIcon kind={kind} className="size-4 shrink-0 text-muted-foreground" />;
+  const src = faviconUrl(domain, setting("VITE_FAVICONS") !== "0");
+  if (failed || !src)
+    return <KindIcon kind={domain.kinds[0] ?? "http"} className="size-4 shrink-0 text-muted-foreground" />;
   return (
     <img
-      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(name)}&sz=32`}
+      src={src}
       alt=""
       width={16}
       height={16}
@@ -822,6 +823,7 @@ function DomainIcon({ host, kind }: { host: string; kind: BindingKind }) {
   );
 }
 
+/** The domain's kinds as icons with names. */
 function Kinds({ kinds }: { kinds: BindingKind[] }) {
   return (
     <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
@@ -965,15 +967,7 @@ function Bindings({ say }: PageProps) {
   const domains = domainsOf(list);
   const [q, setQ] = useState("");
   const [filters, setFilters] = useState<FilterValue>({});
-  const sourcesOf = (d: (typeof domains)[number]) => [
-    ...new Set(d.bindings.map((b) => sourceLabel(b.source ?? "manual"))),
-  ];
-  const shown = domains.filter((d) => {
-    const pick = (k: string, vs: string[]) => !filters[k]?.length || vs.some((v) => filters[k]!.includes(v));
-    if (!pick("type", d.kinds.map(kindLabel)) || !pick("source", sourcesOf(d))) return false;
-    const hay = [d.label, ...d.bindings.flatMap(secretsOf).map(secretName)].join(" ").toLowerCase();
-    return hay.includes(q.trim().toLowerCase());
-  });
+  const shown = domains.filter((d) => domainMatches(d, q, filters, secretName));
   const usage = (d: Domain) => domainUsage(d, (id) => secretOf(id)?.name ?? "", reqs, NOW);
   const domain = open && open.panel !== "new" ? domains.find((d) => d.key === open.key) : undefined;
   const editing = open?.panel === "edit" ? list.find((b) => b.id === open.id) : undefined;
@@ -1033,7 +1027,7 @@ function Bindings({ say }: PageProps) {
               onChange={setFilters}
               filters={[
                 { key: "type", label: "Type", options: [...new Set(domains.flatMap((d) => d.kinds.map(kindLabel)))] },
-                { key: "source", label: "Source", options: [...new Set(domains.flatMap(sourcesOf))] },
+                { key: "source", label: "Source", options: [...new Set(domains.flatMap(domainSources))] },
               ]}
             >
               <InputGroup className="h-8 w-64">
@@ -1173,7 +1167,7 @@ function Bindings({ say }: PageProps) {
                           openIt();
                         }}
                       >
-                        <DomainIcon host={d.label} kind={d.kinds[0] ?? "http"} />
+                        <DomainIcon domain={d} />
                         <span className="mono strong whitespace-nowrap">{d.label}</span>
                         <span className="col-start-2 flex flex-wrap items-center gap-1.5">
                           <Kinds kinds={d.kinds} />

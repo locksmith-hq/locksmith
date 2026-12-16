@@ -36,6 +36,8 @@ pub const ENV_CONSOLE_OIDC_CLIENT_ID: &str = "LOCKSMITH_CONSOLE_OIDC_CLIENT_ID";
 pub const ENV_CONSOLE_OIDC_RESOURCE: &str = "LOCKSMITH_CONSOLE_OIDC_RESOURCE";
 /// Optional: `1` or `0` to show or hide the issuer's sign-up link.
 pub const ENV_CONSOLE_OIDC_SIGNUP: &str = "LOCKSMITH_CONSOLE_OIDC_SIGNUP";
+/// `0` turns off the Bindings page's domain icons, which come from Google's favicon service.
+pub const ENV_CONSOLE_FAVICONS: &str = "LOCKSMITH_CONSOLE_FAVICONS";
 /// The API's issuer, the fallback for [`ENV_CONSOLE_OIDC_ISSUER`].
 const ENV_API_OIDC_ISSUER: &str = "LOCKSMITH_OIDC_ISSUER";
 /// The ways to sign in the console offers, comma-separated from `github`, `google` and `email`. Unset: only email on
@@ -80,6 +82,10 @@ pub struct PublicSettings {
     /// `None`: the Hub MCP is not set up on this install.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hub_mcp_url: Option<String>,
+    /// `"0"` when [`ENV_CONSOLE_FAVICONS`] turns the domain icons off: no binding host goes to Google, and the CSP
+    /// does not allow its hosts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub favicons: Option<String>,
 }
 
 impl PublicSettings {
@@ -118,6 +124,7 @@ impl PublicSettings {
             oidc_providers,
             gateway_url: get(ENV_GATEWAY_URL),
             hub_mcp_url: get(ls_control_plane::config::ENV_MCP_RESOURCE_URL),
+            favicons: get(ENV_CONSOLE_FAVICONS).filter(|v| v == "0"),
         }
     }
 }
@@ -259,7 +266,8 @@ const FAVICONS: &str = "https://www.google.com https://t0.gstatic.com https://t1
 /// `index.html` by their hash (the theme script that runs before the bundle) and WebAssembly (the browser seal).
 /// The page talks only to this origin, the sign-in issuer and the gateway (opened share links). Styles allow inline
 /// because components set `style` attributes; pictures are `data:` URLs, plus the favicons of the domains on the
-/// Bindings page from Google's favicon service (`www.google.com`, which redirects to `t0`-`t3.gstatic.com`).
+/// Bindings page from Google's favicon service (`www.google.com`, which redirects to `t0`-`t3.gstatic.com`) unless
+/// [`ENV_CONSOLE_FAVICONS`] turns them off.
 fn content_security_policy(index: &[u8], settings: &PublicSettings) -> String {
     use sha2::Digest as _;
     let mut script = vec!["'self'".to_owned(), "'wasm-unsafe-eval'".to_owned()];
@@ -279,10 +287,15 @@ fn content_security_policy(index: &[u8], settings: &PublicSettings) -> String {
         connect.push(gateway);
     }
     format!(
-        "default-src 'self'; script-src {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {FAVICONS}; \
+        "default-src 'self'; script-src {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:{}; \
          font-src 'self' data:; connect-src {}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; \
          form-action {}; frame-ancestors 'none'",
         script.join(" "),
+        if settings.favicons.is_some() {
+            String::new()
+        } else {
+            format!(" {FAVICONS}")
+        },
         connect.join(" "),
         form.join(" ")
     )
@@ -606,6 +619,15 @@ mod tests {
             ..PublicSettings::default()
         };
         assert!(!content_security_policy(b"", &bad).contains('*'));
+        // With the domain icons off, no Google host may serve an image.
+        let off = PublicSettings::from_lookup(
+            |k| (k == ENV_CONSOLE_FAVICONS).then(|| "0".to_owned()),
+            None,
+        );
+        assert_eq!(off.favicons.as_deref(), Some("0"));
+        let csp = content_security_policy(b"", &off);
+        assert!(csp.contains("img-src 'self' data: blob:;"));
+        assert!(!csp.contains("google"));
     }
 
     #[tokio::test]

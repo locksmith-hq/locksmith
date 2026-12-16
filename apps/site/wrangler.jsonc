@@ -1,6 +1,6 @@
 // The landing page on Cloudflare Workers static assets: only files, no Worker code. Cloudflare's Workers Builds
 // (connected to this repository through Cloudflare's GitHub app, so the repository holds no token) builds main from
-// the repository root and runs `npx wrangler deploy -c apps/site/wrangler.jsonc`; VITE_WAITLIST_URL is a build
+// the repository root and runs `npx --yes wrangler@4.174.0 deploy -c apps/site/wrangler.jsonc` (settings in README.md); VITE_WAITLIST_URL is a build
 // variable there. Headers and long caching of the hashed files are in public/_headers.
 {
   "name": "locksmith-site",

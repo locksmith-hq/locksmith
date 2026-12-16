@@ -189,3 +189,15 @@ test("no component carries a utility that its theme rule already decides", async
     "delete these classes from the component (the theme sets the same properties), or drop the property from the theme rule",
   );
 });
+
+// The build's CSS minifier treats `translate` and `transform` as one property: a `transform` after a `translate` in
+// the same rule silently drops the `translate` (the off switch lost its 4px gap that way).
+test("no theme rule sets both translate and transform", () => {
+  const css = readFileSync(`${here}/styles/theme.css`, "utf8");
+  const both = [];
+  postcss.parse(css).walkRules((rule) => {
+    const props = new Set(rule.nodes.filter((n) => n.type === "decl").map((n) => n.prop));
+    if (props.has("translate") && props.has("transform")) both.push(rule.selector);
+  });
+  assert.deepEqual(both, []);
+});

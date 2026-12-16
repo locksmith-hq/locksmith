@@ -599,6 +599,21 @@ export const settings = [
     meaning:
       "More host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header, besides loopback and the public URL's host.",
   },
+  {
+    name: "LOCKSMITH_GATEWAY_CONSOLE_URL",
+    group: "gateway",
+    default: "unset",
+    meaning:
+      "The console's `https` address. Set, an agent whose call waits for approval gets a link to the request, and one whose server has no credential gets a link to the server's settings.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_MCP_STATE_KEY",
+    group: "gateway",
+    secret: true,
+    default: "derived from the gateway's key or its service token",
+    meaning:
+      "At least 32 random bytes, base64. Seals the state of a question a server asks through Smith MCP, so any gateway instance can take the answer.",
+  },
 ];
 
 /**

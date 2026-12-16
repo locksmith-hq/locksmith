@@ -190,6 +190,14 @@ const REASONS: Record<string, string> = {
   upstream_oauth_required: "The server wants an OAuth sign-in, which the gateway does not support yet.",
   upstream_timeout: "The server took too long to answer.",
   upstream_unavailable: "The server answered with an error status (HTTP 499 or above).",
+  input_request_unsupported: "The server asked a question the gateway does not relay.",
+  input_mode_not_allowed: "The server asked in a way the client or the server's settings do not allow.",
+  input_asks_for_secret: "The server's form asked for a credential.",
+  input_link_refused: "The server's link leads to a host that is not allowed.",
+  input_too_large: "The server asked too many or too large questions.",
+  input_state_invalid: "The answer came back for another call, or too late.",
+  input_answer_invalid: "The answers did not fit the questions.",
+  input_answer_holds_secret: "An answer held the server's stored credential.",
 };
 
 /** Why a call was refused or failed, in words. */

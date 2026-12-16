@@ -80,6 +80,14 @@ pub const ENV_LOCAL_KEK: &str = "LOCKSMITH_LOCAL_KEK";
 /// The API's install mode (`ls_control_plane::install`): `single` for a self-hosted install with
 /// one workspace. The gateway reads it only to accept [`ENV_INTERNAL_HOSTS`] in [`OrgMode::Token`].
 pub const ENV_INSTALL: &str = "LOCKSMITH_INSTALL";
+/// The console's address (`https://console.example`). Set, Smith MCP sends an agent's user links of its own: to the
+/// request of a call that waits for an approval, and to a server's settings when its credential is missing. Unset, no
+/// such link is sent. Optional.
+pub const ENV_CONSOLE_URL: &str = "LOCKSMITH_GATEWAY_CONSOLE_URL";
+/// Key material (32 bytes or more, base64) the state of a Smith MCP call between rounds is sealed with; every
+/// instance of one deployment must have the same. Unset, the key is derived from [`ENV_LOCAL_KEK`] on a self-hosted
+/// install, else from the service token. Optional.
+pub const ENV_MCP_STATE_KEY: &str = "LOCKSMITH_GATEWAY_MCP_STATE_KEY";
 /// Comma- or space-separated hosts and networks a self-hosted gateway may reach although they
 /// are not public ([`crate::internal_hosts`]). Empty by default: nothing internal is reachable.
 pub const ENV_INTERNAL_HOSTS: &str = "LOCKSMITH_GATEWAY_INTERNAL_HOSTS";
@@ -190,6 +198,25 @@ pub struct Config {
     /// The store short-lived credentials share across instances
     /// ([`crate::short_lived_redis::ENV_URL`]); `None`: this process's memory.
     pub short_lived_store: Option<crate::short_lived_redis::StoreSettings>,
+    /// [`ENV_CONSOLE_URL`].
+    pub console_url: Option<Url>,
+    /// [`ENV_MCP_STATE_KEY`], decoded.
+    pub mcp_state_key: Option<SecretBytes>,
+}
+
+/// Bytes that are a secret: never printed.
+pub struct SecretBytes(zeroize::Zeroizing<Vec<u8>>);
+
+impl SecretBytes {
+    pub fn expose(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SecretBytes(..)")
+    }
 }
 
 /// [`ENV_ORG_MODE`].
@@ -454,6 +481,43 @@ pub struct McpUpstream {
     /// Per-tool decisions (config-file upstreams); keys are exact, case-sensitive tool names.
     #[serde(default)]
     pub tools: BTreeMap<String, ToolDecision>,
+    /// What the server may ask the agent's user (elicitation) and which skills it may serve.
+    #[serde(default)]
+    pub user_input: McpUserInput,
+}
+
+/// An upstream's user input settings (design smith-mcp-elicitation-and-skills, ES-2): forms on, links off with an
+/// empty domain allowlist, dynamic skills off.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpUserInput {
+    /// The server may ask the user to fill in a form.
+    #[serde(default = "yes")]
+    pub forms: bool,
+    /// The server may send the user to a web page.
+    #[serde(default)]
+    pub links: bool,
+    /// Hosts a link may point to (exact host, or `*.example.com` for its subdomains). Empty: none.
+    #[serde(default)]
+    pub link_domains: Vec<String>,
+    /// Skills whose files are `dynamic` (no digests to check) are served.
+    #[serde(default)]
+    pub dynamic_skills: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for McpUserInput {
+    fn default() -> Self {
+        Self {
+            forms: true,
+            links: false,
+            link_domains: Vec::new(),
+            dynamic_skills: false,
+        }
+    }
 }
 
 /// The credential an upstream sends: which secret, and how it is rendered.
@@ -554,6 +618,15 @@ impl McpUpstream {
         // An org's server is decided by its rules alone.
         if self.server_id.is_some() && !self.tools.is_empty() {
             return Err("tools");
+        }
+        if self.user_input.link_domains.len() > 50
+            || !self
+                .user_input
+                .link_domains
+                .iter()
+                .all(|d| crate::mcp_upstream::elicit::valid_domain_pattern(d))
+        {
+            return Err("user_input");
         }
         Ok(())
     }
@@ -982,7 +1055,39 @@ impl Config {
                 crate::short_lived_redis::SettingsError::Invalid(v) => ConfigError::Invalid(v),
             })?;
 
+        let console_url = match nonempty(ENV_CONSOLE_URL) {
+            None => None,
+            Some(v) => {
+                let url = Url::parse(&v).map_err(|_| ConfigError::Invalid(ENV_CONSOLE_URL))?;
+                let ok = matches!(url.scheme(), "https" | "http")
+                    && url.host_str().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.query().is_none()
+                    && url.fragment().is_none();
+                if !ok {
+                    return Err(ConfigError::Invalid(ENV_CONSOLE_URL));
+                }
+                Some(url)
+            }
+        };
+        let mcp_state_key = match nonempty(ENV_MCP_STATE_KEY) {
+            None => None,
+            Some(v) => {
+                use base64::Engine as _;
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(v.as_bytes())
+                    .map_err(|_| ConfigError::Invalid(ENV_MCP_STATE_KEY))?;
+                if raw.len() < 32 {
+                    return Err(ConfigError::Invalid(ENV_MCP_STATE_KEY));
+                }
+                Some(SecretBytes(zeroize::Zeroizing::new(raw)))
+            }
+        };
+
         Ok(Self {
+            console_url,
+            mcp_state_key,
             bind,
             otlp_endpoint,
             control_plane_url,

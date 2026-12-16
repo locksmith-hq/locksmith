@@ -3397,6 +3397,7 @@ dependencies = [
  "ls-agent-token",
  "ls-audit",
  "ls-control-plane",
+ "ls-crypto",
  "ls-envelope",
  "ls-flows",
  "ls-http",

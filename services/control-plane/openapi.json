@@ -4130,6 +4130,72 @@
         ],
         "type": "string"
       },
+      "McpInputAction": {
+        "description": "What the user did with a relayed question.",
+        "enum": [
+          "accept",
+          "decline",
+          "cancel"
+        ],
+        "type": "string"
+      },
+      "McpInputDetail": {
+        "additionalProperties": false,
+        "description": "Counts of a relayed MCP question, as the gateway records them.",
+        "properties": {
+          "action": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpInputAction",
+                "description": "On `input_answered` only: what the user did."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fields": {
+            "format": "int32",
+            "maximum": 1024,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "forms": {
+            "format": "int32",
+            "maximum": 64,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "link_host": {
+            "description": "The host of the first link (a DNS name or address).",
+            "maxLength": 253,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "links": {
+            "format": "int32",
+            "maximum": 64,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "round": {
+            "description": "The round of the call, from 1.",
+            "format": "int32",
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "round",
+          "forms",
+          "links",
+          "fields"
+        ],
+        "type": "object"
+      },
       "McpLayer": {
         "description": "Which MCP server a tool or client belongs to.",
         "enum": [
@@ -5097,7 +5163,9 @@
         "description": "Which of the two upstream-call ledger events a request appends.",
         "enum": [
           "call",
-          "outcome"
+          "outcome",
+          "input_required",
+          "input_answered"
         ],
         "type": "string"
       },
@@ -5122,7 +5190,15 @@
           "upstream_timeout",
           "upstream_unavailable",
           "redaction_failed",
-          "internal"
+          "internal",
+          "input_request_unsupported",
+          "input_mode_not_allowed",
+          "input_asks_for_secret",
+          "input_link_refused",
+          "input_too_large",
+          "input_state_invalid",
+          "input_answer_invalid",
+          "input_answer_holds_secret"
         ],
         "type": "string"
       },
@@ -6252,6 +6328,17 @@
           },
           "decision": {
             "$ref": "#/components/schemas/McpUpstreamDecision"
+          },
+          "input": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpInputDetail",
+                "description": "What a relayed question held, or what the user did with it: counts and a host only, never the words or\nthe answers. Required with the two input phases, refused with the others."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "outcome": {
             "$ref": "#/components/schemas/McpUpstreamOutcome"

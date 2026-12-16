@@ -161,6 +161,24 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
             }
         }
     };
+    // Smith MCP's round state is sealed with a key every instance derives alike: the configured state key, else the
+    // local key of a self-hosted install, else the service token every instance already shares.
+    let elicitation = {
+        use secrecy::ExposeSecret as _;
+        let sealer = match (&config.mcp_state_key, &config.unwrap) {
+            (Some(key), _) => crate::mcp_upstream::elicit::Sealer::new(key.expose()),
+            (None, UnwrapConfig::Local(kek)) => {
+                crate::mcp_upstream::elicit::Sealer::new(kek.expose_secret().as_bytes())
+            }
+            (None, _) => crate::mcp_upstream::elicit::Sealer::new(
+                config.service_token.expose_secret().as_bytes(),
+            ),
+        };
+        Arc::new(crate::mcp_upstream::elicit::Elicitation::new(
+            sealer,
+            config.console_url.clone(),
+        ))
+    };
     // Agent tokens (S4 task 2.1): verified through the control plane's JWKS, cached by kid.
     let Ok(mut jwks) = HttpJwks::new(&config.control_plane_url) else {
         tracing::error!("JWKS client could not be configured");
@@ -207,6 +225,7 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
         mcp_allowed_hosts: config.mcp_allowed_hosts.clone(),
         mcp_stateless: config.mcp_stateless,
         mcp_oauth: config.mcp_oauth.clone(),
+        elicitation,
         aws: crate::aws::AwsOptions {
             sts_endpoint: config.aws_sts_endpoint.clone(),
         },

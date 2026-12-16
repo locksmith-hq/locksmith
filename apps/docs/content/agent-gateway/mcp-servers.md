@@ -143,6 +143,25 @@ approved. An agent can have at most 20 requests open at once.
 Owners' and admins' own agents are never held: they could change the rule themselves, so a call that needs approval
 runs for them. A service agent has no person to ask for it, so its held call is refused.
 
+When the agent's client can open links (MCP 2026-07-28 or later), the held call shows its user a link to the request
+instead, once. Coming back while the request still waits gets the plain answer above.
+
+## Questions from a server
+
+A server on MCP 2026-07-28 or later can ask the agent's user something in the middle of a tool call: pick a
+repository in a form, or open a link to sign in. Smith MCP passes the question to the agent's client and the answers
+back, when the client says it can show them:
+
+- Forms are passed on. A form that asks for a password, token, key or card number is refused, and so is an answer that
+  holds the server's stored credential.
+- Links are off. They need the server's settings to allow them and name the hosts they may lead to.
+- Each answer comes back sealed to the same call, agent and arguments, for 5 minutes. The access rules run again on
+  every round.
+- Every question and answer is in the [audit log](audit-log.md) as counts and a link's host, never the words or the
+  answers.
+
+A client on an older MCP version, or one that did not say it takes questions, gets the call's answer as before.
+
 ## Who may change what
 
 | Who | What |

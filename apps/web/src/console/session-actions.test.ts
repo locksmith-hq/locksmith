@@ -96,6 +96,30 @@ describe("session actions", () => {
     expect(resultOf(failed)).toBe("Failed: the server could not be reached");
   });
 
+  it("reads a relayed question and its answer", () => {
+    const asked = toAction(
+      event({
+        kind: "mcp.input_required",
+        outcome: "ok",
+        attrs: { upstream: { text: "docs" }, tool: { text: "pick" }, round: { int: 1 } },
+      }),
+    );
+    expect(titleOf(asked)).toBe("docs MCP tool pick asked the user");
+    expect(resultOf(asked)).toBe("Question passed to the user");
+    const declined = toAction(
+      event({
+        kind: "mcp.input_answered",
+        outcome: "ok",
+        attrs: { tool: { text: "pick" }, action: { code: "decline" } },
+      }),
+    );
+    expect(resultOf(declined)).toBe("Declined");
+    const secret = toAction(
+      event({ kind: "mcp.input_required", outcome: "denied", attrs: { reason: { code: "input_asks_for_secret" } } }),
+    );
+    expect(resultOf(secret)).toBe("Refused: the server's form asked for a credential");
+  });
+
   it("turns the picked types and results into a server filter", () => {
     expect(actionFilterOf([], [])).toEqual({});
     expect(actionFilterOf(["Git", "MCP tools"], ["Refused or failed"])).toEqual({

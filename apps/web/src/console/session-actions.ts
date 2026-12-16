@@ -24,6 +24,8 @@ export interface Action {
   upstream?: string;
   decision?: string;
   reason?: string;
+  /** On an answered question: `accept`, `decline` or `cancel`. */
+  action?: string;
   region?: string;
   durationSecs?: number;
   durationMs?: number;
@@ -82,6 +84,7 @@ export function toAction(e: AuditEvent): Action {
   set("upstream", str(attrs, "upstream"));
   set("decision", str(attrs, "decision"));
   set("reason", str(attrs, "reason"));
+  set("action", str(attrs, "action"));
   set("region", str(attrs, "region"));
   set("durationSecs", num(attrs, "duration_secs"));
   set("durationMs", num(attrs, "duration_ms"));
@@ -163,6 +166,10 @@ export function titleOf(a: Action): string {
     case "mcp.upstream_call":
     case "mcp.upstream_outcome":
       return `${a.upstream ?? "Upstream"} MCP tool ${a.tool ?? "unknown"}`;
+    case "mcp.input_required":
+      return `${a.upstream ?? "Upstream"} MCP tool ${a.tool ?? "unknown"} asked the user`;
+    case "mcp.input_answered":
+      return `User answered ${a.upstream ?? "upstream"} MCP tool ${a.tool ?? "unknown"}`;
     case "credential.issued":
       return "Short-lived credential issued";
     case "agent.refused":
@@ -182,6 +189,11 @@ export function resultOf(a: Action): string {
     if (a.decision === "hold") return "Held, not run: the tool changed since its review, or a rule asks for approval";
     return a.reason ? `Refused: ${clause(callReason(a.reason))}` : "Refused";
   }
+  if ((a.kind === "mcp.input_required" || a.kind === "mcp.input_answered") && a.outcome === "denied")
+    return a.reason ? `Refused: ${clause(callReason(a.reason))}` : "Refused";
+  if (a.kind === "mcp.input_required" && a.outcome === "ok") return "Question passed to the user";
+  if (a.kind === "mcp.input_answered" && a.outcome === "ok")
+    return a.action === "accept" ? "Answered" : a.action === "decline" ? "Declined" : "Cancelled";
   if (a.kind === "mcp.upstream_outcome" && a.outcome === "error")
     return a.reason ? `Failed: ${clause(callReason(a.reason))}` : "Failed";
   if (a.kind === "relay.attempt" || a.kind === "mcp.upstream_call") {

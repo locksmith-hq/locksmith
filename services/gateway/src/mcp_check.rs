@@ -165,6 +165,7 @@ async fn carry_out(
         return Err("spec");
     }
     let upstream = McpUpstream {
+        user_input: Default::default(),
         // Only the hop's log span names it.
         name: "check".to_owned(),
         url: spec.url,

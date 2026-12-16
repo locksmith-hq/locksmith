@@ -281,7 +281,7 @@ export const settings = [
     secret: true,
     default: "unset",
     meaning:
-      "At least 32 random bytes that name and seal the entries in that store, one per environment. Required with `LOCKSMITH_SESSION_STORE_URL`.",
+      "Standard base64 of at least 32 random bytes (`openssl rand -base64 32`) that name and seal the entries in that store, one per environment. Required with `LOCKSMITH_SESSION_STORE_URL`.",
   },
   {
     name: "LOCKSMITH_SESSION_STORE_CA_PEM",

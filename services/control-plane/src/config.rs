@@ -98,8 +98,8 @@ pub const ENV_OIDC_RESOURCE: &str = "LOCKSMITH_OIDC_RESOURCE";
 /// `rediss://[user]:password@host:port` (plain `redis://` only on loopback). Unset: this
 /// process's memory. Secret value (it holds the password): never logged.
 pub const ENV_SESSION_STORE_URL: &str = "LOCKSMITH_SESSION_STORE_URL";
-/// The key that names and seals session entries in that store: at least 32 bytes, random, one per
-/// environment. Required with [`ENV_SESSION_STORE_URL`]. Secret value: never logged.
+/// The key that names and seals session entries in that store: standard base64 of at least 32
+/// random bytes, one per environment. Required with [`ENV_SESSION_STORE_URL`]. Secret value: never logged.
 pub const ENV_SESSION_STORE_KEY: &str = "LOCKSMITH_SESSION_STORE_KEY";
 /// Optional PEM bundle of the CAs to trust for that store, instead of the OS trust store.
 pub const ENV_SESSION_STORE_CA_PEM: &str = "LOCKSMITH_SESSION_STORE_CA_PEM";
@@ -689,8 +689,15 @@ fn console_sessions_from(
             let key = get(ENV_SESSION_STORE_KEY)
                 .filter(|v| !v.is_empty())
                 .ok_or(ConfigError::Missing(ENV_SESSION_STORE_KEY))?;
-            if key.len() < 32 {
-                return Err(ConfigError::Invalid(ENV_SESSION_STORE_KEY));
+            {
+                use base64::Engine as _;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(key.trim())
+                    .map(zeroize::Zeroizing::new)
+                    .map_err(|_| ConfigError::Invalid(ENV_SESSION_STORE_KEY))?;
+                if bytes.len() < 32 {
+                    return Err(ConfigError::Invalid(ENV_SESSION_STORE_KEY));
+                }
             }
             let ca_pem = value(ENV_SESSION_STORE_CA_PEM);
             if let Some(pem) = &ca_pem {
@@ -1136,7 +1143,17 @@ mod tests {
             err(&short),
             Some(ConfigError::Invalid(ENV_SESSION_STORE_KEY))
         );
-        v.push((ENV_SESSION_STORE_KEY, "0123456789abcdef0123456789abcdef"));
+        let mut hex = v.clone();
+        hex.push((ENV_SESSION_STORE_KEY, "0123456789abcdef0123456789abcdef"));
+        assert_eq!(
+            err(&hex),
+            Some(ConfigError::Invalid(ENV_SESSION_STORE_KEY)),
+            "32 hex characters are 16 bytes"
+        );
+        v.push((
+            ENV_SESSION_STORE_KEY,
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        ));
         v.push(("LOCKSMITH_ENVIRONMENT", "prod"));
         let store = ok(&v).unwrap().store.unwrap();
         assert_eq!(store.environment, "prod");

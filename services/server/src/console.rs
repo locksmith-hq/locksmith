@@ -251,10 +251,15 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
+/// Google's favicon service and the hosts it redirects to, for the Bindings page's domain icons.
+const FAVICONS: &str = "https://www.google.com https://t0.gstatic.com https://t1.gstatic.com \
+                        https://t2.gstatic.com https://t3.gstatic.com";
+
 /// The console's Content-Security-Policy. Scripts come only from this origin, plus the inline scripts of
 /// `index.html` by their hash (the theme script that runs before the bundle) and WebAssembly (the browser seal).
 /// The page talks only to this origin, the sign-in issuer and the gateway (opened share links). Styles allow inline
-/// because components set `style` attributes; pictures are `data:` URLs.
+/// because components set `style` attributes; pictures are `data:` URLs, plus the favicons of the domains on the
+/// Bindings page from Google's favicon service (`www.google.com`, which redirects to `t0`-`t3.gstatic.com`).
 fn content_security_policy(index: &[u8], settings: &PublicSettings) -> String {
     use sha2::Digest as _;
     let mut script = vec!["'self'".to_owned(), "'wasm-unsafe-eval'".to_owned()];
@@ -274,7 +279,7 @@ fn content_security_policy(index: &[u8], settings: &PublicSettings) -> String {
         connect.push(gateway);
     }
     format!(
-        "default-src 'self'; script-src {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+        "default-src 'self'; script-src {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {FAVICONS}; \
          font-src 'self' data:; connect-src {}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; \
          form-action {}; frame-ancestors 'none'",
         script.join(" "),
@@ -586,6 +591,11 @@ mod tests {
         assert!(
             csp.contains(
                 "connect-src 'self' https://login.example.com:8180 https://gw.example.com;"
+            )
+        );
+        assert!(
+            csp.contains(
+                "img-src 'self' data: blob: https://www.google.com https://t0.gstatic.com"
             )
         );
         assert!(csp.contains("frame-ancestors 'none'"));

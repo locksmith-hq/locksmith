@@ -816,10 +816,7 @@ function Resources({ say }: PageProps) {
   };
   return (
     <section>
-      <Head
-        title="Resources"
-        sub="The databases and servers users and agents can reach through the broker, without ever holding a password."
-      >
+      <Head title="Resources">
         <Button type="button" disabled={adding} onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add resource
@@ -1011,10 +1008,7 @@ function Accounts({ say }: PageProps) {
   const dropped = edited ? live(w).filter((s) => idOf(s) === editing && !allowed({ ...edited, who }, s.who)) : [];
   return (
     <section>
-      <Head
-        title="Accounts"
-        sub="The privileged logins the broker holds on each resource. Users and agents borrow them for a session; nobody is ever shown the password."
-      >
+      <Head title="Accounts">
         <Button type="button" disabled={adding || w.res.length === 0} onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add account
@@ -1237,10 +1231,7 @@ function SessionList({ say }: { say: PageProps["say"] }) {
   };
   return (
     <section>
-      <Head
-        title="Sessions"
-        sub="Who is connected through the broker right now, and the sessions that have ended. Terminate cuts a connection at once."
-      >
+      <Head title="Sessions">
         <Button type="button" aria-haspopup="dialog" onClick={() => setStarting(true)}>
           <Icon name="plus" />
           Start a session
@@ -1426,14 +1417,7 @@ function SessionDetail({ id, say }: { id: string; say: PageProps["say"] }) {
   return (
     <section>
       <Crumbs trail={[["Sessions", `${H}/sessions`], [s.id]]} />
-      <Head
-        title={`${s.who} on ${s.res}`}
-        sub={
-          isLive
-            ? `Connected now. It ends in ${dur(left(w, s))}, or sooner if someone terminates it.`
-            : `${s.how}. The recording is kept.`
-        }
-      >
+      <Head title={`${s.who} on ${s.res}`}>
         {isLive && (
           <Button variant="destructive" type="button" onClick={() => terminate(set, s, say)}>
             Terminate session
@@ -1507,10 +1491,7 @@ function Recordings({ sub, say }: PageProps) {
   const shown = lines.filter((l) => l[1].toLowerCase().includes(ui.q.trim().toLowerCase())).length;
   return (
     <section>
-      <Head
-        title="Recordings"
-        sub="Every session is recorded as the commands and queries that were run. Open one to read exactly what happened."
-      />
+      <Head title="Recordings" />
       {all.length === 0 ? (
         <Empty icon="s_window">
           <b>No recordings yet.</b> They appear here after the first session ends.
@@ -1665,7 +1646,7 @@ function BrokerSettings({ say }: PageProps) {
   };
   return (
     <form className="settings" onSubmit={save}>
-      <Head title="Settings" sub="Limits and rules that apply to every session opened through the broker." />
+      <Head title="Settings" />
       <Card variant="panel" className="panel block" role="region" aria-labelledby="br-limits">
         <h2 id="br-limits">Session limits</h2>
         <SettingRow

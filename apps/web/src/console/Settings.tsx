@@ -219,14 +219,7 @@ export function Settings({
     >
       {tab === "general" && (
         <>
-          <Head
-            title="General"
-            sub={
-              org
-                ? `The name of ${name}, its icon and where its data is kept.`
-                : "Your personal workspace: its name and icon."
-            }
-          />
+          <Head title="General" />
           <Card variant="panel" className="panel block" role="region" aria-label="General">
             <SettingRow
               title={org && !selfHosted() ? "Organization name" : "Workspace name"}
@@ -317,7 +310,7 @@ export function Settings({
 
       {tab === "sign-in" && (
         <>
-          <Head title="Authentication" sub="Sign-in methods and two-factor authentication (2FA) for this workspace." />
+          <Head title="Authentication" />
           <Card variant="panel" className="panel block" role="region" aria-label="Sign-in methods">
             {fixed && (
               <p className="text-muted-foreground">
@@ -355,7 +348,7 @@ export function Settings({
 
       {tab === "sso" && (
         <>
-          <Head title="Single sign-on (SSO)" sub={FEATURES.sso.about} />
+          <Head title="Single sign-on (SSO)" />
           <Card variant="panel" className="panel block" role="region" aria-label="Single sign-on (SSO)">
             <SettingRow
               title="Identity provider"
@@ -374,7 +367,7 @@ export function Settings({
 
       {tab === "scim" && (
         <>
-          <Head title="SCIM provisioning" sub={FEATURES.scim.about} />
+          <Head title="SCIM provisioning" />
           <Card variant="panel" className="panel block" role="region" aria-label="SCIM provisioning">
             <SettingRow
               title="SCIM"
@@ -393,7 +386,7 @@ export function Settings({
 
       {tab === "audit" && (
         <>
-          <Head title="Audit" sub="Take the audit ledger out of Locksmith, as a file or as a stream." />
+          <Head title="Audit" />
           <Card variant="panel" className="panel block" role="region" aria-label="Audit">
             <SettingRow
               title="Audit file export"
@@ -420,10 +413,7 @@ export function Settings({
 
       {tab === "holds" && (
         <>
-          <Head
-            title="Holds"
-            sub="A hold stops changes, agents or relayed requests until it is lifted. Signing in, reading, export and unlock keep working."
-          />
+          <Head title="Holds" />
           <HoldsCard holds={holds} setHolds={setHolds} canManage={canManage} say={say} />
         </>
       )}

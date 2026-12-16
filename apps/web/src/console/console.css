@@ -219,10 +219,18 @@ a.brand .ls-wordmark { font-size: 1em; }
 .conns .alert { flex-wrap: wrap; font-weight: 500; font-size: 13px; }
 .conns .alert .btn:first-of-type { margin-left: auto; }
 
+/* A filter bar in a page header's tools sits on the actions' row, with no gap of its own under it. */
+.ls-screen-head .ls-filter-bar { margin-bottom: 0; }
+/* A page header's actions stay on the right, also when they wrap under the title on a narrow screen. */
+.ls-screen-head > [data-tour="actions"] { margin-left: auto; }
+/* A header's tools take only their own width, so they sit just before the actions. */
+.ls-screen-head > .ls-head-tools { flex: 0 1 auto; margin-right: 0; }
+
 /* Phone: the page action drops under the heading, and request rows stack. */
 @media (max-width: 860px) {
   :is(.screen-head, .ls-screen-head) { flex-wrap: wrap; align-items: flex-start; }
-  :is(.screen-head, .ls-screen-head) > div { flex-basis: 100%; }
+  /* The title takes its own row; a header's tools and actions share the next one. */
+  :is(.screen-head, .ls-screen-head) > div:not(:empty, .ls-head-tools) { flex-basis: 100%; }
   .req .row { grid-template-columns: minmax(0, 1fr); }
 }
 

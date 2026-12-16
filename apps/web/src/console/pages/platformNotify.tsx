@@ -106,7 +106,7 @@ export function Notifications({ sub, say }: PageProps) {
               <Channels say={say} unread={unread} />
             ) : (
               <>
-                <Head title="Notifications" sub="Where notifications can go. The in-app inbox is always on." />
+                <Head title="Notifications" />
                 <Tabs at="channels" unread={unread} />
                 <Locked feature="channels" />
               </>
@@ -251,10 +251,7 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
 
   return (
     <>
-      <Head
-        title="Notifications"
-        sub="What needs your attention across every product, newest first. Open one to see who else was told."
-      >
+      <Head title="Notifications">
         <Button
           variant="outline"
           type="button"
@@ -322,7 +319,7 @@ function Detail({ id }: { id: string }) {
   if (!x) {
     return (
       <>
-        <Head title="Notification not found" sub="It may have been removed, or the address is wrong." />
+        <Head title="Notification not found" />
         <Empty icon="search">
           <b>No notification with that address.</b> <a href="#/notifications">Back to the inbox</a>.
         </Empty>
@@ -334,7 +331,7 @@ function Detail({ id }: { id: string }) {
   return (
     <>
       <Crumbs trail={[["Notifications", "#/notifications"], [x.title]]} />
-      <Head title={x.title} sub={x.body}>
+      <Head title={x.title}>
         {x.href && (
           <Button asChild>
             <a href={x.href}>{meta.action}</a>
@@ -396,7 +393,7 @@ function Rules({ unread }: { unread: number }) {
   const setWho = (ev: string, who: Who) => setRules((r) => ({ ...r, [ev]: { on: r[ev]?.on ?? [], who } }));
   return (
     <>
-      <Head title="Notifications" sub="Which events are sent where, and to whom. Changes apply as you make them." />
+      <Head title="Notifications" />
       <Tabs at="rules" unread={unread} />
       <div className="table-wrap pf-scroll">
         <Table className="pf-matrix">
@@ -620,7 +617,7 @@ function LiveRules({ unread, say }: { unread: number; say: PageProps["say"] }) {
   const email = state?.channels.email;
   return (
     <>
-      <Head title="Notifications" sub="Which events reach the workspace owners, in the inbox and by email." />
+      <Head title="Notifications" />
       <Tabs at="rules" unread={unread} />
       {error ? (
         <Alert variant="destructive">

@@ -24,12 +24,10 @@ const PLANS: { id: PlanId; who: string }[] = [
 const ORDER: PlanId[] = ["Free", "Team", "Enterprise"];
 
 export function Upgrade({
-  name,
   plan,
   setPlan,
   say,
 }: {
-  name: string;
   plan: PlanId;
   setPlan: (p: PlanId) => void;
   say: (note: string) => void;
@@ -50,7 +48,7 @@ export function Upgrade({
   };
   return (
     <section>
-      <Head title="Upgrade" sub={`${name} is on the ${plan} plan. What the other plans add:`} />
+      <Head title="Upgrade" />
       {seed.live.on && !paid.billing && !changePlan && plan !== "Enterprise" && (
         <Alert className="mb-4">
           <AlertDescription>

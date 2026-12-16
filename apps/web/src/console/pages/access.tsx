@@ -111,14 +111,7 @@ function Machines({ project, say }: PageProps) {
     );
   return (
     <section>
-      <Head
-        title="Machines"
-        sub={
-          live.on
-            ? "CI jobs and workloads that sign in as an agent with their platform's own token. Each reads what its agent's grants allow."
-            : `CI jobs and workloads in ${id} that are not AI agents, and the environments each may read.`
-        }
-      >
+      <Head title="Machines">
         <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add machine

@@ -896,10 +896,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
 
   return (
     <section>
-      <Head
-        title="MCP servers"
-        sub="Remote MCP servers your agents use through the gateway. The gateway signs in with the server's secret, so agents never hold it. Each server's default access decides what agents get, and exceptions cover the rest."
-      >
+      <Head title="MCP servers">
         {admin && (
           <Button type="button" onClick={() => setBrowsing(true)}>
             <Icon name="plus" />
@@ -1079,10 +1076,7 @@ function ToolsTab({
     );
   return (
     <>
-      <Head
-        title="Tools"
-        sub="The tools the gateway saw when an agent listed them. Give each one a risk: a rule that goes by risk covers only reviewed tools. What the server says about a tool is a hint, not a review."
-      />
+      <Head title="Tools" />
       {notices.map((n) => (
         <Alert key={n} className="mb-4">
           <AlertDescription>{n}</AlertDescription>
@@ -1789,10 +1783,7 @@ function RulesTab({
   const sorted = rulesBySubject(rules).flatMap((g) => g.rules);
   return (
     <>
-      <Head
-        title="Access rules"
-        sub="Defaults give every agent the same access to reviewed tools. Exceptions cover the agents, users, groups and projects that need something else."
-      />
+      <Head title="Access rules" />
       <Card className="mb-8">
         <CardHeader>
           <CardTitle>Default access</CardTitle>
@@ -1955,10 +1946,7 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
   };
   return (
     <>
-      <Head
-        title="Check access"
-        sub="Pick an agent to see what it gets on each tool now, and the rule that decided. Nothing is called. Owners and admins check any agent; anyone else, their own agents and their projects' agents."
-      />
+      <Head title="Check access" />
       {agents.length === 0 ? (
         <Empty icon="s_claude">No agents yet. Connect one under Agents first.</Empty>
       ) : (
@@ -2119,7 +2107,7 @@ function SettingsTab({
 
   return (
     <>
-      <Head title="Settings" sub="The server's name, address and how the gateway signs in." />
+      <Head title="Settings" />
       <Item variant="outline" className="mb-6 max-w-2xl">
         <ItemContent>
           <ItemTitle>Turned {server.enabled ? "on" : "off"}</ItemTitle>
@@ -2281,11 +2269,6 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
       <Head
         title={server.display_name}
         icon={<ServerLogo catalogKey={server.catalog_key} icon={server.icon} name={server.display_name} size={28} />}
-        sub={
-          <span className="mono text-xs">
-            /mcp/upstream/{server.slug} → {server.url}
-          </span>
-        }
       >
         <StatusPill server={server} />
         {admin && (
@@ -2351,14 +2334,14 @@ export function McpRequests(props: PageProps) {
   if (Inbox && locked)
     return (
       <section>
-        <Head title="Requests" sub="Requests for a new MCP server or for access to one." />
+        <Head title="Requests" />
         <Locked feature="mcpRequests" />
       </section>
     );
   if (Inbox) return <Inbox {...props} />;
   return (
     <section>
-      <Head title="Requests" sub="Requests for a new MCP server or for access to one." />
+      <Head title="Requests" />
       <Empty icon="token">
         Requests are not part of this build. Ask an owner or admin to connect a server or change its access rules.
       </Empty>

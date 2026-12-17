@@ -3329,6 +3329,7 @@ dependencies = [
  "base64 0.22.1",
  "jsonwebtoken",
  "ls-proxy",
+ "ls-redis",
  "p256",
  "rcgen",
  "reqwest",

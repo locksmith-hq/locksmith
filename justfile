@@ -387,6 +387,14 @@ aws-vend-smoke:
     cargo build -q -p smith-cli --bin smith
     cargo nextest run -p ls-e2e --test aws_smoke --no-capture
 
+# Short-lived MCP credentials end to end on the shared gateway (needs `just up`, `just api` and
+# httpbin.org): two gateways on the stack's Valkey, issue on one and use on the other, the
+# refusals, the per-agent limit, a restart, another deployment's store key, grant removal, block,
+# revoke and expiry (about 2 minutes).
+short-lived-smoke:
+    cargo build -q -p ls-gateway --bin locksmith-gateway
+    cargo nextest run -p ls-e2e --test short_lived --no-capture
+
 # M2 MCP gateway smoke (needs `just up` and `just api`): the upstream MCP fixture, a gateway with an
 # `[[mcp_upstream]]` and `smith mcp bridge github` driven by a scripted MCP client; asserts the tool
 # list (hide absent), a redacted result, deny and hold refused, the ledger events, the Bindings row

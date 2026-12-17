@@ -1,11 +1,11 @@
 //! Console sessions in a store every API instance shares (Redis, Valkey, Upstash).
 //!
-//! - Keys are `ls:{<env>}:<kind>:<hmac>`: `<env>` keeps environments that share one store apart,
-//!   the braces keep one environment's keys in one cluster slot (the scripts touch several), and
-//!   the id is an HMAC of the real identifier under this environment's key, so the store's keys
-//!   name no cookie, OAuth state or user.
+//! - Keys are `ls:{v1}:<kind>:<hmac>`: each environment has a store of its own, the braces keep
+//!   every key in one cluster slot (the scripts touch several), and the id is an HMAC of the real
+//!   identifier under the store's key, so the store's keys name no cookie, OAuth state or user.
+//!   Two deployments that share a store anyway, each with its own key, name different entries.
 //! - Values are sealed (AES-256-GCM) with the key name as associated data: the store's operator,
-//!   a leaked password or another environment sees only ciphertext, and an entry copied under
+//!   a leaked password or another deployment sees only ciphertext, and an entry copied under
 //!   another key fails to open and reads as absent.
 //! - A key is created only with `SET NX` and never changes owner. Changing a live session runs
 //!   one script that first compares the stored value with the one read, so two instances cannot
@@ -38,14 +38,16 @@ pub enum BadSetting {
     Ca,
     /// Not standard base64 of at least 32 bytes.
     Key,
-    /// Not a short lowercase name (`dev`, `prod`).
-    Env,
 }
+
+/// Every key starts with this: the `{v1}` hash tag keeps them in one cluster slot, and names the
+/// key layout.
+const PREFIX: &str = "ls:{v1}:";
 
 /// The shared session store.
 pub struct RedisSessions {
     store: ls_redis::Store,
-    /// `ls:{<env>}:`
+    /// [`PREFIX`].
     prefix: String,
     hmac_key: SecretKey32,
     seal_key: SecretKey32,
@@ -62,14 +64,12 @@ pub struct RedisSessions {
 
 impl RedisSessions {
     /// Ready to connect; the first call opens the connection. `key` (standard base64 of at least
-    /// 32 random bytes) names and seals every entry (one per environment, held only by the API); `env` keeps environments sharing the store
-    /// apart.
+    /// 32 random bytes) names and seals every entry (one per environment, held only by the API).
     pub fn new(
         url: &str,
         ca_pem: Option<&str>,
         mode: ls_redis::Mode,
         key: &SecretString,
-        env: &str,
     ) -> Result<Self, BadSetting> {
         use base64::Engine as _;
         // Decoded, so the length counts key bytes, not characters (32 hex characters are 16 bytes).
@@ -81,21 +81,13 @@ impl RedisSessions {
         if key.len() < MIN_KEY_BYTES {
             return Err(BadSetting::Key);
         }
-        let env_ok = !env.is_empty()
-            && env.len() <= 16
-            && env
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if !env_ok {
-            return Err(BadSetting::Env);
-        }
         let store = ls_redis::Store::new("redis", url, ca_pem, mode).map_err(|e| match e {
             ls_redis::Invalid::Url => BadSetting::Url,
             ls_redis::Invalid::Ca => BadSetting::Ca,
         })?;
         Ok(Self {
             store,
-            prefix: format!("ls:{{{env}}}:"),
+            prefix: PREFIX.to_owned(),
             hmac_key: ls_crypto::kdf::hkdf(&key, "locksmith.console-sessions.hmac.v1"),
             seal_key: ls_crypto::kdf::hkdf(&key, "locksmith.console-sessions.seal.v1"),
             create: Script::new(CREATE_LUA),
@@ -110,7 +102,7 @@ impl RedisSessions {
         })
     }
 
-    /// HMAC of `id` under this environment's key, hex: what the store sees instead of `id`.
+    /// HMAC of `id` under the store's key, hex: what the store sees instead of `id`.
     fn hide(&self, kind: &str, id: &[u8]) -> String {
         let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(self.hmac_key.expose())
             .unwrap_or_else(|_| unreachable!("HMAC accepts every key length"));

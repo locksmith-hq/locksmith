@@ -130,17 +130,16 @@ async fn memory_ends_a_session_at_its_idle_time_and_its_end() {
 }
 
 #[test]
-fn the_shared_store_refuses_a_weak_key_or_a_bad_environment() {
+fn the_shared_store_refuses_a_weak_key() {
     let url = "redis://127.0.0.1:1";
     let key = SecretString::from(KEY);
-    assert!(RedisSessions::new(url, None, ls_redis::Mode::Plain, &key, "dev").is_ok());
+    assert!(RedisSessions::new(url, None, ls_redis::Mode::Plain, &key).is_ok());
     assert_eq!(
         RedisSessions::new(
             url,
             None,
             ls_redis::Mode::Plain,
-            &SecretString::from("short"),
-            "dev"
+            &SecretString::from("short")
         )
         .err(),
         Some(redis_backend::BadSetting::Key)
@@ -151,28 +150,13 @@ fn the_shared_store_refuses_a_weak_key_or_a_bad_environment() {
             url,
             None,
             ls_redis::Mode::Plain,
-            &SecretString::from("0123456789abcdef0123456789abcdef"),
-            "dev"
+            &SecretString::from("0123456789abcdef0123456789abcdef")
         )
         .err(),
         Some(redis_backend::BadSetting::Key)
     );
-    for env in ["", "Prod", "a}b", "dev:", &"x".repeat(17)] {
-        assert_eq!(
-            RedisSessions::new(url, None, ls_redis::Mode::Plain, &key, env).err(),
-            Some(redis_backend::BadSetting::Env),
-            "{env}"
-        );
-    }
     assert_eq!(
-        RedisSessions::new(
-            "redis://store.example",
-            None,
-            ls_redis::Mode::Plain,
-            &key,
-            "dev"
-        )
-        .err(),
+        RedisSessions::new("redis://store.example", None, ls_redis::Mode::Plain, &key).err(),
         Some(redis_backend::BadSetting::Url)
     );
 }
@@ -184,7 +168,6 @@ async fn an_unreachable_store_fails_closed() {
         None,
         ls_redis::Mode::Plain,
         &SecretString::from(KEY),
-        "dev",
     )
     .unwrap();
     let t = now();
@@ -235,8 +218,8 @@ impl Valkey {
         v
     }
 
-    fn sessions(&self, env: &str, key: &str) -> RedisSessions {
-        RedisSessions::new(&self.url(), None, self.mode, &SecretString::from(key), env).unwrap()
+    fn sessions(&self, key: &str) -> RedisSessions {
+        RedisSessions::new(&self.url(), None, self.mode, &SecretString::from(key)).unwrap()
     }
 
     fn url(&self) -> String {
@@ -265,14 +248,14 @@ impl Valkey {
 async fn valkey_keeps_the_contract() {
     for mode in [ls_redis::Mode::Plain, ls_redis::Mode::Cluster] {
         let v = Valkey::start_in(mode).await;
-        contract(&v.sessions("dev", KEY)).await;
+        contract(&v.sessions(KEY)).await;
     }
 }
 
 #[tokio::test]
 async fn valkey_holds_no_readable_id_user_or_payload() {
     let v = Valkey::start().await;
-    let s = v.sessions("dev", KEY);
+    let s = v.sessions(KEY);
     let t = now();
     let id = s.create(U, b"refresh-token-canary", t).await.unwrap();
     s.put_sign_in("state-canary", b"pkce-canary", t)
@@ -282,7 +265,7 @@ async fn valkey_holds_no_readable_id_user_or_payload() {
     assert_eq!(keys.len(), 3, "{keys:?}");
     let mut c = v.conn().await;
     for k in &keys {
-        assert!(k.starts_with("ls:{dev}:"), "{k}");
+        assert!(k.starts_with("ls:{v1}:"), "{k}");
         assert!(!k.contains(id.cookie_value()) && !k.contains("state-canary"));
         assert!(!k.contains(&U.to_string()));
         let kind: String = redis::cmd("TYPE").arg(k).query_async(&mut c).await.unwrap();
@@ -298,23 +281,21 @@ async fn valkey_holds_no_readable_id_user_or_payload() {
 }
 
 #[tokio::test]
-async fn valkey_keeps_environments_apart() {
+async fn valkey_keeps_deployments_with_their_own_keys_apart() {
+    // Each environment has a store of its own; two that share one anyway stay apart by key.
     let v = Valkey::start().await;
-    let (dev, prod) = (v.sessions("dev", KEY), v.sessions("prod", OTHER_KEY));
+    let (dev, prod) = (v.sessions(KEY), v.sessions(OTHER_KEY));
     let t = now();
     let id = dev.create(U, b"x", t).await.unwrap();
     assert!(prod.touch(&id, t).await.unwrap().is_none());
     assert_eq!(prod.end_all(U).await.unwrap(), 0);
     assert!(dev.touch(&id, t).await.unwrap().is_some());
-    // The same key in another environment still names other entries.
-    let same_key = v.sessions("prod", KEY);
-    assert!(same_key.touch(&id, t).await.unwrap().is_none());
 }
 
 #[tokio::test]
 async fn valkey_refuses_an_entry_moved_or_altered() {
     let v = Valkey::start().await;
-    let s = v.sessions("dev", KEY);
+    let s = v.sessions(KEY);
     let t = now();
     let a = s.create(U, b"user-u", t).await.unwrap();
     let b = s.create(V, b"user-v", t).await.unwrap();
@@ -351,7 +332,7 @@ async fn valkey_refuses_an_entry_moved_or_altered() {
 #[tokio::test]
 async fn valkey_fails_safe_when_entries_are_evicted() {
     let v = Valkey::start().await;
-    let s = v.sessions("dev", KEY);
+    let s = v.sessions(KEY);
     let t = now();
     let id = s.create(U, b"x", t).await.unwrap();
     let read = s.touch(&id, t).await.unwrap().unwrap();
@@ -376,7 +357,7 @@ async fn valkey_fails_safe_when_entries_are_evicted() {
 #[tokio::test]
 async fn valkey_caps_the_idle_time_at_the_end() {
     let v = Valkey::start().await;
-    let s = v.sessions("dev", KEY);
+    let s = v.sessions(KEY);
     // Signed in almost a week ago: the key lives only until the end, not another 12 hours.
     let signed_in = now() - ABSOLUTE + Duration::minutes(30);
     let id = s.create(U, b"x", signed_in).await.unwrap();
@@ -398,7 +379,7 @@ async fn valkey_caps_the_idle_time_at_the_end() {
 #[tokio::test]
 async fn valkey_keeps_an_ended_session_dead_when_its_value_is_written_back() {
     let v = Valkey::start().await;
-    let s = v.sessions("dev", KEY);
+    let s = v.sessions(KEY);
     let t = now();
     let mut c = v.conn().await;
     let saved = |id: &SessionId| s.session_key(&s.session_member(id));
@@ -444,7 +425,7 @@ async fn valkey_keeps_an_ended_session_dead_when_its_value_is_written_back() {
 #[tokio::test]
 async fn valkey_keeps_no_mark_for_an_id_that_was_never_a_session() {
     let v = Valkey::start().await;
-    let s = v.sessions("dev", KEY);
+    let s = v.sessions(KEY);
     for _ in 0..5 {
         s.end(&SessionId::new().unwrap()).await.unwrap();
     }

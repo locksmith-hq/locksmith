@@ -422,12 +422,10 @@ where
                 s.ca_pem.as_deref(),
                 s.mode,
                 &s.key,
-                &s.environment,
             ) {
                 Ok(r) => {
                     tracing::info!(
                         store = %ls_redis::host(s.url.expose_secret()),
-                        environment = %s.environment,
                         mode = ?s.mode,
                         "console sessions and 2FA codes are kept in the shared Redis store"
                     );

@@ -120,7 +120,6 @@ async fn shared_world_in(mode: ls_redis::Mode) -> (World, Arc<Outbox>, Valkey) {
             None,
             mode,
             &SecretString::from("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
-            "test",
         )
         .unwrap(),
     );

@@ -656,8 +656,6 @@ pub struct RedisConfig {
     pub ca_pem: Option<String>,
     /// [`ENV_REDIS_CLUSTER`].
     pub mode: ls_redis::Mode,
-    /// `LOCKSMITH_ENVIRONMENT` (default `development`): keeps environments sharing a store apart.
-    pub environment: String,
 }
 
 /// [`ENV_REDIS_URL`] and what goes with it, or none.
@@ -695,8 +693,6 @@ fn redis_from(get: &impl Fn(&str) -> Option<String>) -> Result<Option<RedisConfi
         key: SecretString::from(key),
         ca_pem,
         mode,
-        environment: value(ls_service::telemetry::ENVIRONMENT_ENV)
-            .unwrap_or_else(|| "development".to_owned()),
     }))
 }
 
@@ -1188,9 +1184,7 @@ mod tests {
             ENV_REDIS_KEY,
             "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
         ));
-        v.push(("LOCKSMITH_ENVIRONMENT", "prod"));
         let store = redis(&v).unwrap();
-        assert_eq!(store.environment, "prod");
         assert_eq!(store.mode, ls_redis::Mode::Plain, "one server by default");
         let mut cluster = v.clone();
         cluster.push((ENV_REDIS_CLUSTER, "true"));

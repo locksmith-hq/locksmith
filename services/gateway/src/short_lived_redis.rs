@@ -53,8 +53,10 @@ pub use ls_redis::OP_TIMEOUT;
 
 /// Shortest key accepted for [`ENV_KEY`].
 const MIN_KEY_BYTES: usize = 32;
-/// Every key starts with this; the `{v1}` hash tag keeps them in one cluster slot.
-const PREFIX: &str = "locksmith:slc:{v1}:";
+/// Every key starts with this (`v1`: the key layout). Each key's hash tag (`{...}`) is its own
+/// entry or its agent, so a cluster spreads them over its slots, and an agent's keys, which one
+/// script changes together, share one.
+const PREFIX: &str = "locksmith:slc:v1:";
 /// Layout version of an entry's value.
 const VALUE_VERSION: u8 = 1;
 /// version, credential, agent, org, secret, issued (ms), expires (ns).
@@ -218,15 +220,15 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn entry_key(id: &str) -> String {
-    format!("{PREFIX}c:{id}")
+    format!("{PREFIX}c:{{{id}}}")
 }
 
 fn agent_key(agent: Uuid) -> String {
-    format!("{PREFIX}a:{agent}")
+    format!("{PREFIX}a:{{{agent}}}")
 }
 
 fn revoked_key(agent: Uuid) -> String {
-    format!("{PREFIX}r:{agent}")
+    format!("{PREFIX}r:{{{agent}}}")
 }
 
 fn millis(t: OffsetDateTime) -> i64 {
@@ -265,39 +267,30 @@ fn decode(b: &[u8; BODY_LEN]) -> Option<(Scope, i64)> {
     ))
 }
 
-/// KEYS: the agent's set, the entry. ARGV: now (ms), expiry (ms), limit, entry id, sealed value.
-/// Returns 1 stored, 0 over the limit, -1 already expired.
+/// KEYS: the agent's set. ARGV: now (ms), expiry (ms), limit, entry id. Takes one of the agent's
+/// slots: returns 1 taken (the caller then stores the entry), 0 over the limit, -1 already
+/// expired. The entry is another cluster slot, so it is stored after, never before: a slot taken
+/// for an entry that failed to store only counts against the limit until it expires.
 const INSERT_LUA: &str = r"
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
 if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then return 0 end
 local ttl = tonumber(ARGV[2]) - tonumber(ARGV[1])
 if ttl <= 0 then return -1 end
-redis.call('SET', KEYS[2], ARGV[5], 'PX', ttl)
 redis.call('ZADD', KEYS[1], ARGV[2], ARGV[4])
 if redis.call('PTTL', KEYS[1]) < ttl then redis.call('PEXPIRE', KEYS[1], ttl) end
 return 1
 ";
 
-/// Times `drop_agent` reads the agent's set again when new credentials keep changing it.
-const DROP_TRIES: usize = 3;
-
-/// KEYS: the agent's set, its revocation mark, then each entry (every key declared, as a cluster
-/// asks). ARGV: now (ms), mark lifetime (ms), then the entry ids, in the same order. Deletes every
-/// entry of the agent, marks it revoked and returns how many were live; -1 when the set is no
-/// longer those ids (a credential issued in between), and nothing changed.
+/// KEYS: the agent's set, its revocation mark. ARGV: now (ms), mark lifetime (ms). Marks the agent
+/// revoked and empties its set; returns how many entries were live, then every entry id. The
+/// entries are in other cluster slots: the caller deletes them after, and until then the mark
+/// already refuses them.
 const DROP_LUA: &str = r"
-local n = #ARGV - 2
-if redis.call('ZCARD', KEYS[1]) ~= n then return -1 end
-for i = 1, n do
-  if not redis.call('ZSCORE', KEYS[1], ARGV[i + 2]) then return -1 end
-end
 local live = redis.call('ZCOUNT', KEYS[1], '(' .. ARGV[1], '+inf')
-for i = 1, n do
-  redis.call('DEL', KEYS[i + 2])
-end
-redis.call('DEL', KEYS[1])
+local ids = redis.call('ZRANGE', KEYS[1], 0, -1)
 redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
-return live
+redis.call('DEL', KEYS[1])
+return {live, ids}
 ";
 
 #[async_trait::async_trait]
@@ -334,17 +327,25 @@ impl TokenBackend for RedisTokens {
         let value = self.seal(&id, &encode(&scope, now));
         let (agent, entry) = (agent_key(scope.agent_id), entry_key(&id));
         let (now_ms, exp_ms) = (millis(now), millis(scope.expires_at));
+        let ttl_ms = exp_ms - now_ms;
         let stored: i64 = self
             .run(|mut c| {
                 let mut inv = self.insert.prepare_invoke();
-                inv.key(&agent)
-                    .key(&entry)
-                    .arg(now_ms)
-                    .arg(exp_ms)
-                    .arg(max)
-                    .arg(&id)
-                    .arg(value.as_slice());
-                async move { inv.invoke_async(&mut c).await }
+                inv.key(&agent).arg(now_ms).arg(exp_ms).arg(max).arg(&id);
+                let (entry, value) = (entry.clone(), value.clone());
+                async move {
+                    let taken: i64 = inv.invoke_async(&mut c).await?;
+                    if taken == 1 {
+                        redis::cmd("SET")
+                            .arg(&entry)
+                            .arg(value.as_slice())
+                            .arg("PX")
+                            .arg(ttl_ms)
+                            .query_async::<()>(&mut c)
+                            .await?;
+                    }
+                    Ok(taken)
+                }
             })
             .await?;
         match stored {
@@ -401,40 +402,26 @@ impl TokenBackend for RedisTokens {
     async fn drop_agent(&self, agent_id: Uuid, now: OffsetDateTime) -> Result<usize, StoreError> {
         let (agent, mark) = (agent_key(agent_id), revoked_key(agent_id));
         let now_ms = millis(now);
-        let live: i64 = self
-            .run(|mut c| {
-                let (agent, mark) = (agent.clone(), mark.clone());
-                async move {
-                    // Read the set, then drop exactly those entries; a credential issued in
-                    // between changes the set and the script refuses, so read it again.
-                    for _ in 0..DROP_TRIES {
-                        let ids: Vec<String> = redis::cmd("ZRANGE")
-                            .arg(&agent)
-                            .arg(0)
-                            .arg(-1)
-                            .query_async(&mut c)
-                            .await?;
-                        let mut inv = self.drop_agent.prepare_invoke();
-                        inv.key(&agent).key(&mark);
-                        for id in &ids {
-                            inv.key(entry_key(id));
-                        }
-                        inv.arg(now_ms).arg(REVOKED_MARK_MS);
-                        for id in &ids {
-                            inv.arg(id);
-                        }
-                        let live: i64 = inv.invoke_async(&mut c).await?;
-                        if live >= 0 {
-                            return Ok(live);
-                        }
-                    }
-                    Ok(-1)
+        self.run(|mut c| {
+            let mut inv = self.drop_agent.prepare_invoke();
+            inv.key(&agent).key(&mark).arg(now_ms).arg(REVOKED_MARK_MS);
+            async move {
+                // The mark first (it refuses every entry issued until now), then the entries.
+                let (live, ids): (usize, Vec<String>) = inv.invoke_async(&mut c).await?;
+                for id in &ids {
+                    redis::cmd("DEL")
+                        .arg(entry_key(id))
+                        .query_async::<i64>(&mut c)
+                        .await?;
                 }
-            })
-            .await?;
-        usize::try_from(live).map_err(|_| StoreError::Unavailable)
+                Ok(live)
+            }
+        })
+        .await
     }
 
+    /// Tests and diagnostics only: exact on one server, a share of the entries on a cluster with
+    /// several shards (`SCAN` walks one node). No request path calls it.
     async fn live(&self, _now: OffsetDateTime) -> Result<usize, StoreError> {
         // Entries leave the store at their expiry (`PX`): every key left is live.
         let pattern = format!("{PREFIX}c:*");
@@ -450,8 +437,7 @@ impl TokenBackend for RedisTokens {
                         .arg(&pattern)
                         .arg("COUNT")
                         .arg(500);
-                    // In a cluster, SCAN walks one node: the one that holds the `{v1}` slot.
-                    let (next, keys): (u64, Vec<String>) = c.query_at(&pattern, &scan).await?;
+                    let (next, keys): (u64, Vec<String>) = scan.query_async(&mut c).await?;
                     n += keys.len();
                     if next == 0 {
                         return Ok(n);

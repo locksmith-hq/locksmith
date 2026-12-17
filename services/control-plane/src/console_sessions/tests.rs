@@ -245,6 +245,36 @@ impl Valkey {
 }
 
 #[tokio::test]
+async fn a_cluster_spreads_sessions_and_keeps_each_ones_keys_together() {
+    let v = Valkey::start_in(ls_redis::Mode::Cluster).await;
+    let s = v.sessions(KEY);
+    let mut c = v.conn().await;
+    let mut slot = async |k: &str| -> u16 {
+        redis::cmd("CLUSTER")
+            .arg("KEYSLOT")
+            .arg(k)
+            .query_async(&mut c)
+            .await
+            .unwrap()
+    };
+    let mut slots = std::collections::HashSet::new();
+    for _ in 0..8 {
+        let m = s.session_member(&SessionId::new().unwrap());
+        let here = slot(&s.session_key(&m)).await;
+        assert_eq!(
+            here,
+            slot(&s.revoked_key(&m)).await,
+            "a session and its mark"
+        );
+        slots.insert(here);
+    }
+    assert!(
+        slots.len() > 1,
+        "sessions are spread over slots, not one hot slot"
+    );
+}
+
+#[tokio::test]
 async fn valkey_keeps_the_contract() {
     for mode in [ls_redis::Mode::Plain, ls_redis::Mode::Cluster] {
         let v = Valkey::start_in(mode).await;
@@ -265,7 +295,7 @@ async fn valkey_holds_no_readable_id_user_or_payload() {
     assert_eq!(keys.len(), 3, "{keys:?}");
     let mut c = v.conn().await;
     for k in &keys {
-        assert!(k.starts_with("ls:{v1}:"), "{k}");
+        assert!(k.starts_with("ls:v1:"), "{k}");
         assert!(!k.contains(id.cookie_value()) && !k.contains("state-canary"));
         assert!(!k.contains(&U.to_string()));
         let kind: String = redis::cmd("TYPE").arg(k).query_async(&mut c).await.unwrap();

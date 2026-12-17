@@ -29,10 +29,9 @@ pub use redis;
 use redis::aio::{ConnectionLike, MultiplexedConnection};
 use redis::cluster::ClusterClientBuilder;
 use redis::cluster_async::ClusterConnection;
-use redis::cluster_routing::{Route, RoutingInfo, SingleNodeRoutingInfo, SlotAddr};
 use redis::{
-    AsyncConnectionConfig, Cmd, ConnectionAddr, FromRedisValue, IntoConnectionInfo, Pipeline,
-    RedisConnectionInfo, RedisFuture, RedisResult, Value,
+    AsyncConnectionConfig, Cmd, ConnectionAddr, IntoConnectionInfo, Pipeline, RedisConnectionInfo,
+    RedisFuture, RedisResult, Value,
 };
 use tokio::sync::Mutex;
 use url::Url;
@@ -314,27 +313,6 @@ impl ConnectionLike for Conn {
         match self {
             Self::Plain(c) => c.get_db(),
             Self::Cluster(c) => c.get_db(),
-        }
-    }
-}
-
-impl Conn {
-    /// Runs `cmd` on the server that holds `key`'s slot. For a command with no key to route by,
-    /// such as `SCAN` over one hash tag, which a cluster client would send to any node.
-    pub async fn query_at<T: FromRedisValue>(&mut self, key: &str, cmd: &Cmd) -> RedisResult<T> {
-        match self {
-            Self::Plain(c) => cmd.query_async(c).await,
-            Self::Cluster(c) => {
-                let slot: u16 = redis::cmd("CLUSTER")
-                    .arg("KEYSLOT")
-                    .arg(key)
-                    .query_async(c)
-                    .await?;
-                let route = Route::new(slot, SlotAddr::Master);
-                let routing = RoutingInfo::SingleNode(SingleNodeRoutingInfo::SpecificNode(route));
-                let v = c.route_command(cmd.clone(), routing).await?;
-                Ok(T::from_redis_value(v)?)
-            }
         }
     }
 }

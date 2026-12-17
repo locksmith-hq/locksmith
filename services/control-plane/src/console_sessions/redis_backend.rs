@@ -1,9 +1,13 @@
 //! Console sessions in a store every API instance shares (Redis, Valkey, Upstash).
 //!
-//! - Keys are `ls:{v1}:<kind>:<hmac>`: each environment has a store of its own, the braces keep
-//!   every key in one cluster slot (the scripts touch several), and the id is an HMAC of the real
-//!   identifier under the store's key, so the store's keys name no cookie, OAuth state or user.
-//!   Two deployments that share a store anyway, each with its own key, name different entries.
+//! - Keys are `ls:v1:<kind>:...` with HMACs of the real identifiers under the store's key, so the
+//!   store's keys name no cookie, OAuth state or user. Each environment has a store of its own;
+//!   two deployments that share one anyway, each with its own key, name different entries.
+//! - Each key's hash tag (`{...}`) is the thing it belongs to: a session (with its revocation
+//!   mark) or a user (their session set and 2FA keys). A cluster spreads them over its slots, and
+//!   every script touches one tag only. Steps that span tags (a new session, a rotation, signing
+//!   out everywhere) run in an order that fails closed: a session is in its user's set before it
+//!   exists, and an old session is ended before its replacement is made.
 //! - Values are sealed (AES-256-GCM) with the key name as associated data: the store's operator,
 //!   a leaked password or another deployment sees only ciphertext, and an entry copied under
 //!   another key fails to open and reads as absent.
@@ -40,9 +44,8 @@ pub enum BadSetting {
     Key,
 }
 
-/// Every key starts with this: the `{v1}` hash tag keeps them in one cluster slot, and names the
-/// key layout.
-const PREFIX: &str = "ls:{v1}:";
+/// Every key starts with this (`v1`: the key layout). No hash tag here: each key carries its own.
+const PREFIX: &str = "ls:v1:";
 
 /// The shared session store.
 pub struct RedisSessions {
@@ -51,11 +54,11 @@ pub struct RedisSessions {
     prefix: String,
     hmac_key: SecretKey32,
     seal_key: SecretKey32,
-    create: Script,
+    user_add: Script,
     touch: Script,
-    swap: Script,
+    update: Script,
+    retire: Script,
     end: Script,
-    end_all: Script,
     code_state: Script,
     code_issue: Script,
     code_try: Script,
@@ -90,11 +93,11 @@ impl RedisSessions {
             prefix: PREFIX.to_owned(),
             hmac_key: ls_crypto::kdf::hkdf(&key, "locksmith.console-sessions.hmac.v1"),
             seal_key: ls_crypto::kdf::hkdf(&key, "locksmith.console-sessions.seal.v1"),
-            create: Script::new(CREATE_LUA),
+            user_add: Script::new(USER_ADD_LUA),
             touch: Script::new(TOUCH_LUA),
-            swap: Script::new(SWAP_LUA),
+            update: Script::new(UPDATE_LUA),
+            retire: Script::new(RETIRE_LUA),
             end: Script::new(END_LUA),
-            end_all: Script::new(END_ALL_LUA),
             code_state: Script::new(&format!("{CODE_WAIT_LUA}{CODE_STATE_LUA}")),
             code_issue: Script::new(&format!("{CODE_WAIT_LUA}{CODE_ISSUE_LUA}")),
             code_try: Script::new(CODE_TRY_LUA),
@@ -116,21 +119,23 @@ impl RedisSessions {
         self.hide("sess", id.cookie_value().as_bytes())
     }
 
+    /// Tagged by the session: its revocation mark shares the slot.
     pub(super) fn session_key(&self, member: &str) -> String {
-        format!("{}sess:{member}", self.prefix)
+        format!("{}sess:{{{member}}}", self.prefix)
     }
 
     /// The mark left by a session ended early: a value written back under its key stays dead.
-    fn revoked_key(&self, member: &str) -> String {
-        format!("{}revoked:{member}", self.prefix)
+    pub(super) fn revoked_key(&self, member: &str) -> String {
+        format!("{}revoked:{{{member}}}", self.prefix)
+    }
+
+    /// The hash tag of a user's keys: their session set and their 2FA keys.
+    fn user_tag(&self, user_id: Uuid) -> String {
+        self.hide("user", user_id.as_bytes())
     }
 
     fn user_key(&self, user_id: Uuid) -> String {
-        format!(
-            "{}user-sess:{}",
-            self.prefix,
-            self.hide("user", user_id.as_bytes())
-        )
+        format!("{}user-sess:{{{}}}", self.prefix, self.user_tag(user_id))
     }
 
     fn sign_in_key(&self, state: &str) -> String {
@@ -197,29 +202,64 @@ impl RedisSessions {
             return Ok(false);
         }
         let old_member = self.session_member(id);
-        let new_member = new_id.map_or_else(|| old_member.clone(), |n| self.session_member(n));
-        let (old_key, new_key) = (self.session_key(&old_member), self.session_key(&new_member));
+        let (old_key, revoked) = (self.session_key(&old_member), self.revoked_key(&old_member));
+        let Some(new_id) = new_id else {
+            let value = self.seal_session(&old_key, old.user_id, payload, millis(old.ends_at))?;
+            let done: i64 = self
+                .store
+                .run(|mut c| {
+                    let mut inv = self.update.prepare_invoke();
+                    inv.key(&old_key)
+                        .key(&revoked)
+                        .arg(old.stamp.as_slice())
+                        .arg(value.as_slice())
+                        .arg(ttl_ms);
+                    async move { inv.invoke_async(&mut c).await }
+                })
+                .await?;
+            return Ok(done == 1);
+        };
+        let new_member = self.session_member(new_id);
+        let new_key = self.session_key(&new_member);
         let value = self.seal_session(&new_key, old.user_id, payload, millis(old.ends_at))?;
         let user_key = self.user_key(old.user_id);
-        let revoked = self.revoked_key(&old_member);
-        let done: i64 = self
-            .store
+        self.store
             .run(|mut c| {
-                let mut inv = self.swap.prepare_invoke();
-                inv.key(&old_key)
-                    .key(&new_key)
-                    .key(&user_key)
+                let mut retire = self.retire.prepare_invoke();
+                retire
+                    .key(&old_key)
                     .key(&revoked)
                     .arg(old.stamp.as_slice())
-                    .arg(value.as_slice())
-                    .arg(ttl_ms)
-                    .arg(&old_member)
-                    .arg(&new_member)
                     .arg(millis_of(ABSOLUTE));
-                async move { inv.invoke_async(&mut c).await }
+                let mut add = self.user_add.prepare_invoke();
+                add.key(&user_key).arg(&new_member).arg(millis_of(ABSOLUTE));
+                let (new_key, value, user_key) = (new_key.clone(), value.clone(), user_key.clone());
+                let old_member = old_member.clone();
+                async move {
+                    // The old id ends first; a failure after it means signing in again, never
+                    // two live sessions.
+                    if retire.invoke_async::<i64>(&mut c).await? != 1 {
+                        return Ok(false);
+                    }
+                    add.invoke_async::<()>(&mut c).await?;
+                    let made: Option<String> = redis::cmd("SET")
+                        .arg(&new_key)
+                        .arg(value.as_slice())
+                        .arg("NX")
+                        .arg("PX")
+                        .arg(ttl_ms)
+                        .query_async(&mut c)
+                        .await?;
+                    // Tidying the set: a member left behind ends nothing.
+                    let _ = redis::cmd("SREM")
+                        .arg(&user_key)
+                        .arg(&old_member)
+                        .query_async::<i64>(&mut c)
+                        .await;
+                    Ok(made.is_some())
+                }
             })
-            .await?;
-        Ok(done == 1)
+            .await
     }
 }
 
@@ -257,14 +297,11 @@ impl RedisSessions {
         let mut who = user_id.as_bytes().to_vec();
         who.extend_from_slice(sign_in);
         let code = self.hide("code", &who);
+        let user = self.user_tag(user_id);
         [
-            format!("{}code:{code}", self.prefix),
-            format!("{}code-tries:{code}", self.prefix),
-            format!(
-                "{}code-sent:{}",
-                self.prefix,
-                self.hide("code-sent", user_id.as_bytes())
-            ),
+            format!("{}code:{{{user}}}:{code}", self.prefix),
+            format!("{}code-tries:{{{user}}}:{code}", self.prefix),
+            format!("{}code-sent:{{{user}}}", self.prefix),
             // A send's member starts with its sign-in, so the resend wait is per sign-in.
             format!("{}:", self.hide("code-sign-in", sign_in)),
         ]
@@ -523,12 +560,11 @@ end
 return 0
 ";
 
-/// KEYS: the session, the user's set. ARGV: value, TTL (ms), member, set TTL (ms).
-/// Returns 1 stored, 0 the key was taken.
-const CREATE_LUA: &str = r"
-if not redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then return 0 end
-redis.call('SADD', KEYS[2], ARGV[3])
-if redis.call('PTTL', KEYS[2]) < tonumber(ARGV[4]) then redis.call('PEXPIRE', KEYS[2], ARGV[4]) end
+/// KEYS: the user's set. ARGV: a session's member, the set's TTL (ms). Adds the member before
+/// the session is stored, so no session exists outside its user's set.
+const USER_ADD_LUA: &str = r"
+redis.call('SADD', KEYS[1], ARGV[1])
+if redis.call('PTTL', KEYS[1]) < tonumber(ARGV[2]) then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
 return 1
 ";
 
@@ -546,56 +582,35 @@ redis.call('PEXPIRE', KEYS[1], ttl)
 return v
 ";
 
-/// KEYS: the old session, the new one (the same key to update in place), the user's set, the
-/// old session's revocation mark. ARGV: the value read, the new value, TTL (ms), old member, new
-/// member, set TTL (ms, also the mark's). Returns 1 done, 0 the session changed or ended, or the
-/// new key was taken.
-const SWAP_LUA: &str = r"
-if redis.call('EXISTS', KEYS[4]) == 1 then return 0 end
+/// KEYS: the session, its revocation mark. ARGV: the value read, the new value, TTL (ms).
+/// Returns 1 replaced, 0 the session changed or ended.
+const UPDATE_LUA: &str = r"
+if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
-if KEYS[1] == KEYS[2] then
-  redis.call('SET', KEYS[1], ARGV[2], 'XX', 'PX', ARGV[3])
-  return 1
-end
-if not redis.call('SET', KEYS[2], ARGV[2], 'NX', 'PX', ARGV[3]) then return 0 end
+redis.call('SET', KEYS[1], ARGV[2], 'XX', 'PX', ARGV[3])
+return 1
+";
+
+/// KEYS: the session, its revocation mark. ARGV: the value read, the mark's TTL (ms). Ends the
+/// session for a rotation if it is still the one read: returns 1 ended, 0 it changed or ended.
+const RETIRE_LUA: &str = r"
+if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 redis.call('DEL', KEYS[1])
-redis.call('SET', KEYS[4], '1', 'NX', 'PX', ARGV[6])
-redis.call('SREM', KEYS[3], ARGV[4])
-redis.call('SADD', KEYS[3], ARGV[5])
-if redis.call('PTTL', KEYS[3]) < tonumber(ARGV[6]) then redis.call('PEXPIRE', KEYS[3], ARGV[6]) end
+redis.call('SET', KEYS[2], '1', 'NX', 'PX', ARGV[2])
 return 1
 ";
 
 /// KEYS: the session, its revocation mark. ARGV: the mark's TTL (ms). Ends the session; marks it
-/// only if there was one, so made-up ids leave nothing behind.
+/// only if there was one, so made-up ids leave nothing behind. Returns 1 ended, 0 none.
 const END_LUA: &str = r"
-if redis.call('DEL', KEYS[1]) == 1 then redis.call('SET', KEYS[2], '1', 'NX', 'PX', ARGV[1]) end
-return 1
+local n = redis.call('DEL', KEYS[1])
+if n == 1 then redis.call('SET', KEYS[2], '1', 'NX', 'PX', ARGV[1]) end
+return n
 ";
 
-/// Times `end_all` reads the user's set again when sign-ins keep changing it, before it fails.
+/// Times `end_all` reads the user's set again when sign-ins keep adding to it.
 const END_ALL_TRIES: usize = 3;
-
-/// KEYS: the user's set, then each member's session and each member's revocation mark (every key
-/// declared, as a cluster asks). ARGV: the mark's TTL (ms), then the members, in the same order.
-/// Ends every session in the set and returns how many were live; -1 when the set is no longer
-/// those members (a sign-in in between), and nothing changed.
-const END_ALL_LUA: &str = r"
-local n = #ARGV - 1
-if redis.call('SCARD', KEYS[1]) ~= n then return -1 end
-for i = 1, n do
-  if redis.call('SISMEMBER', KEYS[1], ARGV[i + 1]) == 0 then return -1 end
-end
-local live = 0
-for i = 1, n do
-  if redis.call('DEL', KEYS[i + 1]) == 1 then
-    live = live + 1
-    redis.call('SET', KEYS[n + i + 1], '1', 'NX', 'PX', ARGV[1])
-  end
-end
-redis.call('DEL', KEYS[1])
-return live
-";
 
 #[async_trait::async_trait]
 impl SessionStore for RedisSessions {
@@ -612,25 +627,30 @@ impl SessionStore for RedisSessions {
         let value = self.seal_session(&key, user_id, payload, millis(ends_at))?;
         let user_key = self.user_key(user_id);
         let ttl_ms = millis_of(ttl(now, ends_at));
-        let stored: i64 = self
+        let stored: bool = self
             .store
             .run(|mut c| {
-                let mut inv = self.create.prepare_invoke();
-                inv.key(&key)
-                    .key(&user_key)
-                    .arg(value.as_slice())
-                    .arg(ttl_ms)
-                    .arg(&member)
-                    .arg(millis_of(ABSOLUTE));
-                async move { inv.invoke_async(&mut c).await }
+                let mut add = self.user_add.prepare_invoke();
+                add.key(&user_key).arg(&member).arg(millis_of(ABSOLUTE));
+                let (key, value) = (key.clone(), value.clone());
+                async move {
+                    // Into the user's set first: a session never exists outside it, or signing
+                    // out everywhere would miss it. A member left by a failed store ends nothing.
+                    add.invoke_async::<()>(&mut c).await?;
+                    let made: Option<String> = redis::cmd("SET")
+                        .arg(&key)
+                        .arg(value.as_slice())
+                        .arg("NX")
+                        .arg("PX")
+                        .arg(ttl_ms)
+                        .query_async(&mut c)
+                        .await?;
+                    Ok(made.is_some())
+                }
             })
             .await?;
         // 256 random bits never collide; a taken key means something is wrong: refuse.
-        if stored == 1 {
-            Ok(id)
-        } else {
-            Err(Unavailable)
-        }
+        if stored { Ok(id) } else { Err(Unavailable) }
     }
 
     async fn touch(
@@ -700,40 +720,38 @@ impl SessionStore for RedisSessions {
 
     async fn end_all(&self, user_id: Uuid) -> Result<usize, Unavailable> {
         let user_key = self.user_key(user_id);
-        let live: i64 = self
-            .store
+        self.store
             .run(|mut c| {
                 let user_key = user_key.clone();
                 async move {
-                    // Read the set, then end exactly those sessions; a sign-in in between changes
-                    // the set and the script refuses, so read it again.
+                    // Each session is its own slot: end them one by one, then take exactly those
+                    // members out of the set. A sign-in meanwhile adds a member, read next time.
+                    let mut ended = 0;
                     for _ in 0..END_ALL_TRIES {
                         let members: Vec<String> = redis::cmd("SMEMBERS")
                             .arg(&user_key)
                             .query_async(&mut c)
                             .await?;
-                        let mut inv = self.end_all.prepare_invoke();
-                        inv.key(&user_key);
-                        for m in &members {
-                            inv.key(self.session_key(m));
+                        if members.is_empty() {
+                            break;
                         }
                         for m in &members {
-                            inv.key(self.revoked_key(m));
+                            let mut inv = self.end.prepare_invoke();
+                            inv.key(self.session_key(m))
+                                .key(self.revoked_key(m))
+                                .arg(millis_of(ABSOLUTE));
+                            ended += inv.invoke_async::<usize>(&mut c).await?;
                         }
-                        inv.arg(millis_of(ABSOLUTE));
-                        for m in &members {
-                            inv.arg(m);
-                        }
-                        let live: i64 = inv.invoke_async(&mut c).await?;
-                        if live >= 0 {
-                            return Ok(live);
-                        }
+                        redis::cmd("SREM")
+                            .arg(&user_key)
+                            .arg(&members)
+                            .query_async::<i64>(&mut c)
+                            .await?;
                     }
-                    Ok(-1)
+                    Ok(ended)
                 }
             })
-            .await?;
-        usize::try_from(live).map_err(|_| Unavailable)
+            .await
     }
 
     async fn put_sign_in(

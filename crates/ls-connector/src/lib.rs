@@ -248,6 +248,20 @@ pub fn parse_endpoint(raw: &str) -> Result<String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
+/// The hex SHA-256 of a request body, for `x-amz-content-sha256`. The cloud API sits behind
+/// CloudFront, which signs each request to its Lambda origin and needs the client to state the
+/// body's hash on a POST; a self-hosted API ignores the header.
+pub(crate) fn body_sha256(body: &[u8]) -> String {
+    use sha2::Digest as _;
+    use std::fmt::Write as _;
+    sha2::Sha256::digest(body)
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}
+
 fn client() -> Result<reqwest::blocking::Client> {
     let err = || fail("cannot build the HTTP client");
     ls_http::blocking_builder()
@@ -399,6 +413,7 @@ pub fn login(
     let resp = client()?
         .post(format!("{control_plane}/v1/agent-tokens"))
         .header("content-type", "application/json")
+        .header("x-amz-content-sha256", body_sha256(&req))
         .body(std::mem::take(&mut *req))
         .send()
         .map_err(|e| transport(&e))?;
@@ -832,6 +847,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_body_hash_is_the_hex_sha256_cloudfront_checks() {
+        assert_eq!(
+            body_sha256(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            body_sha256(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 
     #[test]
     fn endpoint_rules() {

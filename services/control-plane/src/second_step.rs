@@ -300,14 +300,7 @@ pub async fn issue(
         // The store checks the wait and stores the code in one script: two clicks cannot both pass.
         let id = Uuid::now_v7();
         let stored = codes
-            .issue_code(
-                user_id,
-                key.bytes(),
-                id,
-                &hashed,
-                RULES,
-                OffsetDateTime::now_utc(),
-            )
+            .issue_code(user_id, key.bytes(), id, &hashed, RULES)
             .await
             .map_err(unavailable)?;
         let state = state_shared(db, codes, personal_org, user_id, key).await?;
@@ -511,13 +504,9 @@ async fn check_shared(
             Checked::UsedUp
         });
     }
-    if !codes
-        .spend_code(user_id, key.bytes(), &t)
-        .await
-        .map_err(unavailable)?
-    {
-        return Ok(Checked::NoLiveCode);
-    }
+    // Proven first, then the code spent: the two stores share no transaction, and a failure in
+    // between must not leave a right code spent and the sign-in unproven. Proving is an upsert, so
+    // two right entries at once prove the same sign-in.
     let life = key.proven_life();
     db.with_org(personal_org, move |c| {
         Box::pin(
@@ -525,6 +514,11 @@ async fn check_shared(
         )
     })
     .await?;
+    // Spent by another entry meanwhile: the code has stopped working either way.
+    codes
+        .spend_code(user_id, key.bytes(), &t)
+        .await
+        .map_err(unavailable)?;
     Ok(Checked::Proven)
 }
 

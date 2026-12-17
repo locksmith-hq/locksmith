@@ -283,7 +283,6 @@ impl RedisSessions {
         user_id: Uuid,
         sign_in: &[u8],
         rules: CodeRules,
-        now: OffsetDateTime,
         extra: &[Vec<u8>],
     ) -> Result<(i64, i64), Unavailable> {
         let [code, tries, sent, prefix] = self.code_keys(user_id, sign_in);
@@ -293,7 +292,6 @@ impl RedisSessions {
                 inv.key(&code)
                     .key(&tries)
                     .key(&sent)
-                    .arg(millis(now))
                     .arg(&prefix)
                     .arg(millis_of(rules.resend_after))
                     .arg(rules.max_per_hour)
@@ -316,7 +314,7 @@ impl RedisSessions {
         now: OffsetDateTime,
     ) -> Result<CodeWait, Unavailable> {
         let (wait, ttl) = self
-            .code_wait(&self.code_state, user_id, sign_in, rules, now, &[])
+            .code_wait(&self.code_state, user_id, sign_in, rules, &[])
             .await?;
         Ok(CodeWait {
             send_after: at(wait),
@@ -333,7 +331,6 @@ impl RedisSessions {
         id: Uuid,
         phc: &str,
         rules: CodeRules,
-        now: OffsetDateTime,
     ) -> Result<bool, Unavailable> {
         let [code, ..] = self.code_keys(user_id, sign_in);
         let mut plain = zeroize::Zeroizing::new(id.as_bytes().to_vec());
@@ -353,7 +350,7 @@ impl RedisSessions {
             member.into_bytes(),
         ];
         let (stored, _) = self
-            .code_wait(&self.code_issue, user_id, sign_in, rules, now, &extra)
+            .code_wait(&self.code_issue, user_id, sign_in, rules, &extra)
             .await?;
         Ok(stored == 1)
     }
@@ -474,39 +471,42 @@ fn millis_of(d: std::time::Duration) -> i64 {
 /// The start of the code scripts: forgets sends older than an hour and sets `wait`, the time (ms)
 /// a new code may be sent, or 0: the newest send of this sign-in plus the resend wait, and with
 /// the hourly cap reached, the cap-th newest send plus an hour (as Postgres counts it).
-/// KEYS: the code, its tries, the user's sends. ARGV: now (ms), the sign-in's member prefix, the
-/// resend wait (ms), the hourly cap, an hour (ms), the most tries.
+/// Times come from the store's own clock (`TIME`): one clock for every API instance, as the
+/// database's `now()` is for `email_codes`.
+/// KEYS: the code, its tries, the user's sends. ARGV: the sign-in's member prefix, the resend wait
+/// (ms), the hourly cap, an hour (ms), the most tries.
 const CODE_WAIT_LUA: &str = r"
-local now = tonumber(ARGV[1])
-redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', now - tonumber(ARGV[5]))
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', now - tonumber(ARGV[4]))
 local sent = redis.call('ZRANGE', KEYS[3], 0, -1, 'WITHSCORES')
 local wait = 0
 for i = 1, #sent, 2 do
-  if string.sub(sent[i], 1, #ARGV[2]) == ARGV[2] then
-    wait = math.max(wait, tonumber(sent[i + 1]) + tonumber(ARGV[3]))
+  if string.sub(sent[i], 1, #ARGV[1]) == ARGV[1] then
+    wait = math.max(wait, tonumber(sent[i + 1]) + tonumber(ARGV[2]))
   end
 end
 local n = #sent / 2
-local cap = tonumber(ARGV[4])
-if n >= cap then wait = math.max(wait, tonumber(sent[2 * (n - cap + 1)]) + tonumber(ARGV[5])) end
+local cap = tonumber(ARGV[3])
+if n >= cap then wait = math.max(wait, tonumber(sent[2 * (n - cap + 1)]) + tonumber(ARGV[4])) end
 if wait <= now then wait = 0 end
 ";
 
 /// Returns the wait and the live code's TTL (ms; negative: none, or its tries are used up).
 const CODE_STATE_LUA: &str = r"
 local ttl = redis.call('PTTL', KEYS[1])
-if tonumber(redis.call('GET', KEYS[2]) or '0') >= tonumber(ARGV[6]) then ttl = -2 end
+if tonumber(redis.call('GET', KEYS[2]) or '0') >= tonumber(ARGV[5]) then ttl = -2 end
 return {wait, ttl}
 ";
 
-/// ARGV[7..]: the sealed code, its TTL (ms), the send's member. Returns {1, 0} stored, {0, wait}
+/// ARGV[6..]: the sealed code, its TTL (ms), the send's member. Returns {1, 0} stored, {0, wait}
 /// not yet. A new code replaces the last one: only the newest works.
 const CODE_ISSUE_LUA: &str = r"
 if wait > 0 then return {0, wait} end
-redis.call('SET', KEYS[1], ARGV[7], 'PX', ARGV[8])
+redis.call('SET', KEYS[1], ARGV[6], 'PX', ARGV[7])
 redis.call('DEL', KEYS[2])
-redis.call('ZADD', KEYS[3], now, ARGV[9])
-redis.call('PEXPIRE', KEYS[3], ARGV[5])
+redis.call('ZADD', KEYS[3], now, ARGV[8])
+redis.call('PEXPIRE', KEYS[3], ARGV[4])
 return {1, 0}
 ";
 

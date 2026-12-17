@@ -151,7 +151,7 @@ async fn issue(
     token: &str,
     secret: &str,
     ttl: u32,
-) -> Result<String, String> {
+) -> Result<Credential, String> {
     let args = json!({"secret_id": secret, "job": "e2e", "ttl_secs": ttl});
     let (_, j) = mcp(
         c,
@@ -180,10 +180,12 @@ async fn issue(
     if result["isError"] == true {
         return Err(payload["error"]["code"].as_str().unwrap_or("?").to_owned());
     }
-    Ok(payload["credential"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned())
+    Ok(Credential(
+        payload["credential"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    ))
 }
 
 async fn tools(c: &Client, gw: &str, token: &str) -> Vec<String> {
@@ -263,27 +265,69 @@ async fn agent(c: &Client, org: &str, secret: &str) -> Agent {
     }
 }
 
-async fn valkey() -> Option<ls_redis::Store> {
-    let store = ls_redis::Store::new("e2e", VALKEY_URL, None, ls_redis::Mode::Plain, None).ok()?;
-    store.connection().await.ok()?;
-    Some(store)
+/// One command to the stack's Valkey over RESP (plain text on loopback): the bulk strings of an
+/// array reply, or an integer reply as text. `None` when Valkey is not there.
+async fn valkey(args: &[&str]) -> Option<Vec<String>> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let mut conn = tokio::net::TcpStream::connect("127.0.0.1:6379")
+        .await
+        .ok()?;
+    let mut req = format!("*{}\r\n", args.len());
+    for a in args {
+        req.push_str(&format!("${}\r\n{a}\r\n", a.len()));
+    }
+    conn.write_all(req.as_bytes()).await.ok()?;
+    let mut r = BufReader::new(conn);
+    let mut line = String::new();
+    r.read_line(&mut line).await.ok()?;
+    let head = line.trim_end().to_owned();
+    match head.as_bytes().first()? {
+        b':' | b'+' => Some(vec![head[1..].to_owned()]),
+        b'*' => {
+            let n: i64 = head[1..].parse().ok()?;
+            let mut out = Vec::new();
+            for _ in 0..n.max(0) {
+                line.clear();
+                r.read_line(&mut line).await.ok()?;
+                let len: usize = line.trim_end()[1..].parse().ok()?;
+                let mut buf = vec![0u8; len + 2];
+                r.read_exact(&mut buf).await.ok()?;
+                out.push(String::from_utf8_lossy(&buf[..len]).into_owned());
+            }
+            Some(out)
+        }
+        _ => None,
+    }
 }
 
-async fn keys(store: &ls_redis::Store) -> Vec<String> {
-    let (_, mut c) = store.connection().await.unwrap();
-    ls_redis::redis::cmd("KEYS")
-        .arg("ls:gw:v1:*")
-        .query_async(&mut c)
+async fn keys() -> Vec<String> {
+    valkey(&["KEYS", "ls:gw:v1:*"])
         .await
-        .unwrap()
+        .expect("Valkey answers")
+}
+
+/// A short-lived credential. Its `Debug` hides it, so no failed assertion prints a live one.
+#[derive(Clone, PartialEq)]
+struct Credential(String);
+
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("lsst_<hidden>")
+    }
+}
+
+impl std::ops::Deref for Credential {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn short_lived_credentials_on_the_shared_gateway() {
     let required = env::var("E2E_REQUIRE_SHORT_LIVED").is_ok();
-    // httpbin.org is HTTPS: the workspace's TLS provider for this test's client.
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let c = Client::new();
+    // httpbin.org is HTTPS: a client with the workspace's TLS policy.
+    let c = ls_http::builder().unwrap().build().unwrap();
     let skip = |why: &str| {
         assert!(!required, "{why} and E2E_REQUIRE_SHORT_LIVED is set");
         eprintln!("skipped: {why}");
@@ -291,9 +335,9 @@ async fn short_lived_credentials_on_the_shared_gateway() {
     if c.get(format!("{}/readyz", api())).send().await.is_err() {
         return skip("no control plane (run `just up` and `just api`)");
     }
-    let Some(store) = valkey().await else {
+    if valkey(&["PING"]).await.is_none() {
         return skip("no Valkey at 127.0.0.1:6379 (`just up`)");
-    };
+    }
     if c.get(format!("{UPSTREAM}/status/200"))
         .send()
         .await
@@ -379,7 +423,11 @@ async fn short_lived_credentials_on_the_shared_gateway() {
             .await
             .contains(&"issue_short_lived_credential".to_owned())
     );
-    assert!(issue(&c, &a, &ag.token, &bound, 60).await.is_err());
+    // A tool that is off is not callable: the MCP layer answers unknown tool (-32602).
+    assert_eq!(
+        issue(&c, &a, &ag.token, &bound, 60).await.err().as_deref(),
+        Some("protocol:-32602")
+    );
     let (st, _) = cp(
         &c,
         "PUT",
@@ -403,13 +451,13 @@ async fn short_lived_credentials_on_the_shared_gateway() {
     assert!(listed, "the tool is listed once on");
 
     // No binding: a clear refusal, nothing stored (the store may hold other runs' keys).
-    let before = keys(&store).await;
+    let before = keys().await;
     assert_eq!(
         issue(&c, &a, &ag.token, &unbound, 60).await,
         Err("no_relay_binding".to_owned())
     );
     assert_eq!(
-        keys(&store).await.len(),
+        keys().await.len(),
         before.len(),
         "nothing stored for a refused issue"
     );
@@ -417,7 +465,7 @@ async fn short_lived_credentials_on_the_shared_gateway() {
     // Issue on A, use on B and A.
     let cred = issue(&c, &a, &ag.token, &bound, 600).await.expect("issue");
     assert!(cred.starts_with("lsst_"));
-    let held: Vec<String> = keys(&store)
+    let held: Vec<String> = keys()
         .await
         .into_iter()
         .filter(|k| !before.contains(k))
@@ -436,19 +484,12 @@ async fn short_lived_credentials_on_the_shared_gateway() {
             .all(|k| !k.contains(&ag.id) && !k.contains(&cred[5..])),
         "no key names the agent or the token"
     );
-    {
-        let (_, mut conn) = store.connection().await.unwrap();
-        for k in &held {
-            let ttl: i64 = ls_redis::redis::cmd("PTTL")
-                .arg(k)
-                .query_async(&mut conn)
-                .await
-                .unwrap();
-            assert!(
-                ttl > 0 && ttl <= 600_000,
-                "{k} has a TTL within the credential's ({ttl})"
-            );
-        }
+    for k in &held {
+        let ttl: i64 = valkey(&["PTTL", k]).await.unwrap()[0].parse().unwrap();
+        assert!(
+            ttl > 0 && ttl <= 600_000,
+            "{k} has a TTL within the credential's ({ttl})"
+        );
     }
     assert_eq!(
         relay(
@@ -504,7 +545,7 @@ async fn short_lived_credentials_on_the_shared_gateway() {
         StatusCode::UNAUTHORIZED,
         "forged"
     );
-    let mut altered = cred.clone();
+    let mut altered = cred.to_string();
     let last = if altered.ends_with('B') { 'C' } else { 'B' };
     altered.pop();
     altered.push(last);
@@ -530,7 +571,12 @@ async fn short_lived_credentials_on_the_shared_gateway() {
     assert_eq!(
         results.iter().filter(|r| r.is_ok()).count(),
         16,
-        "{results:?}"
+        // Outcomes only: a failure message never prints a live credential.
+        "{:?}",
+        results
+            .iter()
+            .map(|r| r.as_ref().map(|_| "ok").map_err(String::as_str))
+            .collect::<Vec<_>>()
     );
     assert!(
         results
@@ -604,17 +650,18 @@ async fn short_lived_credentials_on_the_shared_gateway() {
     )
     .await;
     assert!(st.is_success());
-    assert_ne!(
-        relay_until(
-            &c,
-            &gc,
-            &c_k,
-            &bound_uuid,
-            &[StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED]
-        )
-        .await,
-        StatusCode::OK,
-        "agent blocked"
+    // Refused, not just not-200: an upstream 5xx or 429 must not pass for a block.
+    let blocked = relay_until(
+        &c,
+        &gc,
+        &c_k,
+        &bound_uuid,
+        &[StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED],
+    )
+    .await;
+    assert!(
+        [StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED].contains(&blocked),
+        "agent blocked: {blocked}"
     );
     let (_, clients) = cp(&c, "GET", "/v1/mcp/clients", o, None).await;
     let row = clients["items"]
@@ -626,6 +673,12 @@ async fn short_lived_credentials_on_the_shared_gateway() {
         .as_str()
         .unwrap()
         .to_owned();
+    // Marks left by earlier runs do not count: the revoke must write a new one.
+    let marks_before: Vec<String> = keys()
+        .await
+        .into_iter()
+        .filter(|k| k.contains(":revoked:{"))
+        .collect();
     let (st, _) = cp(
         &c,
         "POST",
@@ -641,7 +694,10 @@ async fn short_lived_credentials_on_the_shared_gateway() {
         "client revoked"
     );
     assert!(
-        keys(&store).await.iter().any(|k| k.contains(":revoked:{")),
+        keys()
+            .await
+            .iter()
+            .any(|k| k.contains(":revoked:{") && !marks_before.contains(k)),
         "a revoke mark in the store"
     );
 

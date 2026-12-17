@@ -45,6 +45,9 @@ pub const ENV_KEY: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_KEY";
 /// Optional PEM bundle of the CAs to trust for the store, instead of the OS trust store (a
 /// provider that signs with its own CA).
 pub const ENV_CA_PEM: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CA_PEM";
+/// `true` when the store speaks only the cluster protocol (ElastiCache Serverless, a cluster-mode
+/// cluster); unset or `false` for one server (Upstash, Valkey, Redis).
+pub const ENV_CLUSTER: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CLUSTER";
 
 pub use ls_redis::OP_TIMEOUT;
 
@@ -76,12 +79,13 @@ impl std::fmt::Display for SettingsError {
     }
 }
 
-/// The store's settings, read from [`ENV_URL`], [`ENV_KEY`] and [`ENV_CA_PEM`]. No `Debug` or
-/// `Clone`: the URL holds the store's password.
+/// The store's settings, read from [`ENV_URL`], [`ENV_KEY`], [`ENV_CA_PEM`] and [`ENV_CLUSTER`].
+/// No `Debug` or `Clone`: the URL holds the store's password.
 pub struct StoreSettings {
     url: SecretString,
     key: SecretString,
     ca_pem: Option<String>,
+    mode: ls_redis::Mode,
 }
 
 impl StoreSettings {
@@ -94,7 +98,10 @@ impl StoreSettings {
             return Ok(None);
         };
         let url = SecretString::from(url.trim().to_owned());
-        ls_redis::check_url(url.expose_secret()).map_err(|_| SettingsError::Invalid(ENV_URL))?;
+        let mode = ls_redis::Mode::from_setting(get(ENV_CLUSTER).as_deref())
+            .ok_or(SettingsError::Invalid(ENV_CLUSTER))?;
+        ls_redis::check_url(url.expose_secret(), mode)
+            .map_err(|_| SettingsError::Invalid(ENV_URL))?;
         let key = get(ENV_KEY)
             .filter(|v| !v.trim().is_empty())
             .ok_or(SettingsError::Missing(ENV_KEY))?;
@@ -109,6 +116,7 @@ impl StoreSettings {
             url,
             key: SecretString::from(key),
             ca_pem,
+            mode,
         }))
     }
 
@@ -134,6 +142,7 @@ impl RedisTokens {
             "short_lived_credentials",
             settings.url.expose_secret(),
             settings.ca_pem.as_deref(),
+            settings.mode,
         )
         .map_err(|e| match e {
             ls_redis::Invalid::Url => SettingsError::Invalid(ENV_URL),
@@ -189,7 +198,7 @@ impl RedisTokens {
     /// [`StoreError::Unavailable`].
     async fn run<T, F, Fut>(&self, op: F) -> Result<T, StoreError>
     where
-        F: Fn(redis::aio::MultiplexedConnection) -> Fut,
+        F: Fn(ls_redis::Conn) -> Fut,
         Fut: Future<Output = redis::RedisResult<T>>,
     {
         self.store
@@ -269,12 +278,22 @@ if redis.call('PTTL', KEYS[1]) < ttl then redis.call('PEXPIRE', KEYS[1], ttl) en
 return 1
 ";
 
-/// KEYS: the agent's set, its revocation mark. ARGV: now (ms), mark lifetime (ms), entry key
-/// prefix. Deletes every entry of the agent, marks it revoked; returns how many were live.
+/// Times `drop_agent` reads the agent's set again when new credentials keep changing it.
+const DROP_TRIES: usize = 3;
+
+/// KEYS: the agent's set, its revocation mark, then each entry (every key declared, as a cluster
+/// asks). ARGV: now (ms), mark lifetime (ms), then the entry ids, in the same order. Deletes every
+/// entry of the agent, marks it revoked and returns how many were live; -1 when the set is no
+/// longer those ids (a credential issued in between), and nothing changed.
 const DROP_LUA: &str = r"
+local n = #ARGV - 2
+if redis.call('ZCARD', KEYS[1]) ~= n then return -1 end
+for i = 1, n do
+  if not redis.call('ZSCORE', KEYS[1], ARGV[i + 2]) then return -1 end
+end
 local live = redis.call('ZCOUNT', KEYS[1], '(' .. ARGV[1], '+inf')
-for _, id in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
-  redis.call('DEL', ARGV[3] .. id)
+for i = 1, n do
+  redis.call('DEL', KEYS[i + 2])
 end
 redis.call('DEL', KEYS[1])
 redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
@@ -381,18 +400,39 @@ impl TokenBackend for RedisTokens {
 
     async fn drop_agent(&self, agent_id: Uuid, now: OffsetDateTime) -> Result<usize, StoreError> {
         let (agent, mark) = (agent_key(agent_id), revoked_key(agent_id));
-        let entry_prefix = format!("{PREFIX}c:");
         let now_ms = millis(now);
-        self.run(|mut c| {
-            let mut inv = self.drop_agent.prepare_invoke();
-            inv.key(&agent)
-                .key(&mark)
-                .arg(now_ms)
-                .arg(REVOKED_MARK_MS)
-                .arg(&entry_prefix);
-            async move { inv.invoke_async(&mut c).await }
-        })
-        .await
+        let live: i64 = self
+            .run(|mut c| {
+                let (agent, mark) = (agent.clone(), mark.clone());
+                async move {
+                    // Read the set, then drop exactly those entries; a credential issued in
+                    // between changes the set and the script refuses, so read it again.
+                    for _ in 0..DROP_TRIES {
+                        let ids: Vec<String> = redis::cmd("ZRANGE")
+                            .arg(&agent)
+                            .arg(0)
+                            .arg(-1)
+                            .query_async(&mut c)
+                            .await?;
+                        let mut inv = self.drop_agent.prepare_invoke();
+                        inv.key(&agent).key(&mark);
+                        for id in &ids {
+                            inv.key(entry_key(id));
+                        }
+                        inv.arg(now_ms).arg(REVOKED_MARK_MS);
+                        for id in &ids {
+                            inv.arg(id);
+                        }
+                        let live: i64 = inv.invoke_async(&mut c).await?;
+                        if live >= 0 {
+                            return Ok(live);
+                        }
+                    }
+                    Ok(-1)
+                }
+            })
+            .await?;
+        usize::try_from(live).map_err(|_| StoreError::Unavailable)
     }
 
     async fn live(&self, _now: OffsetDateTime) -> Result<usize, StoreError> {
@@ -404,14 +444,14 @@ impl TokenBackend for RedisTokens {
                 let mut cursor = 0u64;
                 let mut n = 0usize;
                 loop {
-                    let (next, keys): (u64, Vec<String>) = redis::cmd("SCAN")
-                        .arg(cursor)
+                    let mut scan = redis::cmd("SCAN");
+                    scan.arg(cursor)
                         .arg("MATCH")
                         .arg(&pattern)
                         .arg("COUNT")
-                        .arg(500)
-                        .query_async(&mut c)
-                        .await?;
+                        .arg(500);
+                    // In a cluster, SCAN walks one node: the one that holds the `{v1}` slot.
+                    let (next, keys): (u64, Vec<String>) = c.query_at(&pattern, &scan).await?;
                     n += keys.len();
                     if next == 0 {
                         return Ok(n);

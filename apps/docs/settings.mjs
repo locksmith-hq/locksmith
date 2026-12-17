@@ -290,6 +290,13 @@ export const settings = [
     meaning: "PEM certificates to trust for that store, when its provider signs with its own CA.",
   },
   {
+    name: "LOCKSMITH_SESSION_STORE_CLUSTER",
+    group: "server",
+    default: "`false`: one server",
+    meaning:
+      "`true` when that store speaks only the cluster protocol (ElastiCache Serverless, a Redis or Valkey cluster with cluster mode on). Leave it unset for a single server such as Valkey, Redis or Upstash. In cluster mode the URL names database 0 or none.",
+  },
+  {
     name: "LOCKSMITH_ISSUER_ADMIN_URL",
     group: "server",
     default: "*compose*: Keycloak inside the compose network",

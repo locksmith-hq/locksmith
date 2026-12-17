@@ -58,6 +58,26 @@ fn a_url_the_store_refuses_names_the_variable() {
         .err(),
         Some(SettingsError::Invalid(ENV_URL))
     );
+    let url = "rediss://default:pw@store.example:6379";
+    assert_eq!(
+        StoreSettings::from_lookup(lookup(&[
+            (ENV_URL, url),
+            (ENV_KEY, KEY),
+            (ENV_CLUSTER, "yes")
+        ]))
+        .err(),
+        Some(SettingsError::Invalid(ENV_CLUSTER))
+    );
+    assert_eq!(
+        StoreSettings::from_lookup(lookup(&[
+            (ENV_URL, "rediss://store.example:6379/2"),
+            (ENV_KEY, KEY),
+            (ENV_CLUSTER, "true")
+        ]))
+        .err(),
+        Some(SettingsError::Invalid(ENV_URL)),
+        "a cluster has database 0 only"
+    );
 }
 
 #[test]
@@ -75,9 +95,16 @@ fn a_ca_bundle_must_hold_a_certificate() {
 }
 
 fn backend(url: &str, ca: Option<&str>) -> RedisTokens {
+    backend_in(url, ca, false)
+}
+
+fn backend_in(url: &str, ca: Option<&str>, cluster: bool) -> RedisTokens {
     let mut vars = vec![(ENV_URL, url), (ENV_KEY, KEY)];
     if let Some(ca) = ca {
         vars.push((ENV_CA_PEM, ca));
+    }
+    if cluster {
+        vars.push((ENV_CLUSTER, "true"));
     }
     RedisTokens::new(&StoreSettings::from_lookup(lookup(&vars)).unwrap().unwrap()).unwrap()
 }
@@ -194,11 +221,17 @@ struct Valkey {
     _container: ContainerAsync<GenericImage>,
     port: u16,
     ca: String,
+    cluster: bool,
 }
 
 impl Valkey {
     /// `valkey:8` with TLS only and a password.
     async fn start() -> Self {
+        Self::start_in(false).await
+    }
+
+    /// As [`Valkey::start`]; `cluster` makes it a one-node cluster spoken to in cluster mode.
+    async fn start_in(cluster: bool) -> Self {
         let (ca, cert, key) = tls_material();
         let container = GenericImage::new("valkey/valkey", "8-alpine")
             .with_exposed_port(6380.tcp())
@@ -231,17 +264,33 @@ impl Valkey {
                 "no",
                 "--requirepass",
                 PASSWORD,
+                "--cluster-enabled",
+                if cluster { "yes" } else { "no" },
+                "--tls-cluster",
+                "yes",
+                "--cluster-port",
+                "16380",
             ])
             .with_startup_timeout(StdDuration::from_secs(120))
             .start()
             .await
             .expect("start valkey:8 (is Docker running?)");
         let port = container.get_host_port_ipv4(6380.tcp()).await.unwrap();
-        Self {
+        let v = Self {
             _container: container,
             port,
             ca,
+            cluster,
+        };
+        if cluster {
+            let plain =
+                ls_redis::Store::new("test", &v.url(PASSWORD), Some(&v.ca), ls_redis::Mode::Plain)
+                    .unwrap();
+            ls_redis::form_test_cluster(&plain, "localhost", port)
+                .await
+                .expect("form a one-node cluster");
         }
+        v
     }
 
     fn url(&self, password: &str) -> String {
@@ -249,7 +298,11 @@ impl Valkey {
     }
 
     fn backend(&self) -> Arc<RedisTokens> {
-        Arc::new(backend(&self.url(PASSWORD), Some(&self.ca)))
+        Arc::new(backend_in(
+            &self.url(PASSWORD),
+            Some(&self.ca),
+            self.cluster,
+        ))
     }
 
     /// Two gateway instances: separate processes in production, separate stores here.
@@ -263,31 +316,33 @@ impl Valkey {
 
 #[tokio::test]
 async fn valkey_over_tls_shares_credentials_between_instances() {
-    let v = Valkey::start().await;
-    let (one, two) = v.instances();
-    let t = OffsetDateTime::now_utc();
-    let m = one
-        .mint(A, ORG, S, t + Duration::minutes(5), t)
-        .await
-        .unwrap();
-    one.insert(&m, t).await.unwrap();
-    let token = m.token().expose_secret().to_owned();
-    assert_eq!(
-        two.resolve(&token, t).await,
-        Ok(Some(m.scope)),
-        "honoured on another instance"
-    );
-    assert_eq!(two.live(t).await, Ok(1));
-    // Past its minutes the credential is gone everywhere.
-    assert_eq!(
-        two.resolve(&token, t + Duration::minutes(6)).await,
-        Ok(None)
-    );
-    assert_eq!(
-        one.resolve(&token, t).await,
-        Ok(None),
-        "destroyed, not just hidden"
-    );
+    for cluster in [false, true] {
+        let v = Valkey::start_in(cluster).await;
+        let (one, two) = v.instances();
+        let t = OffsetDateTime::now_utc();
+        let m = one
+            .mint(A, ORG, S, t + Duration::minutes(5), t)
+            .await
+            .unwrap();
+        one.insert(&m, t).await.unwrap();
+        let token = m.token().expose_secret().to_owned();
+        assert_eq!(
+            two.resolve(&token, t).await,
+            Ok(Some(m.scope)),
+            "honoured on another instance"
+        );
+        assert_eq!(two.live(t).await, Ok(1));
+        // Past its minutes the credential is gone everywhere.
+        assert_eq!(
+            two.resolve(&token, t + Duration::minutes(6)).await,
+            Ok(None)
+        );
+        assert_eq!(
+            one.resolve(&token, t).await,
+            Ok(None),
+            "destroyed, not just hidden"
+        );
+    }
 }
 
 #[tokio::test]
@@ -342,87 +397,91 @@ async fn valkey_keeps_no_token_and_refuses_a_forged_entry() {
 
 #[tokio::test]
 async fn valkey_limit_and_revoke_hold_across_instances() {
-    let v = Valkey::start().await;
-    let (one, two) = v.instances();
-    let t = OffsetDateTime::now_utc();
-    for _ in 0..MAX_LIVE_PER_AGENT {
+    for cluster in [false, true] {
+        let v = Valkey::start_in(cluster).await;
+        let (one, two) = v.instances();
+        let t = OffsetDateTime::now_utc();
+        for _ in 0..MAX_LIVE_PER_AGENT {
+            let m = one
+                .mint(A, ORG, S, t + Duration::minutes(5), t)
+                .await
+                .unwrap();
+            one.insert(&m, t).await.unwrap();
+        }
+        assert_eq!(
+            two.mint(A, ORG, S, t + Duration::minutes(5), t).await.err(),
+            Some(StoreError::TooMany),
+            "the per-agent limit counts every instance's credentials"
+        );
+        let theirs = two
+            .mint(B, ORG, S, t + Duration::minutes(5), t)
+            .await
+            .unwrap();
+        two.insert(&theirs, t).await.unwrap();
+        assert_eq!(two.drop_agent(A).await, Ok(MAX_LIVE_PER_AGENT));
+        assert_eq!(one.live(t).await, Ok(1), "only B's credential is left");
+        assert_eq!(
+            one.resolve(theirs.token().expose_secret(), t).await,
+            Ok(Some(theirs.scope))
+        );
+        // A may issue again once the revoke has emptied its slots.
+        assert!(
+            one.mint(A, ORG, S, t + Duration::minutes(5), t)
+                .await
+                .is_ok()
+        );
+    }
+}
+
+#[tokio::test]
+async fn valkey_refuses_a_copied_back_entry_after_a_revoke() {
+    for cluster in [false, true] {
+        let v = Valkey::start_in(cluster).await;
+        let (one, two) = v.instances();
+        let t = OffsetDateTime::now_utc();
         let m = one
             .mint(A, ORG, S, t + Duration::minutes(5), t)
             .await
             .unwrap();
         one.insert(&m, t).await.unwrap();
-    }
-    assert_eq!(
-        two.mint(A, ORG, S, t + Duration::minutes(5), t).await.err(),
-        Some(StoreError::TooMany),
-        "the per-agent limit counts every instance's credentials"
-    );
-    let theirs = two
-        .mint(B, ORG, S, t + Duration::minutes(5), t)
-        .await
-        .unwrap();
-    two.insert(&theirs, t).await.unwrap();
-    assert_eq!(two.drop_agent(A).await, Ok(MAX_LIVE_PER_AGENT));
-    assert_eq!(one.live(t).await, Ok(1), "only B's credential is left");
-    assert_eq!(
-        one.resolve(theirs.token().expose_secret(), t).await,
-        Ok(Some(theirs.scope))
-    );
-    // A may issue again once the revoke has emptied its slots.
-    assert!(
-        one.mint(A, ORG, S, t + Duration::minutes(5), t)
+        let token = m.token().expose_secret().to_owned();
+        let raw = v.backend();
+        let (_, mut c) = raw.store.connection().await.unwrap();
+        let keys: Vec<String> = redis::cmd("KEYS")
+            .arg("*:c:*")
+            .query_async(&mut c)
             .await
-            .is_ok()
-    );
-}
-
-#[tokio::test]
-async fn valkey_refuses_a_copied_back_entry_after_a_revoke() {
-    let v = Valkey::start().await;
-    let (one, two) = v.instances();
-    let t = OffsetDateTime::now_utc();
-    let m = one
-        .mint(A, ORG, S, t + Duration::minutes(5), t)
-        .await
-        .unwrap();
-    one.insert(&m, t).await.unwrap();
-    let token = m.token().expose_secret().to_owned();
-    let raw = v.backend();
-    let (_, mut c) = raw.store.connection().await.unwrap();
-    let keys: Vec<String> = redis::cmd("KEYS")
-        .arg("*:c:*")
-        .query_async(&mut c)
-        .await
-        .unwrap();
-    let saved: Vec<u8> = redis::cmd("GET")
-        .arg(&keys[0])
-        .query_async(&mut c)
-        .await
-        .unwrap();
-    assert_eq!(two.drop_agent(A).await, Ok(1));
-    assert_eq!(one.resolve(&token, t).await, Ok(None));
-    let _: () = redis::cmd("SET")
-        .arg(&keys[0])
-        .arg(saved)
-        .query_async(&mut c)
-        .await
-        .unwrap();
-    assert_eq!(
-        one.resolve(&token, t).await,
-        Ok(None),
-        "the revocation mark refuses it"
-    );
-    // A credential issued after the revoke works.
-    let later = OffsetDateTime::now_utc() + Duration::milliseconds(5);
-    let next = one
-        .mint(A, ORG, S, later + Duration::minutes(5), later)
-        .await
-        .unwrap();
-    one.insert(&next, later).await.unwrap();
-    assert_eq!(
-        two.resolve(next.token().expose_secret(), later).await,
-        Ok(Some(next.scope))
-    );
+            .unwrap();
+        let saved: Vec<u8> = redis::cmd("GET")
+            .arg(&keys[0])
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        assert_eq!(two.drop_agent(A).await, Ok(1));
+        assert_eq!(one.resolve(&token, t).await, Ok(None));
+        let _: () = redis::cmd("SET")
+            .arg(&keys[0])
+            .arg(saved)
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        assert_eq!(
+            one.resolve(&token, t).await,
+            Ok(None),
+            "the revocation mark refuses it"
+        );
+        // A credential issued after the revoke works.
+        let later = OffsetDateTime::now_utc() + Duration::milliseconds(5);
+        let next = one
+            .mint(A, ORG, S, later + Duration::minutes(5), later)
+            .await
+            .unwrap();
+        one.insert(&next, later).await.unwrap();
+        assert_eq!(
+            two.resolve(next.token().expose_secret(), later).await,
+            Ok(Some(next.scope))
+        );
+    }
 }
 
 #[tokio::test]
@@ -481,6 +540,6 @@ async fn valkey_replaces_a_dropped_connection() {
     drop(one);
 }
 
-async fn one_connection(v: &Valkey) -> redis::aio::MultiplexedConnection {
+async fn one_connection(v: &Valkey) -> ls_redis::Conn {
     v.backend().store.connection().await.unwrap().1
 }

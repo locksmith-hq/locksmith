@@ -67,6 +67,7 @@ impl RedisSessions {
     pub fn new(
         url: &str,
         ca_pem: Option<&str>,
+        mode: ls_redis::Mode,
         key: &SecretString,
         env: &str,
     ) -> Result<Self, BadSetting> {
@@ -88,10 +89,11 @@ impl RedisSessions {
         if !env_ok {
             return Err(BadSetting::Env);
         }
-        let store = ls_redis::Store::new("console_sessions", url, ca_pem).map_err(|e| match e {
-            ls_redis::Invalid::Url => BadSetting::Url,
-            ls_redis::Invalid::Ca => BadSetting::Ca,
-        })?;
+        let store =
+            ls_redis::Store::new("console_sessions", url, ca_pem, mode).map_err(|e| match e {
+                ls_redis::Invalid::Url => BadSetting::Url,
+                ls_redis::Invalid::Ca => BadSetting::Ca,
+            })?;
         Ok(Self {
             store,
             prefix: format!("ls:{{{env}}}:"),
@@ -580,18 +582,28 @@ if redis.call('DEL', KEYS[1]) == 1 then redis.call('SET', KEYS[2], '1', 'NX', 'P
 return 1
 ";
 
-/// KEYS: the user's set. ARGV: the session key prefix, the revocation mark prefix, the mark's
-/// TTL (ms). Ends every session in the set; returns how many were live.
+/// Times `end_all` reads the user's set again when sign-ins keep changing it, before it fails.
+const END_ALL_TRIES: usize = 3;
+
+/// KEYS: the user's set, then each member's session and each member's revocation mark (every key
+/// declared, as a cluster asks). ARGV: the mark's TTL (ms), then the members, in the same order.
+/// Ends every session in the set and returns how many were live; -1 when the set is no longer
+/// those members (a sign-in in between), and nothing changed.
 const END_ALL_LUA: &str = r"
-local n = 0
-for _, m in ipairs(redis.call('SMEMBERS', KEYS[1])) do
-  if redis.call('DEL', ARGV[1] .. m) == 1 then
-    n = n + 1
-    redis.call('SET', ARGV[2] .. m, '1', 'NX', 'PX', ARGV[3])
+local n = #ARGV - 1
+if redis.call('SCARD', KEYS[1]) ~= n then return -1 end
+for i = 1, n do
+  if redis.call('SISMEMBER', KEYS[1], ARGV[i + 1]) == 0 then return -1 end
+end
+local live = 0
+for i = 1, n do
+  if redis.call('DEL', KEYS[i + 1]) == 1 then
+    live = live + 1
+    redis.call('SET', KEYS[n + i + 1], '1', 'NX', 'PX', ARGV[1])
   end
 end
 redis.call('DEL', KEYS[1])
-return n
+return live
 ";
 
 #[async_trait::async_trait]
@@ -697,18 +709,40 @@ impl SessionStore for RedisSessions {
 
     async fn end_all(&self, user_id: Uuid) -> Result<usize, Unavailable> {
         let user_key = self.user_key(user_id);
-        let prefix = format!("{}sess:", self.prefix);
-        let revoked = self.revoked_key("");
-        self.store
+        let live: i64 = self
+            .store
             .run(|mut c| {
-                let mut inv = self.end_all.prepare_invoke();
-                inv.key(&user_key)
-                    .arg(&prefix)
-                    .arg(&revoked)
-                    .arg(millis_of(ABSOLUTE));
-                async move { inv.invoke_async(&mut c).await }
+                let user_key = user_key.clone();
+                async move {
+                    // Read the set, then end exactly those sessions; a sign-in in between changes
+                    // the set and the script refuses, so read it again.
+                    for _ in 0..END_ALL_TRIES {
+                        let members: Vec<String> = redis::cmd("SMEMBERS")
+                            .arg(&user_key)
+                            .query_async(&mut c)
+                            .await?;
+                        let mut inv = self.end_all.prepare_invoke();
+                        inv.key(&user_key);
+                        for m in &members {
+                            inv.key(self.session_key(m));
+                        }
+                        for m in &members {
+                            inv.key(self.revoked_key(m));
+                        }
+                        inv.arg(millis_of(ABSOLUTE));
+                        for m in &members {
+                            inv.arg(m);
+                        }
+                        let live: i64 = inv.invoke_async(&mut c).await?;
+                        if live >= 0 {
+                            return Ok(live);
+                        }
+                    }
+                    Ok(-1)
+                }
             })
-            .await
+            .await?;
+        usize::try_from(live).map_err(|_| Unavailable)
     }
 
     async fn put_sign_in(

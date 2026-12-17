@@ -103,6 +103,9 @@ pub const ENV_SESSION_STORE_URL: &str = "LOCKSMITH_SESSION_STORE_URL";
 pub const ENV_SESSION_STORE_KEY: &str = "LOCKSMITH_SESSION_STORE_KEY";
 /// Optional PEM bundle of the CAs to trust for that store, instead of the OS trust store.
 pub const ENV_SESSION_STORE_CA_PEM: &str = "LOCKSMITH_SESSION_STORE_CA_PEM";
+/// `true` when that store speaks only the cluster protocol (ElastiCache Serverless, a cluster-mode
+/// cluster); unset or `false` for one server (Upstash, Valkey, Redis).
+pub const ENV_SESSION_STORE_CLUSTER: &str = "LOCKSMITH_SESSION_STORE_CLUSTER";
 /// D4, local development only: `1` lets workload issuers live on loopback or private addresses
 /// (and plain http), for a stub issuer. Cloud metadata addresses stay refused.
 pub const ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS: &str = "LOCKSMITH_WORKLOAD_ALLOW_PRIVATE_ISSUERS";
@@ -643,6 +646,8 @@ pub struct SessionStoreConfig {
     pub url: SecretString,
     pub key: SecretString,
     pub ca_pem: Option<String>,
+    /// [`ENV_SESSION_STORE_CLUSTER`].
+    pub mode: ls_redis::Mode,
     /// `LOCKSMITH_ENVIRONMENT` (default `development`): keeps environments sharing a store apart.
     pub environment: String,
 }
@@ -689,7 +694,9 @@ fn console_sessions_from(
         }
         None => None,
         Some(store_url) => {
-            ls_redis::check_url(&store_url)
+            let mode = ls_redis::Mode::from_setting(get(ENV_SESSION_STORE_CLUSTER).as_deref())
+                .ok_or(ConfigError::Invalid(ENV_SESSION_STORE_CLUSTER))?;
+            ls_redis::check_url(&store_url, mode)
                 .map_err(|_| ConfigError::Invalid(ENV_SESSION_STORE_URL))?;
             let key = get(ENV_SESSION_STORE_KEY)
                 .filter(|v| !v.is_empty())
@@ -713,6 +720,7 @@ fn console_sessions_from(
                 url: SecretString::from(store_url),
                 key: SecretString::from(key),
                 ca_pem,
+                mode,
                 environment: get(ls_service::telemetry::ENVIRONMENT_ENV)
                     .map(|v| v.trim().to_owned())
                     .filter(|v| !v.is_empty())
@@ -1172,6 +1180,26 @@ mod tests {
         v.push(("LOCKSMITH_ENVIRONMENT", "prod"));
         let store = ok(&v).unwrap().store.unwrap();
         assert_eq!(store.environment, "prod");
+        assert_eq!(store.mode, ls_redis::Mode::Plain, "one server by default");
+        let mut cluster = v.clone();
+        cluster.push((ENV_SESSION_STORE_CLUSTER, "true"));
+        assert_eq!(
+            ok(&cluster).unwrap().store.unwrap().mode,
+            ls_redis::Mode::Cluster
+        );
+        let mut vague = v.clone();
+        vague.push((ENV_SESSION_STORE_CLUSTER, "yes"));
+        assert_eq!(
+            err(&vague),
+            Some(ConfigError::Invalid(ENV_SESSION_STORE_CLUSTER))
+        );
+        cluster.retain(|(k, _)| *k != ENV_SESSION_STORE_URL);
+        cluster.push((ENV_SESSION_STORE_URL, "rediss://store.example:6379/2"));
+        assert_eq!(
+            err(&cluster),
+            Some(ConfigError::Invalid(ENV_SESSION_STORE_URL)),
+            "a cluster has database 0 only"
+        );
         let mut plain = v.clone();
         plain.push((ENV_SESSION_STORE_URL, "redis://store.example:6379"));
         plain.retain(|(k, val)| *k != ENV_SESSION_STORE_URL || val.starts_with("redis://"));

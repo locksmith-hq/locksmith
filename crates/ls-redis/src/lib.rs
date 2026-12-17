@@ -11,7 +11,13 @@
 //!
 //! Fail closed: when the store does not answer within [`OP_TIMEOUT`], or a command fails, the call
 //! returns [`Unavailable`] and the caller refuses whatever it was asked to do.
+//!
+//! [`Mode`] picks the protocol: [`Mode::Plain`] for a single server (Upstash, a `valkey`
+//! container, an ElastiCache node with cluster mode off), [`Mode::Cluster`] for a store that only
+//! speaks the cluster protocol (ElastiCache Serverless, a cluster-mode cluster). Callers write the
+//! same commands either way; keys a script or transaction uses together share one hash tag.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
@@ -20,8 +26,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub use redis;
-use redis::aio::MultiplexedConnection;
-use redis::{AsyncConnectionConfig, RedisConnectionInfo};
+use redis::aio::{ConnectionLike, MultiplexedConnection};
+use redis::cluster::ClusterClientBuilder;
+use redis::cluster_async::ClusterConnection;
+use redis::cluster_routing::{Route, RoutingInfo, SingleNodeRoutingInfo, SlotAddr};
+use redis::{
+    AsyncConnectionConfig, Cmd, ConnectionAddr, FromRedisValue, IntoConnectionInfo, Pipeline,
+    RedisConnectionInfo, RedisFuture, RedisResult, Value,
+};
 use tokio::sync::Mutex;
 use url::Url;
 use zeroize::Zeroizing;
@@ -32,11 +44,33 @@ pub const OP_TIMEOUT: Duration = Duration::from_secs(2);
 /// After a failed connection, calls fail at once for this long instead of each trying again.
 const RECONNECT_BACKOFF: Duration = Duration::from_secs(1);
 
+/// The protocol the store speaks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// One server; the default.
+    #[default]
+    Plain,
+    /// The cluster protocol: slots, `MOVED` and `ASK` redirects, database 0 only.
+    Cluster,
+}
+
+impl Mode {
+    /// Reads a `..._CLUSTER` setting: unset, empty, `false` or `0` is [`Mode::Plain`]; `true` or
+    /// `1` is [`Mode::Cluster`]; anything else is `None`.
+    pub fn from_setting(value: Option<&str>) -> Option<Self> {
+        match value.map(str::trim) {
+            None | Some("" | "false" | "0") => Some(Self::Plain),
+            Some("true" | "1") => Some(Self::Cluster),
+            Some(_) => None,
+        }
+    }
+}
+
 /// A setting the store cannot use. Names the setting, never its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Invalid {
     /// The URL: not `redis://` or `rediss://`, plain text to a host that is not this machine, a
-    /// query or fragment, or a database that is not a number.
+    /// query or fragment, a database that is not a number, or one other than 0 in cluster mode.
     Url,
     /// The CA bundle holds no certificate, or one that does not parse.
     Ca,
@@ -47,8 +81,8 @@ pub enum Invalid {
 pub struct Unavailable;
 
 /// Checks a store URL without connecting.
-pub fn check_url(url: &str) -> Result<(), Invalid> {
-    Target::parse(url).map(|_| ())
+pub fn check_url(url: &str, mode: Mode) -> Result<(), Invalid> {
+    Target::parse(url, mode).map(|_| ())
 }
 
 /// Checks a PEM CA bundle without connecting.
@@ -58,7 +92,7 @@ pub fn check_ca(pem: &str) -> Result<(), Invalid> {
 
 /// `host:port` of a store URL, for logs (no user, password or path); empty for a bad URL.
 pub fn host(url: &str) -> String {
-    Target::parse(url)
+    Target::parse(url, Mode::Plain)
         .map(|t| format!("{}:{}", t.host, t.port))
         .unwrap_or_default()
 }
@@ -72,7 +106,7 @@ struct Target {
 }
 
 impl Target {
-    fn parse(url: &str) -> Result<Self, Invalid> {
+    fn parse(url: &str, mode: Mode) -> Result<Self, Invalid> {
         let bad = Invalid::Url;
         let u = Url::parse(url).map_err(|_| bad)?;
         let tls = match u.scheme() {
@@ -96,6 +130,10 @@ impl Target {
             "" => 0,
             d => d.parse::<i64>().map_err(|_| bad)?,
         };
+        // A cluster has database 0 only.
+        if mode == Mode::Cluster && db != 0 {
+            return Err(bad);
+        }
         let mut info = RedisConnectionInfo::default().set_db(db);
         let user = percent_decode(u.username()).ok_or(bad)?;
         if !user.is_empty() {
@@ -150,15 +188,167 @@ fn root_store(pem: &str) -> Result<rustls::RootCertStore, Invalid> {
     Ok(store)
 }
 
+/// Opens one connection to `host:port`: TCP, then TLS when `tls` is set, then the handshake.
+async fn open(
+    host: &str,
+    port: u16,
+    tls: Option<&Arc<rustls::ClientConfig>>,
+    info: &RedisConnectionInfo,
+    config: AsyncConnectionConfig,
+) -> RedisResult<MultiplexedConnection> {
+    let timed_out = || redis::RedisError::from(std::io::Error::from(std::io::ErrorKind::TimedOut));
+    let tcp = tokio::time::timeout(OP_TIMEOUT, tokio::net::TcpStream::connect((host, port)))
+        .await
+        .map_err(|_| timed_out())??;
+    let _ = tcp.set_nodelay(true);
+    type Driver = Pin<Box<dyn Future<Output = ()> + Send>>;
+    let (conn, driver) = match tls {
+        None => {
+            let (c, d) = MultiplexedConnection::new_with_config(info, tcp, config).await?;
+            (c, Box::pin(d) as Driver)
+        }
+        Some(tls) => {
+            let name = rustls::pki_types::ServerName::try_from(host.to_owned()).map_err(|_| {
+                redis::RedisError::from(std::io::Error::from(std::io::ErrorKind::InvalidInput))
+            })?;
+            let stream = tokio::time::timeout(
+                OP_TIMEOUT,
+                tokio_rustls::TlsConnector::from(tls.clone()).connect(name, tcp),
+            )
+            .await
+            .map_err(|_| timed_out())??;
+            let (c, d) = MultiplexedConnection::new_with_config(info, stream, config).await?;
+            (c, Box::pin(d) as Driver)
+        }
+    };
+    tokio::spawn(driver);
+    Ok(conn)
+}
+
+/// The TLS a cluster's seed host is reached with, by host. The cluster client opens a connection
+/// per node through [`Node`]'s [`redis::cluster_async::Connect`], which has no `self` to carry it.
+static NODE_TLS: std::sync::Mutex<Option<HashMap<String, Option<Arc<rustls::ClientConfig>>>>> =
+    std::sync::Mutex::new(None);
+
+/// How to reach a cluster node: as its store's seed host was, if it is one; plain text on this
+/// machine; otherwise TLS with the OS trust store. Never plain text across a network.
+fn node_tls(host: &str) -> RedisResult<Option<Arc<rustls::ClientConfig>>> {
+    let known = NODE_TLS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(tls) = known.as_ref().and_then(|m| m.get(host)) {
+        return Ok(tls.clone());
+    }
+    if is_loopback(host) {
+        return Ok(None);
+    }
+    ls_http::tls_config()
+        .map(|c| Some(Arc::new(c)))
+        .map_err(|_| redis::RedisError::from(std::io::Error::other("no TLS configuration")))
+}
+
+/// One cluster node's connection, opened with this crate's TCP and TLS.
+#[derive(Clone)]
+pub struct Node(MultiplexedConnection);
+
+impl ConnectionLike for Node {
+    fn req_packed_command<'a>(&'a mut self, cmd: &'a Cmd) -> RedisFuture<'a, Value> {
+        self.0.req_packed_command(cmd)
+    }
+    fn req_packed_commands<'a>(
+        &'a mut self,
+        pipeline: &'a Pipeline,
+        offset: usize,
+        count: usize,
+    ) -> RedisFuture<'a, Vec<Value>> {
+        self.0.req_packed_commands(pipeline, offset, count)
+    }
+    fn get_db(&self) -> i64 {
+        self.0.get_db()
+    }
+}
+
+impl redis::cluster_async::Connect for Node {
+    fn connect_with_config<'a, T>(info: T, config: AsyncConnectionConfig) -> RedisFuture<'a, Self>
+    where
+        T: IntoConnectionInfo + Send + 'a,
+    {
+        Box::pin(async move {
+            let info = info.into_connection_info()?;
+            let ConnectionAddr::Tcp(host, port) = info.addr() else {
+                return Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into());
+            };
+            let tls = node_tls(host)?;
+            open(host, *port, tls.as_ref(), info.redis_settings(), config)
+                .await
+                .map(Node)
+        })
+    }
+}
+
+/// A connection to the store in either [`Mode`]. Cheap to clone; run commands on it as on any
+/// redis-rs async connection.
+#[derive(Clone)]
+pub enum Conn {
+    Plain(MultiplexedConnection),
+    Cluster(ClusterConnection<Node>),
+}
+
+impl ConnectionLike for Conn {
+    fn req_packed_command<'a>(&'a mut self, cmd: &'a Cmd) -> RedisFuture<'a, Value> {
+        match self {
+            Self::Plain(c) => c.req_packed_command(cmd),
+            Self::Cluster(c) => c.req_packed_command(cmd),
+        }
+    }
+    fn req_packed_commands<'a>(
+        &'a mut self,
+        pipeline: &'a Pipeline,
+        offset: usize,
+        count: usize,
+    ) -> RedisFuture<'a, Vec<Value>> {
+        match self {
+            Self::Plain(c) => c.req_packed_commands(pipeline, offset, count),
+            Self::Cluster(c) => c.req_packed_commands(pipeline, offset, count),
+        }
+    }
+    fn get_db(&self) -> i64 {
+        match self {
+            Self::Plain(c) => c.get_db(),
+            Self::Cluster(c) => c.get_db(),
+        }
+    }
+}
+
+impl Conn {
+    /// Runs `cmd` on the server that holds `key`'s slot. For a command with no key to route by,
+    /// such as `SCAN` over one hash tag, which a cluster client would send to any node.
+    pub async fn query_at<T: FromRedisValue>(&mut self, key: &str, cmd: &Cmd) -> RedisResult<T> {
+        match self {
+            Self::Plain(c) => cmd.query_async(c).await,
+            Self::Cluster(c) => {
+                let slot: u16 = redis::cmd("CLUSTER")
+                    .arg("KEYSLOT")
+                    .arg(key)
+                    .query_async(c)
+                    .await?;
+                let route = Route::new(slot, SlotAddr::Master);
+                let routing = RoutingInfo::SingleNode(SingleNodeRoutingInfo::SpecificNode(route));
+                let v = c.route_command(cmd.clone(), routing).await?;
+                Ok(T::from_redis_value(v)?)
+            }
+        }
+    }
+}
+
 /// A process's connection to one store. Build one per process and share it.
 pub struct Store {
     /// What the store is for, in log lines (`short_lived_credentials`, `console_sessions`).
     name: &'static str,
+    mode: Mode,
     target: Target,
     tls: Option<Arc<rustls::ClientConfig>>,
     /// The process's connection and its generation: a failed call clears the slot only while it
     /// still holds the connection that failed, never one another caller opened since.
-    conn: Mutex<(u64, Option<MultiplexedConnection>)>,
+    conn: Mutex<(u64, Option<Conn>)>,
     /// Until when calls fail at once after a failed connection ([`RECONNECT_BACKOFF`]).
     down_until: std::sync::Mutex<Option<Instant>>,
 }
@@ -166,8 +356,13 @@ pub struct Store {
 impl Store {
     /// Ready to connect; the first command opens the connection. `ca_pem` replaces the OS trust
     /// store for a provider that signs with its own CA.
-    pub fn new(name: &'static str, url: &str, ca_pem: Option<&str>) -> Result<Self, Invalid> {
-        let target = Target::parse(url)?;
+    pub fn new(
+        name: &'static str,
+        url: &str,
+        ca_pem: Option<&str>,
+        mode: Mode,
+    ) -> Result<Self, Invalid> {
+        let target = Target::parse(url, mode)?;
         let tls = if !target.tls {
             None
         } else if let Some(pem) = ca_pem {
@@ -181,8 +376,16 @@ impl Store {
         } else {
             Some(Arc::new(ls_http::tls_config().map_err(|_| Invalid::Url)?))
         };
+        if mode == Mode::Cluster {
+            NODE_TLS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(HashMap::new)
+                .insert(target.host.clone(), tls.clone());
+        }
         Ok(Self {
             name,
+            mode,
             target,
             tls,
             conn: Mutex::new((0, None)),
@@ -190,43 +393,37 @@ impl Store {
         })
     }
 
-    async fn connect(&self) -> Result<MultiplexedConnection, Unavailable> {
-        let addr = (self.target.host.as_str(), self.target.port);
-        let tcp = tokio::time::timeout(OP_TIMEOUT, tokio::net::TcpStream::connect(addr))
-            .await
-            .map_err(|_| Unavailable)?
-            .map_err(|_| Unavailable)?;
-        let _ = tcp.set_nodelay(true);
-        let config = AsyncConnectionConfig::new()
-            .set_connection_timeout(Some(OP_TIMEOUT))
-            .set_response_timeout(Some(OP_TIMEOUT));
-        type Driver = Pin<Box<dyn Future<Output = ()> + Send>>;
-        let (conn, driver) = match &self.tls {
-            None => {
-                let (c, d) = MultiplexedConnection::new_with_config(&self.target.info, tcp, config)
+    async fn connect(&self) -> Result<Conn, Unavailable> {
+        let t = &self.target;
+        match self.mode {
+            Mode::Plain => {
+                let config = AsyncConnectionConfig::new()
+                    .set_connection_timeout(Some(OP_TIMEOUT))
+                    .set_response_timeout(Some(OP_TIMEOUT));
+                open(&t.host, t.port, self.tls.as_ref(), &t.info, config)
                     .await
-                    .map_err(|_| Unavailable)?;
-                (c, Box::pin(d) as Driver)
+                    .map(Conn::Plain)
+                    .map_err(|_| Unavailable)
             }
-            Some(tls) => {
-                let name = rustls::pki_types::ServerName::try_from(self.target.host.clone())
+            Mode::Cluster => {
+                let seed = ConnectionAddr::Tcp(t.host.clone(), t.port)
+                    .into_connection_info()
+                    .map_err(|_| Unavailable)?
+                    .set_redis_settings(t.info.clone());
+                let client = ClusterClientBuilder::new([seed])
+                    .connection_timeout(OP_TIMEOUT)
+                    .response_timeout(OP_TIMEOUT)
+                    // One redirect or reconnect at most: the caller's own deadline is OP_TIMEOUT.
+                    .retries(1)
+                    .build()
                     .map_err(|_| Unavailable)?;
-                let stream = tokio::time::timeout(
-                    OP_TIMEOUT,
-                    tokio_rustls::TlsConnector::from(tls.clone()).connect(name, tcp),
-                )
-                .await
-                .map_err(|_| Unavailable)?
-                .map_err(|_| Unavailable)?;
-                let (c, d) =
-                    MultiplexedConnection::new_with_config(&self.target.info, stream, config)
-                        .await
-                        .map_err(|_| Unavailable)?;
-                (c, Box::pin(d) as Driver)
+                client
+                    .get_async_generic_connection::<Node>()
+                    .await
+                    .map(Conn::Cluster)
+                    .map_err(|_| Unavailable)
             }
-        };
-        tokio::spawn(driver);
-        Ok(conn)
+        }
     }
 
     fn backing_off(&self) -> bool {
@@ -237,7 +434,7 @@ impl Store {
     /// The process's connection and its generation, opened if there is none. Right after a
     /// failed connection, fails at once ([`RECONNECT_BACKOFF`]), so callers queued behind it do
     /// not each wait in turn.
-    pub async fn connection(&self) -> Result<(u64, MultiplexedConnection), Unavailable> {
+    pub async fn connection(&self) -> Result<(u64, Conn), Unavailable> {
         if self.backing_off() {
             return Err(Unavailable);
         }
@@ -278,7 +475,7 @@ impl Store {
     /// is replaced and `op` tried once more; any other failure is [`Unavailable`].
     pub async fn run<T, F, Fut>(&self, op: F) -> Result<T, Unavailable>
     where
-        F: Fn(MultiplexedConnection) -> Fut,
+        F: Fn(Conn) -> Fut,
         Fut: Future<Output = redis::RedisResult<T>>,
     {
         let used = AtomicU64::new(0);
@@ -320,6 +517,47 @@ impl Store {
     }
 }
 
+/// Tests only: turns a fresh `--cluster-enabled yes` server into a one-node cluster that owns
+/// every slot (as ElastiCache Serverless looks to a client) and announces itself as
+/// `host:port`, the address a test reaches it at through Docker. `store` is in [`Mode::Plain`].
+#[doc(hidden)]
+pub async fn form_test_cluster(store: &Store, host: &str, port: u16) -> RedisResult<()> {
+    let Ok((_, mut c)) = store.connection().await else {
+        return Err(std::io::Error::from(std::io::ErrorKind::NotConnected).into());
+    };
+    let port = port.to_string();
+    for (k, v) in [
+        ("cluster-announce-hostname", host),
+        ("cluster-preferred-endpoint-type", "hostname"),
+        ("cluster-announce-port", &port),
+        ("cluster-announce-tls-port", &port),
+    ] {
+        redis::cmd("CONFIG")
+            .arg("SET")
+            .arg(k)
+            .arg(v)
+            .query_async::<()>(&mut c)
+            .await?;
+    }
+    redis::cmd("CLUSTER")
+        .arg("ADDSLOTSRANGE")
+        .arg(0)
+        .arg(16383)
+        .query_async::<()>(&mut c)
+        .await?;
+    for _ in 0..100 {
+        let info: String = redis::cmd("CLUSTER")
+            .arg("INFO")
+            .query_async(&mut c)
+            .await?;
+        if info.contains("cluster_state:ok") {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,7 +571,7 @@ mod tests {
             "redis://localhost:6379/2",
             "redis://[::1]:6379",
         ] {
-            assert!(check_url(ok).is_ok(), "{ok}");
+            assert!(check_url(ok, Mode::Plain).is_ok(), "{ok}");
         }
         for bad in [
             "redis://store.example:6379",
@@ -343,8 +581,39 @@ mod tests {
             "rediss://store.example?x=1",
             "not a url",
         ] {
-            assert_eq!(check_url(bad), Err(Invalid::Url), "{bad}");
+            assert_eq!(check_url(bad, Mode::Plain), Err(Invalid::Url), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_cluster_has_only_database_0() {
+        assert!(check_url("rediss://store.example", Mode::Cluster).is_ok());
+        assert!(check_url("rediss://store.example/0", Mode::Cluster).is_ok());
+        assert_eq!(
+            check_url("rediss://store.example/2", Mode::Cluster),
+            Err(Invalid::Url)
+        );
+    }
+
+    #[test]
+    fn the_cluster_setting_reads_true_or_false_only() {
+        for (v, m) in [
+            (None, Some(Mode::Plain)),
+            (Some(""), Some(Mode::Plain)),
+            (Some("false"), Some(Mode::Plain)),
+            (Some("0"), Some(Mode::Plain)),
+            (Some("true"), Some(Mode::Cluster)),
+            (Some(" 1 "), Some(Mode::Cluster)),
+            (Some("yes"), None),
+        ] {
+            assert_eq!(Mode::from_setting(v), m, "{v:?}");
+        }
+    }
+
+    #[test]
+    fn a_cluster_node_is_never_reached_in_plain_text_across_a_network() {
+        assert!(node_tls("127.0.0.1").unwrap().is_none());
+        assert!(node_tls("node-1.store.example").unwrap().is_some());
     }
 
     #[test]
@@ -366,13 +635,14 @@ mod tests {
     #[tokio::test]
     async fn an_unreachable_store_fails_closed_and_backs_off() {
         // Nothing listens on port 1.
-        let s = Store::new("test", "redis://127.0.0.1:1", None).unwrap();
-        let ping = |mut c: MultiplexedConnection| async move {
-            redis::cmd("PING").query_async::<String>(&mut c).await
-        };
-        assert_eq!(s.run(ping).await, Err(Unavailable));
-        let started = Instant::now();
-        assert_eq!(s.run(ping).await, Err(Unavailable));
-        assert!(started.elapsed() < Duration::from_millis(200));
+        for mode in [Mode::Plain, Mode::Cluster] {
+            let s = Store::new("test", "redis://127.0.0.1:1", None, mode).unwrap();
+            let ping =
+                |mut c: Conn| async move { redis::cmd("PING").query_async::<String>(&mut c).await };
+            assert_eq!(s.run(ping).await, Err(Unavailable), "{mode:?}");
+            let started = Instant::now();
+            assert_eq!(s.run(ping).await, Err(Unavailable), "{mode:?}");
+            assert!(started.elapsed() < Duration::from_millis(200), "{mode:?}");
+        }
     }
 }

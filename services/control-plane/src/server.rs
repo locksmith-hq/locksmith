@@ -420,6 +420,7 @@ where
             Some(s) => match crate::console_sessions::RedisSessions::new(
                 s.url.expose_secret(),
                 s.ca_pem.as_deref(),
+                s.mode,
                 &s.key,
                 &s.environment,
             ) {
@@ -427,6 +428,7 @@ where
                     tracing::info!(
                         store = %ls_redis::host(s.url.expose_secret()),
                         environment = %s.environment,
+                        mode = ?s.mode,
                         "console sessions and 2FA codes are kept in the shared store"
                     );
                     let r = Arc::new(r);

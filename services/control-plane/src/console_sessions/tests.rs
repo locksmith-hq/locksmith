@@ -133,9 +133,16 @@ async fn memory_ends_a_session_at_its_idle_time_and_its_end() {
 fn the_shared_store_refuses_a_weak_key_or_a_bad_environment() {
     let url = "redis://127.0.0.1:1";
     let key = SecretString::from(KEY);
-    assert!(RedisSessions::new(url, None, &key, "dev").is_ok());
+    assert!(RedisSessions::new(url, None, ls_redis::Mode::Plain, &key, "dev").is_ok());
     assert_eq!(
-        RedisSessions::new(url, None, &SecretString::from("short"), "dev").err(),
+        RedisSessions::new(
+            url,
+            None,
+            ls_redis::Mode::Plain,
+            &SecretString::from("short"),
+            "dev"
+        )
+        .err(),
         Some(redis_backend::BadSetting::Key)
     );
     // 32 characters of hex are 16 bytes: too weak.
@@ -143,6 +150,7 @@ fn the_shared_store_refuses_a_weak_key_or_a_bad_environment() {
         RedisSessions::new(
             url,
             None,
+            ls_redis::Mode::Plain,
             &SecretString::from("0123456789abcdef0123456789abcdef"),
             "dev"
         )
@@ -151,21 +159,34 @@ fn the_shared_store_refuses_a_weak_key_or_a_bad_environment() {
     );
     for env in ["", "Prod", "a}b", "dev:", &"x".repeat(17)] {
         assert_eq!(
-            RedisSessions::new(url, None, &key, env).err(),
+            RedisSessions::new(url, None, ls_redis::Mode::Plain, &key, env).err(),
             Some(redis_backend::BadSetting::Env),
             "{env}"
         );
     }
     assert_eq!(
-        RedisSessions::new("redis://store.example", None, &key, "dev").err(),
+        RedisSessions::new(
+            "redis://store.example",
+            None,
+            ls_redis::Mode::Plain,
+            &key,
+            "dev"
+        )
+        .err(),
         Some(redis_backend::BadSetting::Url)
     );
 }
 
 #[tokio::test]
 async fn an_unreachable_store_fails_closed() {
-    let s =
-        RedisSessions::new("redis://127.0.0.1:1", None, &SecretString::from(KEY), "dev").unwrap();
+    let s = RedisSessions::new(
+        "redis://127.0.0.1:1",
+        None,
+        ls_redis::Mode::Plain,
+        &SecretString::from(KEY),
+        "dev",
+    )
+    .unwrap();
     let t = now();
     assert!(s.create(U, b"x", t).await.is_err());
     assert!(s.touch(&SessionId::new().unwrap(), t).await.is_err());
@@ -175,34 +196,55 @@ async fn an_unreachable_store_fails_closed() {
 struct Valkey {
     _container: ContainerAsync<GenericImage>,
     port: u16,
+    mode: ls_redis::Mode,
 }
 
 impl Valkey {
     async fn start() -> Self {
+        Self::start_in(ls_redis::Mode::Plain).await
+    }
+
+    /// `Mode::Cluster`: a one-node cluster, as ElastiCache Serverless looks to a client.
+    async fn start_in(mode: ls_redis::Mode) -> Self {
+        let cluster = if mode == ls_redis::Mode::Cluster {
+            "yes"
+        } else {
+            "no"
+        };
         let container = GenericImage::new("valkey/valkey", "8-alpine")
             .with_exposed_port(6379.tcp())
             .with_wait_for(WaitFor::message_on_stdout("Ready to accept connections"))
+            .with_cmd(["valkey-server", "--cluster-enabled", cluster])
             .with_startup_timeout(StdDuration::from_secs(120))
             .start()
             .await
             .expect("start valkey:8 (is Docker running?)");
         let port = container.get_host_port_ipv4(6379.tcp()).await.unwrap();
-        Self {
+        let v = Self {
             _container: container,
             port,
+            mode,
+        };
+        if mode == ls_redis::Mode::Cluster {
+            let plain =
+                ls_redis::Store::new("test", &v.url(), None, ls_redis::Mode::Plain).unwrap();
+            ls_redis::form_test_cluster(&plain, "localhost", port)
+                .await
+                .expect("form a one-node cluster");
         }
+        v
     }
 
     fn sessions(&self, env: &str, key: &str) -> RedisSessions {
-        RedisSessions::new(&self.url(), None, &SecretString::from(key), env).unwrap()
+        RedisSessions::new(&self.url(), None, self.mode, &SecretString::from(key), env).unwrap()
     }
 
     fn url(&self) -> String {
         format!("redis://127.0.0.1:{}", self.port)
     }
 
-    async fn conn(&self) -> redis::aio::MultiplexedConnection {
-        ls_redis::Store::new("test", &self.url(), None)
+    async fn conn(&self) -> ls_redis::Conn {
+        ls_redis::Store::new("test", &self.url(), None, self.mode)
             .unwrap()
             .connection()
             .await
@@ -221,8 +263,10 @@ impl Valkey {
 
 #[tokio::test]
 async fn valkey_keeps_the_contract() {
-    let v = Valkey::start().await;
-    contract(&v.sessions("dev", KEY)).await;
+    for mode in [ls_redis::Mode::Plain, ls_redis::Mode::Cluster] {
+        let v = Valkey::start_in(mode).await;
+        contract(&v.sessions("dev", KEY)).await;
+    }
 }
 
 #[tokio::test]
@@ -358,10 +402,10 @@ async fn valkey_keeps_an_ended_session_dead_when_its_value_is_written_back() {
     let t = now();
     let mut c = v.conn().await;
     let saved = |id: &SessionId| s.session_key(&s.session_member(id));
-    let get = async |c: &mut redis::aio::MultiplexedConnection, k: &str| -> Vec<u8> {
+    let get = async |c: &mut ls_redis::Conn, k: &str| -> Vec<u8> {
         redis::cmd("GET").arg(k).query_async(c).await.unwrap()
     };
-    let put = async |c: &mut redis::aio::MultiplexedConnection, k: &str, v: &[u8]| {
+    let put = async |c: &mut ls_redis::Conn, k: &str, v: &[u8]| {
         let _: () = redis::cmd("SET")
             .arg(k)
             .arg(v)

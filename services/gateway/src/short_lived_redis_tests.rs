@@ -478,16 +478,7 @@ async fn a_revoke_also_refuses_an_entry_stored_just_after() {
         let [entry] = keys.as_slice() else {
             panic!("one entry: {keys:?}")
         };
-        let all: Vec<String> = redis::cmd("KEYS")
-            .arg("*")
-            .query_async(&mut c)
-            .await
-            .unwrap();
-        assert!(
-            all.iter()
-                .all(|k| k.starts_with(PREFIX) && !k.contains(&A.to_string())),
-            "every key is the gateway's and none names the agent: {all:?}"
-        );
+        assert_keys_name_no_agent(&mut c, &["cred:", "agent:"]).await;
         let value: Vec<u8> = redis::cmd("GET")
             .arg(entry)
             .query_async(&mut c)
@@ -505,6 +496,7 @@ async fn a_revoke_also_refuses_an_entry_stored_just_after() {
             .query_async(&mut c)
             .await
             .unwrap();
+        assert_keys_name_no_agent(&mut c, &["cred:", "revoked:"]).await;
         assert_eq!(
             one.resolve(m.token().expose_secret(), t).await,
             Ok(None),
@@ -618,6 +610,23 @@ async fn valkey_replaces_a_dropped_connection() {
         "the next call reconnects"
     );
     drop(one);
+}
+
+/// Every key is the gateway's, none names agent `A`, and each of `kinds` is present.
+async fn assert_keys_name_no_agent(c: &mut ls_redis::Conn, kinds: &[&str]) {
+    let all: Vec<String> = redis::cmd("KEYS").arg("*").query_async(c).await.unwrap();
+    assert!(
+        all.iter()
+            .all(|k| k.starts_with(PREFIX) && !k.contains(&A.to_string())),
+        "every key is the gateway's and none names the agent: {all:?}"
+    );
+    for kind in kinds {
+        let kind = format!("{PREFIX}{kind}");
+        assert!(
+            all.iter().any(|k| k.starts_with(&kind)),
+            "{kind} in {all:?}"
+        );
+    }
 }
 
 async fn one_connection(v: &Valkey) -> ls_redis::Conn {

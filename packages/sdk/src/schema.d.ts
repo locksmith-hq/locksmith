@@ -11599,22 +11599,8 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Signed in: the session cookie is set */
+            /** @description Signed in: to the return path, with the session cookie set. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store) */
             302: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The sign-in expired, was used, or was started in another browser */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The issuer refused the code or the person */
-            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11622,13 +11608,6 @@ export interface operations {
             };
             /** @description Cookie sign-in is not configured */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The issuer or the session store is unavailable */
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };

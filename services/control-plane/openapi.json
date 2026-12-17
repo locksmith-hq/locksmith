@@ -17026,19 +17026,10 @@
         ],
         "responses": {
           "302": {
-            "description": "Signed in: the session cookie is set"
-          },
-          "400": {
-            "description": "The sign-in expired, was used, or was started in another browser"
-          },
-          "401": {
-            "description": "The issuer refused the code or the person"
+            "description": "Signed in: to the return path, with the session cookie set. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"
           },
           "404": {
             "description": "Cookie sign-in is not configured"
-          },
-          "503": {
-            "description": "The issuer or the session store is unavailable"
           }
         },
         "summary": "Finish a cookie sign-in",

@@ -81,11 +81,8 @@ pub struct Callback {
     summary = "Finish a cookie sign-in",
     params(Callback),
     responses(
-        (status = 302, description = "Signed in: the session cookie is set"),
-        (status = 400, description = "The sign-in expired, was used, or was started in another browser"),
-        (status = 401, description = "The issuer refused the code or the person"),
+        (status = 302, description = "Signed in: to the return path, with the session cookie set. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"),
         (status = 404, description = "Cookie sign-in is not configured"),
-        (status = 503, description = "The issuer or the session store is unavailable"),
     ),
 )]
 pub async fn callback(
@@ -111,9 +108,21 @@ pub async fn callback(
         let browser = cookie_named(&headers, SIGN_IN_COOKIE);
         let (tokens, return_to) = sessions.finish(st, code, browser).await?;
         let bearer = zeroize::Zeroizing::new(format!("Bearer {}", tokens.access));
-        let (_, user) = crate::auth::human_login(&state, bearer.as_bytes()).await?;
-        let id = sessions.create(user.user_id, &tokens).await?;
-        tracing::info!(user_id = %user.user_id, "console session started");
+        let identity = crate::auth::human_identity(&state, bearer.as_bytes()).await?;
+        // Signs the person in as any bearer request would (a first sign-in creates the user). A setup
+        // or invite link admits the person itself once the console uses it, as it does for a bearer
+        // token: so on the way back to one, a person the install does not admit yet still gets a
+        // session, which every other route refuses until the link has let them in.
+        match crate::sign_in_policy::resolve(&state, &identity, state.admission()).await {
+            Ok(user) => tracing::info!(user_id = %user.user_id, "console session started"),
+            Err(e) if admission_link(&return_to) && waits_for_the_link(&e) => {
+                tracing::info!("console session started for a setup or invite link")
+            }
+            Err(e) => return Err(e),
+        }
+        let id = sessions
+            .create(session_owner(&identity.issuer, &identity.subject), &tokens)
+            .await?;
         let mut r = redirect(&return_to);
         r.headers_mut().append(header::SET_COOKIE, set_cookie(&id));
         r.headers_mut()
@@ -123,7 +132,52 @@ pub async fn callback(
     .instrument(flow.span().clone())
     .await;
     crate::flows::end_api(flow, &result);
-    result
+    // The browser arrives here from the issuer, so a failure goes back to the console with its
+    // reason (`sign_in`), never to a JSON page.
+    Ok(result.unwrap_or_else(|e| {
+        let reason = match e.kind {
+            crate::problem::Kind::NotInvited => "not-invited",
+            crate::problem::Kind::EmailVerificationRequired => "email-unverified",
+            _ => "failed",
+        };
+        let mut r = redirect(&format!("/?sign_in={reason}"));
+        r.headers_mut()
+            .append(header::SET_COOKIE, clear_sign_in_cookie());
+        r
+    }))
+}
+
+/// A refusal that a setup or invite link may lift: the install admits invited people only, or the
+/// issuer has not verified the email (a link vouches for it).
+fn waits_for_the_link(e: &ApiError) -> bool {
+    matches!(
+        e.kind,
+        crate::problem::Kind::NotInvited | crate::problem::Kind::EmailVerificationRequired
+    )
+}
+
+/// The console's setup link (`#/setup/<token>`) or invite link (`#/invite/<token>`).
+fn admission_link(return_to: &str) -> bool {
+    ["#/setup/", "#/invite/"].iter().any(|p| {
+        return_to.split_once(p).is_some_and(|(_, token)| {
+            !token.is_empty()
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+    })
+}
+
+/// Whose sessions these are, for "sign out everywhere": the issuer's identity, which exists before
+/// a user row does (a person on their way to a setup or invite link has none yet).
+fn session_owner(issuer: &str, subject: &str) -> uuid::Uuid {
+    const NAMESPACE: uuid::Uuid = uuid::uuid!("6f1c8b0e-4a59-4d3e-9a57-2f0c1e7b5d21");
+    let mut name = Vec::with_capacity(issuer.len() + subject.len() + 16);
+    for part in [issuer, subject] {
+        name.extend_from_slice(&(part.len() as u64).to_be_bytes());
+        name.extend_from_slice(part.as_bytes());
+    }
+    uuid::Uuid::new_v5(&NAMESPACE, &name)
 }
 
 /// `POST /v1/auth/logout`: end this browser's session. Always clears the cookie.
@@ -188,7 +242,7 @@ pub async fn logout_all(
         .end_all(session.user_id)
         .await
         .map_err(down)?;
-    tracing::info!(user_id = %session.user_id, ended, "console sessions ended everywhere");
+    tracing::info!(ended, "console sessions ended everywhere");
     Ok(signed_out())
 }
 
@@ -196,4 +250,33 @@ fn signed_out() -> Response {
     let mut r = StatusCode::NO_CONTENT.into_response();
     r.headers_mut().append(header::SET_COOKIE, clear_cookie());
     no_store(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admission_links_are_setup_and_invite_tokens_only() {
+        for yes in ["/#/setup/abc_1-2", "/#/invite/Zx9", "/app#/invite/t"] {
+            assert!(admission_link(yes), "{yes}");
+        }
+        for no in [
+            "/",
+            "/#/setup/",
+            "/#/invite/a/b",
+            "/#/invite/a?x",
+            "/#/home",
+            "/setup/abc",
+        ] {
+            assert!(!admission_link(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_session_owner_is_one_per_identity() {
+        assert_eq!(session_owner("i", "s"), session_owner("i", "s"));
+        assert_ne!(session_owner("i", "s"), session_owner("i", "t"));
+        assert_ne!(session_owner("ab", "c"), session_owner("a", "bc"));
+    }
 }

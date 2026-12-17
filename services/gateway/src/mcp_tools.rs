@@ -360,9 +360,14 @@ async fn issue_short_lived_credential(
     } else {
         matching.into_iter().flatten().max()
     };
-    // A credential for a secret the gateway cannot relay would be useless: refuse it.
+    // A credential for a secret the gateway cannot relay would be useless: refuse it, saying why
+    // (the secret has no relay binding: nowhere it may be sent), not a bare `denied`.
     if relay.bindings().relay_for(secret_id).is_none() {
-        return Ok(tool_error("denied", 403));
+        return Ok(tool_error_message(
+            "no_relay_binding",
+            409,
+            "This secret has no relay binding yet, so there is nowhere it may be sent: add a gateway binding for it, then ask again.",
+        ));
     }
     let expires_at = short_lived::expiry(now, a.ttl_secs, grant_expires);
     let minted = match relay

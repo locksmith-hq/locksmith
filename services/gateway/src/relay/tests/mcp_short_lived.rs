@@ -302,7 +302,14 @@ async fn mcp_short_lived_refusals_issue_nothing() {
     assert_eq!(structured(&msg)["error"]["code"], "no_grant");
     // A grant but no binding: nothing the credential could relay.
     let msg = issue(&h, &sid, UNBOUND, 60).await;
-    assert_eq!(structured(&msg)["error"]["code"], "denied");
+    assert_eq!(structured(&msg)["error"]["code"], "no_relay_binding");
+    assert_eq!(structured(&msg)["error"]["status"], 409);
+    assert!(
+        structured(&msg)["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("relay binding")),
+        "{msg}"
+    );
     // Arguments outside the schema are a protocol error.
     for args in [
         json!({"secret_id": SECRET, "job": "j", "ttl_secs": 59}),

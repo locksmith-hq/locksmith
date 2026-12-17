@@ -7,7 +7,9 @@
 //!   mark) or a user (their session set and 2FA keys). A cluster spreads them over its slots, and
 //!   every script touches one tag only. Steps that span tags (a new session, a rotation, signing
 //!   out everywhere) run in an order that fails closed: a session is in its user's set before it
-//!   exists, and an old session is ended before its replacement is made.
+//!   exists (a rotation's new id too, before the old one ends), the old session is ended before
+//!   its replacement is made, and signing out everywhere marks every member it ends, stored yet
+//!   or not.
 //! - Values are sealed (AES-256-GCM) with the key name as associated data: the store's operator,
 //!   a leaked password or another deployment sees only ciphertext, and an entry copied under
 //!   another key fails to open and reads as absent.
@@ -59,6 +61,7 @@ pub struct RedisSessions {
     update: Script,
     retire: Script,
     end: Script,
+    end_marked: Script,
     code_state: Script,
     code_issue: Script,
     code_try: Script,
@@ -99,6 +102,7 @@ impl RedisSessions {
             update: Script::new(UPDATE_LUA),
             retire: Script::new(RETIRE_LUA),
             end: Script::new(END_LUA),
+            end_marked: Script::new(END_MARKED_LUA),
             code_state: Script::new(&format!("{CODE_WAIT_LUA}{CODE_STATE_LUA}")),
             code_issue: Script::new(&format!("{CODE_WAIT_LUA}{CODE_ISSUE_LUA}")),
             code_try: Script::new(CODE_TRY_LUA),
@@ -235,14 +239,21 @@ impl RedisSessions {
                 let mut add = self.user_add.prepare_invoke();
                 add.key(&user_key).arg(&new_member).arg(millis_of(ABSOLUTE));
                 let (new_key, value, user_key) = (new_key.clone(), value.clone(), user_key.clone());
-                let old_member = old_member.clone();
+                let (old_member, new_member) = (old_member.clone(), new_member.clone());
                 async move {
-                    // The old id ends first; a failure after it means signing in again, never
-                    // two live sessions.
+                    // The new member joins the set before the old id ends, so signing out
+                    // everywhere at the same time finds one of them and marks it. The old id
+                    // ends before the new one exists: a failure in between means signing in
+                    // again, never two live sessions.
+                    add.invoke_async::<()>(&mut c).await?;
                     if retire.invoke_async::<i64>(&mut c).await? != 1 {
+                        let _ = redis::cmd("SREM")
+                            .arg(&user_key)
+                            .arg(&new_member)
+                            .query_async::<i64>(&mut c)
+                            .await;
                         return Ok(false);
                     }
-                    add.invoke_async::<()>(&mut c).await?;
                     let made: Option<String> = redis::cmd("SET")
                         .arg(&new_key)
                         .arg(value.as_slice())
@@ -610,6 +621,14 @@ if n == 1 then redis.call('SET', KEYS[2], '1', 'NX', 'PX', ARGV[1]) end
 return n
 ";
 
+/// As [`END_LUA`], but always marks: for a member of a user's set (never a made-up id), whose
+/// session may be stored just after, by a sign-in that added it to the set first.
+const END_MARKED_LUA: &str = r"
+local n = redis.call('DEL', KEYS[1])
+redis.call('SET', KEYS[2], '1', 'NX', 'PX', ARGV[1])
+return n
+";
+
 /// Times `end_all` reads the user's set again when sign-ins keep adding to it.
 const END_ALL_TRIES: usize = 3;
 
@@ -737,7 +756,7 @@ impl SessionStore for RedisSessions {
                             break;
                         }
                         for m in &members {
-                            let mut inv = self.end.prepare_invoke();
+                            let mut inv = self.end_marked.prepare_invoke();
                             inv.key(self.session_key(m))
                                 .key(self.revoked_key(m))
                                 .arg(millis_of(ABSOLUTE));

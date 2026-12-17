@@ -285,6 +285,38 @@ async fn a_cluster_spreads_sessions_and_keeps_each_ones_keys_together() {
 }
 
 #[tokio::test]
+async fn signing_out_everywhere_also_ends_a_session_stored_just_after() {
+    // A sign-in joins its user's set first and stores the session next; signing out everywhere
+    // in between must still end it.
+    for mode in [ls_redis::Mode::Plain, ls_redis::Mode::Cluster] {
+        let v = Valkey::start_in(mode).await;
+        let s = v.sessions(KEY);
+        let t = now();
+        let mut c = v.conn().await;
+        let id = s.create(U, b"x", t).await.unwrap();
+        let key = s.session_key(&s.session_member(&id));
+        let value: Vec<u8> = redis::cmd("GET")
+            .arg(&key)
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        let _: i64 = redis::cmd("DEL")
+            .arg(&key)
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        assert_eq!(s.end_all(U).await.unwrap(), 0);
+        let _: () = redis::cmd("SET")
+            .arg(&key)
+            .arg(value)
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        assert!(s.touch(&id, t).await.unwrap().is_none(), "{mode:?}");
+    }
+}
+
+#[tokio::test]
 async fn valkey_keeps_the_contract() {
     for mode in [ls_redis::Mode::Plain, ls_redis::Mode::Cluster] {
         let v = Valkey::start_in(mode).await;

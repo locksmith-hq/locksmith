@@ -288,27 +288,32 @@ fn decode(b: &[u8; BODY_LEN]) -> Option<(Scope, i64)> {
 }
 
 /// KEYS: the agent's set. ARGV: now (ms), expiry (ms), limit, entry id. Takes one of the agent's
-/// slots: returns 1 taken (the caller then stores the entry), 0 over the limit, -1 already
-/// expired. The entry is another cluster slot, so it is stored after, never before: a slot taken
-/// for an entry that failed to store only counts against the limit until it expires.
+/// slots: returns {1, issued} taken (the caller then stores the entry, issued at `issued`), {0, 0}
+/// over the limit, {-1, 0} already expired. The entry is another cluster slot, so it is stored
+/// after, never before: a slot taken for an entry that failed to store only counts against the
+/// limit until it expires. `issued` is the store's clock, the one [`DROP_LUA`] marks a revoke
+/// with on the same node, so a revoke racing an issue never depends on two gateways' clocks.
 const INSERT_LUA: &str = r"
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
-if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then return 0 end
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then return {0, 0} end
 local ttl = tonumber(ARGV[2]) - tonumber(ARGV[1])
-if ttl <= 0 then return -1 end
+if ttl <= 0 then return {-1, 0} end
 redis.call('ZADD', KEYS[1], ARGV[2], ARGV[4])
 if redis.call('PTTL', KEYS[1]) < ttl then redis.call('PEXPIRE', KEYS[1], ttl) end
-return 1
+local t = redis.call('TIME')
+return {1, tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)}
 ";
 
 /// KEYS: the agent's set, its revocation mark. ARGV: now (ms), mark lifetime (ms). Marks the agent
-/// revoked and empties its set; returns how many entries were live, then every entry id. The
-/// entries are in other cluster slots: the caller deletes them after, and until then the mark
-/// already refuses them.
+/// revoked at the store's clock (see [`INSERT_LUA`]) and empties its set; returns how many entries
+/// were live, then every entry id. The entries are in other cluster slots: the caller deletes them
+/// after, and until then the mark already refuses them.
 const DROP_LUA: &str = r"
 local live = redis.call('ZCOUNT', KEYS[1], '(' .. ARGV[1], '+inf')
 local ids = redis.call('ZRANGE', KEYS[1], 0, -1)
-redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
+local t = redis.call('TIME')
+local at = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+redis.call('SET', KEYS[2], at, 'PX', ARGV[2])
 redis.call('DEL', KEYS[1])
 return {live, ids}
 ";
@@ -344,7 +349,6 @@ impl TokenBackend for RedisTokens {
         now: OffsetDateTime,
     ) -> Result<(), StoreError> {
         let id = self.entry_id(&hash);
-        let value = self.seal(&id, &encode(&scope, now));
         let (agent, entry) = (agent_key(scope.agent_id), entry_key(&id));
         let (now_ms, exp_ms) = (millis(now), millis(scope.expires_at));
         let ttl_ms = exp_ms - now_ms;
@@ -352,10 +356,15 @@ impl TokenBackend for RedisTokens {
             .run(|mut c| {
                 let mut inv = self.insert.prepare_invoke();
                 inv.key(&agent).arg(now_ms).arg(exp_ms).arg(max).arg(&id);
-                let (entry, value) = (entry.clone(), value.clone());
+                let (entry, id) = (entry.clone(), id.clone());
                 async move {
-                    let taken: i64 = inv.invoke_async(&mut c).await?;
+                    let (taken, issued_ms): (i64, i64) = inv.invoke_async(&mut c).await?;
                     if taken == 1 {
+                        let issued = OffsetDateTime::from_unix_timestamp_nanos(
+                            i128::from(issued_ms) * 1_000_000,
+                        )
+                        .unwrap_or(now);
+                        let value = self.seal(&id, &encode(&scope, issued));
                         redis::cmd("SET")
                             .arg(&entry)
                             .arg(value.as_slice())

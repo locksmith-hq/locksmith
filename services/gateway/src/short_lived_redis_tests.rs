@@ -457,6 +457,53 @@ async fn valkey_limit_and_revoke_hold_across_instances() {
 }
 
 #[tokio::test]
+async fn a_revoke_also_refuses_an_entry_stored_just_after() {
+    // An issue takes the agent's slot first and stores the entry next; a revoke in between must
+    // still refuse it, whatever the gateways' clocks say.
+    for cluster in [false, true] {
+        let v = Valkey::start_in(cluster).await;
+        let (one, two) = v.instances();
+        let t = OffsetDateTime::now_utc();
+        let m = one
+            .mint(A, ORG, S, t + Duration::minutes(5), t)
+            .await
+            .unwrap();
+        one.insert(&m, t).await.unwrap();
+        let mut c = one_connection(&v).await;
+        let keys: Vec<String> = redis::cmd("KEYS")
+            .arg(format!("{PREFIX}c:*"))
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        let [entry] = keys.as_slice() else {
+            panic!("one entry: {keys:?}")
+        };
+        let value: Vec<u8> = redis::cmd("GET")
+            .arg(entry)
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        let _: i64 = redis::cmd("DEL")
+            .arg(entry)
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        two.drop_agent(A).await.unwrap();
+        let _: () = redis::cmd("SET")
+            .arg(entry)
+            .arg(value)
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        assert_eq!(
+            one.resolve(m.token().expose_secret(), t).await,
+            Ok(None),
+            "cluster: {cluster}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn valkey_refuses_a_copied_back_entry_after_a_revoke() {
     for cluster in [false, true] {
         let v = Valkey::start_in(cluster).await;

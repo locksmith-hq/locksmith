@@ -94,18 +94,20 @@ pub const ENV_OIDC_REVOKE_URL: &str = "LOCKSMITH_OIDC_REVOKE_URL";
 /// The `resource` (RFC 8707) cookie sign-in asks for, when the issuer needs one to put the API in
 /// the audience (Cognito). Optional.
 pub const ENV_OIDC_RESOURCE: &str = "LOCKSMITH_OIDC_RESOURCE";
-/// Where console sessions are kept when several API instances share them: a Redis-protocol store,
-/// `rediss://[user]:password@host:port` (plain `redis://` only on loopback). Unset: this
-/// process's memory. Secret value (it holds the password): never logged.
-pub const ENV_SESSION_STORE_URL: &str = "LOCKSMITH_SESSION_STORE_URL";
-/// The key that names and seals session entries in that store: standard base64 of at least 32
-/// random bytes, one per environment. Required with [`ENV_SESSION_STORE_URL`]. Secret value: never logged.
-pub const ENV_SESSION_STORE_KEY: &str = "LOCKSMITH_SESSION_STORE_KEY";
+/// The API's shared Redis-protocol store, for short-lived data every API instance must see (today
+/// console sessions, sign-in state and 2FA codes): `rediss://[user]:password@host:port` (plain
+/// `redis://` only on loopback). Unset: each process keeps them in its own memory. Secret value
+/// (it holds the password): never logged.
+pub const ENV_REDIS_URL: &str = "LOCKSMITH_REDIS_URL";
+/// The key that names and seals every entry in that store (each use derives its own keys from
+/// it): standard base64 of at least 32 random bytes, one per environment. Required with
+/// [`ENV_REDIS_URL`]. Secret value: never logged.
+pub const ENV_REDIS_KEY: &str = "LOCKSMITH_REDIS_KEY";
 /// Optional PEM bundle of the CAs to trust for that store, instead of the OS trust store.
-pub const ENV_SESSION_STORE_CA_PEM: &str = "LOCKSMITH_SESSION_STORE_CA_PEM";
+pub const ENV_REDIS_CA_PEM: &str = "LOCKSMITH_REDIS_CA_PEM";
 /// `true` when that store speaks only the cluster protocol (ElastiCache Serverless, a cluster-mode
 /// cluster); unset or `false` for one server (Upstash, Valkey, Redis).
-pub const ENV_SESSION_STORE_CLUSTER: &str = "LOCKSMITH_SESSION_STORE_CLUSTER";
+pub const ENV_REDIS_CLUSTER: &str = "LOCKSMITH_REDIS_CLUSTER";
 /// D4, local development only: `1` lets workload issuers live on loopback or private addresses
 /// (and plain http), for a stub issuer. Cloud metadata addresses stay refused.
 pub const ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS: &str = "LOCKSMITH_WORKLOAD_ALLOW_PRIVATE_ISSUERS";
@@ -279,6 +281,8 @@ pub struct Config {
     pub mail: Option<MailConfig>,
     /// Cookie sign-in for the console. `None` when `LOCKSMITH_OIDC_CLIENT_ID` is unset.
     pub console_sessions: Option<ConsoleSessionsConfig>,
+    /// The shared Redis store ([`ENV_REDIS_URL`]). `None`: process memory.
+    pub redis: Option<RedisConfig>,
     /// The web console's origins allowed by CORS (`LOCKSMITH_WEB_ORIGINS`). Public values only.
     pub web_origins: Vec<String>,
     /// `single` for a self-hosted install with one workspace ([`crate::install`]).
@@ -506,8 +510,13 @@ impl Config {
         };
         let agent_oauth = agent_oauth_from(&get)?;
         let mail = mail_from(&get)?;
-        let console_sessions =
-            console_sessions_from(&get, human_auth.is_some(), agent_oauth.is_some())?;
+        let redis = redis_from(&get)?;
+        let console_sessions = console_sessions_from(
+            &get,
+            human_auth.is_some(),
+            agent_oauth.is_some(),
+            redis.is_some(),
+        )?;
 
         let workload_issuers = IssuerAccess {
             allow_private_hosts: match get(ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS).as_deref() {
@@ -604,6 +613,7 @@ impl Config {
             agent_oauth,
             mail,
             console_sessions,
+            redis,
             web_origins,
         })
     }
@@ -633,23 +643,61 @@ fn human_auth_from(
     }))
 }
 
-/// Cookie sign-in settings. No `Debug` or `Clone`: they hold the client secret and the store's
-/// password.
+/// Cookie sign-in settings (sessions live in [`Config::redis`], else in memory). No `Debug` or
+/// `Clone`: they hold the client secret.
 pub struct ConsoleSessionsConfig {
     pub client: crate::console_sessions::web::ClientConfig,
-    /// `None`: sessions in this process's memory.
-    pub store: Option<SessionStoreConfig>,
 }
 
-/// The shared session store. No `Debug` or `Clone`.
-pub struct SessionStoreConfig {
+/// The shared Redis store. No `Debug` or `Clone`: the URL holds its password.
+pub struct RedisConfig {
     pub url: SecretString,
     pub key: SecretString,
     pub ca_pem: Option<String>,
-    /// [`ENV_SESSION_STORE_CLUSTER`].
+    /// [`ENV_REDIS_CLUSTER`].
     pub mode: ls_redis::Mode,
     /// `LOCKSMITH_ENVIRONMENT` (default `development`): keeps environments sharing a store apart.
     pub environment: String,
+}
+
+/// [`ENV_REDIS_URL`] and what goes with it, or none.
+fn redis_from(get: &impl Fn(&str) -> Option<String>) -> Result<Option<RedisConfig>, ConfigError> {
+    let value = |var: &'static str| {
+        get(var)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let Some(url) = value(ENV_REDIS_URL) else {
+        return Ok(None);
+    };
+    let mode = ls_redis::Mode::from_setting(get(ENV_REDIS_CLUSTER).as_deref())
+        .ok_or(ConfigError::Invalid(ENV_REDIS_CLUSTER))?;
+    ls_redis::check_url(&url, mode).map_err(|_| ConfigError::Invalid(ENV_REDIS_URL))?;
+    let key = get(ENV_REDIS_KEY)
+        .filter(|v| !v.is_empty())
+        .ok_or(ConfigError::Missing(ENV_REDIS_KEY))?;
+    {
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(key.trim())
+            .map(zeroize::Zeroizing::new)
+            .map_err(|_| ConfigError::Invalid(ENV_REDIS_KEY))?;
+        if bytes.len() < 32 {
+            return Err(ConfigError::Invalid(ENV_REDIS_KEY));
+        }
+    }
+    let ca_pem = value(ENV_REDIS_CA_PEM);
+    if let Some(pem) = &ca_pem {
+        ls_redis::check_ca(pem).map_err(|_| ConfigError::Invalid(ENV_REDIS_CA_PEM))?;
+    }
+    Ok(Some(RedisConfig {
+        url: SecretString::from(url),
+        key: SecretString::from(key),
+        ca_pem,
+        mode,
+        environment: value(ls_service::telemetry::ENVIRONMENT_ENV)
+            .unwrap_or_else(|| "development".to_owned()),
+    }))
 }
 
 /// `LOCKSMITH_OIDC_CLIENT_ID` and what goes with it, or none.
@@ -657,6 +705,7 @@ fn console_sessions_from(
     get: &impl Fn(&str) -> Option<String>,
     has_issuer: bool,
     has_console_url: bool,
+    has_redis: bool,
 ) -> Result<Option<ConsoleSessionsConfig>, ConfigError> {
     let value = |var: &'static str| {
         get(var)
@@ -686,48 +735,11 @@ fn console_sessions_from(
         Some(_) => Some(url(ENV_OIDC_REVOKE_URL)?),
         None => None,
     };
-    let store = match value(ENV_SESSION_STORE_URL) {
-        // On Lambda every instance has its own memory: a session made on one would be unknown to
-        // the next, and people would be signed out at random. (The runtime sets this name.)
-        None if get("AWS_LAMBDA_FUNCTION_NAME").is_some_and(|v| !v.trim().is_empty()) => {
-            return Err(ConfigError::Missing(ENV_SESSION_STORE_URL));
-        }
-        None => None,
-        Some(store_url) => {
-            let mode = ls_redis::Mode::from_setting(get(ENV_SESSION_STORE_CLUSTER).as_deref())
-                .ok_or(ConfigError::Invalid(ENV_SESSION_STORE_CLUSTER))?;
-            ls_redis::check_url(&store_url, mode)
-                .map_err(|_| ConfigError::Invalid(ENV_SESSION_STORE_URL))?;
-            let key = get(ENV_SESSION_STORE_KEY)
-                .filter(|v| !v.is_empty())
-                .ok_or(ConfigError::Missing(ENV_SESSION_STORE_KEY))?;
-            {
-                use base64::Engine as _;
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(key.trim())
-                    .map(zeroize::Zeroizing::new)
-                    .map_err(|_| ConfigError::Invalid(ENV_SESSION_STORE_KEY))?;
-                if bytes.len() < 32 {
-                    return Err(ConfigError::Invalid(ENV_SESSION_STORE_KEY));
-                }
-            }
-            let ca_pem = value(ENV_SESSION_STORE_CA_PEM);
-            if let Some(pem) = &ca_pem {
-                ls_redis::check_ca(pem)
-                    .map_err(|_| ConfigError::Invalid(ENV_SESSION_STORE_CA_PEM))?;
-            }
-            Some(SessionStoreConfig {
-                url: SecretString::from(store_url),
-                key: SecretString::from(key),
-                ca_pem,
-                mode,
-                environment: get(ls_service::telemetry::ENVIRONMENT_ENV)
-                    .map(|v| v.trim().to_owned())
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or_else(|| "development".to_owned()),
-            })
-        }
-    };
+    // On Lambda every instance has its own memory: a session made on one would be unknown to the
+    // next, and people would be signed out at random. (The runtime sets this name.)
+    if !has_redis && get("AWS_LAMBDA_FUNCTION_NAME").is_some_and(|v| !v.trim().is_empty()) {
+        return Err(ConfigError::Missing(ENV_REDIS_URL));
+    }
     Ok(Some(ConsoleSessionsConfig {
         client: crate::console_sessions::web::ClientConfig {
             client_id,
@@ -737,7 +749,6 @@ fn console_sessions_from(
             revoke_url,
             resource: value(ENV_OIDC_RESOURCE),
         },
-        store,
     }))
 }
 
@@ -1120,6 +1131,12 @@ mod tests {
                 .unwrap()
                 .console_sessions
         };
+        let redis = |extra: &[(&'static str, &'static str)]| {
+            Config::from_lookup(lookup(&with(extra)))
+                .ok()
+                .unwrap()
+                .redis
+        };
         assert!(ok(&[]).is_none());
         let issuer = [
             (ENV_OIDC_ISSUER, "https://idp.example/realms/x"),
@@ -1140,73 +1157,58 @@ mod tests {
         assert_eq!(err(&v), Some(ConfigError::Missing(ENV_OIDC_AUTHORIZE_URL)));
         v.extend(urls);
         let c = ok(&v).unwrap();
-        assert!(c.store.is_none(), "memory by default");
+        assert!(redis(&v).is_none(), "memory by default");
         let mut lambda = v.clone();
         lambda.push(("AWS_LAMBDA_FUNCTION_NAME", "console-api"));
         assert_eq!(
             err(&lambda),
-            Some(ConfigError::Missing(ENV_SESSION_STORE_URL)),
+            Some(ConfigError::Missing(ENV_REDIS_URL)),
             "no memory store on Lambda"
         );
         assert!(c.client.client_secret.is_none());
         let mut bad = v.clone();
         bad.push((ENV_OIDC_REVOKE_URL, "not a url"));
         assert_eq!(err(&bad), Some(ConfigError::Invalid(ENV_OIDC_REVOKE_URL)));
-        v.push((
-            ENV_SESSION_STORE_URL,
-            "rediss://default:pw@store.example:6379",
-        ));
-        assert_eq!(err(&v), Some(ConfigError::Missing(ENV_SESSION_STORE_KEY)));
+        v.push((ENV_REDIS_URL, "rediss://default:pw@store.example:6379"));
+        assert_eq!(err(&v), Some(ConfigError::Missing(ENV_REDIS_KEY)));
         let mut short = v.clone();
-        short.push((ENV_SESSION_STORE_KEY, "short"));
-        assert_eq!(
-            err(&short),
-            Some(ConfigError::Invalid(ENV_SESSION_STORE_KEY))
-        );
+        short.push((ENV_REDIS_KEY, "short"));
+        assert_eq!(err(&short), Some(ConfigError::Invalid(ENV_REDIS_KEY)));
         let mut hex = v.clone();
         hex.push((
-            ENV_SESSION_STORE_KEY,
+            ENV_REDIS_KEY,
             concat!("0123456789abcdef", "0123456789abcdef"),
         ));
         assert_eq!(
             err(&hex),
-            Some(ConfigError::Invalid(ENV_SESSION_STORE_KEY)),
+            Some(ConfigError::Invalid(ENV_REDIS_KEY)),
             "32 hex characters are 16 bytes"
         );
         v.push((
-            ENV_SESSION_STORE_KEY,
+            ENV_REDIS_KEY,
             "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
         ));
         v.push(("LOCKSMITH_ENVIRONMENT", "prod"));
-        let store = ok(&v).unwrap().store.unwrap();
+        let store = redis(&v).unwrap();
         assert_eq!(store.environment, "prod");
         assert_eq!(store.mode, ls_redis::Mode::Plain, "one server by default");
         let mut cluster = v.clone();
-        cluster.push((ENV_SESSION_STORE_CLUSTER, "true"));
-        assert_eq!(
-            ok(&cluster).unwrap().store.unwrap().mode,
-            ls_redis::Mode::Cluster
-        );
+        cluster.push((ENV_REDIS_CLUSTER, "true"));
+        assert_eq!(redis(&cluster).unwrap().mode, ls_redis::Mode::Cluster);
         let mut vague = v.clone();
-        vague.push((ENV_SESSION_STORE_CLUSTER, "yes"));
-        assert_eq!(
-            err(&vague),
-            Some(ConfigError::Invalid(ENV_SESSION_STORE_CLUSTER))
-        );
-        cluster.retain(|(k, _)| *k != ENV_SESSION_STORE_URL);
-        cluster.push((ENV_SESSION_STORE_URL, "rediss://store.example:6379/2"));
+        vague.push((ENV_REDIS_CLUSTER, "yes"));
+        assert_eq!(err(&vague), Some(ConfigError::Invalid(ENV_REDIS_CLUSTER)));
+        cluster.retain(|(k, _)| *k != ENV_REDIS_URL);
+        cluster.push((ENV_REDIS_URL, "rediss://store.example:6379/2"));
         assert_eq!(
             err(&cluster),
-            Some(ConfigError::Invalid(ENV_SESSION_STORE_URL)),
+            Some(ConfigError::Invalid(ENV_REDIS_URL)),
             "a cluster has database 0 only"
         );
         let mut plain = v.clone();
-        plain.push((ENV_SESSION_STORE_URL, "redis://store.example:6379"));
-        plain.retain(|(k, val)| *k != ENV_SESSION_STORE_URL || val.starts_with("redis://"));
-        assert_eq!(
-            err(&plain),
-            Some(ConfigError::Invalid(ENV_SESSION_STORE_URL))
-        );
+        plain.push((ENV_REDIS_URL, "redis://store.example:6379"));
+        plain.retain(|(k, val)| *k != ENV_REDIS_URL || val.starts_with("redis://"));
+        assert_eq!(err(&plain), Some(ConfigError::Invalid(ENV_REDIS_URL)));
     }
 
     #[test]

@@ -89,11 +89,10 @@ impl RedisSessions {
         if !env_ok {
             return Err(BadSetting::Env);
         }
-        let store =
-            ls_redis::Store::new("console_sessions", url, ca_pem, mode).map_err(|e| match e {
-                ls_redis::Invalid::Url => BadSetting::Url,
-                ls_redis::Invalid::Ca => BadSetting::Ca,
-            })?;
+        let store = ls_redis::Store::new("redis", url, ca_pem, mode).map_err(|e| match e {
+            ls_redis::Invalid::Url => BadSetting::Url,
+            ls_redis::Invalid::Ca => BadSetting::Ca,
+        })?;
         Ok(Self {
             store,
             prefix: format!("ls:{{{env}}}:"),

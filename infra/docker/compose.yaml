@@ -39,23 +39,30 @@ x-logs: &logs
   OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
 
 services:
-  # Short-lived state (console sessions, sign-in state, 2FA codes, agents' short-lived credentials), kept across
-  # restarts and upgrades: every write is on disk before it is answered (append-only file, fsync always). Entries are
-  # sealed by the server and the gateway with keys made on first start in `data`; Valkey sees only ciphertext.
-  # The server and the gateway share this service's network, as the containers of a Kubernetes pod do: they reach
-  # Valkey on 127.0.0.1, the only address it listens on, and never across a network. So their published ports, and
-  # their names on this network (`locksmith`, `gateway`), are here.
-  valkey:
-    image: valkey/valkey:8.1.4-alpine
+  # The network namespace that `valkey`, `locksmith` and `gateway` share, as the containers of a Kubernetes pod do, held
+  # by a container that does nothing (Kubernetes' own pause image), so a restart of any of them leaves the others
+  # reachable. So their published ports, and their names on this network (`locksmith`, `gateway`), are here.
+  net:
+    image: registry.k8s.io/pause:3.10
     restart: unless-stopped
-    command: ["valkey-server", "--bind", "127.0.0.1", "-::1", "--appendonly", "yes", "--appendfsync", "always", "--save", ""]
-    volumes: ["valkey:/data"]
     ports:
       - "${LOCKSMITH_PORT:-127.0.0.1:8080}:8080"
       - "${LOCKSMITH_GATEWAY_PORT:-127.0.0.1:8081}:8081"
     networks:
       default:
         aliases: [locksmith, gateway]
+
+  # Short-lived state (console sessions, sign-in state, 2FA codes, agents' short-lived credentials), kept across
+  # restarts and upgrades: every write is on disk before it is answered (append-only file, fsync always). Entries are
+  # sealed by the server and the gateway with keys made on first start in `data`; Valkey sees only ciphertext.
+  # It listens on 127.0.0.1 only: the server and the gateway reach it there because the three share the `net`
+  # service's network namespace.
+  valkey:
+    image: valkey/valkey:8.1.4-alpine
+    restart: unless-stopped
+    network_mode: service:net
+    command: ["valkey-server", "--bind", "127.0.0.1", "-::1", "--appendonly", "yes", "--appendfsync", "always", "--save", ""]
+    volumes: ["valkey:/data"]
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
@@ -65,7 +72,7 @@ services:
   locksmith:
     <<: *locksmith
     command: ["serve", "api"]
-    network_mode: service:valkey
+    network_mode: service:net
     environment:
       <<: *logs
       # The database's own user: the server migrates with it and gives its request role a password of its own.
@@ -112,7 +119,7 @@ services:
   gateway:
     <<: *locksmith
     command: ["serve", "gateway"]
-    network_mode: service:valkey
+    network_mode: service:net
     environment:
       <<: *logs
       LOCKSMITH_CONTROL_PLANE_URL: http://locksmith:8080

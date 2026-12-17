@@ -3684,7 +3684,6 @@ dependencies = [
  "ls-gateway",
  "ls-pg-test",
  "ls-pki",
- "ls-redis",
  "secrecy",
  "serde",
  "serde_json",

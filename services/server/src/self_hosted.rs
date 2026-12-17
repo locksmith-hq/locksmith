@@ -93,6 +93,12 @@ pub async fn serve(
     .await
 }
 
+/// The install's Valkey, on the server's own loopback (the compose bundle and the Helm chart run it next to the API and
+/// the gateway, sharing their network). Short-lived state (console sessions, sign-in state, 2FA codes, agents'
+/// short-lived credentials) lives there, never in a process's memory, so a restart or an upgrade keeps every session
+/// and agent credential. Set `LOCKSMITH_REDIS_URL` / `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL` to use another store.
+pub const VALKEY_URL: &str = "redis://127.0.0.1:6379";
+
 /// The defaults of a self-hosted install, under whatever the environment sets: one workspace (decision SH-5).
 /// `serve all` also points its gateway at the API next to it, serving every workspace by the agent's token.
 fn with_defaults(lookup: Lookup) -> Lookup {
@@ -100,6 +106,9 @@ fn with_defaults(lookup: Lookup) -> Lookup {
         lookup(k).or_else(|| match k {
             ls_control_plane::install::ENV_INSTALL => Some("single".to_owned()),
             ls_gateway::config::ENV_ORG_MODE => Some("token".to_owned()),
+            ls_control_plane::config::ENV_REDIS_URL | ls_gateway::short_lived_redis::ENV_URL => {
+                Some(VALKEY_URL.to_owned())
+            }
             ls_gateway::config::ENV_CONTROL_PLANE_URL => {
                 let bind = lookup(ls_control_plane::config::ENV_BIND)
                     .unwrap_or_else(|| "127.0.0.1:8080".to_owned());
@@ -116,7 +125,11 @@ fn with_defaults(lookup: Lookup) -> Lookup {
 /// gets this default.
 pub fn gateway_defaults(lookup: Lookup) -> Lookup {
     Arc::new(move |k: &str| {
-        lookup(k).or_else(|| (k == ls_gateway::config::ENV_INSTALL).then(|| "single".to_owned()))
+        lookup(k).or_else(|| match k {
+            ls_gateway::config::ENV_INSTALL => Some("single".to_owned()),
+            ls_gateway::short_lived_redis::ENV_URL => Some(VALKEY_URL.to_owned()),
+            _ => None,
+        })
     })
 }
 
@@ -158,6 +171,34 @@ mod tests {
             with_defaults(bound)(ls_gateway::config::ENV_CONTROL_PLANE_URL).as_deref(),
             Some("http://127.0.0.1:9000")
         );
+    }
+
+    #[test]
+    fn short_lived_state_goes_to_the_install_valkey_unless_told_otherwise() {
+        let none: Lookup = Arc::new(|_: &str| None);
+        let api = with_defaults(none.clone());
+        assert_eq!(
+            api(ls_control_plane::config::ENV_REDIS_URL).as_deref(),
+            Some(VALKEY_URL)
+        );
+        assert_eq!(
+            api(ls_gateway::short_lived_redis::ENV_URL).as_deref(),
+            Some(VALKEY_URL)
+        );
+        assert_eq!(
+            gateway_defaults(none)(ls_gateway::short_lived_redis::ENV_URL).as_deref(),
+            Some(VALKEY_URL)
+        );
+        let own: Lookup = Arc::new(|k: &str| {
+            (k == ls_control_plane::config::ENV_REDIS_URL)
+                .then(|| "rediss://store.example:6379".to_owned())
+        });
+        assert_eq!(
+            with_defaults(own)(ls_control_plane::config::ENV_REDIS_URL).as_deref(),
+            Some("rediss://store.example:6379")
+        );
+        // The default passes the store's own check: plain text, but only to this machine.
+        assert!(ls_redis::check_url(VALKEY_URL, ls_redis::Mode::Plain).is_ok());
     }
 
     #[test]

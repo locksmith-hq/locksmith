@@ -389,7 +389,7 @@ async fn valkey_keeps_no_token_and_refuses_a_forged_entry() {
         .unwrap();
     let mut dump = keys.join("\n").into_bytes();
     for k in &keys {
-        if k.contains(":c:") {
+        if k.contains(":cred:") {
             let v: Vec<u8> = redis::cmd("GET").arg(k).query_async(&mut c).await.unwrap();
             dump.extend(v);
         }
@@ -402,7 +402,7 @@ async fn valkey_keeps_no_token_and_refuses_a_forged_entry() {
     assert!(!dump.windows(32).any(|w| w == sha.as_slice()));
     assert!(!String::from_utf8_lossy(&dump).contains(&hex(&sha)));
     // Someone with write access swaps in another secret: the entry no longer resolves.
-    let entry = keys.iter().find(|k| k.contains(":c:")).unwrap().clone();
+    let entry = keys.iter().find(|k| k.contains(":cred:")).unwrap().clone();
     let mut v_: Vec<u8> = redis::cmd("GET")
         .arg(&entry)
         .query_async(&mut c)
@@ -471,13 +471,14 @@ async fn a_revoke_also_refuses_an_entry_stored_just_after() {
         one.insert(&m, t).await.unwrap();
         let mut c = one_connection(&v).await;
         let keys: Vec<String> = redis::cmd("KEYS")
-            .arg(format!("{PREFIX}c:*"))
+            .arg(format!("{PREFIX}cred:*"))
             .query_async(&mut c)
             .await
             .unwrap();
         let [entry] = keys.as_slice() else {
             panic!("one entry: {keys:?}")
         };
+        assert_keys_name_no_agent(&mut c, &["cred:", "agent:"]).await;
         let value: Vec<u8> = redis::cmd("GET")
             .arg(entry)
             .query_async(&mut c)
@@ -495,6 +496,7 @@ async fn a_revoke_also_refuses_an_entry_stored_just_after() {
             .query_async(&mut c)
             .await
             .unwrap();
+        assert_keys_name_no_agent(&mut c, &["cred:", "revoked:"]).await;
         assert_eq!(
             one.resolve(m.token().expose_secret(), t).await,
             Ok(None),
@@ -518,7 +520,7 @@ async fn valkey_refuses_a_copied_back_entry_after_a_revoke() {
         let raw = v.backend();
         let (_, mut c) = raw.store.connection().await.unwrap();
         let keys: Vec<String> = redis::cmd("KEYS")
-            .arg("*:c:*")
+            .arg("*:cred:*")
             .query_async(&mut c)
             .await
             .unwrap();
@@ -608,6 +610,23 @@ async fn valkey_replaces_a_dropped_connection() {
         "the next call reconnects"
     );
     drop(one);
+}
+
+/// Every key is the gateway's, none names agent `A`, and each of `kinds` is present.
+async fn assert_keys_name_no_agent(c: &mut ls_redis::Conn, kinds: &[&str]) {
+    let all: Vec<String> = redis::cmd("KEYS").arg("*").query_async(c).await.unwrap();
+    assert!(
+        all.iter()
+            .all(|k| k.starts_with(PREFIX) && !k.contains(&A.to_string())),
+        "every key is the gateway's and none names the agent: {all:?}"
+    );
+    for kind in kinds {
+        let kind = format!("{PREFIX}{kind}");
+        assert!(
+            all.iter().any(|k| k.starts_with(&kind)),
+            "{kind} in {all:?}"
+        );
+    }
 }
 
 async fn one_connection(v: &Valkey) -> ls_redis::Conn {

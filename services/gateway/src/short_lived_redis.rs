@@ -22,9 +22,17 @@
 //! plain `redis://` only to a loopback address; one per process, replaced when lost) is
 //! [`ls_redis::Store`], shared with the console's session store.
 //!
-//! Every key carries one hash tag (`{v1}`), so the store also works on a clustered service
-//! (ElastiCache Serverless, Valkey cluster): all keys sit in one slot, and the scripts that touch
-//! several keys stay legal. The data is small (well under 1 KB per live credential).
+//! Keys follow the stores' scheme, `ls:<service>:v<layout>:<kind>:{<tag>}`, all under `ls:gw:v1:`
+//! so a store user for the gateway can be limited to them:
+//! - `cred:{<entry>}`: one credential (entry = HMAC of its token's hash). TTL: its expiry, at
+//!   most [`MAX_TTL_SECS`].
+//! - `agent:{<agent>}`: the agent's live entries, a sorted set scored by expiry (the per-agent
+//!   limit, and what a revoke deletes). TTL: its latest member's expiry.
+//! - `revoked:{<agent>}`: the time the agent was revoked. TTL: [`MAX_TTL_SECS`] plus a minute.
+//!
+//! `<agent>` is an HMAC of the agent's id, so no key names an agent. The braces are the hash tag:
+//! a clustered store spreads entries and agents over its slots, and an agent's two keys, which
+//! one script changes together, share a slot. The data is small (well under 1 KB per credential).
 
 use hmac::{Hmac, KeyInit, Mac};
 use ls_redis::redis::{self, Script};
@@ -57,10 +65,8 @@ pub use ls_redis::OP_TIMEOUT;
 
 /// Shortest key accepted for [`ENV_KEY`].
 const MIN_KEY_BYTES: usize = 32;
-/// Every key starts with this (`v1`: the key layout). Each key's hash tag (`{...}`) is its own
-/// entry or its agent, so a cluster spreads them over its slots, and an agent's keys, which one
-/// script changes together, share one.
-const PREFIX: &str = "locksmith:slc:v1:";
+/// Every key starts with this: the gateway's keys (`gw`) in layout 1. See the module notes.
+const PREFIX: &str = "ls:gw:v1:";
 /// Layout version of an entry's value.
 const VALUE_VERSION: u8 = 1;
 /// version, credential, agent, org, secret, issued (ms), expires (ns).
@@ -192,6 +198,22 @@ impl RedisTokens {
         hex(&m.finalize().into_bytes())
     }
 
+    /// The hash tag of an agent's keys: HMAC of its id, hex, so no key names the agent.
+    fn agent_tag(&self, agent: Uuid) -> String {
+        let mut m = self.mac();
+        m.update(b"locksmith.short-lived.agent.v1");
+        m.update(agent.as_bytes());
+        hex(&m.finalize().into_bytes())
+    }
+
+    fn agent_key(&self, agent: Uuid) -> String {
+        format!("{PREFIX}agent:{{{}}}", self.agent_tag(agent))
+    }
+
+    fn revoked_key(&self, agent: Uuid) -> String {
+        format!("{PREFIX}revoked:{{{}}}", self.agent_tag(agent))
+    }
+
     fn seal(&self, id: &str, body: &[u8; BODY_LEN]) -> Vec<u8> {
         let mut m = self.mac();
         m.update(b"locksmith.short-lived.value.v1");
@@ -240,15 +262,7 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn entry_key(id: &str) -> String {
-    format!("{PREFIX}c:{{{id}}}")
-}
-
-fn agent_key(agent: Uuid) -> String {
-    format!("{PREFIX}a:{{{agent}}}")
-}
-
-fn revoked_key(agent: Uuid) -> String {
-    format!("{PREFIX}r:{{{agent}}}")
+    format!("{PREFIX}cred:{{{id}}}")
 }
 
 fn millis(t: OffsetDateTime) -> i64 {
@@ -325,7 +339,7 @@ impl TokenBackend for RedisTokens {
     }
 
     async fn held_by(&self, agent_id: Uuid, now: OffsetDateTime) -> Result<usize, StoreError> {
-        let key = agent_key(agent_id);
+        let key = self.agent_key(agent_id);
         let min = format!("({}", millis(now));
         self.run(|mut c| {
             let (key, min) = (key.clone(), min.clone());
@@ -349,7 +363,7 @@ impl TokenBackend for RedisTokens {
         now: OffsetDateTime,
     ) -> Result<(), StoreError> {
         let id = self.entry_id(&hash);
-        let (agent, entry) = (agent_key(scope.agent_id), entry_key(&id));
+        let (agent, entry) = (self.agent_key(scope.agent_id), entry_key(&id));
         let (now_ms, exp_ms) = (millis(now), millis(scope.expires_at));
         let ttl_ms = exp_ms - now_ms;
         let stored: i64 = self
@@ -415,7 +429,7 @@ impl TokenBackend for RedisTokens {
                 .await;
             return Ok(None);
         }
-        let mark = revoked_key(scope.agent_id);
+        let mark = self.revoked_key(scope.agent_id);
         let revoked_at: Option<i64> = self
             .run(|mut c| {
                 let mark = mark.clone();
@@ -429,7 +443,7 @@ impl TokenBackend for RedisTokens {
     }
 
     async fn drop_agent(&self, agent_id: Uuid, now: OffsetDateTime) -> Result<usize, StoreError> {
-        let (agent, mark) = (agent_key(agent_id), revoked_key(agent_id));
+        let (agent, mark) = (self.agent_key(agent_id), self.revoked_key(agent_id));
         let now_ms = millis(now);
         self.run(|mut c| {
             let mut inv = self.drop_agent.prepare_invoke();
@@ -453,7 +467,7 @@ impl TokenBackend for RedisTokens {
     /// request path calls it.
     async fn live(&self, _now: OffsetDateTime) -> Result<usize, StoreError> {
         // Entries leave the store at their expiry (`PX`): every key left is live.
-        let pattern = format!("{PREFIX}c:*");
+        let pattern = format!("{PREFIX}cred:*");
         self.run(|mut c| {
             let pattern = pattern.clone();
             async move { c.count_matching(&pattern).await }

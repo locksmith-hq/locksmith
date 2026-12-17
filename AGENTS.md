@@ -86,4 +86,5 @@ This repository is the free product, and it must build and run with nothing else
 
 ## How we work
 - **Evidence and reuse:** base decisions on evidence, not guesses. Reuse a maintained OSS package before writing one.
+- **Lean binaries:** load the `rust-binary-size` skill before adding or upgrading a Rust dependency or its features, or changing a Cargo `[profile.*]`. Keep one version of each crate we control, turn off default features we don't use, and put before/after `cargo bloat` numbers in the PR.
 - **Local first:** `just up` plus the MCP servers in `.mcp.json` give agents access to the database, logs and traces.

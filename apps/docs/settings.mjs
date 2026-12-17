@@ -297,6 +297,13 @@ export const settings = [
       "`true` when that store speaks only the cluster protocol (ElastiCache Serverless, a Redis or Valkey cluster with cluster mode on). Leave it unset for a single server such as Valkey, Redis or Upstash. In cluster mode the URL names database 0 or none.",
   },
   {
+    name: "LOCKSMITH_REDIS_IAM_CACHE",
+    group: "server",
+    default: "unset: the URL's password, if any",
+    meaning:
+      "Sign in to an Amazon ElastiCache store with IAM instead of a password: the serverless cache's name, or `replication-group:<id>`, in `AWS_REGION`. The URL then names the IAM-enabled user and no password (`rediss://<user>@<endpoint>:6379`), and each connection signs a short-lived token with the server's AWS credentials.",
+  },
+  {
     name: "LOCKSMITH_ISSUER_ADMIN_URL",
     group: "server",
     default: "*compose*: Keycloak inside the compose network",

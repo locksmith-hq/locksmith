@@ -78,6 +78,24 @@ fn a_url_the_store_refuses_names_the_variable() {
         Some(SettingsError::Invalid(ENV_URL)),
         "a cluster has database 0 only"
     );
+    let iam = [
+        (ENV_URL, "rediss://locksmith-gateway@cache.example:6379"),
+        (ENV_KEY, KEY),
+        (ENV_IAM_CACHE, "locksmith-dev"),
+    ];
+    assert_eq!(
+        StoreSettings::from_lookup(lookup(&iam)).err(),
+        Some(SettingsError::Missing("AWS_REGION"))
+    );
+    let mut with_region = iam.to_vec();
+    with_region.push(("AWS_REGION", "us-east-1"));
+    assert!(StoreSettings::from_lookup(lookup(&with_region)).is_ok());
+    with_region[0] = (ENV_URL, "rediss://u:pw@cache.example:6379");
+    assert_eq!(
+        StoreSettings::from_lookup(lookup(&with_region)).err(),
+        Some(SettingsError::Invalid(ENV_URL)),
+        "IAM signs in without the URL's password"
+    );
 }
 
 #[test]
@@ -283,9 +301,14 @@ impl Valkey {
             cluster,
         };
         if cluster {
-            let plain =
-                ls_redis::Store::new("test", &v.url(PASSWORD), Some(&v.ca), ls_redis::Mode::Plain)
-                    .unwrap();
+            let plain = ls_redis::Store::new(
+                "test",
+                &v.url(PASSWORD),
+                Some(&v.ca),
+                ls_redis::Mode::Plain,
+                None,
+            )
+            .unwrap();
             ls_redis::form_test_cluster(&plain, "localhost", port)
                 .await
                 .expect("form a one-node cluster");

@@ -48,6 +48,10 @@ pub const ENV_CA_PEM: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CA_PEM";
 /// `true` when the store speaks only the cluster protocol (ElastiCache Serverless, a cluster-mode
 /// cluster); unset or `false` for one server (Upstash, Valkey, Redis).
 pub const ENV_CLUSTER: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CLUSTER";
+/// Sign in to an ElastiCache store with IAM instead of a password: a serverless cache's name, or
+/// `replication-group:<id>`, in `AWS_REGION`. The URL then names the IAM-enabled user and no
+/// password. Unset: the URL's password, if any.
+pub const ENV_IAM_CACHE: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_IAM_CACHE";
 
 pub use ls_redis::OP_TIMEOUT;
 
@@ -88,6 +92,7 @@ pub struct StoreSettings {
     key: SecretString,
     ca_pem: Option<String>,
     mode: ls_redis::Mode,
+    iam: Option<ls_redis::Iam>,
 }
 
 impl StoreSettings {
@@ -104,6 +109,19 @@ impl StoreSettings {
             .ok_or(SettingsError::Invalid(ENV_CLUSTER))?;
         ls_redis::check_url(url.expose_secret(), mode)
             .map_err(|_| SettingsError::Invalid(ENV_URL))?;
+        let iam = match get(ENV_IAM_CACHE).filter(|v| !v.trim().is_empty()) {
+            None => None,
+            Some(cache) => {
+                let region = get("AWS_REGION")
+                    .filter(|v| !v.trim().is_empty())
+                    .ok_or(SettingsError::Missing("AWS_REGION"))?;
+                let iam = ls_redis::Iam::from_setting(&cache, region.trim())
+                    .ok_or(SettingsError::Invalid(ENV_IAM_CACHE))?;
+                ls_redis::Store::new("check", url.expose_secret(), None, mode, Some(iam.clone()))
+                    .map_err(|_| SettingsError::Invalid(ENV_URL))?;
+                Some(iam)
+            }
+        };
         let key = get(ENV_KEY)
             .filter(|v| !v.trim().is_empty())
             .ok_or(SettingsError::Missing(ENV_KEY))?;
@@ -119,6 +137,7 @@ impl StoreSettings {
             key: SecretString::from(key),
             ca_pem,
             mode,
+            iam,
         }))
     }
 
@@ -145,6 +164,7 @@ impl RedisTokens {
             settings.url.expose_secret(),
             settings.ca_pem.as_deref(),
             settings.mode,
+            settings.iam.clone(),
         )
         .map_err(|e| match e {
             ls_redis::Invalid::Url => SettingsError::Invalid(ENV_URL),
@@ -420,31 +440,14 @@ impl TokenBackend for RedisTokens {
         .await
     }
 
-    /// Tests and diagnostics only: exact on one server, a share of the entries on a cluster with
-    /// several shards (`SCAN` walks one node). No request path calls it.
+    /// Tests and diagnostics only: it reads every key (over every primary of a cluster). No
+    /// request path calls it.
     async fn live(&self, _now: OffsetDateTime) -> Result<usize, StoreError> {
         // Entries leave the store at their expiry (`PX`): every key left is live.
         let pattern = format!("{PREFIX}c:*");
         self.run(|mut c| {
             let pattern = pattern.clone();
-            async move {
-                let mut cursor = 0u64;
-                let mut n = 0usize;
-                loop {
-                    let mut scan = redis::cmd("SCAN");
-                    scan.arg(cursor)
-                        .arg("MATCH")
-                        .arg(&pattern)
-                        .arg("COUNT")
-                        .arg(500);
-                    let (next, keys): (u64, Vec<String>) = scan.query_async(&mut c).await?;
-                    n += keys.len();
-                    if next == 0 {
-                        return Ok(n);
-                    }
-                    cursor = next;
-                }
-            }
+            async move { c.count_matching(&pattern).await }
         })
         .await
     }

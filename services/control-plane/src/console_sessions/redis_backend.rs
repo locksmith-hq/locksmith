@@ -72,6 +72,7 @@ impl RedisSessions {
         url: &str,
         ca_pem: Option<&str>,
         mode: ls_redis::Mode,
+        iam: Option<ls_redis::Iam>,
         key: &SecretString,
     ) -> Result<Self, BadSetting> {
         use base64::Engine as _;
@@ -84,7 +85,7 @@ impl RedisSessions {
         if key.len() < MIN_KEY_BYTES {
             return Err(BadSetting::Key);
         }
-        let store = ls_redis::Store::new("redis", url, ca_pem, mode).map_err(|e| match e {
+        let store = ls_redis::Store::new("redis", url, ca_pem, mode, iam).map_err(|e| match e {
             ls_redis::Invalid::Url => BadSetting::Url,
             ls_redis::Invalid::Ca => BadSetting::Ca,
         })?;

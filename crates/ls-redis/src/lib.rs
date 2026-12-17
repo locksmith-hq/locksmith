@@ -17,6 +17,8 @@
 //! speaks the cluster protocol (ElastiCache Serverless, a cluster-mode cluster). Callers write the
 //! same commands either way; keys a script or transaction uses together share one hash tag.
 
+mod iam;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::IpAddr;
@@ -25,10 +27,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+pub use iam::Iam;
 pub use redis;
 use redis::aio::{ConnectionLike, MultiplexedConnection};
 use redis::cluster::ClusterClientBuilder;
 use redis::cluster_async::ClusterConnection;
+use redis::cluster_routing::{RoutingInfo, SingleNodeRoutingInfo};
 use redis::{
     AsyncConnectionConfig, Cmd, ConnectionAddr, IntoConnectionInfo, Pipeline, RedisConnectionInfo,
     RedisFuture, RedisResult, Value,
@@ -101,6 +105,9 @@ struct Target {
     host: String,
     port: u16,
     tls: bool,
+    /// The URL's user name, empty for none.
+    user: String,
+    has_password: bool,
     info: RedisConnectionInfo,
 }
 
@@ -146,6 +153,8 @@ impl Target {
             host,
             port: u.port().unwrap_or(6379),
             tls,
+            user: user.to_string(),
+            has_password: u.password().is_some(),
             info,
         })
     }
@@ -224,24 +233,60 @@ async fn open(
     Ok(conn)
 }
 
-/// The TLS a cluster's seed host is reached with, by host. The cluster client opens a connection
-/// per node through [`Node`]'s [`redis::cluster_async::Connect`], which has no `self` to carry it.
-static NODE_TLS: std::sync::Mutex<Option<HashMap<String, Option<Arc<rustls::ClientConfig>>>>> =
-    std::sync::Mutex::new(None);
+/// How a cluster's nodes are reached: TLS, and the IAM cache and user to sign tokens for.
+#[derive(Clone)]
+struct NodeSetup {
+    tls: Option<Arc<rustls::ClientConfig>>,
+    iam: Option<(Iam, String)>,
+}
 
-/// How to reach a cluster node: as its store's seed host was, if it is one; plain text on this
-/// machine; otherwise TLS with the OS trust store. Never plain text across a network.
-fn node_tls(host: &str) -> RedisResult<Option<Arc<rustls::ClientConfig>>> {
-    let known = NODE_TLS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(tls) = known.as_ref().and_then(|m| m.get(host)) {
-        return Ok(tls.clone());
+/// Each cluster store's [`NodeSetup`], by seed host. The cluster client opens a connection per
+/// node through [`Node`]'s [`redis::cluster_async::Connect`], which has no `self` to carry it.
+static NODES: std::sync::Mutex<Option<HashMap<String, NodeSetup>>> = std::sync::Mutex::new(None);
+
+/// How to reach a cluster node: as its store's seed host is, when it is that host or in its
+/// domain (a shard of the same cluster); plain text on this machine; otherwise TLS with the OS
+/// trust store. Never plain text across a network.
+fn node_setup(host: &str) -> RedisResult<NodeSetup> {
+    let known = NODES.lock().unwrap_or_else(|e| e.into_inner());
+    let domain = |h: &str| h.split_once('.').map(|(_, d)| d.to_owned());
+    let found = known.as_ref().and_then(|m| {
+        m.get(host).or_else(|| {
+            let d = domain(host)?;
+            m.iter()
+                .find(|(seed, _)| domain(seed).as_deref() == Some(d.as_str()))
+                .map(|(_, s)| s)
+        })
+    });
+    if let Some(setup) = found {
+        return Ok(setup.clone());
     }
     if is_loopback(host) {
-        return Ok(None);
+        return Ok(NodeSetup {
+            tls: None,
+            iam: None,
+        });
     }
-    ls_http::tls_config()
-        .map(|c| Some(Arc::new(c)))
-        .map_err(|_| redis::RedisError::from(std::io::Error::other("no TLS configuration")))
+    let tls = ls_http::tls_config()
+        .map_err(|_| redis::RedisError::from(std::io::Error::other("no TLS configuration")))?;
+    Ok(NodeSetup {
+        tls: Some(Arc::new(tls)),
+        iam: None,
+    })
+}
+
+/// `info` signed in as `iam`'s user with a fresh token, when the store uses IAM.
+fn with_token(
+    info: &RedisConnectionInfo,
+    iam: Option<&(Iam, String)>,
+) -> RedisResult<RedisConnectionInfo> {
+    let Some((iam, user)) = iam else {
+        return Ok(info.clone());
+    };
+    let token = iam
+        .token(user)
+        .map_err(|_| redis::RedisError::from(std::io::Error::other("no AWS credentials")))?;
+    Ok(info.clone().set_password(token.as_str()))
 }
 
 /// One cluster node's connection, opened with this crate's TCP and TLS.
@@ -275,8 +320,9 @@ impl redis::cluster_async::Connect for Node {
             let ConnectionAddr::Tcp(host, port) = info.addr() else {
                 return Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into());
             };
-            let tls = node_tls(host)?;
-            open(host, *port, tls.as_ref(), info.redis_settings(), config)
+            let setup = node_setup(host)?;
+            let signed_in = with_token(info.redis_settings(), setup.iam.as_ref())?;
+            open(host, *port, setup.tls.as_ref(), &signed_in, config)
                 .await
                 .map(Node)
         })
@@ -317,6 +363,76 @@ impl ConnectionLike for Conn {
     }
 }
 
+impl Conn {
+    /// How many keys match `pattern`, over every primary of a cluster (`SCAN` walks one node at a
+    /// time). It reads the whole keyspace: for tests and diagnostics, never a request path.
+    pub async fn count_matching(&mut self, pattern: &str) -> RedisResult<usize> {
+        let scan = |cursor: u64| {
+            let mut cmd = redis::cmd("SCAN");
+            cmd.arg(cursor)
+                .arg("MATCH")
+                .arg(pattern)
+                .arg("COUNT")
+                .arg(500);
+            cmd
+        };
+        let mut n = 0;
+        match self {
+            Self::Plain(c) => {
+                let mut cursor = 0;
+                loop {
+                    let (next, keys): (u64, Vec<Value>) = scan(cursor).query_async(c).await?;
+                    n += keys.len();
+                    if next == 0 {
+                        return Ok(n);
+                    }
+                    cursor = next;
+                }
+            }
+            Self::Cluster(c) => {
+                // CLUSTER SLOTS: [start, end, [host, port, ...], replicas...] per slot range.
+                let ranges: Vec<Vec<Value>> =
+                    redis::cmd("CLUSTER").arg("SLOTS").query_async(c).await?;
+                let mut primaries: Vec<(String, u16)> = Vec::new();
+                for range in &ranges {
+                    let Some(Value::Array(node)) = range.get(2) else {
+                        continue;
+                    };
+                    let (Some(host), Some(port)) = (node.first(), node.get(1)) else {
+                        continue;
+                    };
+                    let node = (
+                        redis::from_redis_value_ref::<String>(host)?,
+                        redis::from_redis_value_ref::<u16>(port)?,
+                    );
+                    if !primaries.contains(&node) {
+                        primaries.push(node);
+                    }
+                }
+                for (host, port) in primaries {
+                    let mut cursor = 0;
+                    loop {
+                        let at = SingleNodeRoutingInfo::ByAddress {
+                            host: host.clone(),
+                            port,
+                        };
+                        let v = c
+                            .route_command(scan(cursor), RoutingInfo::SingleNode(at))
+                            .await?;
+                        let (next, keys): (u64, Vec<Value>) = redis::from_redis_value(v)?;
+                        n += keys.len();
+                        if next == 0 {
+                            break;
+                        }
+                        cursor = next;
+                    }
+                }
+                Ok(n)
+            }
+        }
+    }
+}
+
 /// A process's connection to one store. Build one per process and share it.
 pub struct Store {
     /// What the store is for, in log lines (`short_lived_credentials`, `console_sessions`).
@@ -324,6 +440,8 @@ pub struct Store {
     mode: Mode,
     target: Target,
     tls: Option<Arc<rustls::ClientConfig>>,
+    /// IAM authentication: the cache and the URL's user name.
+    iam: Option<(Iam, String)>,
     /// The process's connection and its generation: a failed call clears the slot only while it
     /// still holds the connection that failed, never one another caller opened since.
     conn: Mutex<(u64, Option<Conn>)>,
@@ -333,14 +451,20 @@ pub struct Store {
 
 impl Store {
     /// Ready to connect; the first command opens the connection. `ca_pem` replaces the OS trust
-    /// store for a provider that signs with its own CA.
+    /// store for a provider that signs with its own CA. With `iam`, every connection signs in as
+    /// the URL's user with an IAM token: the URL then names a user, no password, and TLS.
     pub fn new(
         name: &'static str,
         url: &str,
         ca_pem: Option<&str>,
         mode: Mode,
+        iam: Option<Iam>,
     ) -> Result<Self, Invalid> {
         let target = Target::parse(url, mode)?;
+        if iam.is_some() && (!target.tls || target.user.is_empty() || target.has_password) {
+            return Err(Invalid::Url);
+        }
+        let iam = iam.map(|i| (i, target.user.clone()));
         let tls = if !target.tls {
             None
         } else if let Some(pem) = ca_pem {
@@ -355,17 +479,22 @@ impl Store {
             Some(Arc::new(ls_http::tls_config().map_err(|_| Invalid::Url)?))
         };
         if mode == Mode::Cluster {
-            NODE_TLS
+            let setup = NodeSetup {
+                tls: tls.clone(),
+                iam: iam.clone(),
+            };
+            NODES
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get_or_insert_with(HashMap::new)
-                .insert(target.host.clone(), tls.clone());
+                .insert(target.host.clone(), setup);
         }
         Ok(Self {
             name,
             mode,
             target,
             tls,
+            iam,
             conn: Mutex::new((0, None)),
             down_until: std::sync::Mutex::new(None),
         })
@@ -373,12 +502,13 @@ impl Store {
 
     async fn connect(&self) -> Result<Conn, Unavailable> {
         let t = &self.target;
+        let info = with_token(&t.info, self.iam.as_ref()).map_err(|_| Unavailable)?;
         match self.mode {
             Mode::Plain => {
                 let config = AsyncConnectionConfig::new()
                     .set_connection_timeout(Some(OP_TIMEOUT))
                     .set_response_timeout(Some(OP_TIMEOUT));
-                open(&t.host, t.port, self.tls.as_ref(), &t.info, config)
+                open(&t.host, t.port, self.tls.as_ref(), &info, config)
                     .await
                     .map(Conn::Plain)
                     .map_err(|_| Unavailable)
@@ -387,7 +517,7 @@ impl Store {
                 let seed = ConnectionAddr::Tcp(t.host.clone(), t.port)
                     .into_connection_info()
                     .map_err(|_| Unavailable)?
-                    .set_redis_settings(t.info.clone());
+                    .set_redis_settings(info);
                 let client = ClusterClientBuilder::new([seed])
                     .connection_timeout(OP_TIMEOUT)
                     .response_timeout(OP_TIMEOUT)
@@ -590,8 +720,43 @@ mod tests {
 
     #[test]
     fn a_cluster_node_is_never_reached_in_plain_text_across_a_network() {
-        assert!(node_tls("127.0.0.1").unwrap().is_none());
-        assert!(node_tls("node-1.store.example").unwrap().is_some());
+        assert!(node_setup("127.0.0.1").unwrap().tls.is_none());
+        assert!(node_setup("node-1.store.example").unwrap().tls.is_some());
+    }
+
+    #[test]
+    fn a_shard_is_reached_as_its_seed_host_is() {
+        let iam = Iam::from_setting("sessions", "us-east-1");
+        let url = "rediss://locksmith-api@clustercfg.sessions.abc.use1.cache.amazonaws.com";
+        Store::new("test", url, None, Mode::Cluster, iam.clone()).unwrap();
+        let shard = node_setup("sessions-0001-001.sessions.abc.use1.cache.amazonaws.com").unwrap();
+        assert_eq!(shard.iam, iam.map(|i| (i, "locksmith-api".into())));
+        assert!(node_setup("other.example.com").unwrap().iam.is_none());
+    }
+
+    #[test]
+    fn iam_needs_a_user_tls_and_no_password() {
+        let iam = || Iam::from_setting("sessions", "us-east-1");
+        for bad in [
+            "rediss://store.example",
+            "rediss://user:pw@store.example",
+            "redis://user@127.0.0.1",
+        ] {
+            assert!(
+                Store::new("test", bad, None, Mode::Plain, iam()).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(
+            Store::new(
+                "test",
+                "rediss://user@store.example",
+                None,
+                Mode::Plain,
+                iam()
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -614,7 +779,7 @@ mod tests {
     async fn an_unreachable_store_fails_closed_and_backs_off() {
         // Nothing listens on port 1.
         for mode in [Mode::Plain, Mode::Cluster] {
-            let s = Store::new("test", "redis://127.0.0.1:1", None, mode).unwrap();
+            let s = Store::new("test", "redis://127.0.0.1:1", None, mode, None).unwrap();
             let ping =
                 |mut c: Conn| async move { redis::cmd("PING").query_async::<String>(&mut c).await };
             assert_eq!(s.run(ping).await, Err(Unavailable), "{mode:?}");

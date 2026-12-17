@@ -85,7 +85,8 @@ impl Valkey {
         let port = container.get_host_port_ipv4(6379.tcp()).await.unwrap();
         let url = format!("redis://127.0.0.1:{port}");
         if mode == ls_redis::Mode::Cluster {
-            let plain = ls_redis::Store::new("test", &url, None, ls_redis::Mode::Plain).unwrap();
+            let plain =
+                ls_redis::Store::new("test", &url, None, ls_redis::Mode::Plain, None).unwrap();
             ls_redis::form_test_cluster(&plain, "localhost", port)
                 .await
                 .expect("form a one-node cluster");
@@ -98,7 +99,7 @@ impl Valkey {
     }
 
     async fn flush(&self) {
-        let store = ls_redis::Store::new("test", &self.url, None, self.mode).unwrap();
+        let store = ls_redis::Store::new("test", &self.url, None, self.mode, None).unwrap();
         let (_, mut c) = store.connection().await.unwrap();
         let _: () = ls_redis::redis::cmd("FLUSHALL")
             .query_async(&mut c)
@@ -119,6 +120,7 @@ async fn shared_world_in(mode: ls_redis::Mode) -> (World, Arc<Outbox>, Valkey) {
             &valkey.url,
             None,
             mode,
+            None,
             &SecretString::from("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
         )
         .unwrap(),

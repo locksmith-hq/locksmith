@@ -3645,9 +3645,12 @@ dependencies = [
 name = "ls-redis"
 version = "0.1.1"
 dependencies = [
+ "hmac 0.13.0",
  "ls-http",
  "redis",
  "rustls",
+ "sha2 0.11.1",
+ "time",
  "tokio",
  "tokio-rustls",
  "tracing",

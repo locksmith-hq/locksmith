@@ -108,6 +108,11 @@ pub const ENV_REDIS_CA_PEM: &str = "LOCKSMITH_REDIS_CA_PEM";
 /// `true` when that store speaks only the cluster protocol (ElastiCache Serverless, a cluster-mode
 /// cluster); unset or `false` for one server (Upstash, Valkey, Redis).
 pub const ENV_REDIS_CLUSTER: &str = "LOCKSMITH_REDIS_CLUSTER";
+/// Sign in to an ElastiCache store with IAM instead of a password: a serverless cache's name, or
+/// `replication-group:<id>`, in `AWS_REGION`. The URL then names the IAM-enabled user and no
+/// password (`rediss://<user>@<endpoint>:6379`), and tokens are signed with the process's AWS
+/// credentials. Unset: the URL's password, if any.
+pub const ENV_REDIS_IAM_CACHE: &str = "LOCKSMITH_REDIS_IAM_CACHE";
 /// D4, local development only: `1` lets workload issuers live on loopback or private addresses
 /// (and plain http), for a stub issuer. Cloud metadata addresses stay refused.
 pub const ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS: &str = "LOCKSMITH_WORKLOAD_ALLOW_PRIVATE_ISSUERS";
@@ -656,6 +661,8 @@ pub struct RedisConfig {
     pub ca_pem: Option<String>,
     /// [`ENV_REDIS_CLUSTER`].
     pub mode: ls_redis::Mode,
+    /// [`ENV_REDIS_IAM_CACHE`].
+    pub iam: Option<ls_redis::Iam>,
 }
 
 /// [`ENV_REDIS_URL`] and what goes with it, or none.
@@ -671,6 +678,18 @@ fn redis_from(get: &impl Fn(&str) -> Option<String>) -> Result<Option<RedisConfi
     let mode = ls_redis::Mode::from_setting(get(ENV_REDIS_CLUSTER).as_deref())
         .ok_or(ConfigError::Invalid(ENV_REDIS_CLUSTER))?;
     ls_redis::check_url(&url, mode).map_err(|_| ConfigError::Invalid(ENV_REDIS_URL))?;
+    let iam = match value(ENV_REDIS_IAM_CACHE) {
+        None => None,
+        Some(cache) => {
+            let region = value(ENV_AWS_REGION).ok_or(ConfigError::Missing(ENV_AWS_REGION))?;
+            let iam = ls_redis::Iam::from_setting(&cache, &region)
+                .ok_or(ConfigError::Invalid(ENV_REDIS_IAM_CACHE))?;
+            // A user, TLS and no password: checked by building a store, without connecting.
+            ls_redis::Store::new("check", &url, None, mode, Some(iam.clone()))
+                .map_err(|_| ConfigError::Invalid(ENV_REDIS_URL))?;
+            Some(iam)
+        }
+    };
     let key = get(ENV_REDIS_KEY)
         .filter(|v| !v.is_empty())
         .ok_or(ConfigError::Missing(ENV_REDIS_KEY))?;
@@ -693,6 +712,7 @@ fn redis_from(get: &impl Fn(&str) -> Option<String>) -> Result<Option<RedisConfi
         key: SecretString::from(key),
         ca_pem,
         mode,
+        iam,
     }))
 }
 
@@ -1199,6 +1219,18 @@ mod tests {
             Some(ConfigError::Invalid(ENV_REDIS_URL)),
             "a cluster has database 0 only"
         );
+        let mut iam = v.clone();
+        iam.push((ENV_REDIS_IAM_CACHE, "locksmith-dev"));
+        assert_eq!(err(&iam), Some(ConfigError::Missing(ENV_AWS_REGION)));
+        iam.push((ENV_AWS_REGION, "us-east-1"));
+        assert_eq!(
+            err(&iam),
+            Some(ConfigError::Invalid(ENV_REDIS_URL)),
+            "IAM signs in without the URL's password"
+        );
+        iam.retain(|(k, _)| *k != ENV_REDIS_URL);
+        iam.push((ENV_REDIS_URL, "rediss://locksmith-api@cache.example:6379"));
+        assert!(redis(&iam).unwrap().iam.is_some());
         let mut plain = v.clone();
         plain.push((ENV_REDIS_URL, "redis://store.example:6379"));
         plain.retain(|(k, val)| *k != ENV_REDIS_URL || val.starts_with("redis://"));

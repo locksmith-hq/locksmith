@@ -133,12 +133,13 @@ async fn memory_ends_a_session_at_its_idle_time_and_its_end() {
 fn the_shared_store_refuses_a_weak_key() {
     let url = "redis://127.0.0.1:1";
     let key = SecretString::from(KEY);
-    assert!(RedisSessions::new(url, None, ls_redis::Mode::Plain, &key).is_ok());
+    assert!(RedisSessions::new(url, None, ls_redis::Mode::Plain, None, &key).is_ok());
     assert_eq!(
         RedisSessions::new(
             url,
             None,
             ls_redis::Mode::Plain,
+            None,
             &SecretString::from("short")
         )
         .err(),
@@ -150,13 +151,21 @@ fn the_shared_store_refuses_a_weak_key() {
             url,
             None,
             ls_redis::Mode::Plain,
+            None,
             &SecretString::from("0123456789abcdef0123456789abcdef")
         )
         .err(),
         Some(redis_backend::BadSetting::Key)
     );
     assert_eq!(
-        RedisSessions::new("redis://store.example", None, ls_redis::Mode::Plain, &key).err(),
+        RedisSessions::new(
+            "redis://store.example",
+            None,
+            ls_redis::Mode::Plain,
+            None,
+            &key
+        )
+        .err(),
         Some(redis_backend::BadSetting::Url)
     );
 }
@@ -167,6 +176,7 @@ async fn an_unreachable_store_fails_closed() {
         "redis://127.0.0.1:1",
         None,
         ls_redis::Mode::Plain,
+        None,
         &SecretString::from(KEY),
     )
     .unwrap();
@@ -210,7 +220,7 @@ impl Valkey {
         };
         if mode == ls_redis::Mode::Cluster {
             let plain =
-                ls_redis::Store::new("test", &v.url(), None, ls_redis::Mode::Plain).unwrap();
+                ls_redis::Store::new("test", &v.url(), None, ls_redis::Mode::Plain, None).unwrap();
             ls_redis::form_test_cluster(&plain, "localhost", port)
                 .await
                 .expect("form a one-node cluster");
@@ -219,7 +229,7 @@ impl Valkey {
     }
 
     fn sessions(&self, key: &str) -> RedisSessions {
-        RedisSessions::new(&self.url(), None, self.mode, &SecretString::from(key)).unwrap()
+        RedisSessions::new(&self.url(), None, self.mode, None, &SecretString::from(key)).unwrap()
     }
 
     fn url(&self) -> String {
@@ -227,7 +237,7 @@ impl Valkey {
     }
 
     async fn conn(&self) -> ls_redis::Conn {
-        ls_redis::Store::new("test", &self.url(), None, self.mode)
+        ls_redis::Store::new("test", &self.url(), None, self.mode, None)
             .unwrap()
             .connection()
             .await

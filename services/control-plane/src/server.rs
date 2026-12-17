@@ -421,6 +421,7 @@ where
                 s.url.expose_secret(),
                 s.ca_pem.as_deref(),
                 s.mode,
+                s.iam.clone(),
                 &s.key,
             ) {
                 Ok(r) => {

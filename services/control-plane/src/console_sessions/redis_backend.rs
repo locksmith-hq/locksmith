@@ -54,6 +54,10 @@ pub struct RedisSessions {
     swap: Script,
     end: Script,
     end_all: Script,
+    code_state: Script,
+    code_issue: Script,
+    code_try: Script,
+    code_spend: Script,
 }
 
 impl RedisSessions {
@@ -98,6 +102,10 @@ impl RedisSessions {
             swap: Script::new(SWAP_LUA),
             end: Script::new(END_LUA),
             end_all: Script::new(END_ALL_LUA),
+            code_state: Script::new(&format!("{CODE_WAIT_LUA}{CODE_STATE_LUA}")),
+            code_issue: Script::new(&format!("{CODE_WAIT_LUA}{CODE_ISSUE_LUA}")),
+            code_try: Script::new(CODE_TRY_LUA),
+            code_spend: Script::new(CODE_SPEND_LUA),
         })
     }
 
@@ -222,6 +230,214 @@ impl RedisSessions {
     }
 }
 
+/// When a sign-in's next code may be sent and until when its live code can be entered (2FA codes,
+/// [`crate::second_step`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodeWait {
+    pub send_after: Option<OffsetDateTime>,
+    pub code_expires_at: Option<OffsetDateTime>,
+}
+
+/// A try taken on a live code: its id and Argon2id hash, the tries used with this one, and the
+/// stored value (to spend exactly this code).
+pub struct CodeTry {
+    pub id: Uuid,
+    pub phc: zeroize::Zeroizing<String>,
+    pub used: i64,
+    stamp: Vec<u8>,
+}
+
+/// The limits a code is sent and entered under (the second step's constants).
+#[derive(Debug, Clone, Copy)]
+pub struct CodeRules {
+    pub life: std::time::Duration,
+    pub resend_after: std::time::Duration,
+    pub max_per_hour: i64,
+    pub max_tries: i64,
+}
+
+/// 2FA codes: the code of a sign-in (sealed: its id and Argon2id hash), the tries used on it, and
+/// the user's sends in the last hour (a sorted set scored by send time, for the resend wait and
+/// the hourly cap, as a sliding window).
+impl RedisSessions {
+    fn code_keys(&self, user_id: Uuid, sign_in: &[u8]) -> [String; 4] {
+        let mut who = user_id.as_bytes().to_vec();
+        who.extend_from_slice(sign_in);
+        let code = self.hide("code", &who);
+        [
+            format!("{}code:{code}", self.prefix),
+            format!("{}code-tries:{code}", self.prefix),
+            format!(
+                "{}code-sent:{}",
+                self.prefix,
+                self.hide("code-sent", user_id.as_bytes())
+            ),
+            // A send's member starts with its sign-in, so the resend wait is per sign-in.
+            format!("{}:", self.hide("code-sign-in", sign_in)),
+        ]
+    }
+
+    async fn code_wait(
+        &self,
+        script: &Script,
+        user_id: Uuid,
+        sign_in: &[u8],
+        rules: CodeRules,
+        extra: &[Vec<u8>],
+    ) -> Result<(i64, i64), Unavailable> {
+        let [code, tries, sent, prefix] = self.code_keys(user_id, sign_in);
+        self.store
+            .run(|mut c| {
+                let mut inv = script.prepare_invoke();
+                inv.key(&code)
+                    .key(&tries)
+                    .key(&sent)
+                    .arg(&prefix)
+                    .arg(millis_of(rules.resend_after))
+                    .arg(rules.max_per_hour)
+                    .arg(millis_of(HOUR))
+                    .arg(rules.max_tries);
+                for a in extra {
+                    inv.arg(a.as_slice());
+                }
+                async move { inv.invoke_async(&mut c).await }
+            })
+            .await
+    }
+
+    /// Where a sign-in's code stands.
+    pub async fn code_state(
+        &self,
+        user_id: Uuid,
+        sign_in: &[u8],
+        rules: CodeRules,
+        now: OffsetDateTime,
+    ) -> Result<CodeWait, Unavailable> {
+        let (wait, ttl) = self
+            .code_wait(&self.code_state, user_id, sign_in, rules, &[])
+            .await?;
+        Ok(CodeWait {
+            send_after: at(wait),
+            code_expires_at: (ttl > 0).then(|| now + time::Duration::milliseconds(ttl)),
+        })
+    }
+
+    /// Stores a new code for the sign-in (only the newest works) and records the send, unless the
+    /// resend wait or the hourly cap says not yet. `false`: nothing was stored.
+    pub async fn issue_code(
+        &self,
+        user_id: Uuid,
+        sign_in: &[u8],
+        id: Uuid,
+        phc: &str,
+        rules: CodeRules,
+    ) -> Result<bool, Unavailable> {
+        let [code, ..] = self.code_keys(user_id, sign_in);
+        let mut plain = zeroize::Zeroizing::new(id.as_bytes().to_vec());
+        plain.extend_from_slice(phc.as_bytes());
+        let sealed = ls_crypto::aead::seal(&self.seal_key, &plain, &code_aad(&code))
+            .map_err(|_| Unavailable)?;
+        let mut value = sealed.nonce.to_vec();
+        value.extend_from_slice(&sealed.ct);
+        let member = format!(
+            "{}{}",
+            self.code_keys(user_id, sign_in)[3],
+            hex(id.as_bytes())
+        );
+        let extra = [
+            value,
+            millis_of(rules.life).to_string().into_bytes(),
+            member.into_bytes(),
+        ];
+        let (stored, _) = self
+            .code_wait(&self.code_issue, user_id, sign_in, rules, &extra)
+            .await?;
+        Ok(stored == 1)
+    }
+
+    /// Takes one try on the sign-in's live code, before it is checked, so parallel guesses share
+    /// the limit. `None`: no code can be entered (none, expired, or its tries used up).
+    pub async fn take_code_try(
+        &self,
+        user_id: Uuid,
+        sign_in: &[u8],
+        rules: CodeRules,
+    ) -> Result<Option<CodeTry>, Unavailable> {
+        let [code, tries, ..] = self.code_keys(user_id, sign_in);
+        let got: Option<(Vec<u8>, i64)> = self
+            .store
+            .run(|mut c| {
+                let mut inv = self.code_try.prepare_invoke();
+                inv.key(&code).key(&tries).arg(rules.max_tries);
+                async move { inv.invoke_async(&mut c).await }
+            })
+            .await?;
+        let Some((stamp, used)) = got else {
+            return Ok(None);
+        };
+        // A value that does not open (altered, or moved from another key) is no code.
+        let Some((nonce, ct)) = stamp.split_at_checked(NONCE_LEN) else {
+            return Ok(None);
+        };
+        let Ok(nonce) = nonce.try_into() else {
+            return Ok(None);
+        };
+        let sealed = Sealed {
+            nonce,
+            ct: ct.to_vec(),
+        };
+        let Ok(plain) = ls_crypto::aead::open(&self.seal_key, &sealed, &code_aad(&code)) else {
+            return Ok(None);
+        };
+        let Some((id, phc)) = plain.expose().split_at_checked(16) else {
+            return Ok(None);
+        };
+        let (Ok(id), Ok(phc)) = (Uuid::from_slice(id), std::str::from_utf8(phc)) else {
+            return Ok(None);
+        };
+        Ok(Some(CodeTry {
+            id,
+            phc: zeroize::Zeroizing::new(phc.to_owned()),
+            used,
+            stamp,
+        }))
+    }
+
+    /// Spends the code `t` was taken on, if it is still the sign-in's code: one code proves once.
+    pub async fn spend_code(
+        &self,
+        user_id: Uuid,
+        sign_in: &[u8],
+        t: &CodeTry,
+    ) -> Result<bool, Unavailable> {
+        let [code, tries, ..] = self.code_keys(user_id, sign_in);
+        let spent: i64 = self
+            .store
+            .run(|mut c| {
+                let mut inv = self.code_spend.prepare_invoke();
+                inv.key(&code).key(&tries).arg(t.stamp.as_slice());
+                async move { inv.invoke_async(&mut c).await }
+            })
+            .await?;
+        Ok(spent == 1)
+    }
+}
+
+const HOUR: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// A time in ms since the epoch, or none for 0.
+fn at(ms: i64) -> Option<OffsetDateTime> {
+    (ms > 0)
+        .then(|| OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).ok())
+        .flatten()
+}
+
+fn code_aad(key: &str) -> Aad {
+    Aad::new()
+        .field(b"locksmith.sign-in-code.v1")
+        .field(key.as_bytes())
+}
+
 fn session_aad(key: &str, head: &str) -> Aad {
     Aad::new()
         .field(b"locksmith.console-session.v1")
@@ -251,6 +467,68 @@ fn millis(t: OffsetDateTime) -> i64 {
 fn millis_of(d: std::time::Duration) -> i64 {
     i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
 }
+
+/// The start of the code scripts: forgets sends older than an hour and sets `wait`, the time (ms)
+/// a new code may be sent, or 0: the newest send of this sign-in plus the resend wait, and with
+/// the hourly cap reached, the cap-th newest send plus an hour (as Postgres counts it).
+/// Times come from the store's own clock (`TIME`): one clock for every API instance, as the
+/// database's `now()` is for `email_codes`.
+/// KEYS: the code, its tries, the user's sends. ARGV: the sign-in's member prefix, the resend wait
+/// (ms), the hourly cap, an hour (ms), the most tries.
+const CODE_WAIT_LUA: &str = r"
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', now - tonumber(ARGV[4]))
+local sent = redis.call('ZRANGE', KEYS[3], 0, -1, 'WITHSCORES')
+local wait = 0
+for i = 1, #sent, 2 do
+  if string.sub(sent[i], 1, #ARGV[1]) == ARGV[1] then
+    wait = math.max(wait, tonumber(sent[i + 1]) + tonumber(ARGV[2]))
+  end
+end
+local n = #sent / 2
+local cap = tonumber(ARGV[3])
+if n >= cap then wait = math.max(wait, tonumber(sent[2 * (n - cap + 1)]) + tonumber(ARGV[4])) end
+if wait <= now then wait = 0 end
+";
+
+/// Returns the wait and the live code's TTL (ms; negative: none, or its tries are used up).
+const CODE_STATE_LUA: &str = r"
+local ttl = redis.call('PTTL', KEYS[1])
+if tonumber(redis.call('GET', KEYS[2]) or '0') >= tonumber(ARGV[5]) then ttl = -2 end
+return {wait, ttl}
+";
+
+/// ARGV[6..]: the sealed code, its TTL (ms), the send's member. Returns {1, 0} stored, {0, wait}
+/// not yet. A new code replaces the last one: only the newest works.
+const CODE_ISSUE_LUA: &str = r"
+if wait > 0 then return {0, wait} end
+redis.call('SET', KEYS[1], ARGV[6], 'PX', ARGV[7])
+redis.call('DEL', KEYS[2])
+redis.call('ZADD', KEYS[3], now, ARGV[8])
+redis.call('PEXPIRE', KEYS[3], ARGV[4])
+return {1, 0}
+";
+
+/// KEYS: the code, its tries. ARGV: the most tries. Returns {code, tries used with this one}, or
+/// nothing when no try is left.
+const CODE_TRY_LUA: &str = r"
+local v = redis.call('GET', KEYS[1])
+if not v then return false end
+if tonumber(redis.call('GET', KEYS[2]) or '0') >= tonumber(ARGV[1]) then return false end
+local used = redis.call('INCR', KEYS[2])
+if used == 1 then redis.call('PEXPIRE', KEYS[2], math.max(redis.call('PTTL', KEYS[1]), 1)) end
+return {v, used}
+";
+
+/// KEYS: the code, its tries. ARGV: the code as read. Returns 1 spent, 0 it changed.
+const CODE_SPEND_LUA: &str = r"
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  redis.call('DEL', KEYS[1], KEYS[2])
+  return 1
+end
+return 0
+";
 
 /// KEYS: the session, the user's set. ARGV: value, TTL (ms), member, set TTL (ms).
 /// Returns 1 stored, 0 the key was taken.

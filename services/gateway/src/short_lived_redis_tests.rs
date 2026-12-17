@@ -471,13 +471,23 @@ async fn a_revoke_also_refuses_an_entry_stored_just_after() {
         one.insert(&m, t).await.unwrap();
         let mut c = one_connection(&v).await;
         let keys: Vec<String> = redis::cmd("KEYS")
-            .arg(format!("{PREFIX}c:*"))
+            .arg(format!("{PREFIX}cred:*"))
             .query_async(&mut c)
             .await
             .unwrap();
         let [entry] = keys.as_slice() else {
             panic!("one entry: {keys:?}")
         };
+        let all: Vec<String> = redis::cmd("KEYS")
+            .arg("*")
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        assert!(
+            all.iter()
+                .all(|k| k.starts_with(PREFIX) && !k.contains(&A.to_string())),
+            "every key is the gateway's and none names the agent: {all:?}"
+        );
         let value: Vec<u8> = redis::cmd("GET")
             .arg(entry)
             .query_async(&mut c)

@@ -427,9 +427,11 @@ where
                     tracing::info!(
                         store = %ls_redis::host(s.url.expose_secret()),
                         environment = %s.environment,
-                        "console sessions are kept in the shared store"
+                        "console sessions and 2FA codes are kept in the shared store"
                     );
-                    Arc::new(r)
+                    let r = Arc::new(r);
+                    state = state.with_code_store(r.clone());
+                    r
                 }
                 Err(e) => {
                     tracing::error!(setting = ?e, "invalid console session store configuration");

@@ -271,9 +271,9 @@ export const settings = [
     name: "LOCKSMITH_SESSION_STORE_URL",
     group: "server",
     secret: true,
-    default: "unset: sessions are kept in the server's memory",
+    default: "unset: sessions are kept in the server's memory, and 2FA codes in the database",
     meaning:
-      "A Redis or Valkey store for console sessions, shared by several servers: `rediss://user:password@host:port` (plain `redis://` only on this machine). A session lost from the store only means signing in again.",
+      "A Redis or Valkey store for console sessions and 2FA codes, shared by several servers: `rediss://user:password@host:port` (plain `redis://` only on this machine). A session lost from the store only means signing in again, a code lost only means asking for a new one.",
   },
   {
     name: "LOCKSMITH_SESSION_STORE_KEY",

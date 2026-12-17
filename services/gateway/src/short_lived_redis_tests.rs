@@ -389,7 +389,7 @@ async fn valkey_keeps_no_token_and_refuses_a_forged_entry() {
         .unwrap();
     let mut dump = keys.join("\n").into_bytes();
     for k in &keys {
-        if k.contains(":c:") {
+        if k.contains(":cred:") {
             let v: Vec<u8> = redis::cmd("GET").arg(k).query_async(&mut c).await.unwrap();
             dump.extend(v);
         }
@@ -402,7 +402,7 @@ async fn valkey_keeps_no_token_and_refuses_a_forged_entry() {
     assert!(!dump.windows(32).any(|w| w == sha.as_slice()));
     assert!(!String::from_utf8_lossy(&dump).contains(&hex(&sha)));
     // Someone with write access swaps in another secret: the entry no longer resolves.
-    let entry = keys.iter().find(|k| k.contains(":c:")).unwrap().clone();
+    let entry = keys.iter().find(|k| k.contains(":cred:")).unwrap().clone();
     let mut v_: Vec<u8> = redis::cmd("GET")
         .arg(&entry)
         .query_async(&mut c)
@@ -520,7 +520,7 @@ async fn valkey_refuses_a_copied_back_entry_after_a_revoke() {
         let raw = v.backend();
         let (_, mut c) = raw.store.connection().await.unwrap();
         let keys: Vec<String> = redis::cmd("KEYS")
-            .arg("*:c:*")
+            .arg("*:cred:*")
             .query_async(&mut c)
             .await
             .unwrap();

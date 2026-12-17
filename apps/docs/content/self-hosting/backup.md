@@ -18,6 +18,8 @@ The volume names start with the compose project's name, `locksmith`; `docker vol
 - Whoever has both the database and the `data` volume can open every secret. Store backups encrypted, and somewhere
   other than the machine Locksmith runs on.
 - Keep `.env` with the backup: the restored database expects the same `POSTGRES_PASSWORD`.
+- The `valkey` volume needs no backup. It holds only sealed short-lived state: restored without it, people sign in
+  again and agents get new short-lived credentials.
 
 ## Keys backup
 

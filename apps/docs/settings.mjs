@@ -271,17 +271,17 @@ export const settings = [
     name: "LOCKSMITH_REDIS_URL",
     group: "server",
     secret: true,
-    default: "unset: sessions are kept in the server's memory, and 2FA codes in the database",
+    default: "*image*: `redis://127.0.0.1:6379`, the install's Valkey",
     meaning:
-      "The Redis or Valkey store the servers share for short-lived data: today console sessions, sign-in state and 2FA codes. `rediss://user:password@host:port` (plain `redis://` only on this machine). Each use keeps its keys under its own prefix. A session lost from the store only means signing in again, a code lost only means asking for a new one.",
+      "The Redis or Valkey store for short-lived data: today console sessions, sign-in state and 2FA codes. The compose bundle and the Helm chart run Valkey next to the server, on its own loopback, and keep its data on a volume, so a restart or an upgrade signs no one out. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine). Each use keeps its keys under its own prefix.",
   },
   {
     name: "LOCKSMITH_REDIS_KEY",
     group: "server",
     secret: true,
-    default: "unset",
+    default: "file `redis-key`",
     meaning:
-      "Standard base64 of at least 32 random bytes (`openssl rand -base64 32`) that name and seal every entry in that store (each use derives its own keys from it), one per environment. Required with `LOCKSMITH_REDIS_URL`.",
+      "Standard base64 of at least 32 random bytes (`openssl rand -base64 32`) that name and seal every entry in that store (each use derives its own keys from it), one per environment. Made on first start, in `/data/keys`; the store sees only ciphertext.",
   },
   {
     name: "LOCKSMITH_REDIS_CA_PEM",
@@ -627,6 +627,14 @@ export const settings = [
     secret: true,
   },
   {
+    name: "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_KEY",
+    group: "keys",
+    default: "file `short-lived-store-key`",
+    meaning:
+      "Names and seals the agents' short-lived credentials the gateway keeps in the store (`LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL`). At least 32 characters.",
+    secret: true,
+  },
+  {
     name: "LOCKSMITH_APP_DB_PASSWORD",
     group: "keys",
     default: "file `db-app-password`",
@@ -647,6 +655,34 @@ export const settings = [
     group: "gateway",
     default: "*compose*: `http://locksmith:8080`",
     meaning: "Where the gateway reaches the server.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL",
+    group: "gateway",
+    secret: true,
+    default: "*image*: `redis://127.0.0.1:6379`, the install's Valkey",
+    meaning:
+      "Where the gateway keeps agents' short-lived credentials and their revocations, so a restart or an upgrade neither drops them nor brings a revoked one back. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine).",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CA_PEM",
+    group: "gateway",
+    default: "unset: the system's trusted CAs",
+    meaning: "PEM certificates to trust for that store, when its provider signs with its own CA.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CLUSTER",
+    group: "gateway",
+    default: "`false`: one server",
+    meaning:
+      "`true` when that store speaks only the cluster protocol (a Redis or Valkey cluster with cluster mode on).",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_IAM_CACHE",
+    group: "gateway",
+    default: "unset: the URL's password, if any",
+    meaning:
+      "Sign in to an Amazon ElastiCache store with IAM instead of a password: the serverless cache's name, or `replication-group:<id>`, in `AWS_REGION`.",
   },
   {
     name: "LOCKSMITH_GATEWAY_ORG_MODE",

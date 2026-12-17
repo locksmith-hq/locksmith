@@ -45,13 +45,22 @@ pub const ENV_KEY: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_KEY";
 /// Optional PEM bundle of the CAs to trust for the store, instead of the OS trust store (a
 /// provider that signs with its own CA).
 pub const ENV_CA_PEM: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CA_PEM";
+/// `true` when the store speaks only the cluster protocol (ElastiCache Serverless, a cluster-mode
+/// cluster); unset or `false` for one server (Upstash, Valkey, Redis).
+pub const ENV_CLUSTER: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CLUSTER";
+/// Sign in to an ElastiCache store with IAM instead of a password: a serverless cache's name, or
+/// `replication-group:<id>`, in `AWS_REGION`. The URL then names the IAM-enabled user and no
+/// password. Unset: the URL's password, if any.
+pub const ENV_IAM_CACHE: &str = "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_IAM_CACHE";
 
 pub use ls_redis::OP_TIMEOUT;
 
 /// Shortest key accepted for [`ENV_KEY`].
 const MIN_KEY_BYTES: usize = 32;
-/// Every key starts with this; the `{v1}` hash tag keeps them in one cluster slot.
-const PREFIX: &str = "locksmith:slc:{v1}:";
+/// Every key starts with this (`v1`: the key layout). Each key's hash tag (`{...}`) is its own
+/// entry or its agent, so a cluster spreads them over its slots, and an agent's keys, which one
+/// script changes together, share one.
+const PREFIX: &str = "locksmith:slc:v1:";
 /// Layout version of an entry's value.
 const VALUE_VERSION: u8 = 1;
 /// version, credential, agent, org, secret, issued (ms), expires (ns).
@@ -76,12 +85,14 @@ impl std::fmt::Display for SettingsError {
     }
 }
 
-/// The store's settings, read from [`ENV_URL`], [`ENV_KEY`] and [`ENV_CA_PEM`]. No `Debug` or
-/// `Clone`: the URL holds the store's password.
+/// The store's settings, read from [`ENV_URL`], [`ENV_KEY`], [`ENV_CA_PEM`] and [`ENV_CLUSTER`].
+/// No `Debug` or `Clone`: the URL holds the store's password.
 pub struct StoreSettings {
     url: SecretString,
     key: SecretString,
     ca_pem: Option<String>,
+    mode: ls_redis::Mode,
+    iam: Option<ls_redis::Iam>,
 }
 
 impl StoreSettings {
@@ -94,7 +105,23 @@ impl StoreSettings {
             return Ok(None);
         };
         let url = SecretString::from(url.trim().to_owned());
-        ls_redis::check_url(url.expose_secret()).map_err(|_| SettingsError::Invalid(ENV_URL))?;
+        let mode = ls_redis::Mode::from_setting(get(ENV_CLUSTER).as_deref())
+            .ok_or(SettingsError::Invalid(ENV_CLUSTER))?;
+        ls_redis::check_url(url.expose_secret(), mode)
+            .map_err(|_| SettingsError::Invalid(ENV_URL))?;
+        let iam = match get(ENV_IAM_CACHE).filter(|v| !v.trim().is_empty()) {
+            None => None,
+            Some(cache) => {
+                let region = get("AWS_REGION")
+                    .filter(|v| !v.trim().is_empty())
+                    .ok_or(SettingsError::Missing("AWS_REGION"))?;
+                let iam = ls_redis::Iam::from_setting(&cache, region.trim())
+                    .ok_or(SettingsError::Invalid(ENV_IAM_CACHE))?;
+                ls_redis::Store::new("check", url.expose_secret(), None, mode, Some(iam.clone()))
+                    .map_err(|_| SettingsError::Invalid(ENV_URL))?;
+                Some(iam)
+            }
+        };
         let key = get(ENV_KEY)
             .filter(|v| !v.trim().is_empty())
             .ok_or(SettingsError::Missing(ENV_KEY))?;
@@ -109,6 +136,8 @@ impl StoreSettings {
             url,
             key: SecretString::from(key),
             ca_pem,
+            mode,
+            iam,
         }))
     }
 
@@ -134,6 +163,8 @@ impl RedisTokens {
             "short_lived_credentials",
             settings.url.expose_secret(),
             settings.ca_pem.as_deref(),
+            settings.mode,
+            settings.iam.clone(),
         )
         .map_err(|e| match e {
             ls_redis::Invalid::Url => SettingsError::Invalid(ENV_URL),
@@ -189,7 +220,7 @@ impl RedisTokens {
     /// [`StoreError::Unavailable`].
     async fn run<T, F, Fut>(&self, op: F) -> Result<T, StoreError>
     where
-        F: Fn(redis::aio::MultiplexedConnection) -> Fut,
+        F: Fn(ls_redis::Conn) -> Fut,
         Fut: Future<Output = redis::RedisResult<T>>,
     {
         self.store
@@ -209,15 +240,15 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn entry_key(id: &str) -> String {
-    format!("{PREFIX}c:{id}")
+    format!("{PREFIX}c:{{{id}}}")
 }
 
 fn agent_key(agent: Uuid) -> String {
-    format!("{PREFIX}a:{agent}")
+    format!("{PREFIX}a:{{{agent}}}")
 }
 
 fn revoked_key(agent: Uuid) -> String {
-    format!("{PREFIX}r:{agent}")
+    format!("{PREFIX}r:{{{agent}}}")
 }
 
 fn millis(t: OffsetDateTime) -> i64 {
@@ -256,29 +287,35 @@ fn decode(b: &[u8; BODY_LEN]) -> Option<(Scope, i64)> {
     ))
 }
 
-/// KEYS: the agent's set, the entry. ARGV: now (ms), expiry (ms), limit, entry id, sealed value.
-/// Returns 1 stored, 0 over the limit, -1 already expired.
+/// KEYS: the agent's set. ARGV: now (ms), expiry (ms), limit, entry id. Takes one of the agent's
+/// slots: returns {1, issued} taken (the caller then stores the entry, issued at `issued`), {0, 0}
+/// over the limit, {-1, 0} already expired. The entry is another cluster slot, so it is stored
+/// after, never before: a slot taken for an entry that failed to store only counts against the
+/// limit until it expires. `issued` is the store's clock, the one [`DROP_LUA`] marks a revoke
+/// with on the same node, so a revoke racing an issue never depends on two gateways' clocks.
 const INSERT_LUA: &str = r"
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
-if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then return 0 end
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then return {0, 0} end
 local ttl = tonumber(ARGV[2]) - tonumber(ARGV[1])
-if ttl <= 0 then return -1 end
-redis.call('SET', KEYS[2], ARGV[5], 'PX', ttl)
+if ttl <= 0 then return {-1, 0} end
 redis.call('ZADD', KEYS[1], ARGV[2], ARGV[4])
 if redis.call('PTTL', KEYS[1]) < ttl then redis.call('PEXPIRE', KEYS[1], ttl) end
-return 1
+local t = redis.call('TIME')
+return {1, tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)}
 ";
 
-/// KEYS: the agent's set, its revocation mark. ARGV: now (ms), mark lifetime (ms), entry key
-/// prefix. Deletes every entry of the agent, marks it revoked; returns how many were live.
+/// KEYS: the agent's set, its revocation mark. ARGV: now (ms), mark lifetime (ms). Marks the agent
+/// revoked at the store's clock (see [`INSERT_LUA`]) and empties its set; returns how many entries
+/// were live, then every entry id. The entries are in other cluster slots: the caller deletes them
+/// after, and until then the mark already refuses them.
 const DROP_LUA: &str = r"
 local live = redis.call('ZCOUNT', KEYS[1], '(' .. ARGV[1], '+inf')
-for _, id in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
-  redis.call('DEL', ARGV[3] .. id)
-end
+local ids = redis.call('ZRANGE', KEYS[1], 0, -1)
+local t = redis.call('TIME')
+local at = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+redis.call('SET', KEYS[2], at, 'PX', ARGV[2])
 redis.call('DEL', KEYS[1])
-redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
-return live
+return {live, ids}
 ";
 
 #[async_trait::async_trait]
@@ -312,20 +349,32 @@ impl TokenBackend for RedisTokens {
         now: OffsetDateTime,
     ) -> Result<(), StoreError> {
         let id = self.entry_id(&hash);
-        let value = self.seal(&id, &encode(&scope, now));
         let (agent, entry) = (agent_key(scope.agent_id), entry_key(&id));
         let (now_ms, exp_ms) = (millis(now), millis(scope.expires_at));
+        let ttl_ms = exp_ms - now_ms;
         let stored: i64 = self
             .run(|mut c| {
                 let mut inv = self.insert.prepare_invoke();
-                inv.key(&agent)
-                    .key(&entry)
-                    .arg(now_ms)
-                    .arg(exp_ms)
-                    .arg(max)
-                    .arg(&id)
-                    .arg(value.as_slice());
-                async move { inv.invoke_async(&mut c).await }
+                inv.key(&agent).arg(now_ms).arg(exp_ms).arg(max).arg(&id);
+                let (entry, id) = (entry.clone(), id.clone());
+                async move {
+                    let (taken, issued_ms): (i64, i64) = inv.invoke_async(&mut c).await?;
+                    if taken == 1 {
+                        let issued = OffsetDateTime::from_unix_timestamp_nanos(
+                            i128::from(issued_ms) * 1_000_000,
+                        )
+                        .unwrap_or(now);
+                        let value = self.seal(&id, &encode(&scope, issued));
+                        redis::cmd("SET")
+                            .arg(&entry)
+                            .arg(value.as_slice())
+                            .arg("PX")
+                            .arg(ttl_ms)
+                            .query_async::<()>(&mut c)
+                            .await?;
+                    }
+                    Ok(taken)
+                }
             })
             .await?;
         match stored {
@@ -381,44 +430,33 @@ impl TokenBackend for RedisTokens {
 
     async fn drop_agent(&self, agent_id: Uuid, now: OffsetDateTime) -> Result<usize, StoreError> {
         let (agent, mark) = (agent_key(agent_id), revoked_key(agent_id));
-        let entry_prefix = format!("{PREFIX}c:");
         let now_ms = millis(now);
         self.run(|mut c| {
             let mut inv = self.drop_agent.prepare_invoke();
-            inv.key(&agent)
-                .key(&mark)
-                .arg(now_ms)
-                .arg(REVOKED_MARK_MS)
-                .arg(&entry_prefix);
-            async move { inv.invoke_async(&mut c).await }
+            inv.key(&agent).key(&mark).arg(now_ms).arg(REVOKED_MARK_MS);
+            async move {
+                // The mark first (it refuses every entry issued until now), then the entries.
+                let (live, ids): (usize, Vec<String>) = inv.invoke_async(&mut c).await?;
+                for id in &ids {
+                    redis::cmd("DEL")
+                        .arg(entry_key(id))
+                        .query_async::<i64>(&mut c)
+                        .await?;
+                }
+                Ok(live)
+            }
         })
         .await
     }
 
+    /// Tests and diagnostics only: it reads every key (over every primary of a cluster). No
+    /// request path calls it.
     async fn live(&self, _now: OffsetDateTime) -> Result<usize, StoreError> {
         // Entries leave the store at their expiry (`PX`): every key left is live.
         let pattern = format!("{PREFIX}c:*");
         self.run(|mut c| {
             let pattern = pattern.clone();
-            async move {
-                let mut cursor = 0u64;
-                let mut n = 0usize;
-                loop {
-                    let (next, keys): (u64, Vec<String>) = redis::cmd("SCAN")
-                        .arg(cursor)
-                        .arg("MATCH")
-                        .arg(&pattern)
-                        .arg("COUNT")
-                        .arg(500)
-                        .query_async(&mut c)
-                        .await?;
-                    n += keys.len();
-                    if next == 0 {
-                        return Ok(n);
-                    }
-                    cursor = next;
-                }
-            }
+            async move { c.count_matching(&pattern).await }
         })
         .await
     }

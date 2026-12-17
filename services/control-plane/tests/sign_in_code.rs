@@ -63,26 +63,43 @@ async fn world() -> (World, Arc<Outbox>) {
 struct Valkey {
     _container: ContainerAsync<GenericImage>,
     url: String,
+    mode: ls_redis::Mode,
 }
 
 impl Valkey {
-    async fn start() -> Self {
+    /// `Mode::Cluster`: a one-node cluster, as ElastiCache Serverless looks to a client.
+    async fn start(mode: ls_redis::Mode) -> Self {
+        let cluster = if mode == ls_redis::Mode::Cluster {
+            "yes"
+        } else {
+            "no"
+        };
         let container = GenericImage::new("valkey/valkey", "8-alpine")
             .with_exposed_port(6379.tcp())
             .with_wait_for(WaitFor::message_on_stdout("Ready to accept connections"))
+            .with_cmd(["valkey-server", "--cluster-enabled", cluster])
             .with_startup_timeout(StdDuration::from_secs(120))
             .start()
             .await
             .expect("start valkey:8 (is Docker running?)");
         let port = container.get_host_port_ipv4(6379.tcp()).await.unwrap();
+        let url = format!("redis://127.0.0.1:{port}");
+        if mode == ls_redis::Mode::Cluster {
+            let plain =
+                ls_redis::Store::new("test", &url, None, ls_redis::Mode::Plain, None).unwrap();
+            ls_redis::form_test_cluster(&plain, "localhost", port)
+                .await
+                .expect("form a one-node cluster");
+        }
         Self {
             _container: container,
-            url: format!("redis://127.0.0.1:{port}"),
+            url,
+            mode,
         }
     }
 
     async fn flush(&self) {
-        let store = ls_redis::Store::new("test", &self.url, None).unwrap();
+        let store = ls_redis::Store::new("test", &self.url, None, self.mode, None).unwrap();
         let (_, mut c) = store.connection().await.unwrap();
         let _: () = ls_redis::redis::cmd("FLUSHALL")
             .query_async(&mut c)
@@ -93,13 +110,18 @@ impl Valkey {
 
 /// [`world`] with codes kept in the shared store (cookie sign-in's) instead of Postgres.
 async fn shared_world() -> (World, Arc<Outbox>, Valkey) {
-    let valkey = Valkey::start().await;
+    shared_world_in(ls_redis::Mode::Plain).await
+}
+
+async fn shared_world_in(mode: ls_redis::Mode) -> (World, Arc<Outbox>, Valkey) {
+    let valkey = Valkey::start(mode).await;
     let store = Arc::new(
         RedisSessions::new(
             &valkey.url,
             None,
+            mode,
+            None,
             &SecretString::from("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
-            "test",
         )
         .unwrap(),
     );
@@ -267,6 +289,14 @@ async fn emailed_and_proves_one_sign_in(w: &World, outbox: &Outbox, shared: bool
 #[tokio::test]
 async fn five_wrong_tries_use_a_code_up() {
     let (w, outbox) = world().await;
+    wrong_tries_use_a_code_up(&w, &outbox).await;
+}
+
+#[tokio::test]
+async fn a_cluster_store_emails_and_spends_codes_too() {
+    let (w, outbox, _valkey) = shared_world_in(ls_redis::Mode::Cluster).await;
+    emailed_and_proves_one_sign_in(&w, &outbox, true).await;
+    let (w, outbox, _valkey) = shared_world_in(ls_redis::Mode::Cluster).await;
     wrong_tries_use_a_code_up(&w, &outbox).await;
 }
 

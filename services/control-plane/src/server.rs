@@ -412,7 +412,7 @@ where
             tracing::error!("cookie sign-in needs the console URL");
             return ExitCode::FAILURE;
         };
-        let store: Arc<dyn crate::console_sessions::SessionStore> = match &cs.store {
+        let store: Arc<dyn crate::console_sessions::SessionStore> = match &config.redis {
             None => {
                 tracing::info!("console sessions are kept in this process's memory");
                 Arc::new(crate::console_sessions::MemorySessions::default())
@@ -420,21 +420,22 @@ where
             Some(s) => match crate::console_sessions::RedisSessions::new(
                 s.url.expose_secret(),
                 s.ca_pem.as_deref(),
+                s.mode,
+                s.iam.clone(),
                 &s.key,
-                &s.environment,
             ) {
                 Ok(r) => {
                     tracing::info!(
                         store = %ls_redis::host(s.url.expose_secret()),
-                        environment = %s.environment,
-                        "console sessions and 2FA codes are kept in the shared store"
+                        mode = ?s.mode,
+                        "console sessions and 2FA codes are kept in the shared Redis store"
                     );
                     let r = Arc::new(r);
                     state = state.with_code_store(r.clone());
                     r
                 }
                 Err(e) => {
-                    tracing::error!(setting = ?e, "invalid console session store configuration");
+                    tracing::error!(setting = ?e, "invalid shared Redis store configuration");
                     return ExitCode::FAILURE;
                 }
             },

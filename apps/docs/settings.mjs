@@ -268,26 +268,40 @@ export const settings = [
       "The `resource` cookie sign-in asks the issuer for, when the issuer needs one to put the API in the audience.",
   },
   {
-    name: "LOCKSMITH_SESSION_STORE_URL",
+    name: "LOCKSMITH_REDIS_URL",
     group: "server",
     secret: true,
     default: "unset: sessions are kept in the server's memory, and 2FA codes in the database",
     meaning:
-      "A Redis or Valkey store for console sessions and 2FA codes, shared by several servers: `rediss://user:password@host:port` (plain `redis://` only on this machine). A session lost from the store only means signing in again, a code lost only means asking for a new one.",
+      "The Redis or Valkey store the servers share for short-lived data: today console sessions, sign-in state and 2FA codes. `rediss://user:password@host:port` (plain `redis://` only on this machine). Each use keeps its keys under its own prefix. A session lost from the store only means signing in again, a code lost only means asking for a new one.",
   },
   {
-    name: "LOCKSMITH_SESSION_STORE_KEY",
+    name: "LOCKSMITH_REDIS_KEY",
     group: "server",
     secret: true,
     default: "unset",
     meaning:
-      "Standard base64 of at least 32 random bytes (`openssl rand -base64 32`) that name and seal the entries in that store, one per environment. Required with `LOCKSMITH_SESSION_STORE_URL`.",
+      "Standard base64 of at least 32 random bytes (`openssl rand -base64 32`) that name and seal every entry in that store (each use derives its own keys from it), one per environment. Required with `LOCKSMITH_REDIS_URL`.",
   },
   {
-    name: "LOCKSMITH_SESSION_STORE_CA_PEM",
+    name: "LOCKSMITH_REDIS_CA_PEM",
     group: "server",
     default: "unset: the system's trusted CAs",
     meaning: "PEM certificates to trust for that store, when its provider signs with its own CA.",
+  },
+  {
+    name: "LOCKSMITH_REDIS_CLUSTER",
+    group: "server",
+    default: "`false`: one server",
+    meaning:
+      "`true` when that store speaks only the cluster protocol (ElastiCache Serverless, a Redis or Valkey cluster with cluster mode on). Leave it unset for a single server such as Valkey, Redis or Upstash. In cluster mode the URL names database 0 or none.",
+  },
+  {
+    name: "LOCKSMITH_REDIS_IAM_CACHE",
+    group: "server",
+    default: "unset: the URL's password, if any",
+    meaning:
+      "Sign in to an Amazon ElastiCache store with IAM instead of a password: the serverless cache's name, or `replication-group:<id>`, in `AWS_REGION`. The URL then names the IAM-enabled user and no password (`rediss://<user>@<endpoint>:6379`), and each connection signs a short-lived token with the server's AWS credentials.",
   },
   {
     name: "LOCKSMITH_ISSUER_ADMIN_URL",

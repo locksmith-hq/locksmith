@@ -11599,7 +11599,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Signed in: to the return path, with the session cookie set. Not signed in (the sign-in expired, was used or started in another browser, or the issuer or the store refused or failed): to the console's start page, which says the sign-in failed */
+            /** @description Signed in: to the return path, with the session cookie set. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store) */
             302: {
                 headers: {
                     [name: string]: unknown;

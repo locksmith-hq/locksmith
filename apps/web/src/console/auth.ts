@@ -449,6 +449,17 @@ export function csrfFetch(inner: typeof fetch, apiPrefix: string, origin = locat
   };
 }
 
+/** What the sign-in page says for each reason the API's callback gives (`?sign_in=`). */
+const REFUSALS: Record<string, string> = {
+  "not-invited": "This Locksmith lets in invited users only. Ask an admin for an invite, then sign in again.",
+  "email-unverified": "Verify your email address, then sign in again.",
+  failed: "Sign-in failed. Try again.",
+};
+
+/** What the sign-in page says when the API could not end the session. */
+export const SIGN_OUT_UNFINISHED =
+  "Locksmith could not end your session on this browser. Reload the page, then sign out again.";
+
 /** Set just before the browser goes to `/v1/auth/login`, so the page it comes back to records one sign-in. */
 const SIGNING_IN_KEY = "locksmith.console.signing-in";
 
@@ -515,12 +526,30 @@ export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
       store(sessionStorage, RESUMING_KEY, null);
       const fresh = stored(sessionStorage, SIGNING_IN_KEY) !== null;
       store(sessionStorage, SIGNING_IN_KEY, null);
+      // The API's callback sends a sign-in it refused back here with its reason.
+      const q = new URLSearchParams(window.location.search);
+      const refused = q.get("sign_in");
+      if (refused !== null) {
+        q.delete("sign_in");
+        const rest = q.toString();
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${rest ? `?${rest}` : ""}${window.location.hash}`,
+        );
+        return set({ status: "signed-out", notice: REFUSALS[refused] ?? REFUSALS.failed });
+      }
       try {
         const me = await patiently(() => call(`${api}/v1/me`, { cache: "no-store" }));
         if (!me) return set({ status: "signed-out", notice: NOT_STARTED });
-        if (me.status === 401)
-          return set({ status: "signed-out", notice: fresh ? "Sign-in failed. Try again." : undefined });
-        if (!me.ok) return set({ status: "signed-out", notice: "Sign-in failed. Try again." });
+        if (me.status === 401) return set({ status: "signed-out", notice: fresh ? REFUSALS.failed : undefined });
+        // Back to a setup or invite link the install does not admit this person without: the link lets them in.
+        if (me.status === 403 && isAdmissionLink(here()))
+          return set({ status: "signed-in", user: { accessToken: "" } });
+        if (!me.ok) {
+          await post("/v1/auth/logout").catch(() => undefined);
+          return set({ status: "signed-out", notice: await rejectedNotice(me) });
+        }
         const who = (await me.json()) as { email?: string; display_name?: string };
         // Back from the issuer (not a reload): record auth.sign_in, which also admits a first-time user. Back from a
         // setup or invite link, the console records it after using the link.
@@ -560,17 +589,21 @@ export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
         ? async (loginHint?: string) => go({ prompt: "create", login_hint: loginHint })
         : undefined,
     async signOut() {
-      set({ status: "signed-out" });
       try {
         await post("/v1/auth/sign-out"); // the audit marker, best effort
       } catch {
         /* best effort */
       }
-      try {
-        await post("/v1/auth/logout"); // ends the session and revokes its refresh token
-      } catch {
-        /* the cookie is cleared by the next 401 */
+      // Ends the session and revokes its refresh token. Until that has happened, going to the issuer's logout would
+      // bring the person back signed in, so a failure stops here and says so (a 401: the session had already ended).
+      let ended = false;
+      for (let tries = 1; tries <= 3 && !ended; tries++) {
+        const r = await post("/v1/auth/logout").catch(() => undefined);
+        ended = r !== undefined && (r.ok || r.status === 401);
+        if (!ended && tries < 3) await sleep(500 * tries);
       }
+      if (!ended) return set({ status: "signed-out", notice: SIGN_OUT_UNFINISHED });
+      set({ status: "signed-out" });
       // End the issuer's own session too, or the next sign-in on this browser goes through without asking. Cognito's
       // /logout clears its domain's session for any client of the pool; it wants client_id and logout_uri.
       const back = encodeURIComponent(cfg.redirectUri);

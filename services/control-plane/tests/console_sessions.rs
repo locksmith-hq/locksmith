@@ -9,8 +9,10 @@ use std::sync::{Arc, Mutex};
 use axum::http::{Method, StatusCode};
 use base64::Engine as _;
 use common::people::{Reply, World};
+use ls_control_plane::app::AppState;
 use ls_control_plane::console_sessions::MemorySessions;
 use ls_control_plane::console_sessions::web::{ClientConfig, ConsoleSessions};
+use ls_control_plane::install::SingleWorkspace;
 use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
 use serde_json::json;
 use sha2::Digest as _;
@@ -52,6 +54,10 @@ impl Mailer for Outbox {
 }
 
 async fn setup() -> Setup {
+    setup_with(|s| s).await
+}
+
+async fn setup_with(extra: impl FnOnce(AppState) -> AppState) -> Setup {
     let idp = MockServer::start().await;
     let token_url = format!("{}/token", idp.uri());
     let revoke_url = format!("{}/revoke", idp.uri());
@@ -71,7 +77,7 @@ async fn setup() -> Setup {
             CONSOLE,
         )
         .unwrap();
-        state.with_console_sessions(sessions).with_mailer(mailer)
+        extra(state.with_console_sessions(sessions).with_mailer(mailer))
     })
     .await;
     Setup { world, idp, outbox }
@@ -174,7 +180,7 @@ impl Started {
 /// A callback that signed nobody in: back to the console's start page, with no session cookie.
 fn refused(r: &Reply) {
     assert_eq!(r.status, StatusCode::FOUND, "{}", r.text);
-    assert_eq!(r.headers["location"], "/");
+    assert_eq!(r.headers["location"], "/?sign_in=failed");
     assert!(
         r.headers
             .get_all("set-cookie")
@@ -609,4 +615,110 @@ async fn the_mcp_consent_takes_the_cookie_and_the_agent_sign_in_does_not() {
         StatusCode::FORBIDDEN,
         "no CSRF check: the cookie is not read there"
     );
+}
+
+/// A self-hosted install nobody has set up yet, and its setup token.
+async fn fresh_install() -> (Setup, serde_json::Value) {
+    let single = Arc::new(SingleWorkspace::new("Acme vault".into()));
+    let token = serde_json::to_value(single.open_setup().unwrap()).unwrap();
+    (
+        setup_with(move |s| s.with_single_workspace(single)).await,
+        token,
+    )
+}
+
+impl Setup {
+    async fn post_with_cookie(&self, cookie: &str, uri: &str, body: serde_json::Value) -> Reply {
+        self.world
+            .anonymous()
+            .header("cookie", cookie)
+            .header("x-locksmith-csrf", "1")
+            .post(uri, body)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn a_setup_link_signs_its_first_owner_in_by_cookie() {
+    let (s, token) = fresh_install().await;
+    s.issue("ada", 600).await;
+    let started = s.login("/%23/setup/tok-1").await;
+    let r = s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
+    assert_eq!(r.headers["location"], "/#/setup/tok-1");
+    let cookie = cookie_of(&r);
+    // Not admitted yet: only the link's own route lets them in.
+    s.with_cookie(&cookie, Method::GET, "/v1/me", false)
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    s.post_with_cookie(&cookie, "/v1/setup", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    s.with_cookie(&cookie, Method::GET, "/v1/me", false)
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_invite_link_lets_an_unverified_address_in_by_cookie() {
+    let (s, token) = fresh_install().await;
+    let done = s
+        .world
+        .as_("ada")
+        .post("/v1/setup", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    let org = s
+        .world
+        .internal_id(done.body["org_id"].as_str().unwrap())
+        .await;
+    let made = s
+        .world
+        .as_("ada")
+        .org(org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "xbob@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let invite = made.body["token"].as_str().unwrap().to_owned();
+    // `x` subjects have an address the issuer did not verify: only the link admits them.
+    s.issue("xbob", 600).await;
+    let started = s.login(&format!("/%23/invite/{invite}")).await;
+    let r = s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
+    assert_eq!(r.headers["location"], format!("/#/invite/{invite}"));
+    let cookie = cookie_of(&r);
+    s.post_with_cookie(&cookie, "/v1/invites/accept", json!({ "token": invite }))
+        .await
+        .expect(StatusCode::OK);
+    s.with_cookie(&cookie, Method::GET, "/v1/me", false)
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_goes_back_to_the_console_with_its_reason() {
+    let (s, token) = fresh_install().await;
+    s.world
+        .as_("ada")
+        .post("/v1/setup", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    s.issue("carol", 600).await;
+    let started = s.login("/").await;
+    let r = s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
+    assert_eq!(r.headers["location"], "/?sign_in=not-invited");
+    assert!(
+        r.headers
+            .get_all("set-cookie")
+            .iter()
+            .all(|v| !v.to_str().unwrap().starts_with("__Host-ls_session=")),
+        "no session"
+    );
+
+    let s = setup().await;
+    s.issue("xcarol", 600).await;
+    let started = s.login("/").await;
+    let r = s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
+    assert_eq!(r.headers["location"], "/?sign_in=email-unverified");
 }

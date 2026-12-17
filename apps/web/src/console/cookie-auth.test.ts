@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { createCookieAuth, csrfFetch, NOT_STARTED, WAKE_WAIT_MS } from "./auth";
+import { createCookieAuth, csrfFetch, NOT_STARTED, SIGN_OUT_UNFINISHED, WAKE_WAIT_MS } from "./auth";
 
 const ISS = "http://localhost:8180/realms/locksmith";
 const json = (b: unknown, status = 200) =>
@@ -9,6 +9,7 @@ let nav: string[];
 let calls: { url: string; method: string; headers: Headers }[];
 let me: () => Response;
 let signIn: () => Response;
+let logout: () => Response;
 
 const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
@@ -16,6 +17,7 @@ const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
   calls.push({ url, method, headers: new Headers(init?.headers) });
   if (url === "/v1/me") return me();
   if (url === "/v1/auth/sign-in") return signIn();
+  if (url === "/v1/auth/logout") return logout();
   if (url.startsWith("/v1/")) return new Response(null, { status: 204 });
   return json({}, 404);
 };
@@ -36,6 +38,7 @@ beforeEach(() => {
   calls = [];
   me = () => json({ email: "ada@example.com", display_name: "Ada" });
   signIn = () => new Response(null, { status: 204 });
+  logout = () => new Response(null, { status: 204 });
   sessionStorage.clear();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
@@ -176,4 +179,51 @@ test("the CSRF header goes on this origin's /v1 changes only", async () => {
   await f(new Request("http://localhost:3000/v1/x", { method: "DELETE" }));
   expect([sent(0), sent(1), sent(2), sent(3), sent(4)]).toEqual(["1", null, null, null, "1"]);
   expect(new Headers(inner.mock.calls[0]![1]?.headers).get("content-type")).toBe("application/json");
+});
+
+test("a sign-in the API's callback refused says why, and the reason leaves the address bar", async () => {
+  for (const [reason, says] of [
+    ["not-invited", /invited users only/],
+    ["email-unverified", /Verify your email address/],
+    ["failed", /Sign-in failed/],
+    ["anything-else", /Sign-in failed/],
+  ] as const) {
+    window.history.replaceState(null, "", `/?sign_in=${reason}&keep=1#/home`);
+    const a = mk();
+    await a.start();
+    const st = a.getState();
+    expect(st.status).toBe("signed-out");
+    expect(st.status === "signed-out" && st.notice).toMatch(says);
+    expect(window.location.search + window.location.hash).toBe("?keep=1#/home");
+  }
+  expect(calls.filter((c) => c.url === "/v1/me")).toHaveLength(0);
+});
+
+test("back to a setup or invite link before the install admits the person: signed in, so the link can let them in", async () => {
+  window.history.replaceState(null, "", "/#/setup/tok-1");
+  me = () => json({ type: "urn:locksmith:problem:not-invited", detail: "Ask for an invite." }, 403);
+  const a = mk();
+  await a.start();
+  expect(a.getState().status).toBe("signed-in");
+  expect(posted("/v1/auth/logout")).toHaveLength(0);
+  // Anywhere else, the same refusal ends the session and says why.
+  window.history.replaceState(null, "", "/");
+  const b = mk();
+  await b.start();
+  expect(b.getState()).toEqual({ status: "signed-out", notice: "Ask for an invite." });
+  expect(posted("/v1/auth/logout")).toHaveLength(1);
+});
+
+test("a session the API could not end is not handed to the issuer's logout", async () => {
+  logout = () => new Response(null, { status: 503 });
+  const a = mk({ sleep: async () => undefined });
+  await a.start();
+  await a.signOut();
+  expect(posted("/v1/auth/logout")).toHaveLength(3);
+  expect(nav).toEqual([]);
+  expect(a.getState()).toEqual({ status: "signed-out", notice: SIGN_OUT_UNFINISHED });
+  // A 401: the session had already ended, so on to the issuer.
+  logout = () => json({}, 401);
+  await mk().signOut();
+  expect(nav).toHaveLength(1);
 });

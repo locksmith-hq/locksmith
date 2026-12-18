@@ -3,7 +3,7 @@
 // here), and each file there calls registerPaid. Nothing in this repository may import from ./paid: the open
 // build must work with the folder empty, and then every paid page shows its upgrade notice.
 // One file name is part of the seam: `./paid/sso.tsx`. Its presence alone (checked before sign-in, without loading it)
-// tells the sign-in page that the build has single sign-on and shows "Continue with single sign-on" (./main.tsx).
+// tells the sign-in page that the build has single sign-on and shows "Continue with SSO" (./main.tsx).
 // Another is `./paid/gate.tsx`: loaded before sign-in, it registers the `Gate` a signed-out visitor sees.
 import type { Client, Entitlements } from "@locksmith/control-plane-client";
 import type { ComponentType } from "react";

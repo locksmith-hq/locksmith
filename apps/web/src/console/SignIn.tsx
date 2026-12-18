@@ -101,7 +101,7 @@ export function linkPurpose(hash: string): { title: string; text: string } | und
 }
 
 /**
- * Single sign-on: a work email, then the company's own sign-in page. Opened from "Continue with single sign-on".
+ * Single sign-on: a work email, then the company's own sign-in page. Opened from "Continue with SSO".
  * `onCancel` goes back to the other ways to sign in.
  */
 function SingleSignOn({
@@ -249,7 +249,7 @@ export function SignIn({
                 onClick={() => setSso(true)}
               >
                 <Building2 aria-hidden="true" />
-                Continue with single sign-on
+                Continue with SSO
               </Button>
             )}
           </section>

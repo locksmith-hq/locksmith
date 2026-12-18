@@ -22,7 +22,7 @@ afterEach(() => {
 test("an invite the workspace takes only through single sign-on offers only that (self-host trial 18)", () => {
   location.hash = "#/invite/abc-123";
   render(<SignIn auth={auth()} invite={{ email: "mia@acme.test", workspace: "Acme", ssoOnly: true }} />);
-  expect(screen.getByRole("button", { name: /Continue with single sign-on/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Continue with SSO/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Create an account/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /Continue with email/ })).toBeNull();
 });

@@ -566,12 +566,12 @@ const withSso = (connection: string | null) => {
 
 test("the open build offers no single sign-on", () => {
   render(<SignIn auth={mk()} />);
-  expect(screen.queryByRole("button", { name: "Continue with single sign-on" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Continue with SSO" })).toBeNull();
 });
 
 test("single sign-on asks for a work email and goes to the issuer through the company's connection", async () => {
   render(<SignIn auth={withSso("ws-org_abc-1")} />);
-  fireEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue with SSO" }));
   fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "dana@acme.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await vi.waitFor(() => expect(nav).toHaveLength(1));
@@ -584,7 +584,7 @@ test("single sign-on asks for a work email and goes to the issuer through the co
 
 test("single sign-on for an address no connection serves says so and stays on the page", async () => {
   render(<SignIn auth={withSso(null)} />);
-  fireEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue with SSO" }));
   fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "dana@elsewhere.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByText(/Single sign-on isn't set up for this address/)).toBeInTheDocument();
@@ -605,7 +605,7 @@ test("single sign-on says when Locksmith can't be reached, rather than that it i
   const auth = withSso(null);
   fetchMock.mockImplementation(async () => json({}, 503));
   render(<SignIn auth={auth} />);
-  fireEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue with SSO" }));
   fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "dana@acme.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByText("Locksmith couldn't be reached. Try again.")).toBeInTheDocument();

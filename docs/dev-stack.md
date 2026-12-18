@@ -42,7 +42,7 @@ A preset is a sourced shell file, `scripts/dev-presets/<name>.preset`. Keys, all
 
 Precedence, lowest first: `infra/compose/.env.example`, the preset's `ENV_FILES`, then `.dev-stack.local.env` at the repository root (git-ignored, yours alone). A preset with `RUST=0` and `API_PROXY` set runs only the frontend against a server that is already running elsewhere.
 
-The console gets the dev seal key the local core signs with (`tests/playwright/stacks/dev-seal-verifying-key.b64`), so it can save secrets. With `AUTH=1` it signs in on the local Keycloak (alice@ or bob@locksmith.test, passwords in `infra/compose/keycloak/locksmith-realm.json`), and with `GATEWAY=1` its agent commands name the local gateway. An env file or `.dev-stack.local.env` can set any of these `VITE_*` values instead.
+When the preset runs the local infrastructure, the console gets the dev seal key the local core signs with (`tests/playwright/stacks/dev-seal-verifying-key.b64`), so it can save secrets. With `AUTH=1` it signs in on the local Keycloak (alice@ or bob@locksmith.test, passwords in `infra/compose/keycloak/locksmith-realm.json`), and with `GATEWAY=1` its agent commands name the local gateway. An env file or `.dev-stack.local.env` can set any of these `VITE_*` values instead.
 
 ## Testing agents and Smith MCP locally (`agents`)
 

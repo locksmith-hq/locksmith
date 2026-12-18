@@ -133,7 +133,7 @@ function SingleSignOn({
   return (
     <form className="flex w-full flex-col gap-3 text-left" onSubmit={(e) => void submit(e)} noValidate>
       <Field data-invalid={error ? true : undefined}>
-        <FieldLabel htmlFor="sso-email">Work email</FieldLabel>
+        <FieldLabel htmlFor="sso-email">Organization email</FieldLabel>
         <Input
           id="sso-email"
           type="email"

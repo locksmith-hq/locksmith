@@ -119,6 +119,8 @@ test("each call is joined with its outcome by attempt, newest first", () => {
   expect(callReason("deny")).toBe("A deny rule covers the tool.");
   expect(callReason("something_new")).toBe("something_new");
   expect(callReason(null)).toBe("");
+  expect(callReason("hide", "mcr_1")).toBe("A rule hides the tool from this agent.");
+  expect(callReason("hide", null)).toBe("No rule lets this agent see the tool.");
 });
 
 test("typed ledger attributes read as text and an allowed call takes its outcome", () => {

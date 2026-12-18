@@ -298,12 +298,23 @@ struct Found {
     provider: Option<String>,
 }
 
+/// A [`find`] row: user id, personal org, user email, email code on, first identity, identity email, provider.
+type FoundRow = (
+    Uuid,
+    Uuid,
+    Option<String>,
+    bool,
+    bool,
+    Option<String>,
+    Option<String>,
+);
+
 async fn find(
     c: &mut sql::PgConnection,
     issuer: &str,
     subject: &str,
 ) -> sql::Result<Option<Found>> {
-    let row: Option<(Uuid, Uuid, Option<String>, bool, bool, Option<String>, Option<String>)> = sql::query_as(
+    let row: Option<FoundRow> = sql::query_as(
         "SELECT u.id, u.personal_org_id, u.email, u.email_code_on, (u.issuer = i.issuer AND u.subject = i.subject), \
                 i.email, i.provider \
            FROM user_identities i JOIN users u ON u.id = i.user_id \

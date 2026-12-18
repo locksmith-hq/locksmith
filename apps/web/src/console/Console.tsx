@@ -556,7 +556,14 @@ function Account({
                 <li key={i} className="flex items-center gap-2 text-[13px] [&_svg]:size-4">
                   {LOGIN_ICON[m.kind] ?? <Icon name="shield" />}
                   <span>{m.name}</span>
-                  {m.current && <Badge variant="secondary">This sign-in</Badge>}
+                  {m.current && (
+                    <span
+                      className="size-[7px] shrink-0 rounded-full bg-(--live)"
+                      role="img"
+                      aria-label="This sign-in"
+                      title="This sign-in"
+                    />
+                  )}
                 </li>
               ))}
             </ul>

@@ -25,6 +25,6 @@ test("a new identity with the same verified email opens the same account and is 
   await open(page, "#/account");
   await expect(page.getByLabel("Name")).toHaveValue("Linked Person");
   await expect(methods.getByRole("listitem")).toHaveCount(2);
-  await expect(methods.getByRole("listitem").nth(1)).toContainText("This sign-in");
+  await expect(methods.getByRole("listitem").nth(1).getByRole("img", { name: "This sign-in" })).toBeVisible();
   expect(await mailedSubject(user.email, after)).toBe("You can now sign in to Locksmith with email and password");
 });

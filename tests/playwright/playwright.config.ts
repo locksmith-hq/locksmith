@@ -64,11 +64,16 @@ const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
     timeout: 60_000,
     expect: { timeout: 10_000 },
     webServer: {
-      command: "npx vite --host localhost",
+      // CI serves the console as users get it, built (`vite preview` keeps the dev server's proxies). The dev server
+      // transforms the console's modules on first request, which on a cold runner took longer than a test waits for
+      // the console to open. Locally the dev server is reused, so a change shows without a build.
+      command: process.env.CI
+        ? "npx vite build --logLevel warn && npx vite preview --host localhost --port 5173 --strictPort"
+        : "npx vite --host localhost",
       cwd: "../../apps/web",
       url: DEV.console,
       reuseExistingServer: !process.env.CI,
-      timeout: 120_000,
+      timeout: 300_000,
       env: {
         VITE_API_URL: "/",
         VITE_OIDC_ISSUER: DEV.issuer,

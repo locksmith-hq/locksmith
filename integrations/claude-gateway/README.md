@@ -16,7 +16,7 @@ Nobody types a gateway address. Each channel is a complete copy of this plugin w
 
 | Channel | Marketplace | Install |
 |---|---|---|
-| Locksmith Cloud (production) | this repo, once production is live: add `.mcp.json` with the production gateway and list the plugin in `.claude-plugin/marketplace.json` | `/plugin marketplace add locksmith-hq/locksmith`, then `/plugin install locksmith-gateway@locksmith` |
+| Locksmith Cloud (production) | this repo: `.mcp.json` names `https://gateway.withlocksmith.com/mcp`, and `.claude-plugin/marketplace.json` lists the plugin | `/plugin marketplace add locksmith-hq/locksmith`, then `/plugin install locksmith-gateway@locksmith` |
 | A test environment | its own marketplace, usually in a private repo, so only the team sees it | `/plugin marketplace add <owner>/<repo>`, then `/plugin install <name>@<marketplace>` |
 | Self-hosted | your own marketplace | as above |
 

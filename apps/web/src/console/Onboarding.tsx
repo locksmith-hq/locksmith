@@ -489,13 +489,11 @@ export function Onboarding({
         data-tone={chapter.tone}
         data-all={all || undefined}
         aria-label={`Open Locksmith Setup, ${label}`}
+        title={all ? "All set" : `${chapter.name}: ${inChapter}/${chapter.steps.length}`}
         onClick={() => go("open")}
       >
-        {ring(18)}
-        <span className="onb-pill-name">{all ? "All set" : chapter.name}</span>
-        <span className="onb-count">
-          {inChapter}/{chapter.steps.length}
-        </span>
+        {/* Folded, the setup is only its ring; the name and count are in its tooltip and label. */}
+        {ring(22)}
       </Button>
     );
 

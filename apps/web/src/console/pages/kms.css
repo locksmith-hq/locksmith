@@ -61,3 +61,8 @@
   .kms-stack .matrix :is(th, td), .kms-stack .matrix :is(th, td).c { width: auto; border-top: 0; text-align: left; }
   .kms-stack .matrix td.c { display: flex; align-items: center; gap: 8px; }
 }
+/* A fixed value in a settings row is the answer, so it reads in full colour. */
+.kms-page .set-fixed { color: var(--foreground); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* A meter in a settings row: the row's title already names it, so its head shows only the numbers. */
+.kms-page .ls-set-row .ls-meter-head > span:first-child { display: none; }
+.kms-page .ls-set-row .ls-meter-head { justify-content: flex-end; }

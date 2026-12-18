@@ -6,6 +6,7 @@ import { Card } from "@locksmith-hq/ui/card";
 import { Head, Switch, warn } from "./kit";
 import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Input } from "@locksmith-hq/ui/input";
 import { useState } from "react";
 import * as seed from "./data";
@@ -110,7 +111,7 @@ export function Settings({
   const [needsCode, setNeedsCode] = useState<null | (() => void)>(null);
   const [saved, setSaved] = useState(first);
   const [s, setS] = useState(first);
-  const [confirm, setConfirm] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const [iconProblem, setIconProblem] = useState("");
   // The icon is kept as a data URL on the workspace; saying so redraws the console, so the selector shows it at once.
   const upload = (file: File | undefined) => {
@@ -280,29 +281,31 @@ export function Settings({
                   ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets, and your personal workspace cannot be deleted.`
                   : `Deletes every project, secret, grant and connection in ${name}. Agents lose access at once. This cannot be undone, so export what you need first.`}
               </p>
-              <div className="set-form flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
-                <Input
-                  aria-label={`Type ${name} to confirm`}
-                  placeholder={`Type ${name} to confirm`}
-                  value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                  autoComplete="off"
-                />
-                <Button
-                  variant="destructive"
-                  type="button"
-                  disabled={confirm !== name}
-                  onClick={() =>
-                    write(
-                      (r) => r.deleteOrg(),
-                      () => {}, // on sample data there is nothing to delete
-                      warn,
-                    )
-                  }
-                >
+              <div style={{ marginTop: 12 }}>
+                <Button variant="destructive" type="button" onClick={() => setDeleting(true)}>
                   Delete {name}
                 </Button>
               </div>
+              {/* The name is typed in the dialog, so nothing on the page itself can delete. */}
+              <ConfirmDialog
+                open={deleting}
+                onClose={() => setDeleting(false)}
+                title={`Delete ${name}?`}
+                confirmLabel={`Delete ${name}`}
+                confirmText={name}
+                danger
+                onConfirm={() =>
+                  write(
+                    (r) => r.deleteOrg(),
+                    () => {}, // on sample data there is nothing to delete
+                    warn,
+                  )
+                }
+              >
+                {seed.live.on
+                  ? "Nobody can open it and its agents stop at once. Its data is kept for the retention period, then removed for good."
+                  : "Every project, secret, grant and connection in it goes, and agents lose access at once. This cannot be undone."}
+              </ConfirmDialog>
             </Card>
           )}
         </>

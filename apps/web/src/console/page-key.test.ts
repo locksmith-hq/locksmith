@@ -24,6 +24,8 @@ test("Agent Gateway without a tab is its first tab", () => {
 
 test("pages with tabs of their own keep one key across tabs", () => {
   expect(key("members")).toBe(key("members/teams"));
+  expect(key("environments/production")).toBe(key("environments/production/settings"));
+  expect(key("environments/production")).not.toBe(key("environments/staging"));
 });
 
 test("a project named with a space opens from an encoded address", () => {

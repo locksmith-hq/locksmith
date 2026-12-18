@@ -167,7 +167,37 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
 
   return (
     <section>
-      <Head title="Sessions">
+      <Head
+        title="Sessions"
+        tools={
+          empty ? null : (
+            <FilterBar
+              // The bar unmounts while the list is empty (another project in scope): it comes back showing the picks still applied.
+              defaultValue={filters}
+              onChange={setFilters}
+              filters={[
+                { key: "person", label: "User", options: options((r) => personOf(r.agent)) },
+                { key: "status", label: "Status", options: ["Live", "Ended"] },
+                { key: "type", label: "Agent", options: [TYPE_LABEL.person, TYPE_LABEL.service] },
+                { key: "client", label: "Client", options: options((r) => r.product || "Unknown") },
+                { key: "use", label: "Use", options: options((r) => KIND[r.s.kind ?? ""] ?? "Sample") },
+              ]}
+            >
+              <InputGroup className="h-8 w-64">
+                <InputGroupAddon>
+                  <Search />
+                </InputGroupAddon>
+                <InputGroupInput
+                  aria-label="Search sessions"
+                  placeholder="Agent, client, project or user"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                />
+              </InputGroup>
+            </FilterBar>
+          )
+        }
+      >
         {/* With no session there is nothing to revoke or filter: the empty state carries the one next step. */}
         {empty ? null : (
           <Button
@@ -219,34 +249,6 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
         Within 10 seconds every agent in this workspace is refused, including new ones and live database sessions, until
         you resume. Unlocking and exporting your own secrets is not affected.
       </ConfirmDialog>
-
-      {empty ? null : (
-        <FilterBar
-          className="mb-4"
-          // The bar unmounts while the list is empty (another project in scope): it comes back showing the picks still applied.
-          defaultValue={filters}
-          onChange={setFilters}
-          filters={[
-            { key: "person", label: "User", options: options((r) => personOf(r.agent)) },
-            { key: "status", label: "Status", options: ["Live", "Ended"] },
-            { key: "type", label: "Agent", options: [TYPE_LABEL.person, TYPE_LABEL.service] },
-            { key: "client", label: "Client", options: options((r) => r.product || "Unknown") },
-            { key: "use", label: "Use", options: options((r) => KIND[r.s.kind ?? ""] ?? "Sample") },
-          ]}
-        >
-          <InputGroup className="h-8 w-64">
-            <InputGroupAddon>
-              <Search />
-            </InputGroupAddon>
-            <InputGroupInput
-              aria-label="Search sessions"
-              placeholder="Agent, client, project or user"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-          </InputGroup>
-        </FilterBar>
-      )}
 
       {empty ? (
         <EmptyState

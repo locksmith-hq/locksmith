@@ -16,6 +16,7 @@ import {
   FieldSet,
   FieldTitle,
 } from "@locksmith-hq/ui/field";
+import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@locksmith-hq/ui/input-group";
 import { Item, ItemActions } from "@locksmith-hq/ui/item";
@@ -799,6 +800,28 @@ function SecretChip({ s, fallback }: { s: Secret | undefined; fallback: string }
 }
 
 /** The domain's kinds as icons with names. */
+/**
+ * The domain's favicon from Google's favicon service (allowed by the console's CSP), or the binding kind's icon when
+ * the host is internal, which is never sent to Google, or when the favicon does not load.
+ */
+function DomainIcon({ host, kind }: { host: string; kind: BindingKind }) {
+  const [failed, setFailed] = useState(false);
+  const name = host.replace(/^\*\./, "").replace(/:\d+$/, "");
+  if (failed || isInternalHost(name)) return <KindIcon kind={kind} className="size-4 shrink-0 text-muted-foreground" />;
+  return (
+    <img
+      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(name)}&sz=32`}
+      alt=""
+      width={16}
+      height={16}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      className="size-4 shrink-0 rounded-sm"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 function Kinds({ kinds }: { kinds: BindingKind[] }) {
   return (
     <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
@@ -940,6 +963,17 @@ function Bindings({ say }: PageProps) {
     return s ? label(s) : "A removed secret";
   };
   const domains = domainsOf(list);
+  const [q, setQ] = useState("");
+  const [filters, setFilters] = useState<FilterValue>({});
+  const sourcesOf = (d: (typeof domains)[number]) => [
+    ...new Set(d.bindings.map((b) => sourceLabel(b.source ?? "manual"))),
+  ];
+  const shown = domains.filter((d) => {
+    const pick = (k: string, vs: string[]) => !filters[k]?.length || vs.some((v) => filters[k]!.includes(v));
+    if (!pick("type", d.kinds.map(kindLabel)) || !pick("source", sourcesOf(d))) return false;
+    const hay = [d.label, ...d.bindings.flatMap(secretsOf).map(secretName)].join(" ").toLowerCase();
+    return hay.includes(q.trim().toLowerCase());
+  });
   const usage = (d: Domain) => domainUsage(d, (id) => secretOf(id)?.name ?? "", reqs, NOW);
   const domain = open && open.panel !== "new" ? domains.find((d) => d.key === open.key) : undefined;
   const editing = open?.panel === "edit" ? list.find((b) => b.id === open.id) : undefined;
@@ -990,7 +1024,34 @@ function Bindings({ say }: PageProps) {
 
   return (
     <section>
-      <Head title="Bindings">
+      <Head
+        title="Bindings"
+        tools={
+          domains.length > 0 && (
+            <FilterBar
+              defaultValue={filters}
+              onChange={setFilters}
+              filters={[
+                { key: "type", label: "Type", options: [...new Set(domains.flatMap((d) => d.kinds.map(kindLabel)))] },
+                { key: "source", label: "Source", options: [...new Set(domains.flatMap(sourcesOf))] },
+              ]}
+            >
+              <InputGroup className="h-8 w-64">
+                <InputGroupAddon>
+                  <Icon name="search" />
+                </InputGroupAddon>
+                <InputGroupInput
+                  type="search"
+                  aria-label="Search bindings"
+                  placeholder="Domain or secret"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                />
+              </InputGroup>
+            </FilterBar>
+          )
+        }
+      >
         <Button variant="outline" asChild>
           <a href="#/access/activity/blocked">
             <Icon name="shield" />
@@ -1068,6 +1129,8 @@ function Bindings({ say }: PageProps) {
           <b>No bindings yet.</b> They appear as secrets are saved and used. Add one by hand for a Git host or AWS role,
           or to choose the address yourself. MCP servers have their own page, Smith MCP.
         </Empty>
+      ) : shown.length === 0 ? (
+        <Empty icon="search">No binding matches. Clear the filters or the search to see every domain.</Empty>
       ) : (
         <div className="table-wrap">
           <Table>
@@ -1091,7 +1154,7 @@ function Bindings({ say }: PageProps) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {domains.map((d) => {
+              {shown.map((d) => {
                 const u = usage(d);
                 const keys = [...new Set(d.bindings.flatMap(secretsOf))];
                 const shown = keys.slice(0, 3);
@@ -1104,14 +1167,15 @@ function Bindings({ say }: PageProps) {
                     <TableCell>
                       <button
                         type="button"
-                        className="grid min-w-0 gap-0.5 text-left"
+                        className="grid grid-cols-[16px_auto] items-center gap-x-2.5 gap-y-0.5 text-left"
                         onClick={(e) => {
                           e.stopPropagation();
                           openIt();
                         }}
                       >
+                        <DomainIcon host={d.label} kind={d.kinds[0] ?? "http"} />
                         <span className="mono strong whitespace-nowrap">{d.label}</span>
-                        <span className="flex flex-wrap items-center gap-1.5">
+                        <span className="col-start-2 flex flex-wrap items-center gap-1.5">
                           <Kinds kinds={d.kinds} />
                           {isInternalHost(d.label) && (
                             <Badge variant="secondary" title="A host on your own network">

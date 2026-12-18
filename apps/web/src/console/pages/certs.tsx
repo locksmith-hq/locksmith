@@ -414,33 +414,36 @@ function CertList({ say }: { say: Say }) {
   const any = Object.values(f).some((v) => v.length) || q.trim() !== "";
   return (
     <section>
-      <Head title="Certificates">
-        <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
-      </Head>
-      <FilterBar
-        className="mb-4"
-        filters={filters}
-        onChange={(v) => {
-          setF(v);
-          setPage(1);
-        }}
-      >
-        <InputGroup className="h-8 w-72">
-          <InputGroupAddon>
-            <Search />
-          </InputGroupAddon>
-          <InputGroupInput
-            type="search"
-            aria-label="Search certificates"
-            placeholder="Name, serial or fingerprint"
-            value={q}
-            onChange={(e) => {
-              setQ(e.target.value);
+      <Head
+        title="Certificates"
+        tools={
+          <FilterBar
+            filters={filters}
+            onChange={(v) => {
+              setF(v);
               setPage(1);
             }}
-          />
-        </InputGroup>
-      </FilterBar>
+          >
+            <InputGroup className="h-8 w-72">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="search"
+                aria-label="Search certificates"
+                placeholder="Name, serial or fingerprint"
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setPage(1);
+                }}
+              />
+            </InputGroup>
+          </FilterBar>
+        }
+      >
+        <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
+      </Head>
       <DataTable
         loading={pki.state === "loading"}
         columns={[
@@ -639,11 +642,7 @@ function CertDetail({ id, say }: { id: string; say: Say }) {
                 { label: "Valid from", value: day(c.not_before) },
                 {
                   label: "Ends",
-                  value: (
-                    <>
-                      {day(c.not_after)} <span className="text-muted-foreground">({until(c.not_after)})</span>
-                    </>
-                  ),
+                  value: day(c.not_after),
                 },
                 ...(c.revoked_at
                   ? [
@@ -1316,7 +1315,7 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
                 { label: "Valid from", value: day(a.not_before) },
                 {
                   label: "Ends",
-                  value: a.not_after ? `${day(a.not_after)} (${until(a.not_after)})` : "When its certificate arrives",
+                  value: a.not_after ? day(a.not_after) : "When its certificate arrives",
                 },
                 { label: "Intermediates below", value: below },
                 ...(a.revoked_at

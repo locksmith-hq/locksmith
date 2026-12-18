@@ -143,9 +143,19 @@ export const UnderTabs = createContext<string[] | null>(null);
 
 /**
  * Page title and the page's main action(s) on the right. An icon, such as a server's logo, sits left of the
- * title on its line.
+ * title on its line. `tools` (a filter bar, an environment switch) sit right of the title, before the actions.
  */
-export const Head = ({ title, icon, children }: { title: string; icon?: ReactNode; children?: ReactNode }) => {
+export const Head = ({
+  title,
+  icon,
+  tools,
+  children,
+}: {
+  title: string;
+  icon?: ReactNode;
+  tools?: ReactNode;
+  children?: ReactNode;
+}) => {
   const tabs = useContext(UnderTabs);
   const repeats = tabs?.some((t) => t.toLowerCase() === title.toLowerCase());
   const actions = children && (
@@ -154,25 +164,29 @@ export const Head = ({ title, icon, children }: { title: string; icon?: ReactNod
       {children}
     </span>
   );
-  if (!icon || repeats)
+  if (!icon && !tools)
     return (
       <PageHeader title={repeats ? undefined : title} level={tabs ? 2 : 1}>
         {actions}
       </PageHeader>
     );
-  // The kit's header takes a plain title, so with an icon the same markup is built here: the icon and the title on
-  // one line.
+  // The kit's header takes a plain title, so with an icon or tools the same markup is built here.
   const Heading = tabs ? "h2" : "h1";
   return (
     <div data-slot="page-header" data-level={tabs ? 2 : 1} className="ls-screen-head">
-      <div>
-        <div className="flex items-center gap-3">
-          <span data-slot="page-icon" className="flex shrink-0">
-            {icon}
-          </span>
-          <Heading>{title}</Heading>
+      {repeats ? null : (
+        <div>
+          <div className="flex items-center gap-3">
+            {icon && (
+              <span data-slot="page-icon" className="flex shrink-0">
+                {icon}
+              </span>
+            )}
+            <Heading>{title}</Heading>
+          </div>
         </div>
-      </div>
+      )}
+      {tools && <div className="ls-head-tools flex flex-wrap items-center gap-3">{tools}</div>}
       {actions}
     </div>
   );

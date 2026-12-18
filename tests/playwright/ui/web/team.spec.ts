@@ -58,9 +58,11 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   await expect(page.getByRole("banner", { name: "Workspace" })).toContainText(renamed);
 
   await open(page, "#/settings");
-  await page.getByPlaceholder(`Type ${renamed} to confirm`).fill(renamed);
-  const deleted = page.waitForResponse((r) => r.request().method() === "DELETE" && /\/v1\/orgs\/[^/]+$/.test(r.url()));
   await page.getByRole("button", { name: `Delete ${renamed}` }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByLabel(/to confirm/).fill(renamed);
+  const deleted = page.waitForResponse((r) => r.request().method() === "DELETE" && /\/v1\/orgs\/[^/]+$/.test(r.url()));
+  await dialog.getByRole("button", { name: `Delete ${renamed}` }).click();
   expect((await deleted).status()).toBe(204);
   // Deleted, the console goes back to the personal workspace.
   await signInAgain(page);

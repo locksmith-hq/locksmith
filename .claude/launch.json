@@ -66,6 +66,15 @@
         "docs"
       ],
       "port": 5199
+    },
+    {
+      "name": "web-live",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "set -a; . ./.dev-stack.local.env; set +a; cd apps/web && VITE_API_URL=/ API_PROXY=http://127.0.0.1:8080 exec npx vite --port 5173 --strictPort"
+      ],
+      "port": 5173
     }
   ]
 }

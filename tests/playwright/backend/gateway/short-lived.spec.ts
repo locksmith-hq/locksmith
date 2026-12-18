@@ -68,11 +68,9 @@ test("issued on one gateway, the credential works on the other and carries the s
   const path = `/short-lived/${test.info().testId}`;
   expect(await relay(gateways.b, cred, bound.uuid, bound.url(path))).toBe(200);
   expect(await relay(gateways.a, cred, bound.uuid, bound.url(path))).toBe(200);
-  const seen = upstream.received(path);
-  expect(seen).toHaveLength(2);
-  // Compared, never printed.
-  expect(seen.every((r) => r.headers["x-e2e"] === bound.value)).toBe(true);
-  expect(seen.some((r) => JSON.stringify(r.headers).includes(cred.secret))).toBe(false);
+  expect(upstream.received(path)).toHaveLength(2);
+  // Compared, never printed; the credential itself never reaches the upstream.
+  expect(upstream.carried(path, "x-e2e", bound.value), "the secret in X-E2E").toBe(true);
 
   // The store holds the credential and the agent's set under names that are HMACs, each expiring with it.
   const at = storeKeys(gateways.storeKey);

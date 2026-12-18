@@ -15,8 +15,17 @@ export class Credential {
   [inspect.custom] = () => "lsst_<hidden>";
 }
 
-/** A tool call's outcome: its JSON payload, or the error code (`protocol:<n>` for a JSON-RPC error). */
-export type Outcome = { ok: true; payload: Record<string, unknown> } | { ok: false; code: string };
+/** A tool call's outcome: its text and JSON payload, or the error code (`protocol:<n>` for a JSON-RPC error). */
+export type Outcome = { ok: true; text: string; payload: Record<string, unknown> } | { ok: false; code: string };
+
+/** The JSON object in a tool's text (Locksmith's errors read `Locksmith error: {…}`), if there is one. */
+function jsonIn(text: string): Record<string, unknown> | undefined {
+  try {
+    return JSON.parse(text.slice(Math.max(text.indexOf("{"), 0)));
+  } catch {
+    return undefined;
+  }
+}
 
 /** The agent's view of one gateway: what it can do with its token there. */
 export class AgentClient {
@@ -25,12 +34,14 @@ export class AgentClient {
   constructor(
     readonly gateway: Gateway,
     private readonly bearer: string,
+    /** The MCP endpoint on the gateway: Smith MCP (`/mcp`) or a connected server (`/mcp/upstream/<slug>`). */
+    private readonly path = "/mcp",
   ) {}
 
   /** The SDK client, connected on first use (initialize, as every agent framework does). */
   async mcp(): Promise<Client> {
     if (this.client) return this.client;
-    const transport = new StreamableHTTPClientTransport(new URL(`${this.gateway.url}/mcp`), {
+    const transport = new StreamableHTTPClientTransport(new URL(`${this.gateway.url}${this.path}`), {
       requestInit: { headers: { authorization: `Bearer ${this.bearer}` } },
     });
     const client = new Client({ name: "e2e-agent", version: "1" });
@@ -49,10 +60,8 @@ export class AgentClient {
         .map((c) => c.text ?? "")
         .join("")
         .trim();
-      const payload = (r.structuredContent ?? JSON.parse(text.slice(Math.max(text.indexOf("{"), 0)) || "{}")) as {
-        error?: { code?: string };
-      };
-      return r.isError ? { ok: false, code: payload.error?.code ?? "?" } : { ok: true, payload };
+      const payload = (r.structuredContent ?? jsonIn(text) ?? {}) as { error?: { code?: string } };
+      return r.isError ? { ok: false, code: payload.error?.code ?? "?" } : { ok: true, text, payload };
     } catch (e) {
       if (e instanceof McpError) return { ok: false, code: `protocol:${e.code}` };
       throw e;

@@ -73,6 +73,36 @@ export class Workspace {
     return { id: a.agent.id, uuid: sub, name, token, grants };
   }
 
+  /**
+   * Connects an MCP server signed in to with `secret` (`Authorization: Bearer <secret>`). Agents get the server's
+   * `read` tools; `write` and `destructive` ones stay hidden. Tools are hidden until reviewed: see `toolRisk`.
+   */
+  async mcpServer(url: string, secret: Secret): Promise<{ id: string; slug: string }> {
+    const slug = `fake-${Math.random().toString(36).slice(2, 10)}`;
+    const tier = { read: "allow", write: "hide", destructive: "hide" };
+    const s = await created(this.api, "/v1/mcp-servers", this.org, {
+      slug,
+      display_name: slug,
+      url,
+      credential: { auth: "secret_header", secret_id: secret.id },
+      default_access: { user_agents: tier, service_agents: tier },
+    });
+    return { id: s.id, slug };
+  }
+
+  /** The tools the gateway has seen on a server (an agent listing them makes the gateway look). */
+  async seenTools(serverId: string): Promise<string[]> {
+    const r = await this.call("GET", `/v1/mcp-servers/${serverId}/tools`);
+    expect(r.status()).toBe(200);
+    const body = (await r.json()) as { items?: { name: string }[] } | { name: string }[];
+    return (Array.isArray(body) ? body : (body.items ?? [])).map((t) => t.name);
+  }
+
+  /** Reviews a server's tool: its risk decides what the server's access gives agents. */
+  async toolRisk(serverId: string, tool: string, risk: "read" | "write" | "destructive") {
+    expect((await this.call("PUT", `/v1/mcp-servers/${serverId}/tools/${tool}/risk`, { risk })).status()).toBe(200);
+  }
+
   /** Turns one of Smith MCP's agent tools on or off for the workspace. */
   async tool(name: string, enabled: boolean) {
     expect((await this.call("PUT", `/v1/mcp/tools/agent/${name}`, { enabled })).status()).toBe(200);

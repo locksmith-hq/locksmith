@@ -7,14 +7,15 @@
 //   });
 //
 // Per worker (started once, stopped when the worker ends): `upstream`, an HTTPS echo service that records what reached
-// it, and `gateways`, two shared-mode gateways (A and B) of one deployment on the stack's Valkey.
+// it; `mcpUpstream`, a fake third-party MCP server (the SDK's server); and `gateways`, two shared-mode gateways (A and
+// B) of one deployment on the stack's Valkey.
 // Per test: `workspace`, a new workspace through the API; `bound`, that workspace with a secret bound to `upstream`
 // and an agent granted it; `startGateway`, more gateways (another deployment, a restart), stopped after the test.
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { AgentClient } from "./agent-client";
 import { test as apiTest } from "./api";
 import { newStoreKey, startGateway, type Gateway, type GatewayOptions } from "./gateways";
-import { startEcho, type Upstream } from "./mocks";
+import { startEcho, startMcp, type McpUpstream, type Upstream } from "./mocks";
 import { Workspace, type Agent, type Secret } from "./workspace";
 
 export type Deployment = { storeKey: string; a: Gateway; b: Gateway };
@@ -39,13 +40,22 @@ export const test = apiTest.extend<
     bound: Bound;
     startGateway: (o?: Partial<GatewayOptions>) => Promise<Gateway>;
   },
-  { upstream: Upstream; gateways: Deployment }
+  { upstream: Upstream; mcpUpstream: McpUpstream; gateways: Deployment }
 >({
   upstream: [
     // oxlint-disable-next-line no-empty-pattern -- Playwright reads the fixtures a fixture needs from this pattern.
     async ({}, use) => {
       const { upstream, close } = await startEcho();
       await use(upstream);
+      await close();
+    },
+    { scope: "worker", box: true },
+  ],
+  mcpUpstream: [
+    // oxlint-disable-next-line no-empty-pattern -- Playwright reads the fixtures a fixture needs from this pattern.
+    async ({}, use) => {
+      const { mcp, close } = await startMcp();
+      await use(mcp);
       await close();
     },
     { scope: "worker", box: true },

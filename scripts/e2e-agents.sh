@@ -11,10 +11,9 @@ cd "$root"
 logs="$root/target/e2e-agents"
 mkdir -p "$logs"
 compose=(docker compose -f infra/compose/compose.yaml --env-file infra/compose/.env.example)
-if [ -z "${CREW_EXTRA_CA:-}" ]; then
-  : >"$logs/no-extra-ca.pem"
-  export CREW_EXTRA_CA="$logs/no-extra-ca.pem"
-fi
+images=(core)
+# shellcheck source=scripts/e2e-images.sh
+. "$root/scripts/e2e-images.sh"
 "${compose[@]}" up -d --wait --pull missing postgres openbao core valkey
 
 bash tests/playwright/stacks/mock-tls.sh

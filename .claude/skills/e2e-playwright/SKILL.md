@@ -18,6 +18,7 @@ faked, inside the test worker:
 | In production | In the tests | Where |
 | --- | --- | --- |
 | A third-party API the gateway relays to | An HTTPS echo service that records each request (`upstream`) | `fixtures/mocks.ts` |
+| A third-party MCP server a workspace connects | The MCP SDK's server with a read tool and a destructive one (`mcpUpstream`) | `fixtures/mocks.ts` |
 | An agent framework (Claude Code, an SDK app) | The official MCP SDK client on the gateway's `/mcp` (`AgentClient`) | `fixtures/agent-client.ts` |
 | The hosted shared gateway | `locksmith-gateway` in token mode on the stack's Valkey (`gateways`) | `fixtures/gateways.ts` |
 | A person creating things in the console | API calls with the dev-only org header (`workspace`) | `fixtures/workspace.ts` |
@@ -30,6 +31,9 @@ trust store. `tests/playwright/stacks/mock-tls.sh` makes a local CA that may sig
 once (the script prints the command); on Linux the fixture hands the gateway `bundle.pem` as `SSL_CERT_FILE`. The
 gateways the fixtures start set `LOCKSMITH_INSTALL=single` and `LOCKSMITH_GATEWAY_INTERNAL_HOSTS=127.0.0.1`, the only
 way a token-mode gateway may reach a loopback upstream.
+
+Images: `scripts/e2e-images.sh` rebuilds the compose images we build (`locksmith-dev/core`, `locksmith-dev/keycloak`)
+only when their inputs change, and pulls them from GHCR in CI (`E2E_IMAGE_REGISTRY`).
 
 ## Stacks
 
@@ -52,17 +56,18 @@ import { expect, relay, test } from "../../fixtures/agents";
 test("the gateway injects the key and the upstream sees it", async ({ bound, gateways, upstream }) => {
   const path = `/x/${test.info().testId}`;
   expect(await relay(gateways.a, bound.agent.token, bound.uuid, bound.url(path))).toBe(200);
-  expect(upstream.received(path).every((r) => r.headers["x-e2e"] === bound.value)).toBe(true);
+  expect(upstream.carried(path, "x-e2e", bound.value)).toBe(true);
 });
 ```
 
 | Fixture | Scope | Gives |
 | --- | --- | --- |
-| `workspace` | test | A new workspace (one project, one environment): `secret()`, `httpBinding()`, `agent()`, `tool()`, `call()` |
+| `workspace` | test | A new workspace (one project, one environment): `secret()`, `httpBinding()`, `agent()`, `tool()`, `mcpServer()`, `seenTools()`, `toolRisk()`, `call()` |
 | `bound` | test | `workspace` plus a secret (`value`) bound to `upstream`, an agent granted it, its relay `uuid`, `url(path)`, `on(gateway)` |
 | `gateways` | worker | Two gateways `a` and `b` of one deployment (shared `storeKey`) |
 | `startGateway` | test | More gateways, stopped after the test: the same deployment (a restart) or `{ storeKey: newStoreKey() }` (another one), `env` to change a setting |
-| `upstream` | worker | The HTTPS echo service: `origin`, `received(path)` |
+| `upstream` | worker | The HTTPS echo service: `origin`, `received(path)` (header names only), `carried(path, header, value)` |
+| `mcpUpstream` | worker | The fake MCP server: `url`, `calls(tool)`, `lastCallAuthorized(tool, value)`; connect it with `workspace.mcpServer()` and reach it with `new AgentClient(gateway, token, "/mcp/upstream/<slug>")` |
 | helpers | | `relay()`, `AgentClient` (`tools()`, `call()`, `issue()`, `secretUuid()`), `Credential`, `keys()`/`pttl()`/`valkey()`, `storeKeys(storeKey)` |
 
 A setup two specs need becomes a fixture in `fixtures/agents.ts` (`box: true`, so reports show the test's own steps);

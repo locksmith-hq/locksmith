@@ -9,10 +9,8 @@ test("the gateway adds the secret to the request, and the upstream receives it",
 }) => {
   const path = `/relay/${test.info().testId}`;
   expect(await relay(gateways.a, bound.agent.token, bound.uuid, bound.url(path))).toBe(200);
-  const [seen] = upstream.received(path);
-  expect(seen?.method).toBe("GET");
-  // Compared, never printed.
-  expect(seen?.headers["x-e2e"] === bound.value).toBe(true);
+  expect(upstream.received(path).map((r) => r.method)).toEqual(["GET"]);
+  expect(upstream.carried(path, "x-e2e", bound.value), "the secret in X-E2E").toBe(true);
 });
 
 test("an upstream that sends the secret back does not hand it to the agent", async ({ bound, gateways }) => {
@@ -23,5 +21,5 @@ test("an upstream that sends the secret back does not hand it to the agent", asy
 test("an agent cannot send the secret to a host it is not bound to", async ({ bound, gateways, upstream }) => {
   const path = `/elsewhere/${test.info().testId}`;
   expect(await relay(gateways.a, bound.agent.token, bound.uuid, `https://other.invalid${path}`)).toBe(403);
-  expect(upstream.received(path)).toEqual([]);
+  expect(upstream.received(path)).toHaveLength(0);
 });

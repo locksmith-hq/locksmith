@@ -758,6 +758,8 @@ export function Console() {
   // One copy of secrets and grants for the whole console, shared with the Grants, Policies and Overview pages.
   const [secrets, setSecrets] = useSecrets();
   const [agents, setAgents] = useState(seed.agents);
+  // Pages that read the shared list (Smith MCP's rule and check forms) see an agent created or removed here.
+  useEffect(() => void seed.agents.splice(0, seed.agents.length, ...agents), [agents]);
   const [paused, setPaused] = useState(seed.agentPause.on);
   // The workspace's live holds: the notice under the top bar, the agents pill and Settings > Holds read them.
   const [holds, setHolds] = useState(seed.holds.items);

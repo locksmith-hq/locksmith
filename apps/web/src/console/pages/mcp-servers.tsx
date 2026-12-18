@@ -953,10 +953,6 @@ function ServerList({ say }: { say: (note: string) => void }) {
           }}
         />
       )}
-      <SectionHead>
-        <h2>Connected</h2>
-        {servers.length > 0 && <span className="n">{servers.length}</span>}
-      </SectionHead>
       {!loaded ? (
         <Loader />
       ) : servers.length === 0 ? (
@@ -982,14 +978,9 @@ function ServerList({ say }: { say: (note: string) => void }) {
               {servers.map((s) => (
                 <TableRow key={s.id}>
                   <TableCell>
-                    <a href={`${BASE}/${s.id}`} className="grid min-w-0 gap-0.5">
-                      <span className="strong flex items-center gap-2">
-                        <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} />
-                        {s.display_name}
-                      </span>
-                      <span className="mono truncate text-xs text-muted-foreground">
-                        /mcp/upstream/{s.slug} · {s.url}
-                      </span>
+                    <a href={`${BASE}/${s.id}`} className="strong flex min-w-0 items-center gap-2">
+                      <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} />
+                      {s.display_name}
                     </a>
                   </TableCell>
                   <TableCell>
@@ -1278,7 +1269,8 @@ function RuleModal({
       },
       (err: Error) => {
         setBusy(false);
-        if (problemOf(err) === PLAN_FEATURE) setPlanLocked(true);
+        // A group rule locks its own field; any other plan refusal (Needs approval) says why in the form.
+        if (problemOf(err) === PLAN_FEATURE && f.subjectKind === "group") setPlanLocked(true);
         else setFailed(err.message);
       },
     );
@@ -1307,11 +1299,7 @@ function RuleModal({
               ))}
             </Dropdown>
             {f.subjectKind === "agent" && (
-              <Dropdown
-                aria-label="Agent"
-                value={f.subjectId || undefined}
-                onChange={(subjectId) => set({ subjectId })}
-              >
+              <Dropdown aria-label="Agent" value={f.subjectId} onChange={(subjectId) => set({ subjectId })}>
                 {agents.map((a) => (
                   <Option key={a.name} value={a.name}>
                     {a.name}
@@ -1320,7 +1308,7 @@ function RuleModal({
               </Dropdown>
             )}
             {f.subjectKind === "user" && (
-              <Dropdown aria-label="User" value={f.subjectId || undefined} onChange={(subjectId) => set({ subjectId })}>
+              <Dropdown aria-label="User" value={f.subjectId} onChange={(subjectId) => set({ subjectId })}>
                 {members
                   .filter((m) => m.email)
                   .map((m) => (
@@ -1331,11 +1319,7 @@ function RuleModal({
               </Dropdown>
             )}
             {f.subjectKind === "project" && (
-              <Dropdown
-                aria-label="Project"
-                value={f.subjectId || undefined}
-                onChange={(subjectId) => set({ subjectId })}
-              >
+              <Dropdown aria-label="Project" value={f.subjectId} onChange={(subjectId) => set({ subjectId })}>
                 {projects.map((p) => (
                   <Option key={p.id} value={p.id}>
                     {p.id}
@@ -1453,6 +1437,7 @@ function RuleModal({
                   {effects.map((e) => (
                     <ToggleGroupItem key={e.id} value={e.id}>
                       {e.label}
+                      {e.id === "approve" && <GateBadge feature="mcpRequests" />}
                     </ToggleGroupItem>
                   ))}
                 </ToggleGroup>

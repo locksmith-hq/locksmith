@@ -90,7 +90,7 @@ function AccessGrid({ map, label }: { map: McpAccessMap; label: string }) {
             {map.servers.map((s) => (
               <TableHead key={s.server_id}>
                 <a href={serverHref(s.server_id)} className="inline-flex items-center gap-1.5">
-                  <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} size={16} />
+                  <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} />
                   {s.display_name}
                 </a>
                 {!s.serving && <span className="ml-1 text-muted-foreground">(off)</span>}
@@ -154,7 +154,6 @@ function RuleList({ rules, servers, label }: { rules: McpRule[]; servers: McpAcc
                       catalogKey={serverOf(r.server_id)?.catalog_key}
                       icon={serverOf(r.server_id)?.icon}
                       name={serverOf(r.server_id)?.display_name ?? ""}
-                      size={16}
                     />
                   )}
                   {serverOf(r.server_id)?.display_name ?? "A server"}
@@ -374,7 +373,7 @@ export function McpActivity({ sub }: PageProps) {
   const serverName = (slug: string) => servers?.find((s) => s.slug === slug)?.display_name ?? slug;
   const serverLogo = (slug: string) => {
     const s = servers?.find((x) => x.slug === slug);
-    return s ? <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} size={16} /> : null;
+    return s ? <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} /> : null;
   };
   const serverId = (slug: string) => servers?.find((s) => s.slug === slug)?.id;
   return (
@@ -459,7 +458,8 @@ export function McpActivity({ sub }: PageProps) {
                       <ResultBadge c={c} />
                     </TableCell>
                     <TableCell className="small text-muted-foreground">
-                      {callReason(c.reason) || (c.ruleId && id ? <a href={serverHref(id, "rules")}>By a rule</a> : "")}
+                      {callReason(c.reason, c.ruleId) ||
+                        (c.ruleId && id ? <a href={serverHref(id, "rules")}>By a rule</a> : "")}
                       {/* A held call is released by a review (a changed tool) or a rule change (an approve rule). */}
                       {callResult(c).tone === "held" && id && (
                         <>

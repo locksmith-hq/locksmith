@@ -201,7 +201,9 @@ const REASONS: Record<string, string> = {
 };
 
 /** Why a call was refused or failed, in words. */
-export const callReason = (reason: string | null) => (reason ? (REASONS[reason] ?? reason) : "");
+export const callReason = (reason: string | null, ruleId?: string | null) =>
+  // A deny rule hides the tool: the gateway reports `hide` with the rule that did it.
+  reason === "hide" && ruleId ? "A rule hides the tool from this agent." : reason ? (REASONS[reason] ?? reason) : "";
 
 /** Calls a filter keeps: one agent, one server, or what became of it. */
 export function filterCalls(

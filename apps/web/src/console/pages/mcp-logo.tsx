@@ -89,8 +89,9 @@ export function ServerLogo({ catalogKey, icon, name, size = 20, className }: Ser
       name={name}
       src={icon ?? undefined}
       shape="square"
-      className={cn("shrink-0 text-[10px]", className)}
-      style={{ width: size, height: size }}
+      // The fallback sets its own text size; make it follow this one so two initials fit at any size.
+      className={cn("shrink-0 *:data-[slot=avatar-fallback]:text-[length:inherit]", className)}
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.45) }}
     />
   );
 }

@@ -34,33 +34,42 @@ tests/playwright/
                          made on the previous release, upgraded
   backend/               requests across the services, no browser, one folder per service
     api/                 project `api`: the Rust API                               (dev stack)
-    gateway/             project `gateway`: agents on the gateway                  (agents stack)
+    gateway/             project `gateway`: agents on the gateway                  (dev stack)
 ```
 
 A folder with only a README has no tests yet; the README says how to start it.
 
 ## Stacks
 
-A stack is what a script brings up before Playwright runs. `E2E_STACK` names it, and the config runs only the
-projects that need it.
+Three things are named apart, each by one question:
+
+- **Stack: what is brought up**, named by the environment (`dev`, `selfhost`, `upgrade`, `docs`, `desktop`). A script
+  brings it up before Playwright runs; `E2E_STACK` names it, and the config runs only the projects that need it. A new
+  environment (a deployed one, say) is a new stack.
+- **Project: what is tested**, named by the surface, one folder each (`ui/web`, `backend/gateway`). A new surface is a
+  new folder and project, on the stack it needs.
+- **Tier: when it runs**, a tag on the test (`{ tag: "@slow" }`), chosen by the workflow's trigger with `--grep` /
+  `--grep-invert`. A pull request runs the fast tier; main and the nightly run everything.
+
+`just e2e [stack] [playwright args]` runs any of them.
 
 | Stack | Brought up by | Projects | Command |
 |---|---|---|---|
-| `dev` (default) | `scripts/e2e-web.sh`: compose (Postgres, OpenBao, core, Keycloak, mailpit) and the Rust API on `:8080`; Playwright starts the console's dev server on `localhost:5173` | `web`, `mobile`, `api` | `just e2e-web` |
-| `agents` | `scripts/e2e-agents.sh`: compose (Postgres, OpenBao, core, Valkey) and the Rust API with dev auth; the tests start their own gateways, upstream mocks (HTTPS, local CA from `stacks/mock-tls.sh`) and agents (MCP SDK) | `gateway` | `just e2e-agents` |
-| `selfhost` | `scripts/bundle-smoke.sh --e2e`: the self-hosted bundle (`infra/docker/compose.yaml`) | `selfhost` | `just e2e-selfhost` |
-| `upgrade` | `scripts/upgrade-smoke.sh --from <release>`: the bundle on the published `<release>` images (`upgrade-before`), then the same volumes on the local images (`upgrade-after`) | `upgrade-before`, `upgrade-after` | `just e2e-upgrade <release>` |
-| `docs` | Playwright's web server: `node build.mjs && node serve.mjs 4322` in `apps/docs` (the static docs site) | `docs` | `just e2e-docs` |
+| `dev` (default) | `scripts/e2e-dev.sh`: compose (Postgres, OpenBao, core, Valkey, Keycloak, mailpit) and the Rust API on `:8080` (Keycloak sign-in, and dev auth for the fixtures); Playwright starts the console's dev server on `localhost:5173`; the `gateway` tests start their own gateways and fakes (`fixtures/agents.ts`) | `web`, `mobile`, `api`, `gateway` | `just e2e` |
+| `selfhost` | `scripts/bundle-smoke.sh --e2e`: the self-hosted bundle (`infra/docker/compose.yaml`) | `selfhost` | `just e2e selfhost` |
+| `upgrade` | `scripts/upgrade-smoke.sh --from <release>`: the bundle on the published `<release>` images (`upgrade-before`), then the same volumes on the local images (`upgrade-after`) | `upgrade-before`, `upgrade-after` | `just e2e upgrade <release>` |
+| `docs` | Playwright's web server: `node build.mjs && node serve.mjs 4322` in `apps/docs` (the static docs site) | `docs` | `just e2e docs` |
 | `desktop` | not yet (see `ui/desktop/README.md`) | `desktop` | |
 
 ```sh
-just e2e-web-prepare            # once, online: build the images, fetch crates and Chromium
-just e2e-web                    # dev stack, every project on it (works offline after the above)
-just e2e-web --project=web      # one project
-just e2e-web -g "machines"      # one test, by title
-E2E_WORKERS=2 just e2e-web      # fewer parallel workers (default 4)
-just e2e-selfhost               # the self-hosted bundle and its browser test
-just e2e-docs                   # the docs site, built and served locally
+just e2e-prepare                 # once, online: build the images, fetch crates and Chromium
+just e2e                         # dev stack, every project on it (works offline after the above)
+just e2e --project=web           # one project
+just e2e -g "machines"           # one test, by title
+just e2e --grep-invert @slow     # the fast tier, as a pull request runs it
+E2E_WORKERS=2 just e2e           # fewer parallel workers (default 4)
+just e2e selfhost                # the self-hosted bundle and its browser test
+just e2e docs                    # the docs site, built and served locally
 ```
 
 With a stack already up, run Playwright directly: `cd tests/playwright && E2E_STACK=dev npx playwright test
@@ -85,7 +94,7 @@ With a stack already up, run Playwright directly: `cd tests/playwright && E2E_ST
 - Files are `<area>.spec.ts`, named after what the user or agent does (`secrets.spec.ts`, `install.spec.ts`). A
   test's title says what happens, in plain words.
 - Tests run in parallel. On the dev stack each worker signs in as its own user (worker 0 is the realm's alice, the
-  others are `alice-<n>@locksmith.test`, made by `stacks/dev.global-setup.ts` through Keycloak's admin API), so no
+  others are `alice-<n>@locksmith.test`, made by `stacks/dev.setup.ts` through Keycloak's admin API), so no
   two tests share a workspace. A test that changes how its user signs in (a sign-in code, say) signs in as a user
   of its own instead: `freshUser` in `fixtures/console.ts`.
 - Tests name everything they create with a run stamp (`stamp` in `fixtures/console.ts`), so they can run again on
@@ -95,17 +104,17 @@ With a stack already up, run Playwright directly: `cd tests/playwright && E2E_ST
 - No test prints, logs or saves a secret value. Passwords here are dev-only.
 - Offline: nothing the tests drive reaches the internet. After one prepare (or one run) online, runs need no network
   until a dependency is added or a base image changes: the compose images `locksmith-dev/core` and
-  `locksmith-dev/keycloak` carry a hash of the files they are built from, and `scripts/e2e-web.sh` rebuilds one only
+  `locksmith-dev/keycloak` carry a hash of the files they are built from, and `scripts/e2e-dev.sh` rebuilds one only
   when that hash changes.
 
 ## Output
 
-Logs of the services land in `target/e2e-web/`. A failed test keeps its trace and screenshot in
+Logs of the services land in `target/e2e-dev/`. A failed test keeps its trace and screenshot in
 `tests/playwright/test-results/<stack>/`; on CI the HTML report is `tests/playwright/playwright-report/<stack>/`.
 
 ## CI
 
-The `e2e-web` workflow runs the dev stack on pull requests that can affect it (`.github/affected.yml`, filter `e2e`).
-The `e2e-agents` workflow runs the agents stack after every merge to main (never on a pull request), or by hand.
+The `e2e` workflow runs the dev stack: everything after every merge to main, nightly and by hand; on a pull request with
+the `e2e` label, only the fast tier (the console and API projects, no `@slow` test).
 The `image` workflow runs the selfhost stack when it builds the self-hosted image, then the upgrade stack from the
 latest published release (skipped while there is none).

@@ -184,7 +184,7 @@ test.describe("a live credential stops working", () => {
     expect(await pttl(storeKeys(gateways.storeKey).revoked(bound.agent.uuid))).toBeGreaterThan(0);
   });
 
-  test("when it expires", async ({ bound, gateways }) => {
+  test("when it expires", { tag: "@slow" }, async ({ bound, gateways }) => {
     test.setTimeout(120_000);
     const agent = bound.on(gateways.a);
     await expect.poll(() => agent.tools(), { timeout: 30_000 }).toContain(TOOL);

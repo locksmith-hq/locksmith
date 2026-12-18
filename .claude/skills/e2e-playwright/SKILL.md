@@ -37,14 +37,21 @@ only when their inputs change, and pulls them from GHCR in CI (`E2E_IMAGE_REGIST
 
 ## Stacks
 
-| Stack | Command | Projects | Runs in CI |
-| --- | --- | --- | --- |
-| `dev` | `just e2e-web` | web, mobile, api | main, nightly, PRs with the `e2e` label |
-| `agents` | `just e2e-agents` | gateway | after every merge to main (`e2e-agents` workflow), or by hand |
-| `selfhost`, `upgrade`, `docs` | see the README | | image and docs workflows |
+Name each part by one question (the README has the details):
 
-With a stack already up, run Playwright directly: `cd tests/playwright && E2E_STACK=agents E2E_API_URL=…
-LOCKSMITH_GATEWAY_BIN=… npx playwright test --project=gateway -g "expires"`.
+| Axis | Answers | Named by | Examples |
+| --- | --- | --- | --- |
+| Stack | what is brought up | the environment | `dev`, `selfhost`, `upgrade`, `docs` |
+| Project | what is tested | the surface (one folder) | `web`, `mobile`, `api`, `gateway` |
+| Tier | when it runs | a tag, picked by the CI trigger | untagged (fast), `@slow` |
+
+`just e2e [stack] [playwright args]`: `just e2e`, `just e2e dev --project=gateway`, `just e2e selfhost`. In CI the `e2e`
+workflow runs everything on the dev stack after every merge to main and nightly; a pull request with the `e2e` label
+runs the fast tier (`web`, `mobile`, `api`, no `@slow`). A new test that needs the gateway, or takes a minute, is
+main-only by its project or its `@slow` tag; never add a workflow per suite.
+
+With a stack already up, run Playwright directly: `cd tests/playwright && E2E_API_URL=… LOCKSMITH_GATEWAY_BIN=… npx
+playwright test --project=gateway -g "expires"`.
 
 ## Recipes: agents on the gateway (`fixtures/agents.ts`)
 

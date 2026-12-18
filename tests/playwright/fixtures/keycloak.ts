@@ -31,6 +31,6 @@ export async function adminToken(): Promise<string> {
       password: "admin-dev-only",
     }),
   });
-  if (!r.ok) throw new Error(`Keycloak admin sign-in failed: ${r.status} (is \`just e2e-web\` running the stack?)`);
+  if (!r.ok) throw new Error(`Keycloak admin sign-in failed: ${r.status} (is \`just e2e\` running the stack?)`);
   return ((await r.json()) as { access_token: string }).access_token;
 }

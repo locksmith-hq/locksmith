@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The locally built compose images of the Playwright stacks (`locksmith-dev/core`, `locksmith-dev/keycloak`), rebuilt
-# only when the files they are built from changed. Sourced by scripts/e2e-web.sh and scripts/e2e-agents.sh after they
+# only when the files they are built from changed. Sourced by scripts/e2e-dev.sh (and any later stack script) after they
 # set `compose` (the docker compose command), `logs` (their log folder) and `images` (the images they need).
 # After one run online, a run needs no network: each image carries a hash of its inputs (label dev.locksmith.inputs).
 # shellcheck disable=SC2154 # compose, logs and images come from the script that sources this one
@@ -42,7 +42,7 @@ if [ -n "${E2E_IMAGE_REGISTRY:-}" ] && [ ${#stale[@]} -gt 0 ]; then
     if docker pull -q "$ref" >/dev/null 2>&1 \
       && [ "$(docker image inspect -f '{{index .Config.Labels "dev.locksmith.inputs"}}' "$ref")" = "${!want}" ]; then
       docker tag "$ref" "locksmith-dev/$svc"
-      echo "e2e-web: $svc from $ref" >&2
+      echo "e2e: $svc from $ref" >&2
     else
       left+=("$svc")
     fi
@@ -50,7 +50,7 @@ if [ -n "${E2E_IMAGE_REGISTRY:-}" ] && [ ${#stale[@]} -gt 0 ]; then
   stale=(${left[@]+"${left[@]}"})
 fi
 if [ ${#stale[@]} -gt 0 ]; then
-  echo "e2e-web: building ${stale[*]} (inputs changed)" >&2
+  echo "e2e: building ${stale[*]} (inputs changed)" >&2
   "${compose[@]}" build "${stale[@]}"
   if [ -n "${E2E_IMAGE_REGISTRY:-}" ] && [ "${E2E_IMAGE_PUSH:-}" = 1 ]; then
     for svc in "${stale[@]}"; do
@@ -58,7 +58,7 @@ if [ ${#stale[@]} -gt 0 ]; then
       [ "$svc" = keycloak ] && want="KEYCLOAK_INPUTS_HASH"
       ref="$E2E_IMAGE_REGISTRY-$svc:${!want}"
       docker tag "locksmith-dev/$svc" "$ref"
-      docker push -q "$ref" >/dev/null && echo "e2e-web: pushed $ref" >&2 || echo "e2e-web: could not push $ref (the run goes on)" >&2
+      docker push -q "$ref" >/dev/null && echo "e2e: pushed $ref" >&2 || echo "e2e: could not push $ref (the run goes on)" >&2
     done
   fi
 fi

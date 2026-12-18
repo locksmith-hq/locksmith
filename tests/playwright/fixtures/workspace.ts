@@ -1,6 +1,6 @@
 // A workspace of its own for each test, filled through the API rather than the console, so a test starts from the
 // state it needs and spends its lines on what it checks. The dev stack's API accepts the dev-only
-// `X-Locksmith-Dev-Org` header (LOCKSMITH_DEV_AUTH=1 in scripts/e2e-agents.sh) from a caller that sends no bearer token.
+// `X-Locksmith-Dev-Org` header (LOCKSMITH_DEV_AUTH=1 in scripts/e2e-dev.sh) from a caller that sends no bearer token.
 import { expect, type APIRequestContext } from "@playwright/test";
 import { stamp } from "./console";
 

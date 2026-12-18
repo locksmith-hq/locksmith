@@ -20,7 +20,7 @@ export type GatewayOptions = {
 /** A key for the store, unique to its caller: another deployment sharing the same Valkey. */
 export const newStoreKey = () => randomBytes(32).toString("hex");
 
-const logs = new URL("../../../target/e2e-agents/", import.meta.url).pathname;
+const logs = new URL("../../../target/e2e-dev/", import.meta.url).pathname;
 
 async function freePort(): Promise<number> {
   const s = createServer();
@@ -33,7 +33,7 @@ async function freePort(): Promise<number> {
 /** Starts a gateway on a free port and waits until it is ready (at most 30 s). */
 export async function startGateway({ storeKey, env: extra = {} }: GatewayOptions): Promise<Gateway> {
   if (!existsSync(GATEWAY_ENV.bin))
-    throw new Error(`no gateway at ${GATEWAY_ENV.bin}: cargo build -p ls-gateway (scripts/e2e-agents.sh does)`);
+    throw new Error(`no gateway at ${GATEWAY_ENV.bin}: cargo build -p ls-gateway (scripts/e2e-dev.sh does)`);
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   const { bin, ...base } = GATEWAY_ENV;
@@ -74,5 +74,5 @@ export async function startGateway({ storeKey, env: extra = {} }: GatewayOptions
     await new Promise((r) => setTimeout(r, 250));
   }
   await stop();
-  throw new Error(`the gateway on ${url} did not become ready: see target/e2e-agents/gateway-${port}.log`);
+  throw new Error(`the gateway on ${url} did not become ready: see target/e2e-dev/gateway-${port}.log`);
 }

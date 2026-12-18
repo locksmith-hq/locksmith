@@ -5230,6 +5230,8 @@ export interface components {
             issuer: string;
             /** @description How the user signed in for this request's token. */
             login: components["schemas"]["LoginMethod"];
+            /** @description Every way the user can sign in, oldest first: one per provider their verified email was seen with. */
+            sign_in_methods: components["schemas"]["SignInWay"][];
             /**
              * @description The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails
              *     show times in it. Null until a console saves one, and emails then show GMT.
@@ -7102,6 +7104,15 @@ export interface components {
              *     own "ask every sign-in" setting applies there.
              */
             personal: boolean;
+        };
+        /** @description One way the user can sign in: an identity of theirs at the issuer (`user_identities`). */
+        SignInWay: components["schemas"]["LoginMethod"] & {
+            /** Format: date-time */
+            added_at: string;
+            /** @description It is the one this request's token comes from. */
+            current: boolean;
+            /** @description The address its provider gave. */
+            email: string | null;
         };
         /** @description Slack is not available yet, so it is only ever `configured: false`. */
         SlackChannel: {

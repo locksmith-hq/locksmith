@@ -681,8 +681,12 @@ async fn auth_linked_identity_does_not_create_a_second_personal_org_event() {
     b["email"] = json!("ada@example.com");
     call(&app, Some(&key.mint(&a)), None).await;
     call(&app, Some(&key.mint(&b)), None).await;
+    // The second identity joins the same account: no second personal org, and the link is recorded.
     let rows = ledger(issuer.pg.as_ref().unwrap()).await;
-    assert_eq!(kinds(&rows), ["org.personal_created"]);
+    assert_eq!(
+        kinds(&rows),
+        ["org.personal_created", "auth.identity_linked"]
+    );
 }
 
 // T6 task 4.1: `X-Locksmith-Org` chooses the org of a signed-in person's request, after a

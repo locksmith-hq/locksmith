@@ -670,3 +670,72 @@ async fn a_link_ends_when_its_maker_could_no_longer_make_it() {
         .await
         .expect(StatusCode::NO_CONTENT);
 }
+
+#[tokio::test]
+async fn a_link_sets_the_password_of_the_way_in_that_has_one() {
+    let t = Install::new(false).await;
+    // Zoe joined with Google, then signed in with a password: one account, two identities at the sign-in service.
+    t.w.as_("ada")
+        .org(t.workspace)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "zoe@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let google = json!({ "email": "zoe@acme.test", "identity_provider": "google" });
+    t.w.as_with("zoegoogle", google)
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::OK);
+    let password = json!({ "email": "zoe@acme.test" });
+    t.w.as_with("zoe", password)
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::OK);
+
+    let made = t.link("ada", "zoegoogle").await.expect(StatusCode::CREATED);
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": made.body["token"], "password": "correct horse battery" }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(
+        t.set(),
+        vec![("zoe".to_owned(), "correct horse battery".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn a_link_for_a_user_from_before_identities_still_sets_their_password() {
+    let t = Install::new(false).await;
+    // Mia signed in with a password before 0098: her first identity's provider is unknown (NULL, as the backfill
+    // leaves it). She then signed in with Google, which linked a second identity.
+    let mut c = t.w.pg.admin().await;
+    ls_control_plane::db::sql::query(
+        "UPDATE user_identities SET provider = NULL WHERE subject = 'mia'",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let google = json!({ "email": "mia@acme.test", "identity_provider": "google" });
+    t.w.as_with("miagoogle", google)
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::OK);
+
+    let made = t.link("ada", "mia").await.expect(StatusCode::CREATED);
+    t.w.anonymous()
+        .post(
+            RESET,
+            json!({ "token": made.body["token"], "password": "correct horse battery" }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(
+        t.set(),
+        vec![("mia".to_owned(), "correct horse battery".to_owned())]
+    );
+}

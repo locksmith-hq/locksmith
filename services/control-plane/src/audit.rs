@@ -1061,6 +1061,32 @@ pub fn auth_verify_failed(user: Uuid, org_id: Uuid, issuer: &str, reason: Code) 
     )
 }
 
+/// `auth.identity_linked`: a new identity was added to the user by its verified email, in their personal org.
+pub fn auth_identity_linked(
+    user: Uuid,
+    org_id: Uuid,
+    issuer: &str,
+    method: crate::auth::SignInMethod,
+) -> Event {
+    use crate::auth::SignInMethod;
+    let mut event = auth(
+        kind::AUTH_IDENTITY_LINKED,
+        user,
+        org_id,
+        outcome::OK,
+        issuer,
+        None,
+    );
+    let method = match method {
+        SignInMethod::Password => Code::new("password"),
+        SignInMethod::Google => Code::new("google"),
+        SignInMethod::Github => Code::new("github"),
+        SignInMethod::Other => Code::new("other"),
+    };
+    event.attrs = event.attrs.code(attr::METHOD, method);
+    event
+}
+
 /// `org.personal_created`: a first sign-in created the user's personal org.
 pub fn org_personal_created(user: Uuid, org_id: Uuid, issuer: &str) -> Event {
     auth(

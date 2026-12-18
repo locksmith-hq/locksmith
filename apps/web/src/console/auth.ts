@@ -55,7 +55,7 @@ interface SignedInUser {
 }
 
 export interface AuthService {
-  /** Sign-in choices this deployment offers; all three when omitted. Cognito has no GitHub provider. */
+  /** Sign-in choices this deployment offers; all three when omitted. */
   providers?: Provider[];
   /** Handles a redirect callback if the URL carries one, then reports the state. */
   start(): Promise<void>;
@@ -103,7 +103,7 @@ interface AuthConfig {
   apiBase?: string;
   /**
    * The ways to sign in this issuer has, from `github`, `google` and `email` (a self-hosted install's bundled sign-in
-   * has only email). Unset: every way the issuer kind can have.
+   * has only email). Unset: every way the issuer kind has by default (`offered`).
    */
   providers?: Provider[];
   /** The build has single sign-on (a paid build: its API answers `POST /v1/sso/discover`). */
@@ -190,7 +190,15 @@ const store = (s: Storage, k: string, v: string | null) => {
 };
 
 const IDP_HINTS: Partial<Record<Provider, string>> = { github: "github", google: "google" };
-const COGNITO_IDPS: Partial<Record<Provider, string>> = { google: "Google" };
+const COGNITO_IDPS: Partial<Record<Provider, string>> = { github: "GitHub", google: "Google" };
+
+/**
+ * The ways to sign in the page offers: the configured ones, else all three on Keycloak and Google and email on
+ * Cognito. Cognito brokers OIDC only, so its GitHub is a bridge a deployment adds to the pool as `GitHub` and then
+ * names in the console's providers setting.
+ */
+const offered = (configured: Provider[] | undefined, cognito: boolean): Provider[] =>
+  configured?.length ? PROVIDERS.filter((p) => configured.includes(p)) : cognito ? ["google", "email"] : [...PROVIDERS];
 
 export function createAuth(cfg: AuthConfig): AuthService {
   const base = cfg.issuer.replace(/\/$/, "");
@@ -308,9 +316,7 @@ export function createAuth(cfg: AuthConfig): AuthService {
   };
 
   const service: AuthService = {
-    providers: (host ? (["google", "email"] as Provider[]) : [...PROVIDERS]).filter(
-      (p) => !cfg.providers?.length || cfg.providers.includes(p),
-    ),
+    providers: offered(cfg.providers, !!host),
     async start() {
       const q = new URLSearchParams(window.location.search);
       if (!(q.has("code") || q.has("error")) || !q.has("state")) {
@@ -517,9 +523,7 @@ export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
 
   const service: AuthService = {
     cookie: true,
-    providers: (host ? (["google", "email"] as Provider[]) : [...PROVIDERS]).filter(
-      (p) => !cfg.providers?.length || cfg.providers.includes(p),
-    ),
+    providers: offered(cfg.providers, !!host),
     async start() {
       // A token-era resume would send a reload to the issuer: the cookie makes it pointless.
       store(localStorage, RESUME_KEY, null);

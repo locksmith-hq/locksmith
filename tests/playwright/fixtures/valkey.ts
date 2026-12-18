@@ -47,7 +47,7 @@ function parse(buf: Buffer, at = 0): [Reply, number] | undefined {
 }
 
 /** Sends one command and resolves with its reply. */
-export function valkey(...args: string[]): Promise<Reply> {
+function valkey(...args: string[]): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const sock = connect(DEV.valkey.port, DEV.valkey.host);
     let buf = Buffer.alloc(0);

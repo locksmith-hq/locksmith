@@ -68,7 +68,7 @@ test("the gateway injects the key and the upstream sees it", async ({ bound, gat
 | `startGateway` | test | More gateways, stopped after the test: the same deployment (a restart) or `{ storeKey: newStoreKey() }` (another one), `env` to change a setting |
 | `upstream` | worker | The HTTPS echo service: `origin`, `received(path)` (header names only), `carried(path, header, value)` |
 | `mcpUpstream` | worker | The fake MCP server: `url`, `calls(tool)`, `lastCallAuthorized(tool, value)`; connect it with `workspace.mcpServer()` and reach it with `new AgentClient(gateway, token, "/mcp/upstream/<slug>")` |
-| helpers | | `relay()`, `AgentClient` (`tools()`, `call()`, `issue()`, `secretUuid()`), `Credential`, `keys()`/`pttl()`/`valkey()`, `storeKeys(storeKey)` |
+| helpers | | `relay()`, `AgentClient` (`tools()`, `call()`, `issue()`, `secretUuid()`), `Credential`, `keys()`/`pttl()`, `storeKeys(storeKey)` |
 
 A setup two specs need becomes a fixture in `fixtures/agents.ts` (`box: true`, so reports show the test's own steps);
 a setup one spec needs stays in the spec.

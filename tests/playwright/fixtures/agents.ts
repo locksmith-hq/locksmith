@@ -106,7 +106,7 @@ export const test = apiTest.extend<
 export { expect } from "@playwright/test";
 export { AgentClient, Credential, relay, relayed } from "./agent-client";
 export { newStoreKey } from "./gateways";
-export { keys, pttl, valkey } from "./valkey";
+export { keys, pttl } from "./valkey";
 
 /**
  * Where the gateways of a deployment keep a credential and an agent's set in Valkey

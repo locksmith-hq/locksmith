@@ -18,7 +18,7 @@ export type Agent = {
 
 let n = 0;
 /** A name unique to this run and this worker. */
-export const uniq = (label: string) => `${label}-${stamp}-${process.env.TEST_PARALLEL_INDEX ?? 0}-${++n}`;
+const uniq = (label: string) => `${label}-${stamp}-${process.env.TEST_PARALLEL_INDEX ?? 0}-${++n}`;
 
 export class Workspace {
   private constructor(

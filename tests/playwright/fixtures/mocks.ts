@@ -10,7 +10,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { MOCK_TLS } from "../stacks";
 
 /** One request the upstream received: header names only, so no test can print what the gateway injected. */
-export type Received = { method: string; path: string; headerNames: string[] };
+type Received = { method: string; path: string; headerNames: string[] };
 
 export type Upstream = {
   /** `https://127.0.0.1:<port>`, the origin a binding names. */
@@ -77,7 +77,7 @@ export type McpUpstream = {
 };
 
 /** The fake server's tools: `echo` reads (returns its text), `delete_repository` destroys. */
-export const MCP_TOOLS = [
+const MCP_TOOLS = [
   {
     name: "echo",
     description: "Return the text argument.",

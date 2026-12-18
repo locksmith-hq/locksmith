@@ -22,13 +22,15 @@ test("an agent calls a reviewed read tool, the server gets the workspace's crede
   await workspace.toolRisk(server.id, "delete_repository", "destructive");
   await expect.poll(() => client.tools(), { timeout: 30_000 }).toEqual(["echo"]);
 
+  // The fake server serves the whole worker: count this test's calls from here (a worker runs one test at a time).
   const before = mcpUpstream.calls("echo");
+  const deletes = mcpUpstream.calls("delete_repository");
   const r = await client.call("echo", { text: "hello" });
   expect(r).toMatchObject({ ok: true, text: "hello" });
   expect(mcpUpstream.calls("echo")).toBe(before + 1);
   expect(mcpUpstream.lastCallAuthorized("echo", `Bearer ${value}`), "the server's credential").toBe(true);
 
   expect(await client.call("delete_repository", {})).toEqual({ ok: false, code: expect.stringMatching(/^protocol:/) });
-  expect(mcpUpstream.calls("delete_repository")).toBe(0);
+  expect(mcpUpstream.calls("delete_repository")).toBe(deletes);
   await client.close();
 });

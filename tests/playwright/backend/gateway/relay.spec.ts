@@ -13,8 +13,12 @@ test("the gateway adds the secret to the request, and the upstream receives it",
   expect(upstream.carried(path, "x-e2e", bound.value), "the secret in X-E2E").toBe(true);
 });
 
-test("an upstream that sends the secret back does not hand it to the agent", async ({ bound, gateways }) => {
-  const r = await relayed(gateways.a, bound.agent.token, bound.uuid, bound.url(`/reflect/${test.info().testId}`));
+test("an upstream that sends the secret back does not hand it to the agent", async ({ bound, gateways, upstream }) => {
+  const path = `/reflect/${test.info().testId}`;
+  const r = await relayed(gateways.a, bound.agent.token, bound.uuid, bound.url(path));
+  // The request went through and the upstream got the value to send back; the agent still never sees it.
+  expect(upstream.carried(path, "x-e2e", bound.value), "the upstream got the secret to send back").toBe(true);
+  expect(r.status, "relayed").toBe(200);
   expect(r.body.includes(bound.value), "the value reached the agent").toBe(false);
 });
 

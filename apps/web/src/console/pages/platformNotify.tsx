@@ -192,59 +192,62 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
     return (
       <li
         key={x.id}
-        className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border pf-row"
+        className="row grid grid-cols-[32px_minmax(0,1fr)] gap-3.5 px-4 py-3.5 not-first:border-t not-first:border-border pf-row"
         data-unread={!x.read}
         data-leaving={leaving.has(x.id) || undefined}
       >
-        <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground mt-0.5">
+        <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
           <Icon name={PRODUCT_ICON[x.product] ?? "alert"} />
         </span>
-        <div>
+        <div className="pf-main">
+          {/* Where it came from and how urgent, then what happened; the actions sit beside the first line, or last on a phone. */}
+          <div className="pf-meta">
+            <span className="pf-when">
+              {x.product} · {many ? `last ${ago(x.at)}` : ago(x.at)}
+            </span>
+            {x.level === "urgent" && (
+              <span className="pf-flag" data-l="urgent">
+                Urgent
+              </span>
+            )}
+            {x.level === "action" && (
+              <span className="pf-flag" data-l="action">
+                Needs action
+              </span>
+            )}
+            {many && <span className="pf-flag">{many.count} times</span>}
+          </div>
           <a className="pf-title" href={`#/notifications/${x.id}`}>
             {x.title}
           </a>
-          {many && <span className="pf-flag">{many.count} times</span>}
-          {x.level === "urgent" && (
-            <span className="pf-flag" data-l="urgent">
-              Urgent
-            </span>
-          )}
-          {x.level === "action" && (
-            <span className="pf-flag" data-l="action">
-              Needs action
-            </span>
-          )}
-          <p>{x.body}</p>
-          <p className="pf-when">
-            {x.product} · {many ? `last ${ago(x.at)}` : ago(x.at)}
-          </p>
+          <p className="pf-body">{x.body}</p>
+          <span className="pf-acts">
+            {x.href && (
+              <Button asChild size="sm" variant={needsAction(x) ? "default" : "outline"}>
+                <a href={x.href}>{meta.action}</a>
+              </Button>
+            )}
+            {many?.more}
+            {many && many.unread > 0 && (
+              <Button variant="ghost" size="sm" type="button" onClick={many.readAll}>
+                Mark all read
+              </Button>
+            )}
+            {/* Connected, read is for good: the API keeps no "mark unread". */}
+            {!many && !(live.on && x.read) && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                type="button"
+                aria-label={x.read ? `Move back to the inbox: ${x.title}` : `Mark read: ${x.title}`}
+                title={x.read ? "Move back to the inbox" : "Mark read"}
+                onClick={() => clear([x.id], !x.read)}
+              >
+                {x.read ? <Undo2 /> : <Check />}
+              </Button>
+            )}
+          </span>
         </div>
-        <span className="pf-acts">
-          {x.href && (
-            <Button asChild size="sm" variant={needsAction(x) ? "default" : "outline"}>
-              <a href={x.href}>{meta.action}</a>
-            </Button>
-          )}
-          {many?.more}
-          {many && many.unread > 0 && (
-            <Button variant="ghost" size="sm" type="button" onClick={many.readAll}>
-              Mark all read
-            </Button>
-          )}
-          {/* Connected, read is for good: the API keeps no "mark unread". */}
-          {!many && !(live.on && x.read) && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              type="button"
-              aria-label={x.read ? `Move back to the inbox: ${x.title}` : `Mark read: ${x.title}`}
-              title={x.read ? "Move back to the inbox" : "Mark read"}
-              onClick={() => clear([x.id], !x.read)}
-            >
-              {x.read ? <Undo2 /> : <Check />}
-            </Button>
-          )}
-        </span>
       </li>
     );
   };

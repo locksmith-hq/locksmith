@@ -116,7 +116,6 @@ test("the access map puts agents against servers, and a project narrows it", asy
   expect(within(rows[1]!).getByRole("link", { name: "claude-laptop" }).getAttribute("href")).toBe(
     "#/access/agents/claude-laptop",
   );
-  expect(screen.getByText("2 agents reach at least one server; 0 reach none.")).toBeTruthy();
   expect(fake.getMcpAccessMap).toHaveBeenCalledWith(undefined);
 });
 

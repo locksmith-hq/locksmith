@@ -642,11 +642,7 @@ function CertDetail({ id, say }: { id: string; say: Say }) {
                 { label: "Valid from", value: day(c.not_before) },
                 {
                   label: "Ends",
-                  value: (
-                    <>
-                      {day(c.not_after)} <span className="text-muted-foreground">({until(c.not_after)})</span>
-                    </>
-                  ),
+                  value: day(c.not_after),
                 },
                 ...(c.revoked_at
                   ? [
@@ -1319,7 +1315,7 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
                 { label: "Valid from", value: day(a.not_before) },
                 {
                   label: "Ends",
-                  value: a.not_after ? `${day(a.not_after)} (${until(a.not_after)})` : "When its certificate arrives",
+                  value: a.not_after ? day(a.not_after) : "When its certificate arrives",
                 },
                 { label: "Intermediates below", value: below },
                 ...(a.revoked_at

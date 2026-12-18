@@ -98,12 +98,6 @@ export function cellText(c: Pick<Cell, "reachable" | "allow" | "approve">): stri
 export const cellTone = (c: Pick<Cell, "reachable" | "allow" | "approve">): "none" | "approve" | "allow" =>
   !c.reachable || c.allow + c.approve === 0 ? "none" : c.allow ? "allow" : "approve";
 
-/** The map's totals: agents that reach at least one server, and agents that reach none. */
-export function mapTotals(m: McpAccessMap): { reaching: number; none: number } {
-  const reaching = new Set(m.cells.filter((c) => cellTone(c) !== "none").map((c) => c.agent_id));
-  return { reaching: reaching.size, none: m.agents.length - reaching.size };
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // Tool calls: `mcp.upstream_call` (before forwarding, or a refusal) and `mcp.upstream_outcome` (how it ended).
 
@@ -208,11 +202,11 @@ export const callReason = (reason: string | null, ruleId?: string | null) =>
 /** Calls a filter keeps: one agent, one server, or what became of it. */
 export function filterCalls(
   calls: readonly ToolCall[],
-  f: { agent?: string; server?: string; result?: "all" | "refused" | "held" | "done" },
+  f: { agents?: readonly string[]; servers?: readonly string[]; result?: "all" | "refused" | "held" | "done" },
 ): ToolCall[] {
   return calls.filter((c) => {
-    if (f.agent && c.agent !== f.agent) return false;
-    if (f.server && c.server !== f.server) return false;
+    if (f.agents?.length && !f.agents.includes(c.agent)) return false;
+    if (f.servers?.length && !f.servers.includes(c.server)) return false;
     const tone = callResult(c).tone;
     if (f.result === "refused") return tone === "refused" || tone === "failed";
     if (f.result === "held") return tone === "held";

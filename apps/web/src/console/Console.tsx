@@ -2802,7 +2802,7 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
 }
 
 function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
-  const [confirm, setConfirm] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const [name, setName] = useState(p.id);
   const [description, setDescription] = useState(p.description);
   const [busy, setBusy] = useState(false);
@@ -2930,18 +2930,23 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
         <p className="text-muted-foreground">
           Deletes every secret and grant in {p.id}. Agents lose access at once. This cannot be undone.
         </p>
-        <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
-          <Input
-            aria-label={`Type ${p.id} to confirm`}
-            placeholder={`Type ${p.id} to confirm`}
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            autoComplete="off"
-          />
-          <Button variant="destructive" type="button" disabled={confirm !== p.id} onClick={remove}>
+        <div style={{ marginTop: 12 }}>
+          <Button variant="destructive" type="button" onClick={() => setDeleting(true)}>
             Delete project
           </Button>
         </div>
+        {/* The name is typed in the dialog, so nothing on the page itself can delete. */}
+        <ConfirmDialog
+          open={deleting}
+          onClose={() => setDeleting(false)}
+          title={`Delete ${p.id}?`}
+          confirmLabel="Delete project"
+          confirmText={p.id}
+          danger
+          onConfirm={remove}
+        >
+          Every secret and grant in it goes, and agents lose access at once. This cannot be undone.
+        </ConfirmDialog>
       </Card>
     </section>
   );
@@ -3344,9 +3349,9 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         A secret lives in an environment, such as development or production. Add one to start.
       </EmptyState>
     );
-  // With none named, the project opens on its first environment.
+  // With none named, the project opens on its production environment, or its first one if it has none.
   const asked = envParam && decodePart(envParam);
-  const env = asked && p.envs.includes(asked) ? asked : p.envs[0]!;
+  const env = asked && p.envs.includes(asked) ? asked : (p.prod.find((e) => p.envs.includes(e)) ?? p.envs[0]!);
   const protecting = seed.policies.items.find((x) => x.policy === "protect_production")?.enabled ?? true;
   const prodLocked = seed.live.on && protecting && p.prod.includes(env) && prodOk === false;
   const rows = db.secrets.filter(

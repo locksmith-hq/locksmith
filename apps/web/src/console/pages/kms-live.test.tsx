@@ -124,7 +124,11 @@ test("a new key is AES-256-GCM unless another type is picked, and opens on its p
   fireEvent.change(screen.getByPlaceholderText("order-data"), { target: { value: "payments" } });
   fireEvent.submit(screen.getByRole("form", { name: "Create key" }));
   await waitFor(() => expect(say).toHaveBeenCalledWith("Created payments"));
-  expect(fake.createKmsKey).toHaveBeenCalledWith("acme-api", { name: "payments", spec: "aes-256-gcm" });
+  expect(fake.createKmsKey).toHaveBeenCalledWith("acme-api", {
+    name: "payments",
+    spec: "aes-256-gcm",
+    rotation_days: 90,
+  });
   expect(location.hash).toBe("#/app/keys/keys/k3");
 });
 

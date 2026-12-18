@@ -437,7 +437,7 @@ export function LiveKeys({ say, sub }: PageProps) {
               </Field>
               <Field>
                 <FieldLabel>Rotation</FieldLabel>
-                <Dropdown name="rotation" aria-label="Rotation" defaultValue="0">
+                <Dropdown name="rotation" aria-label="Rotation" defaultValue="90">
                   {ROTATIONS.map(([n, t]) => (
                     <Option key={n} value={String(n)}>
                       {t}
@@ -1006,15 +1006,7 @@ export function LiveClients({ say, sub }: PageProps) {
   }));
   return (
     <section className="kms-page">
-      <Head
-        title="Clients"
-        tools={
-          access.loaded &&
-          names.length > 0 && (
-            <ListFilters state={f} filters={clientFilters(all)} label="Search agents" placeholder="Agent name" />
-          )
-        }
-      >
+      <Head title="Clients">
         <Button asChild variant="outline">
           <a href="#/access/agents">
             <Icon name="plus" />
@@ -1022,6 +1014,9 @@ export function LiveClients({ say, sub }: PageProps) {
           </a>
         </Button>
       </Head>
+      {access.loaded && names.length > 0 && (
+        <ListFilters state={f} filters={clientFilters(all)} label="Search agents" placeholder="Agent name" />
+      )}
       <Failed message={access.failed} />
       {!access.loaded ? null : names.length === 0 ? (
         <Empty icon="s_terminal">No agents yet. Add one in Agents, then choose which keys it may use.</Empty>
@@ -1330,12 +1325,27 @@ export function LiveActivity(_: PageProps) {
 }
 
 /** Used against a plan limit as a meter, or the count alone when the plan has no limit. */
-const PlanLine = ({ label, used, limit }: { label: string; used: number; limit: number | null }) =>
-  limit === null ? (
-    <Facts items={[{ label, value: `${used.toLocaleString()} (no limit)` }]} />
-  ) : (
-    <Meter label={label} value={used} max={limit} />
-  );
+const PlanLine = ({
+  title,
+  about,
+  used,
+  limit,
+}: {
+  title: string;
+  about: string;
+  used: number;
+  limit: number | null;
+}) => (
+  <SettingRow title={title} about={about}>
+    {limit === null ? (
+      <span className="set-fixed">
+        {used.toLocaleString()} <span className="text-muted-foreground">· No limit</span>
+      </span>
+    ) : (
+      <Meter className="w-48" label={title} value={used} max={limit} />
+    )}
+  </SettingRow>
+);
 
 /**
  * The KMS has no workspace-wide settings in the API: rotation and the deletion wait are chosen per key. This page
@@ -1350,24 +1360,30 @@ export function LiveSettings(_: PageProps) {
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-plan">
         <h2 id="kms-plan">Plan usage</h2>
         {usage ? (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <PlanLine label="Keys" used={usage.keys} limit={usage.keysLimit} />
-            <PlanLine label="Operations this month" used={usage.operations} limit={usage.operationsLimit} />
-            {/* No monthly cap (a self-hosted install): nothing resets, so no date is shown (self-host trial 8). */}
-            {usage.operationsLimit !== null && (
-              <p className="text-muted-foreground sm:col-span-2">
-                The operations count resets on {localDateTime(monthlyReset(NOW), { zone: true })}.
-              </p>
-            )}
-          </div>
+          <>
+            <PlanLine
+              title="Keys"
+              about="Keys in this workspace. Every key type is available on every plan."
+              used={usage.keys}
+              limit={usage.keysLimit}
+            />
+            <PlanLine
+              title="Operations this month"
+              about={
+                // No monthly cap (a self-hosted install): nothing resets, so no date is shown (self-host trial 8).
+                usage.operationsLimit === null
+                  ? "Only successful operations count."
+                  : `Only successful operations count. Resets on ${localDateTime(monthlyReset(NOW), { zone: true })}.`
+              }
+              used={usage.operations}
+              limit={usage.operationsLimit}
+            />
+          </>
         ) : (
           <p className="text-muted-foreground">
             Your plan&apos;s limits could not be read. The API still enforces them.
           </p>
         )}
-        <p className="text-muted-foreground mt-3">
-          Every key type is available on every plan. Only successful operations count.
-        </p>
       </Card>
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-rules">
         <h2 id="kms-rules">Rotation and deletion</h2>

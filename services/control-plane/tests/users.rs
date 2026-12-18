@@ -32,6 +32,7 @@ async fn count(pg: &Pg, table: &str) -> i64 {
     let q = match table {
         "users" => "SELECT count(*) FROM users",
         "orgs" => "SELECT count(*) FROM orgs",
+        "user_identities" => "SELECT count(*) FROM user_identities",
         other => panic!("unknown table {other}"),
     };
     sql::query_scalar::<_, i64>(q)
@@ -142,17 +143,26 @@ async fn users_identities_link_by_verified_email_only() {
     let google = users::resolve(&db, &identity("google-1", Some("Ada@Example.com"), true))
         .await
         .unwrap();
-    // Same address (case-insensitive), verified, different subject: joins the same personal org.
+    // Same address (case-insensitive), verified, different subject: another identity of the same user.
     let github = users::resolve(&db, &identity("github-1", Some("ada@example.com"), true))
         .await
         .unwrap();
-    assert!(github.created && !github.org_created);
-    assert_eq!(github.org_id, google.org_id);
-    assert_ne!(github.user_id, google.user_id);
+    assert!(github.created && github.linked && !github.org_created);
+    assert_eq!(
+        (github.user_id, github.org_id),
+        (google.user_id, google.org_id)
+    );
     assert_eq!(
         (count(&pg, "users").await, count(&pg, "orgs").await),
-        (2, 1)
+        (1, 1)
     );
+    assert_eq!(count(&pg, "user_identities").await, 2);
+    // Signing in again with it finds the same user, and links nothing more.
+    let again = users::resolve(&db, &identity("github-1", Some("ada@example.com"), true))
+        .await
+        .unwrap();
+    assert!(!again.created && !again.linked);
+    assert_eq!(again.user_id, google.user_id);
 
     // An unverified claim to that address is refused and links nothing.
     let attacker = identity("evil-1", Some("ada@example.com"), false);
@@ -162,7 +172,7 @@ async fn users_identities_link_by_verified_email_only() {
     );
     assert_eq!(
         (count(&pg, "users").await, count(&pg, "orgs").await),
-        (2, 1)
+        (1, 1)
     );
 
     // A verified, different address is a separate user and org.
@@ -172,7 +182,7 @@ async fn users_identities_link_by_verified_email_only() {
     assert_ne!(bob.org_id, google.org_id);
     assert_eq!(
         (count(&pg, "users").await, count(&pg, "orgs").await),
-        (3, 2)
+        (2, 2)
     );
 
     // A verified identity with no email claim cannot link: it gets its own org.

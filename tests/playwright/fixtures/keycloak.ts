@@ -21,6 +21,24 @@ export async function createUser(email: string, password: string, lastName: stri
   if (r.status !== 201 && r.status !== 409) throw new Error(`Keycloak refused ${email}: ${r.status} ${await r.text()}`);
 }
 
+/**
+ * Puts a new Keycloak user in place of the one with `email`: the same verified address under a new subject. To the API
+ * this is what a second provider is (a Cognito pool makes one user per provider): another identity with the person's
+ * verified email.
+ */
+export async function replaceUser(email: string, password: string, lastName: string) {
+  const token = await adminToken();
+  const auth = { authorization: `Bearer ${token}` };
+  const found = await fetch(`${keycloak}/admin/realms/locksmith/users?exact=true&email=${encodeURIComponent(email)}`, {
+    headers: auth,
+  });
+  for (const u of (await found.json()) as { id: string }[]) {
+    const r = await fetch(`${keycloak}/admin/realms/locksmith/users/${u.id}`, { method: "DELETE", headers: auth });
+    if (!r.ok) throw new Error(`Keycloak kept ${email}: ${r.status}`);
+  }
+  await createUser(email, password, lastName, token);
+}
+
 export async function adminToken(): Promise<string> {
   const r = await fetch(`${keycloak}/realms/master/protocol/openid-connect/token`, {
     method: "POST",

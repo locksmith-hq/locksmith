@@ -152,6 +152,12 @@ export function sectionRedirects(pages, sections) {
     .filter((r) => r.to && !routes.has(r.from));
 }
 
+/** Pages that moved, from their old address to the new one: the old address keeps working as a redirect. */
+export const MOVED = [
+  { from: "/self-hosting/single-sign-on/", to: "/sign-in/single-sign-on/" },
+  { from: "/security/sign-in-codes/", to: "/sign-in/two-factor-authentication/" },
+];
+
 /** A page that sends the browser on to `to`, a path on this site (a static host has no server-side redirects);
  * `canonical` is its full address. */
 export function redirectPage(to, canonical) {
@@ -254,7 +260,7 @@ async function build() {
     writeFileSync(md, `# ${page.title}\n\n${page.description}\n\n${copyBody(page)}`);
   }
   writeFileSync(join(dist, "404.html"), fill("/404/", await server.render("/404/"), null));
-  for (const { from, to } of sectionRedirects(pages, SECTIONS)) {
+  for (const { from, to } of [...sectionRedirects(pages, SECTIONS), ...MOVED]) {
     const file = join(dist, from, "index.html");
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, redirectPage(`${base.replace(/\/$/, "")}${to}`, pageUrl(to)));

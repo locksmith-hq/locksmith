@@ -15,9 +15,9 @@ const TOPICS = {
   mcp: "agent-gateway/mcp-servers",
   connect: "get-started/connect-an-agent",
   certificates: "self-hosting/certificates",
-  "sign-in": "security/sign-in-codes",
-  sso: "self-hosting/single-sign-on",
-  scim: "self-hosting/single-sign-on#scim-provisioning",
+  "sign-in": "sign-in/two-factor-authentication",
+  sso: "sign-in/single-sign-on",
+  scim: "sign-in/single-sign-on#scim-provisioning",
   audit: "self-hosting/audit-streaming",
 } as const;
 

@@ -548,6 +548,20 @@ function Account({
         <p className="text-muted-foreground">How you prove it's you when you sign in, in every workspace.</p>
         <div style={{ marginTop: 16 }}>
           <SettingRow
+            title="Sign-in methods"
+            about="Every way you have signed in with your verified email opens this same account. We email you when a new one is added."
+          >
+            <ul className="flex flex-col gap-1.5" data-testid="sign-in-methods">
+              {(seed.account.signInMethods ?? []).map((m, i) => (
+                <li key={i} className="flex items-center gap-2 text-[13px] [&_svg]:size-4">
+                  {LOGIN_ICON[m.kind] ?? <Icon name="shield" />}
+                  <span>{m.name}</span>
+                  {m.current && <Badge variant="secondary">This sign-in</Badge>}
+                </li>
+              ))}
+            </ul>
+          </SettingRow>
+          <SettingRow
             title="Two-factor authentication (2FA)"
             about="After you sign in, enter a 6-digit code sent to your email. A workspace can also require it for everyone."
           >

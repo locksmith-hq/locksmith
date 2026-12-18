@@ -5,9 +5,11 @@
 //! transaction takes a per-identity advisory lock before creating, so concurrent first requests
 //! for the same `(issuer, subject)` produce exactly one user and one org.
 //!
-//! Identity linking: a new identity whose email the issuer reports as verified joins the
-//! personal org of an existing user with the same verified email. Nothing links on an unverified
-//! email, and an unverified identity is refused before any row is read or written ([`resolve`]).
+//! Identity linking (`apps/docs/content/sign-in/account-linking.md`): a user is a person, with one or more identities
+//! (`user_identities`, one per `(issuer, subject)`). A new identity whose email the issuer reports as verified is added
+//! to the existing user with the same verified email, when the sign-in policy lets it link by email, and the user is
+//! told. Nothing links on an unverified email, and an unverified identity is refused before any row is read or written
+//! ([`resolve`]).
 //!
 //! Only public identity claims are stored or logged here; a token never reaches this module.
 
@@ -31,6 +33,8 @@ pub struct ResolvedUser {
     pub org_id: Uuid,
     /// The identity was seen for the first time by this call.
     pub created: bool,
+    /// This call added the identity to an existing user by its verified email (a new way to sign in).
+    pub linked: bool,
     /// A new personal org was created by this call (false when the identity joined an existing
     /// one by verified email).
     pub org_created: bool,
@@ -115,6 +119,7 @@ pub async fn resolve_linking(
     let issuer = identity.issuer.clone();
     let subject = identity.subject.clone();
     let email_owned = email.map(str::to_owned);
+    let provider = provider_name(&identity.login_provider);
     // An unverified address opens no other user's row (no linking by email).
     let login_email = email.filter(|_| verified);
     db.with_login(&identity.issuer, &identity.subject, login_email, move |c| {
@@ -125,6 +130,7 @@ pub async fn resolve_linking(
                 email: email_owned.as_deref(),
                 verified,
                 link_by_email,
+                provider: &provider,
             };
             resolve_in_tx(c, login, admission, &vouching).await
         })
@@ -256,7 +262,10 @@ async fn record_unverified(db: &Database, identity: &HumanIdentity) {
     let result = db
         .with_login(&identity.issuer, &identity.subject, None, move |c| {
             Box::pin(async move {
-                let Some((user_id, org_id, _, _)) = find(c, &issuer, &subject).await? else {
+                let Some(Found {
+                    user_id, org_id, ..
+                }) = find(c, &issuer, &subject).await?
+                else {
                     return Ok::<_, ApiError>(());
                 };
                 bind_org(c, org_id).await?;
@@ -276,18 +285,54 @@ async fn record_unverified(db: &Database, identity: &HumanIdentity) {
     }
 }
 
+/// The user an identity belongs to, and what is stored about the identity itself.
+struct Found {
+    user_id: Uuid,
+    org_id: Uuid,
+    /// The user's email (their first identity's).
+    email: Option<String>,
+    email_code_on: bool,
+    /// The identity is the user's first one (`users.issuer, users.subject`), whose email is the user's.
+    first: bool,
+    identity_email: Option<String>,
+    provider: Option<String>,
+}
+
 async fn find(
     c: &mut sql::PgConnection,
     issuer: &str,
     subject: &str,
-) -> sql::Result<Option<(Uuid, Uuid, Option<String>, bool)>> {
-    sql::query_as(
-        "SELECT id, personal_org_id, email, email_code_on FROM users WHERE issuer = $1 AND subject = $2",
+) -> sql::Result<Option<Found>> {
+    let row: Option<(Uuid, Uuid, Option<String>, bool, bool, Option<String>, Option<String>)> = sql::query_as(
+        "SELECT u.id, u.personal_org_id, u.email, u.email_code_on, (u.issuer = i.issuer AND u.subject = i.subject), \
+                i.email, i.provider \
+           FROM user_identities i JOIN users u ON u.id = i.user_id \
+          WHERE i.issuer = $1 AND i.subject = $2",
     )
-        .bind(issuer)
-        .bind(subject)
-        .fetch_optional(c)
-        .await
+    .bind(issuer)
+    .bind(subject)
+    .fetch_optional(c)
+    .await?;
+    Ok(row.map(
+        |(user_id, org_id, email, email_code_on, first, identity_email, provider)| Found {
+            user_id,
+            org_id,
+            email,
+            email_code_on,
+            first,
+            identity_email,
+            provider,
+        },
+    ))
+}
+
+/// How an identity signed in, as stored in `user_identities.provider`: `password`, or the brokered provider's name in
+/// lower case (`google`, `github`, a connection's name).
+fn provider_name(provider: &crate::auth::human::LoginProvider) -> String {
+    match provider {
+        crate::auth::human::LoginProvider::Password => "password".to_owned(),
+        crate::auth::human::LoginProvider::Federated(p) => p.trim().to_lowercase(),
+    }
 }
 
 /// The identity being resolved: its key, its email claim and whether the issuer verified it.
@@ -297,8 +342,10 @@ struct Login<'a> {
     subject: &'a str,
     email: Option<&'a str>,
     verified: bool,
-    /// A new identity may join the personal org of an existing user with the same verified email.
+    /// A new identity may be added to an existing user with the same verified email.
     link_by_email: bool,
+    /// How it signed in ([`provider_name`]).
+    provider: &'a str,
 }
 
 /// The installed policy and the identity it is asked about, for an identity it kept from linking by email.
@@ -333,9 +380,10 @@ async fn resolve_in_tx(
         email,
         verified,
         link_by_email,
+        provider,
     } = login;
     if let Some(found) = find(c, issuer, subject).await? {
-        return known(c, found, email, verified).await;
+        return known(c, found, login).await;
     }
     // A new identity with an unverified email gets in only with a setup or invite link.
     if !verified && !matches!(admission, Admission::Setup | Admission::InviteLink(_)) {
@@ -355,32 +403,23 @@ async fn resolve_in_tx(
         .execute(&mut *c)
         .await?;
     if let Some(found) = find(c, issuer, subject).await? {
-        return known(c, found, email, verified).await;
+        return known(c, found, login).await;
     }
 
-    // Link by verified email: join the personal org of an existing user with the same address.
-    let linked: Option<Uuid> = match email.filter(|_| verified && link_by_email) {
-        Some(email) => {
-            sql::query_scalar(
-                "SELECT personal_org_id FROM users \
-                 WHERE email_verified AND links_by_email AND lower(email) = lower($1) \
-                 ORDER BY created_at, id LIMIT 1",
-            )
-            .bind(email)
-            .fetch_optional(&mut *c)
-            .await?
-        }
-        None => None,
-    };
-    let org_id = linked.unwrap_or_else(Uuid::now_v7);
-    bind_org(c, org_id).await?;
-    if linked.is_none() {
-        sql::query("INSERT INTO orgs (id, name) VALUES ($1, $2)")
-            .bind(org_id)
-            .bind(PERSONAL_ORG_NAME)
-            .execute(&mut *c)
-            .await?;
+    // Link by verified email: the identity becomes another way for the existing user with that address to sign in.
+    if let Some(email) = email.filter(|_| verified && link_by_email)
+        && let Some(user) = link(c, login, email).await?
+    {
+        return Ok(user);
     }
+
+    let org_id = Uuid::now_v7();
+    bind_org(c, org_id).await?;
+    sql::query("INSERT INTO orgs (id, name) VALUES ($1, $2)")
+        .bind(org_id)
+        .bind(PERSONAL_ORG_NAME)
+        .execute(&mut *c)
+        .await?;
     let user_id: Uuid = sql::query_scalar(
         "INSERT INTO users (issuer, subject, email, email_verified, personal_org_id, links_by_email) \
          VALUES ($1, $2, $3, true, $4, $5) RETURNING id",
@@ -392,23 +431,28 @@ async fn resolve_in_tx(
     .bind(link_by_email)
     .fetch_one(&mut *c)
     .await?;
+    // The `users_first_identity` trigger added the identity; say how it signed in.
+    sql::query("UPDATE user_identities SET provider = $3 WHERE issuer = $1 AND subject = $2")
+        .bind(issuer)
+        .bind(subject)
+        .bind(provider)
+        .execute(&mut *c)
+        .await?;
     // As the 0023 backfill does for older users: every user is an owner of their personal org.
     sql::query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'owner')")
         .bind(org_id)
         .bind(user_id)
         .execute(&mut *c)
         .await?;
-    if linked.is_none() {
-        let event = audit::org_personal_created(user_id, org_id, issuer);
-        audit::append(c, org_id, &event).await?;
-    }
+    let event = audit::org_personal_created(user_id, org_id, issuer);
+    audit::append(c, org_id, &event).await?;
     // Invite-only: the first sign-in accepts the open invite for this address, or nothing above
-    // is kept (the error rolls the transaction back). A linked identity joins an existing user,
-    // who was admitted already.
+    // is kept (the error rolls the transaction back). A linked identity was added to an existing
+    // user above, who was admitted already.
     // An identity whose email the policy would not link by is trusted with an invite sent to that address only when
     // the policy vouches for it in the workspace (its own connection); and it gets in without one when the policy
     // makes it a member itself (just-in-time, or a person the company's directory added).
-    if linked.is_none() {
+    {
         let admit = match (admission, email) {
             (Admission::Invited | Admission::InviteLink(_), Some(_)) if !link_by_email => {
                 vouching.in_workspace(c).await?
@@ -440,9 +484,55 @@ async fn resolve_in_tx(
         user_id,
         org_id,
         created: true,
-        org_created: linked.is_none(),
+        linked: false,
+        org_created: true,
         email_code_on: false,
     })
+}
+
+/// Add the new identity in `login` to the oldest user with the verified address `email` that links by email (one a
+/// workspace's own connection vouched for on a domain it has not proved does not: migration 0069), in that user's
+/// personal org, and ledger it there. `None` when there is no such user.
+async fn link(
+    c: &mut sql::PgConnection,
+    login: Login<'_>,
+    email: &str,
+) -> Result<Option<ResolvedUser>, ApiError> {
+    let target: Option<(Uuid, Uuid, bool)> = sql::query_as(
+        "SELECT id, personal_org_id, email_code_on FROM users \
+         WHERE email_verified AND links_by_email AND lower(email) = lower($1) \
+         ORDER BY created_at, id LIMIT 1",
+    )
+    .bind(email)
+    .fetch_optional(&mut *c)
+    .await?;
+    let Some((user_id, org_id, email_code_on)) = target else {
+        return Ok(None);
+    };
+    bind_org(c, org_id).await?;
+    sql::query(
+        "INSERT INTO user_identities (user_id, org_id, issuer, subject, provider, email, email_verified) \
+         VALUES ($1, $2, $3, $4, $5, $6, true)",
+    )
+    .bind(user_id)
+    .bind(org_id)
+    .bind(login.issuer)
+    .bind(login.subject)
+    .bind(login.provider)
+    .bind(email)
+    .execute(&mut *c)
+    .await?;
+    let method = crate::auth::SignInMethod::named(login.provider);
+    let event = audit::auth_identity_linked(user_id, org_id, login.issuer, method);
+    audit::append(c, org_id, &event).await?;
+    Ok(Some(ResolvedUser {
+        user_id,
+        org_id,
+        created: true,
+        linked: true,
+        org_created: false,
+        email_code_on,
+    }))
 }
 
 /// Accept the oldest open invite for `email` to the install's workspace, as `user_id`: their
@@ -560,48 +650,72 @@ async fn accept_invite_link(
     Ok(true)
 }
 
-/// A known identity: bind its org and keep its email claim current. A token without an email
-/// claim (an access token from an issuer that puts it only in the ID token) keeps the stored one:
-/// the console and agent names show it ("Claude Code (dana@acme.example)").
+/// A known identity: bind its org and keep its email claim and provider current. A token without an email claim (an
+/// access token from an issuer that puts it only in the ID token) keeps the stored one: the console and agent names
+/// show it ("Claude Code (dana@acme.example)"). Only the user's first identity changes the user's own email: a linked
+/// one keeps its own address on its identity row.
 async fn known(
     c: &mut sql::PgConnection,
-    (user_id, org_id, stored_email, email_code_on): (Uuid, Uuid, Option<String>, bool),
-    email: Option<&str>,
-    verified: bool,
+    found: Found,
+    login: Login<'_>,
 ) -> Result<ResolvedUser, ApiError> {
+    let Login {
+        email,
+        verified,
+        provider,
+        ..
+    } = login;
+    let user = ResolvedUser {
+        user_id: found.user_id,
+        org_id: found.org_id,
+        created: false,
+        linked: false,
+        org_created: false,
+        email_code_on: found.email_code_on,
+    };
     // Unverified (only reachable where links prove the email): the user signs in as the address
     // a link proved, and an unverified change of address is refused rather than taken.
     if !verified {
-        let same = match (email, stored_email.as_deref()) {
+        let stored = if found.first {
+            found.email.as_deref()
+        } else {
+            found.identity_email.as_deref()
+        };
+        let same = match (email, stored) {
             (Some(claim), Some(stored)) => claim.eq_ignore_ascii_case(stored),
             _ => false,
         };
         if !same {
             return Err(ApiError::email_verification_required());
         }
-        return Ok(ResolvedUser {
-            user_id,
-            org_id,
-            created: false,
-            org_created: false,
-            email_code_on,
-        });
+        return Ok(user);
     }
-    if email.is_some() && stored_email.as_deref() != email {
-        bind_org(c, org_id).await?;
+    let new_email = email.filter(|e| found.identity_email.as_deref() != Some(*e));
+    let new_user_email = email.filter(|e| found.first && found.email.as_deref() != Some(*e));
+    let new_provider = found.provider.as_deref() != Some(provider);
+    if new_email.is_none() && new_user_email.is_none() && !new_provider {
+        return Ok(user);
+    }
+    bind_org(c, found.org_id).await?;
+    if new_user_email.is_some() {
         sql::query("UPDATE users SET email = $1, email_verified = true WHERE id = $2")
             .bind(email)
-            .bind(user_id)
-            .execute(c)
+            .bind(found.user_id)
+            .execute(&mut *c)
             .await?;
     }
-    Ok(ResolvedUser {
-        user_id,
-        org_id,
-        created: false,
-        org_created: false,
-        email_code_on,
-    })
+    sql::query(
+        "UPDATE user_identities SET provider = $3, email = COALESCE($4, email), \
+                email_verified = email_verified OR $4 IS NOT NULL \
+          WHERE issuer = $1 AND subject = $2",
+    )
+    .bind(login.issuer)
+    .bind(login.subject)
+    .bind(provider)
+    .bind(new_email)
+    .execute(&mut *c)
+    .await?;
+    Ok(user)
 }
 
 /// Turn asking for an email code at every sign-in on or off, for the signed-in user's own row

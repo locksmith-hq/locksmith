@@ -1828,6 +1828,7 @@ export async function load(
     : null;
   seed.account.login = me?.login ?? { kind: "", name: "" };
   seed.account.issuer = me?.issuer;
+  seed.account.signInMethods = me?.sign_in_methods ?? [];
   seed.account.displayName = me?.display_name ?? undefined;
   // The API knows a user's name only once it is saved: until then other users see this one by email. Save the name
   // from the sign-in (the one given at sign-up) the first time, once; it can be changed under User settings.

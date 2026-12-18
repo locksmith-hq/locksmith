@@ -491,6 +491,22 @@ test("the sign-in page of a Cognito deployment offers Google and email only", ()
   expect(screen.getByText("Access is invite-only.")).toBeInTheDocument();
 });
 
+test("a Cognito deployment that adds its GitHub bridge offers GitHub and sends it through identity_provider", async () => {
+  const HOST = "https://x.auth.us-east-1.amazoncognito.com";
+  const auth = createAuth({
+    issuer: ISS,
+    clientId: "locksmith-web",
+    redirectUri: "http://localhost:3000/",
+    hostedDomain: HOST,
+    providers: ["github", "google", "email"],
+    navigate: (u) => nav.push(u),
+  });
+  expect(auth.providers).toEqual(["github", "google", "email"]);
+  const url = await roundTrip(auth, "github");
+  expect(url.origin + url.pathname).toBe(`${HOST}/oauth2/authorize`);
+  expect(url.searchParams.get("identity_provider")).toBe("GitHub");
+});
+
 test("a self-hosted install's sign-in page is invite-only, but its links still lead with Create an account", () => {
   vi.stubEnv("VITE_SINGLE_WORKSPACE", "1");
   try {

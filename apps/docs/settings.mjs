@@ -127,7 +127,7 @@ export const settings = [
     group: "compose",
     default: "unset: single sign-on off",
     meaning:
-      "Enterprise image only. Turns single sign-on on: the sign-in service and the server both get it. At least 32 characters; make one with `openssl rand -hex 32`. See [Single sign-on](single-sign-on.md).",
+      "Enterprise image only. Turns single sign-on on: the sign-in service and the server both get it. At least 32 characters; make one with `openssl rand -hex 32`. See [Single sign-on](../sign-in/single-sign-on.md).",
     secret: true,
   },
 

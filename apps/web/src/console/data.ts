@@ -589,10 +589,18 @@ export const account: {
   displayName?: string;
   /** The user asks for a code by email at every sign-in. */
   askEverySignIn?: boolean;
+  /** Every way the user can sign in (`GET /v1/me` `sign_in_methods`): one per provider seen with their verified email. */
+  signInMethods?: { kind: string; name: string; email: string | null; current: boolean }[];
   /** Who is signed in, as the control plane names them (`GET /v1/me`); unset on sample data. */
   userId?: string;
   email?: string;
-} = { login: { kind: "google", name: "Google" } };
+} = {
+  login: { kind: "google", name: "Google" },
+  signInMethods: [
+    { kind: "google", name: "Google", email: "sam@acme.example", current: true },
+    { kind: "github", name: "GitHub", email: "sam@acme.example", current: false },
+  ],
+};
 
 /**
  * How people sign in to the open workspace (`GET /v1/orgs/current/sign-in-rules`). `canSend`: this Locksmith can send

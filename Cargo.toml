@@ -41,3 +41,11 @@ unimplemented = "warn"
 # (observability design, decision 8). Full debug info stays out of the binaries.
 [profile.release]
 debug = "line-tables-only"
+# One codegen unit, whole-program LTO: locksmith-server 53.7 -> 35.5 MiB (2026-12-17), slower release builds only.
+# Never `panic = "abort"`: a panicking handler must end its own request, not the process (rust-binary-size skill).
+lto = true
+codegen-units = 1
+
+# Dependencies build without debug info in dev: smaller, faster builds; our own crates keep it.
+[profile.dev.package."*"]
+debug = false

@@ -101,7 +101,7 @@ export function linkPurpose(hash: string): { title: string; text: string } | und
 }
 
 /**
- * Single sign-on: a work email, then the company's own sign-in page. Opened from "Continue with single sign-on".
+ * Single sign-on: a work email, then the company's own sign-in page. Opened from "Continue with SSO".
  * `onCancel` goes back to the other ways to sign in.
  */
 function SingleSignOn({
@@ -133,7 +133,7 @@ function SingleSignOn({
   return (
     <form className="flex w-full flex-col gap-3 text-left" onSubmit={(e) => void submit(e)} noValidate>
       <Field data-invalid={error ? true : undefined}>
-        <FieldLabel htmlFor="sso-email">Work email</FieldLabel>
+        <FieldLabel htmlFor="sso-email">Organization email</FieldLabel>
         <Input
           id="sso-email"
           type="email"
@@ -249,7 +249,7 @@ export function SignIn({
                 onClick={() => setSso(true)}
               >
                 <Building2 aria-hidden="true" />
-                Continue with single sign-on
+                Continue with SSO
               </Button>
             )}
           </section>

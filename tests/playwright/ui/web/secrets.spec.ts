@@ -86,7 +86,9 @@ test("a secret's value is sealed in the browser: add, new version, still there a
   await page.getByRole("button", { name: "Save secret" }).click();
   expect((await stored).status()).toBe(201);
   await expect(page.getByRole("button", { name }).first()).toBeVisible();
+  // The confirmation stacks in the corner where the row's menu opens: let it go, as a person would, before using the menu.
   await expect(page.getByText(`Saved ${name}`)).toBeVisible();
+  await expect(page.getByText(`Saved ${name}`)).toBeHidden();
   expect(calls.some((c) => /^200 GET \/v1\/projects\/[^/]+\/environments\/[^/]+\/seal-key$/.test(c))).toBe(true);
 
   // A new version, sealed the same way, started from the row's menu.

@@ -12,6 +12,7 @@ import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger 
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { AppearanceToggle } from "../appearance";
 import { ACTION, DOCS, PRODUCTS } from "../content";
+import { path } from "../path";
 
 // Sections of the home page, then the pages of their own. Every link starts at the root so it works from any page.
 const LINKS = [
@@ -53,11 +54,7 @@ export function Nav() {
               // Products opens a menu: every product with a page of its own, then the page that lists them all.
               <DropdownMenu key={href}>
                 <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-current={window.location.pathname.startsWith(href) ? "page" : undefined}
-                  >
+                  <Button variant="ghost" size="sm" aria-current={path().startsWith(href) ? "page" : undefined}>
                     {label}
                     <ChevronDown />
                   </Button>
@@ -75,7 +72,7 @@ export function Nav() {
                     >
                       <a
                         href={`/products/${p.id}/`}
-                        aria-current={window.location.pathname === `/products/${p.id}/` ? "page" : undefined}
+                        aria-current={path() === `/products/${p.id}/` ? "page" : undefined}
                       >
                         <strong>{p.name}</strong>
                         <span>{p.text}</span>
@@ -96,11 +93,7 @@ export function Nav() {
                 <a
                   href={href}
                   aria-current={
-                    href === `/#${here}` && window.location.pathname === "/"
-                      ? "location"
-                      : href === window.location.pathname
-                        ? "page"
-                        : undefined
+                    href === `/#${here}` && path() === "/" ? "location" : href === path() ? "page" : undefined
                   }
                 >
                   {label}

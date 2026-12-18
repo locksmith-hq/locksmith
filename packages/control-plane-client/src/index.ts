@@ -690,12 +690,25 @@ export function diagnosticQuery(filter: DiagnosticLogFilter): Record<string, str
   return out;
 }
 
+/** How a client signed in by the console's session cookie behaves (see `createClient`). */
+export interface CookieSession {
+  /** Called when the API answers 401: the session ended. */
+  onUnauthorized?: () => void;
+}
+
 /**
  * `getToken` supplies the human bearer token (read per request, so a renewed token is used).
  * With a token the dev org header is not sent: the control plane takes the person from the token,
  * and `orgId`, when not empty, is sent as `X-Locksmith-Org` to choose one of their organizations.
+ * `cookie` is the same for a console signed in by its session cookie (same origin only): the browser
+ * sends the cookie, and no token or dev header goes with it.
  */
-export function createClient(orgId: string, baseUrl = "", getToken?: () => string | undefined): Client {
+export function createClient(
+  orgId: string,
+  baseUrl = "",
+  getToken?: () => string | undefined,
+  cookie?: CookieSession,
+): Client {
   // openapi-fetch builds a Request, which needs an absolute URL: use a placeholder origin for a
   // relative base and strip it again, so the app still fetches `/v1/...` on its own origin.
   const origin = "http://relative.invalid";
@@ -706,20 +719,22 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     fetch: async (input) => {
       const r = input as Request; // openapi-fetch always passes a Request
       const body = (await r.text()) || undefined;
-      return globalThis.fetch(baseUrl ? r.url : r.url.slice(origin.length), {
+      const res = await globalThis.fetch(baseUrl ? r.url : r.url.slice(origin.length), {
         method: r.method,
         headers: Object.fromEntries(r.headers),
         body,
         signal: r.signal,
         cache: "no-store",
       });
+      if (cookie && res.status === 401) cookie.onUnauthorized?.();
+      return res;
     },
   });
   c.use({
     onRequest({ request }) {
       // With a token the control plane knows the person; `orgId` then names which of their
       // organizations to act in (it checks the membership), and none means their personal one.
-      if (!getToken?.()) request.headers.set("x-locksmith-dev-org", orgId);
+      if (!cookie && !getToken?.()) request.headers.set("x-locksmith-dev-org", orgId);
       else if (orgId) request.headers.set("x-locksmith-org", orgId);
       return request;
     },

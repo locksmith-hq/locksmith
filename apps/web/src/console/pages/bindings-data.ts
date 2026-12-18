@@ -546,6 +546,35 @@ export function isInternalHost(host: string): boolean {
   return /\.(internal|local|lan|corp|home\.arpa|intranet|private)$/.test(h);
 }
 
+/**
+ * The domain's icon from Google's favicon service, for a public host name only. A private name, an IP address, an AWS
+ * account and a binding with no host are never sent; neither is anything when the install turns favicons off.
+ */
+export function faviconUrl(d: Pick<Domain, "key" | "label">, enabled = true): string | null {
+  const host = d.key.replace(/^\*\./, "").replace(/:\d+$/, "");
+  if (!enabled || d.key !== d.label || !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(host) || isInternalHost(host))
+    return null;
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`;
+}
+
+/** Where a domain's bindings came from, as the page labels them. */
+export const domainSources = (d: Pick<Domain, "bindings">) => [
+  ...new Set(d.bindings.map((b) => sourceLabel(b.source ?? "manual"))),
+];
+
+/** Whether a domain matches the Bindings page's search (its host or a secret's name) and its Type and Source picks. */
+export function domainMatches(
+  d: Domain,
+  q: string,
+  picks: Record<string, readonly string[] | undefined>,
+  secretName: (id: string) => string,
+): boolean {
+  const pick = (k: string, vs: string[]) => !picks[k]?.length || vs.some((v) => picks[k]!.includes(v));
+  if (!pick("type", d.kinds.map(kindLabel)) || !pick("source", domainSources(d))) return false;
+  const hay = [d.label, ...d.bindings.flatMap(secretsOf).map(secretName)].join(" ").toLowerCase();
+  return hay.includes(q.trim().toLowerCase());
+}
+
 /** Bindings grouped by domain, domains by label. */
 export function domainsOf(list: readonly Binding[]): Domain[] {
   const by = new Map<string, Domain>();

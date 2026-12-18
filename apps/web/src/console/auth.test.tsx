@@ -491,6 +491,22 @@ test("the sign-in page of a Cognito deployment offers Google and email only", ()
   expect(screen.getByText("Access is invite-only.")).toBeInTheDocument();
 });
 
+test("a Cognito deployment that adds its GitHub bridge offers GitHub and sends it through identity_provider", async () => {
+  const HOST = "https://x.auth.us-east-1.amazoncognito.com";
+  const auth = createAuth({
+    issuer: ISS,
+    clientId: "locksmith-web",
+    redirectUri: "http://localhost:3000/",
+    hostedDomain: HOST,
+    providers: ["github", "google", "email"],
+    navigate: (u) => nav.push(u),
+  });
+  expect(auth.providers).toEqual(["github", "google", "email"]);
+  const url = await roundTrip(auth, "github");
+  expect(url.origin + url.pathname).toBe(`${HOST}/oauth2/authorize`);
+  expect(url.searchParams.get("identity_provider")).toBe("GitHub");
+});
+
 test("a self-hosted install's sign-in page is invite-only, but its links still lead with Create an account", () => {
   vi.stubEnv("VITE_SINGLE_WORKSPACE", "1");
   try {
@@ -550,13 +566,13 @@ const withSso = (connection: string | null) => {
 
 test("the open build offers no single sign-on", () => {
   render(<SignIn auth={mk()} />);
-  expect(screen.queryByRole("button", { name: "Continue with single sign-on" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Continue with SSO" })).toBeNull();
 });
 
 test("single sign-on asks for a work email and goes to the issuer through the company's connection", async () => {
   render(<SignIn auth={withSso("ws-org_abc-1")} />);
-  fireEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
-  fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "dana@acme.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue with SSO" }));
+  fireEvent.change(screen.getByLabelText("Organization email"), { target: { value: "dana@acme.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await vi.waitFor(() => expect(nav).toHaveLength(1));
   const url = new URL(nav[0]!);
@@ -568,8 +584,8 @@ test("single sign-on asks for a work email and goes to the issuer through the co
 
 test("single sign-on for an address no connection serves says so and stays on the page", async () => {
   render(<SignIn auth={withSso(null)} />);
-  fireEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
-  fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "dana@elsewhere.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue with SSO" }));
+  fireEvent.change(screen.getByLabelText("Organization email"), { target: { value: "dana@elsewhere.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByText(/Single sign-on isn't set up for this address/)).toBeInTheDocument();
   expect(nav).toHaveLength(0);
@@ -589,8 +605,8 @@ test("single sign-on says when Locksmith can't be reached, rather than that it i
   const auth = withSso(null);
   fetchMock.mockImplementation(async () => json({}, 503));
   render(<SignIn auth={auth} />);
-  fireEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
-  fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "dana@acme.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue with SSO" }));
+  fireEvent.change(screen.getByLabelText("Organization email"), { target: { value: "dana@acme.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByText("Locksmith couldn't be reached. Try again.")).toBeInTheDocument();
   expect(nav).toHaveLength(0);

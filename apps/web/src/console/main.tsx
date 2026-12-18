@@ -23,7 +23,7 @@ import "../app.css";
 import "./kit-compat.css";
 import "./console.css";
 import { Loader } from "@locksmith-hq/ui/loader";
-import { createAuth, parseProviders } from "./auth";
+import { createAuth, createCookieAuth, csrfFetch, parseProviders } from "./auth";
 import { refusedSignInPage, SignIn, type InviteInfo } from "./SignIn";
 import { chooseOrg, load, rememberOrg, visibleOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
@@ -50,6 +50,9 @@ const clientId: string | undefined = setting("VITE_OIDC_CLIENT_ID");
 // "1" when the API sits behind CloudFront origin access control on this origin (the dev console on AWS).
 if (import.meta.env.VITE_API_SIGNED_ORIGIN === "1")
   globalThis.fetch = signedOriginFetch(globalThis.fetch.bind(globalThis), "/v1");
+// Every change to this origin's API says it comes from the console (X-Locksmith-CSRF), which the API requires with a
+// session cookie. Outermost, so the signed-origin wrapper signs it too.
+globalThis.fetch = csrfFetch(globalThis.fetch.bind(globalThis), "/v1");
 // One id per tab ties together everything this person does; it goes in `baggage` to our own API only. Trace headers
 // and the id go to this origin's /v1. An API on another origin gets them only in a Sentry build that also sets
 // VITE_SENTRY_TRACE_API=1, once that API's CORS allows `traceparent`, `baggage` and `sentry-trace`: a header it does
@@ -108,19 +111,28 @@ async function open(): Promise<boolean> {
     if (org) await load(createClient(org, base), org);
     return true;
   }
-  const auth = createAuth({
+  const signInSettings = {
     issuer,
     clientId,
     redirectUri: `${location.origin}/`,
     hostedDomain: import.meta.env.VITE_OIDC_HOSTED_DOMAIN,
     // "1" or "0" overrides the issuer's default (Keycloak: on, Cognito: off).
     signUp: setting("VITE_OIDC_SIGNUP") ? setting("VITE_OIDC_SIGNUP") === "1" : undefined,
-    // The API's audience, requested as the access token's `aud` (Cognito sets none otherwise).
-    resource: setting("VITE_OIDC_RESOURCE") || undefined,
     apiBase: base,
     providers: parseProviders(setting("VITE_OIDC_PROVIDERS")),
     singleSignOn: hasSingleSignOn,
-  });
+  };
+  // "1": the API signs the person in and keeps the tokens; the browser holds only its HttpOnly session cookie, so a
+  // reload stays signed in (locksmith#1189). Only with the API on this origin: its CORS allows no credentials.
+  const cookieSession =
+    setting("VITE_OIDC_COOKIE_SESSION") === "1" && new URL(base || "/", location.origin).origin === location.origin;
+  const auth = cookieSession
+    ? createCookieAuth(signInSettings)
+    : createAuth({
+        ...signInSettings,
+        // The API's audience, requested as the access token's `aud` (Cognito sets none otherwise).
+        resource: setting("VITE_OIDC_RESOURCE") || undefined,
+      });
   // An invite link's page names the address it is for and hands it to the issuer's page (no sign-in needed to ask).
   const inviteToken = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
   const invited = inviteToken ? previewInvite(base, inviteToken) : Promise.resolve(undefined);
@@ -157,7 +169,10 @@ async function open(): Promise<boolean> {
   // A session that ends later (expiry, Sign out) goes back to the sign-in page.
   auth.subscribe((n) => n.status === "signed-out" && page(n.notice));
   const token = () => auth.token();
-  const personal = createClient("", base, token);
+  // Signed in by the session cookie: a 401 means it ended, and the person goes back to the sign-in page.
+  const cookie = auth.cookie ? { onUnauthorized: () => auth.ended?.() } : undefined;
+  const client = (orgId: string) => createClient(orgId, base, token, cookie);
+  const personal = client("");
   // An invite link is #/invite/<token>. The token is spent here and leaves the address bar either way.
   const invite = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
   if (invite) {
@@ -239,7 +254,7 @@ async function open(): Promise<boolean> {
   const chosen = chooseOrg(mine);
   // The workspace's sign-in rules: a code by email first when it (or the user) asks for one, and a page saying how to
   // sign in when it does not accept this sign-in's method.
-  const gate = chosen && !chosen.personal ? createClient(chosen.id, base, token) : personal;
+  const gate = chosen && !chosen.personal ? client(chosen.id) : personal;
   for (;;) {
     try {
       await gate.send("GET", "/v1/orgs/current");
@@ -276,7 +291,7 @@ async function open(): Promise<boolean> {
           orgs={mine}
           initialOrg={chosen?.id}
           approve={(orgId, isPersonal, r) =>
-            (isPersonal ? personal : createClient(orgId, base, token)).send<{ redirect_to: string; granted: number }>(
+            (isPersonal ? personal : client(orgId)).send<{ redirect_to: string; granted: number }>(
               "POST",
               "/v1/oauth/authorize",
               {
@@ -296,7 +311,7 @@ async function open(): Promise<boolean> {
     return false;
   }
   // The personal organization needs no header; another one is named on every request.
-  const api = chosen && !chosen.personal ? createClient(chosen.id, base, token) : personal;
+  const api = chosen && !chosen.personal ? client(chosen.id) : personal;
   try {
     await load(
       api,

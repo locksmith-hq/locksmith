@@ -41,6 +41,6 @@ RUN --mount=type=secret,id=extra_ca,required=false \
 
 FROM ${KEYCLOAK_IMAGE}
 COPY --from=theme /src/apps/keycloak-theme/dist_keycloak/locksmith-keycloak-theme.jar /opt/keycloak/providers/
-# scripts/e2e-web.sh labels the image with a hash of its inputs and rebuilds it only when they change.
+# scripts/e2e-dev.sh labels the image with a hash of its inputs and rebuilds it only when they change.
 ARG INPUTS_HASH=""
 LABEL dev.locksmith.inputs="${INPUTS_HASH}"

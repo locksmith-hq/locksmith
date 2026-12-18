@@ -864,6 +864,17 @@ export const remote = {
         );
       throw e;
     }
+    // The ledger names secrets from this list (refName), so a new one joins it at once, not at the next sign-in.
+    seed.secrets.unshift({
+      id: s.id,
+      project,
+      env,
+      name,
+      version: 1,
+      updated: Math.floor(Date.now() / 1000),
+      lastUsed: null,
+      grants: [],
+    });
     return s.id;
   },
   /** The next version of a secret, sealed in this browser the same way. Returns its number. */
@@ -1817,6 +1828,7 @@ export async function load(
     : null;
   seed.account.login = me?.login ?? { kind: "", name: "" };
   seed.account.issuer = me?.issuer;
+  seed.account.signInMethods = me?.sign_in_methods ?? [];
   seed.account.displayName = me?.display_name ?? undefined;
   // The API knows a user's name only once it is saved: until then other users see this one by email. Save the name
   // from the sign-in (the one given at sign-up) the first time, once; it can be changed under User settings.

@@ -211,7 +211,8 @@ The documentation is at **[docs.withlocksmith.com](https://docs.withlocksmith.co
 - Get started: [introduction](apps/docs/content/get-started/introduction.md), [concepts](apps/docs/content/get-started/concepts.md), [cloud and self-hosted](apps/docs/content/get-started/cloud-and-self-hosted.md)
 - Secrets: [add and edit](apps/docs/content/secrets/add-and-edit-secrets.md), [projects and environments](apps/docs/content/secrets/projects-and-environments.md), [run with secrets](apps/docs/content/secrets/run-with-secrets.md), [share links](apps/docs/content/secrets/share-links.md)
 - Agent gateway: [how it works](apps/docs/content/agent-gateway/how-it-works.md), [HTTP relay](apps/docs/content/agent-gateway/http-relay.md), [Git, databases and AWS](apps/docs/content/agent-gateway/git-databases-and-aws.md), [sessions](apps/docs/content/agent-gateway/sessions.md), [agent policy](apps/docs/content/agent-gateway/agent-policy.md), [audit log](apps/docs/content/agent-gateway/audit-log.md)
-- Security: [security model](apps/docs/content/security/security-model.md), [post-quantum](apps/docs/content/security/post-quantum.md), [sign-in codes](apps/docs/content/security/sign-in-codes.md)
+- Security: [security model](apps/docs/content/security/security-model.md), [post-quantum](apps/docs/content/security/post-quantum.md)
+- Sign-in: [ways to sign in](apps/docs/content/sign-in/providers.md), [account linking](apps/docs/content/sign-in/account-linking.md), [single sign-on](apps/docs/content/sign-in/single-sign-on.md), [two-factor authentication](apps/docs/content/sign-in/two-factor-authentication.md)
 - Reference: [smith commands](apps/docs/content/reference/cli.md), [integrations](apps/docs/content/reference/integrations.md), [releases](apps/docs/content/reference/releases.md), [licensing](apps/docs/content/reference/licensing.md)
 
 ## Security

@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 pub use ls_redis::Unavailable;
 pub use memory::MemorySessions;
-pub use redis_backend::RedisSessions;
+pub use redis_backend::{CodeRules, CodeTry, CodeWait, RedisSessions};
 
 /// A session ends after this long without a request. Proposed in the design; still open for the
 /// owner.

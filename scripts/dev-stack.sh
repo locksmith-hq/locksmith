@@ -85,10 +85,13 @@ for v in $REQUIRE_ENV; do [ -n "${!v:-}" ] || missing+=("$v"); done
 
 API_PROXY="${API_PROXY:-http://127.0.0.1:8080}"
 
-# The console's build settings, unless an env file set them: the dev seal key the local core signs with, the
-# Keycloak issuer when dev auth is off, and the gateway's address when the preset runs one.
+# The console's build settings, unless an env file set them: the dev seal key the local core signs with (only when
+# this stack runs that core; against a remote API the console must not pin it), the Keycloak issuer when dev auth is
+# off, and the gateway's address when the preset runs one.
 if [ "$WEB" = 1 ]; then
-  export VITE_SEAL_VERIFYING_KEY="${VITE_SEAL_VERIFYING_KEY:-$(cat tests/playwright/stacks/dev-seal-verifying-key.b64)}"
+  if [ "$INFRA" != none ]; then
+    export VITE_SEAL_VERIFYING_KEY="${VITE_SEAL_VERIFYING_KEY:-$(cat tests/playwright/stacks/dev-seal-verifying-key.b64)}"
+  fi
   if [ "$AUTH" = 1 ]; then
     export VITE_OIDC_ISSUER="${VITE_OIDC_ISSUER:-$LOCKSMITH_OIDC_ISSUER}" VITE_OIDC_CLIENT_ID="${VITE_OIDC_CLIENT_ID:-locksmith-web}"
   fi

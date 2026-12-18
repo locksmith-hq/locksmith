@@ -3,6 +3,10 @@
 # Build context: the repository root.   docker build -f infra/docker/locksmith.Dockerfile -t locksmith .
 # Run:   docker run -e DATABASE_URL=... -e DATABASE_OWNER_URL=... -v locksmith-data:/data -p 8080:8080 locksmith
 # Keys are made on first start in /data (design doc self-host-docker.md, SH-1). Keep that volume and back it up.
+# It also needs Valkey (or Redis) on its own loopback, 127.0.0.1:6379, for sessions and agents' short-lived credentials:
+# run one in the same network namespace (`docker run --network container:<valkey>`, as scripts/image-smoke.sh does),
+# or set LOCKSMITH_REDIS_URL and LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL to a rediss:// store. The compose bundle and
+# the Helm chart do this for you. Without a store the server starts, but sign-in fails.
 
 ARG RUST_VERSION=1.100.0
 ARG NODE_VERSION=24

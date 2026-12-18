@@ -5245,6 +5245,13 @@
             "$ref": "#/components/schemas/LoginMethod",
             "description": "How the user signed in for this request's token."
           },
+          "sign_in_methods": {
+            "description": "Every way the user can sign in, oldest first: one per provider their verified email was seen with.",
+            "items": {
+              "$ref": "#/components/schemas/SignInWay"
+            },
+            "type": "array"
+          },
           "time_zone": {
             "description": "The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails\nshow times in it. Null until a console saves one, and emails then show GMT.",
             "type": [
@@ -5264,6 +5271,7 @@
           "display_name",
           "avatar",
           "login",
+          "sign_in_methods",
           "time_zone",
           "ask_every_sign_in",
           "issuer",
@@ -10490,6 +10498,40 @@
           }
         ],
         "description": "A workspace's sign-in rules, with what this Locksmith can do."
+      },
+      "SignInWay": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LoginMethod",
+            "description": "How it signs in, as [`LoginMethod`] names it. `unknown` with the name \"Sign-in service\" until an identity\nthat was there before this list existed signs in again."
+          },
+          {
+            "properties": {
+              "added_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "current": {
+                "description": "It is the one this request's token comes from.",
+                "type": "boolean"
+              },
+              "email": {
+                "description": "The address its provider gave.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "email",
+              "current",
+              "added_at"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "One way the user can sign in: an identity of theirs at the issuer (`user_identities`)."
       },
       "SlackChannel": {
         "description": "Slack is not available yet, so it is only ever `configured: false`.",
@@ -17026,19 +17068,10 @@
         ],
         "responses": {
           "302": {
-            "description": "Signed in: the session cookie is set"
-          },
-          "400": {
-            "description": "The sign-in expired, was used, or the issuer refused it"
-          },
-          "401": {
-            "description": "The issuer refused the code or the person"
+            "description": "Signed in: to the return path, with the session cookie set. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"
           },
           "404": {
             "description": "Cookie sign-in is not configured"
-          },
-          "503": {
-            "description": "The issuer or the session store is unavailable"
           }
         },
         "summary": "Finish a cookie sign-in",

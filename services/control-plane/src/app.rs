@@ -203,6 +203,7 @@ pub struct AppState {
     flags: Arc<dyn ls_flags::FlagReader>,
     checkpoint_key: Option<Arc<crate::checkpoint::CheckpointPublicKey>>,
     console_sessions: Option<Arc<crate::console_sessions::web::ConsoleSessions>>,
+    code_store: Option<Arc<crate::console_sessions::RedisSessions>>,
 }
 
 impl AppState {
@@ -239,6 +240,7 @@ impl AppState {
             flags: Arc::new(ls_flags::Flags::code_defaults()),
             checkpoint_key: None,
             console_sessions: None,
+            code_store: None,
         }
     }
 
@@ -505,6 +507,18 @@ impl AppState {
     /// The console's cookie sessions, if configured.
     pub fn console_sessions(&self) -> Option<&crate::console_sessions::web::ConsoleSessions> {
         self.console_sessions.as_deref()
+    }
+
+    /// Keep 2FA codes, and the sends their limits count, in the shared session store instead of
+    /// Postgres ([`crate::second_step`]).
+    pub fn with_code_store(mut self, store: Arc<crate::console_sessions::RedisSessions>) -> Self {
+        self.code_store = Some(store);
+        self
+    }
+
+    /// The shared store 2FA codes are kept in, if any.
+    pub fn code_store(&self) -> Option<&crate::console_sessions::RedisSessions> {
+        self.code_store.as_deref()
     }
 
     /// The agent sign-in's addresses, if configured.

@@ -93,6 +93,14 @@ pub async fn serve(
     .await
 }
 
+/// The install's Valkey, on the server's own loopback (the compose bundle and the Helm chart run it next to the API and
+/// the gateway, sharing their network). Short-lived state (console sessions, sign-in state, 2FA codes, agents'
+/// short-lived credentials) lives there, never in a process's memory, so a restart or an upgrade keeps every session
+/// and agent credential. Set `LOCKSMITH_REDIS_URL` / `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL` to use another store.
+/// Each URL gets this default only when its sealing key resolves (made on first start in the data dir, or set): with
+/// no data dir and no key, as in local development, the process keeps them in memory as before.
+pub const VALKEY_URL: &str = "redis://127.0.0.1:6379";
+
 /// The defaults of a self-hosted install, under whatever the environment sets: one workspace (decision SH-5).
 /// `serve all` also points its gateway at the API next to it, serving every workspace by the agent's token.
 fn with_defaults(lookup: Lookup) -> Lookup {
@@ -100,6 +108,12 @@ fn with_defaults(lookup: Lookup) -> Lookup {
         lookup(k).or_else(|| match k {
             ls_control_plane::install::ENV_INSTALL => Some("single".to_owned()),
             ls_gateway::config::ENV_ORG_MODE => Some("token".to_owned()),
+            ls_control_plane::config::ENV_REDIS_URL => {
+                valkey_if(lookup(ls_control_plane::config::ENV_REDIS_KEY))
+            }
+            ls_gateway::short_lived_redis::ENV_URL => {
+                valkey_if(lookup(ls_gateway::short_lived_redis::ENV_KEY))
+            }
             ls_gateway::config::ENV_CONTROL_PLANE_URL => {
                 let bind = lookup(ls_control_plane::config::ENV_BIND)
                     .unwrap_or_else(|| "127.0.0.1:8080".to_owned());
@@ -116,8 +130,20 @@ fn with_defaults(lookup: Lookup) -> Lookup {
 /// gets this default.
 pub fn gateway_defaults(lookup: Lookup) -> Lookup {
     Arc::new(move |k: &str| {
-        lookup(k).or_else(|| (k == ls_gateway::config::ENV_INSTALL).then(|| "single".to_owned()))
+        lookup(k).or_else(|| match k {
+            ls_gateway::config::ENV_INSTALL => Some("single".to_owned()),
+            ls_gateway::short_lived_redis::ENV_URL => {
+                valkey_if(lookup(ls_gateway::short_lived_redis::ENV_KEY))
+            }
+            _ => None,
+        })
     })
+}
+
+/// [`VALKEY_URL`] when the store's sealing key is there, so a URL is never defaulted without the key it needs.
+fn valkey_if(key: Option<String>) -> Option<String> {
+    key.filter(|k| !k.trim().is_empty())
+        .map(|_| VALKEY_URL.to_owned())
 }
 
 /// One companion that ends when either ends.
@@ -157,6 +183,49 @@ mod tests {
         assert_eq!(
             with_defaults(bound)(ls_gateway::config::ENV_CONTROL_PLANE_URL).as_deref(),
             Some("http://127.0.0.1:9000")
+        );
+    }
+
+    #[test]
+    fn short_lived_state_goes_to_the_install_valkey_unless_told_otherwise() {
+        let keys: Lookup = Arc::new(|k: &str| {
+            [
+                ls_control_plane::config::ENV_REDIS_KEY,
+                ls_gateway::short_lived_redis::ENV_KEY,
+            ]
+            .contains(&k)
+            .then(|| "a-key-made-on-first-start".to_owned())
+        });
+        let api = with_defaults(keys.clone());
+        assert_eq!(
+            api(ls_control_plane::config::ENV_REDIS_URL).as_deref(),
+            Some(VALKEY_URL)
+        );
+        assert_eq!(
+            api(ls_gateway::short_lived_redis::ENV_URL).as_deref(),
+            Some(VALKEY_URL)
+        );
+        assert_eq!(
+            gateway_defaults(keys)(ls_gateway::short_lived_redis::ENV_URL).as_deref(),
+            Some(VALKEY_URL)
+        );
+        // No data dir and no key (local development): no URL, so the start does not fail asking for a key.
+        let none: Lookup = Arc::new(|_: &str| None);
+        assert_eq!(
+            with_defaults(none.clone())(ls_control_plane::config::ENV_REDIS_URL),
+            None
+        );
+        assert_eq!(
+            gateway_defaults(none)(ls_gateway::short_lived_redis::ENV_URL),
+            None
+        );
+        let own: Lookup = Arc::new(|k: &str| {
+            (k == ls_control_plane::config::ENV_REDIS_URL)
+                .then(|| "rediss://store.example:6379".to_owned())
+        });
+        assert_eq!(
+            with_defaults(own)(ls_control_plane::config::ENV_REDIS_URL).as_deref(),
+            Some("rediss://store.example:6379")
         );
     }
 

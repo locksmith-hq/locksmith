@@ -4,11 +4,17 @@
 mod common;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration as StdDuration;
 
 use axum::http::StatusCode;
 use common::people::World;
+use ls_control_plane::console_sessions::RedisSessions;
 use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use secrecy::SecretString;
 use serde_json::{Value, json};
+use testcontainers::core::{IntoContainerPort, WaitFor};
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 use uuid::Uuid;
 
 /// A mailer that keeps what it was given.
@@ -51,6 +57,78 @@ async fn world() -> (World, Arc<Outbox>) {
     let mailer: Arc<dyn Mailer> = outbox.clone();
     let w = World::start_with(move |s| s.with_mailer(mailer)).await;
     (w, outbox)
+}
+
+/// A valkey:8 for the shared store (testcontainers, needs Docker).
+struct Valkey {
+    _container: ContainerAsync<GenericImage>,
+    url: String,
+    mode: ls_redis::Mode,
+}
+
+impl Valkey {
+    /// `Mode::Cluster`: a one-node cluster, as ElastiCache Serverless looks to a client.
+    async fn start(mode: ls_redis::Mode) -> Self {
+        let cluster = if mode == ls_redis::Mode::Cluster {
+            "yes"
+        } else {
+            "no"
+        };
+        let container = GenericImage::new("valkey/valkey", "8-alpine")
+            .with_exposed_port(6379.tcp())
+            .with_wait_for(WaitFor::message_on_stdout("Ready to accept connections"))
+            .with_cmd(["valkey-server", "--cluster-enabled", cluster])
+            .with_startup_timeout(StdDuration::from_secs(120))
+            .start()
+            .await
+            .expect("start valkey:8 (is Docker running?)");
+        let port = container.get_host_port_ipv4(6379.tcp()).await.unwrap();
+        let url = format!("redis://127.0.0.1:{port}");
+        if mode == ls_redis::Mode::Cluster {
+            let plain =
+                ls_redis::Store::new("test", &url, None, ls_redis::Mode::Plain, None).unwrap();
+            ls_redis::form_test_cluster(&plain, "localhost", port)
+                .await
+                .expect("form a one-node cluster");
+        }
+        Self {
+            _container: container,
+            url,
+            mode,
+        }
+    }
+
+    async fn flush(&self) {
+        let store = ls_redis::Store::new("test", &self.url, None, self.mode, None).unwrap();
+        let (_, mut c) = store.connection().await.unwrap();
+        let _: () = ls_redis::redis::cmd("FLUSHALL")
+            .query_async(&mut c)
+            .await
+            .unwrap();
+    }
+}
+
+/// [`world`] with codes kept in the shared store (cookie sign-in's) instead of Postgres.
+async fn shared_world() -> (World, Arc<Outbox>, Valkey) {
+    shared_world_in(ls_redis::Mode::Plain).await
+}
+
+async fn shared_world_in(mode: ls_redis::Mode) -> (World, Arc<Outbox>, Valkey) {
+    let valkey = Valkey::start(mode).await;
+    let store = Arc::new(
+        RedisSessions::new(
+            &valkey.url,
+            None,
+            mode,
+            None,
+            &SecretString::from("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
+        )
+        .unwrap(),
+    );
+    let outbox = Arc::new(Outbox::default());
+    let mailer: Arc<dyn Mailer> = outbox.clone();
+    let w = World::start_with(move |s| s.with_mailer(mailer).with_code_store(store)).await;
+    (w, outbox, valkey)
 }
 
 fn sid(n: u32) -> Value {
@@ -98,6 +176,16 @@ async fn prove(w: &World, outbox: &Outbox, subject: &str, n: u32) {
 #[tokio::test]
 async fn a_code_is_emailed_and_proves_one_sign_in() {
     let (w, outbox) = world().await;
+    emailed_and_proves_one_sign_in(&w, &outbox, false).await;
+}
+
+#[tokio::test]
+async fn a_code_is_emailed_and_proves_one_sign_in_from_the_shared_store() {
+    let (w, outbox, _valkey) = shared_world().await;
+    emailed_and_proves_one_sign_in(&w, &outbox, true).await;
+}
+
+async fn emailed_and_proves_one_sign_in(w: &World, outbox: &Outbox, shared: bool) {
     let alice = w.person("alice").await;
 
     let r = w
@@ -174,11 +262,11 @@ async fn a_code_is_emailed_and_proves_one_sign_in() {
         "another sign-in is not proven"
     );
 
-    // Stored as a hash, recorded without the code.
+    // Stored as a hash (in the shared store: sealed, and nothing in Postgres), recorded without the code.
     assert_eq!(
         w.count("email_codes", alice.org, "code_hash LIKE '$argon2id$%'")
             .await,
-        2
+        if shared { 0 } else { 2 }
     );
     let mut c = w.pg.admin().await;
     let kinds: Vec<String> = ls_control_plane::db::sql::query_scalar(
@@ -201,6 +289,24 @@ async fn a_code_is_emailed_and_proves_one_sign_in() {
 #[tokio::test]
 async fn five_wrong_tries_use_a_code_up() {
     let (w, outbox) = world().await;
+    wrong_tries_use_a_code_up(&w, &outbox).await;
+}
+
+#[tokio::test]
+async fn a_cluster_store_emails_and_spends_codes_too() {
+    let (w, outbox, _valkey) = shared_world_in(ls_redis::Mode::Cluster).await;
+    emailed_and_proves_one_sign_in(&w, &outbox, true).await;
+    let (w, outbox, _valkey) = shared_world_in(ls_redis::Mode::Cluster).await;
+    wrong_tries_use_a_code_up(&w, &outbox).await;
+}
+
+#[tokio::test]
+async fn five_wrong_tries_use_a_code_up_in_the_shared_store() {
+    let (w, outbox, _valkey) = shared_world().await;
+    wrong_tries_use_a_code_up(&w, &outbox).await;
+}
+
+async fn wrong_tries_use_a_code_up(w: &World, outbox: &Outbox) {
     w.person("alice").await;
     w.as_with("alice", sid(1))
         .post("/v1/me/sign-in-code", json!({}))
@@ -781,6 +887,106 @@ async fn admins_tighten_the_sign_in_rules_and_only_owners_loosen_them() {
             "/v1/orgs/current/sign-in-rules",
             json!({ "allow_password": true, "allow_google": true, "allow_github": true, "require_email_code": false }),
         )
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_shared_store_caps_codes_at_five_an_hour_across_sign_ins() {
+    let (w, outbox, _valkey) = shared_world().await;
+    w.person("alice").await;
+    // The resend wait is per sign-in, the hourly cap per user.
+    for n in 1..=5 {
+        w.as_with("alice", sid(n))
+            .post("/v1/me/sign-in-code", json!({}))
+            .await
+            .expect(StatusCode::OK);
+    }
+    assert_eq!(outbox.sent().len(), 5);
+    let r = w
+        .as_with("alice", sid(6))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::TOO_MANY_REQUESTS);
+    assert!(r.body["detail"].as_str().unwrap().contains("Wait"));
+    let r = w
+        .as_with("alice", sid(6))
+        .get("/v1/me/sign-in-code")
+        .await
+        .expect(StatusCode::OK);
+    // The next send is an hour after the oldest of the five.
+    let after = time::OffsetDateTime::parse(
+        r.body["send_after"].as_str().expect("a wait"),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    let wait = after - time::OffsetDateTime::now_utc();
+    assert!(
+        wait > time::Duration::minutes(59) && wait <= time::Duration::hours(1),
+        "{wait}"
+    );
+    assert_eq!(outbox.sent().len(), 5);
+}
+
+#[tokio::test]
+async fn parallel_guesses_share_the_five_tries_in_the_shared_store() {
+    let (w, outbox, _valkey) = shared_world().await;
+    w.person("alice").await;
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let code = outbox.last_code();
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let guesses = (0..12).map(|_| {
+        w.as_with("alice", sid(1))
+            .post("/v1/me/sign-in-code/verify", json!({ "code": wrong }))
+    });
+    for r in futures_util::future::join_all(guesses).await {
+        r.expect(StatusCode::BAD_REQUEST);
+    }
+    // Twelve guesses at once took the five tries and no more: the right code no longer works.
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("no longer works")
+    );
+}
+
+#[tokio::test]
+async fn a_flushed_shared_store_never_proves_a_sign_in() {
+    let (w, outbox, valkey) = shared_world().await;
+    w.person("alice").await;
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let code = outbox.last_code();
+    // Evicted or flushed: the code is gone, and the person asks for a new one.
+    valkey.flush().await;
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    let r = w
+        .as_with("alice", sid(1))
+        .get("/v1/me/sign-in-code")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["proven"], json!(false));
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let code = outbox.last_code();
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
         .await
         .expect(StatusCode::OK);
 }

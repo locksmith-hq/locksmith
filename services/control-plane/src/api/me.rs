@@ -66,6 +66,23 @@ impl From<&LoginProvider> for LoginMethod {
     }
 }
 
+/// One way the user can sign in: an identity of theirs at the issuer (`user_identities`).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SignInWay {
+    /// How it signs in, as [`LoginMethod`] names it. `unknown` with the name "Sign-in service" until an identity
+    /// that was there before this list existed signs in again.
+    #[serde(flatten)]
+    pub method: LoginMethod,
+    /// The address its provider gave.
+    #[schema(required = true)]
+    pub email: Option<String>,
+    /// It is the one this request's token comes from.
+    pub current: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub added_at: OffsetDateTime,
+}
+
 /// The signed-in user's profile.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Me {
@@ -84,6 +101,8 @@ pub struct Me {
     pub avatar: Option<String>,
     /// How the user signed in for this request's token.
     pub login: LoginMethod,
+    /// Every way the user can sign in, oldest first: one per provider their verified email was seen with.
+    pub sign_in_methods: Vec<SignInWay>,
     /// The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails
     /// show times in it. Null until a console saves one, and emails then show GMT.
     #[schema(required = true)]
@@ -205,6 +224,44 @@ async fn profile_row(
     ))
 }
 
+/// The user's identities, oldest first, the one signed in as `(issuer, subject)` marked current. Read in the
+/// transaction bound to the user's personal workspace, which tenants them.
+async fn sign_in_ways(
+    c: &mut PgConnection,
+    user_id: Uuid,
+    issuer: &str,
+    subject: &str,
+) -> Result<Vec<SignInWay>, ApiError> {
+    let rows = sql::query(
+        "SELECT provider, email, issuer = $2 AND subject = $3 AS current, created_at FROM user_identities \
+         WHERE user_id = $1 ORDER BY created_at, id",
+    )
+    .bind(user_id)
+    .bind(issuer)
+    .bind(subject)
+    .fetch_all(c)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            let provider: Option<String> = r.try_get("provider")?;
+            let method = match provider.as_deref() {
+                None => LoginMethod {
+                    kind: "unknown".to_owned(),
+                    name: "Sign-in service".to_owned(),
+                },
+                Some("password") => LoginMethod::from(&LoginProvider::Password),
+                Some(p) => LoginMethod::from(&LoginProvider::Federated(p.to_owned())),
+            };
+            Ok(SignInWay {
+                method,
+                email: r.try_get("email")?,
+                current: r.try_get("current")?,
+                added_at: utc(r, "created_at")?,
+            })
+        })
+        .collect()
+}
+
 /// What one transaction does to the row before it is read back.
 enum Change {
     None,
@@ -225,7 +282,11 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         email_code_on,
         ..
     } = s;
-    let (public_id, email, email_verified, display_name, avatar, time_zone, created_at) = state
+    let (issuer_now, subject_now) = (issuer.clone(), subject.clone());
+    let (
+        (public_id, email, email_verified, display_name, avatar, time_zone, created_at),
+        sign_in_methods,
+    ) = state
         .db()
         .with_login(&issuer, &subject, None, move |c| {
             Box::pin(async move {
@@ -260,7 +321,9 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
                             .await?;
                     }
                 }
-                profile_row(c, user_id).await
+                let row = profile_row(c, user_id).await?;
+                let ways = sign_in_ways(c, user_id, &issuer_now, &subject_now).await?;
+                Ok::<_, ApiError>((row, ways))
             })
         })
         .await?;
@@ -272,6 +335,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         avatar,
         time_zone,
         login: LoginMethod::from(&login_provider),
+        sign_in_methods,
         ask_every_sign_in: email_code_on,
         issuer,
         created_at,

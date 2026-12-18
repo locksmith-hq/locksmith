@@ -13,6 +13,7 @@
     "format:check": "oxfmt --check -c ../../.oxfmtrc.json ."
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@playwright/test": "^1.63.0",
     "@types/node": "^22.20.5",
     "typescript": "^5.7.0"

@@ -548,6 +548,27 @@ function Account({
         <p className="text-muted-foreground">How you prove it's you when you sign in, in every workspace.</p>
         <div style={{ marginTop: 16 }}>
           <SettingRow
+            title="Sign-in methods"
+            about="Every way you have signed in with your verified email opens this same account. We email you when a new one is added."
+          >
+            <ul className="flex flex-col gap-1.5" data-testid="sign-in-methods">
+              {(seed.account.signInMethods ?? []).map((m, i) => (
+                <li key={i} className="flex items-center gap-2 text-[13px] [&_svg]:size-4">
+                  {LOGIN_ICON[m.kind] ?? <Icon name="shield" />}
+                  <span>{m.name}</span>
+                  {m.current && (
+                    <span
+                      className="size-[7px] shrink-0 rounded-full bg-(--live)"
+                      role="img"
+                      aria-label="This sign-in"
+                      title="This sign-in"
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+          </SettingRow>
+          <SettingRow
             title="Two-factor authentication (2FA)"
             about="After you sign in, enter a 6-digit code sent to your email. A workspace can also require it for everyone."
           >
@@ -3247,6 +3268,13 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   const [open, setOpen] = useState<string | null>(null);
   // What the row's menu asked the open detail to start with; `n` remounts it when the same row is picked again.
   const [start, setStart] = useState<{ step?: DetailStep; n: number }>({ n: 0 });
+  // What the name field holds, so the form can say what the secret will be called before it is saved.
+  const [typedName, setTypedName] = useState("");
+  // A menu's step opens the row once: cleared after it mounts, so a row that a search hides and shows again opens closed
+  // and does not take the focus from the search box.
+  useEffect(() => {
+    if (start.step) setStart((x) => ({ n: x.n }));
+  }, [start.step]);
   const [importing, setImporting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -3370,10 +3398,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     if (saving) return;
     const form = e.currentTarget;
     const data = new FormData(form);
-    const name = String(data.get("name"))
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9_]/g, "_");
+    const name = secretKey(String(data.get("name")));
     // The value is read once, sent once, and the field is cleared now: the console never keeps what was typed.
     // The name stays, so a failed save only needs the value pasted again.
     const field = form.elements.namedItem("value") as HTMLInputElement;
@@ -3431,6 +3456,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                 key={v}
                 size="sm"
                 value={v}
+                aria-label={`${v}, ${plural(db.secrets.filter((s) => s.project === id && s.env === v).length, "secret")}`}
                 onClick={() => {
                   location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
                   setOpen(null);
@@ -3466,6 +3492,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           type="button"
           onClick={() => {
             setAdding(true);
+            setTypedName("");
             warmSeal(id, env);
           }}
           disabled={adding || !canEdit || prodLocked}
@@ -3546,6 +3573,8 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                   placeholder="STRIPE_SECRET_KEY"
                   autoComplete="off"
                   spellCheck={false}
+                  aria-describedby="new-secret-name"
+                  onChange={(e) => setTypedName(e.target.value)}
                 />
               </Label>
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
@@ -3573,6 +3602,11 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                 Cancel
               </Button>
             </div>
+            <p id="new-secret-name" className="hint empty:hidden" aria-live="polite">
+              {typedName.trim() && secretKey(typedName) !== typedName.trim()
+                ? `It will be called ${secretKey(typedName)}.`
+                : ""}
+            </p>
             <p className="hint">
               The value is encrypted in this browser before it is sent. After you save it, nobody can read it back here:
               not you, not an agent. It can only be replaced by a new version.
@@ -3694,6 +3728,13 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
 }
 
 type DetailStep = "rotate";
+
+/** A secret's name as it is saved: upper case, with anything but letters, digits and `_` turned into `_`. */
+const secretKey = (typed: string) =>
+  typed
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]/g, "_");
 
 /** A secret's row, opened: its versions, a new version, and delete. Never a value: nobody can read one back here. */
 function SecretDetail({
@@ -3846,7 +3887,9 @@ function SecretDetail({
           >
             <span className="mono w-10 font-semibold">v{v.version}</span>
             {i === 0 ? <Badge variant="secondary">Current</Badge> : null}
-            <span className="ml-auto text-muted-foreground">{v.at === null ? "Earlier" : `Saved ${ago(v.at)}`}</span>
+            <span className="ml-auto text-muted-foreground">
+              {v.at !== null ? `Saved ${ago(v.at)}` : isLive() ? "" : "Earlier"}
+            </span>
           </li>
         ))}
         {shown.length > 5 && (

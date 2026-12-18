@@ -372,6 +372,14 @@ impl SignInMethod {
         }
     }
 
+    /// The method a stored provider name stands for (`user_identities.provider`: `password` or a provider's name).
+    pub fn named(provider: &str) -> Self {
+        match provider {
+            "password" => Self::Password,
+            p => Self::of(&human::LoginProvider::Federated(p.to_owned())),
+        }
+    }
+
     /// Whether `rules` let this method in.
     pub fn allowed_by(self, rules: &users::SignInRules) -> bool {
         match self {

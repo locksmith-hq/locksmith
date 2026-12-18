@@ -9,8 +9,10 @@ use std::sync::{Arc, Mutex};
 use axum::http::{Method, StatusCode};
 use base64::Engine as _;
 use common::people::{Reply, World};
+use ls_control_plane::app::AppState;
 use ls_control_plane::console_sessions::MemorySessions;
 use ls_control_plane::console_sessions::web::{ClientConfig, ConsoleSessions};
+use ls_control_plane::install::SingleWorkspace;
 use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
 use serde_json::json;
 use sha2::Digest as _;
@@ -52,6 +54,10 @@ impl Mailer for Outbox {
 }
 
 async fn setup() -> Setup {
+    setup_with(|s| s).await
+}
+
+async fn setup_with(extra: impl FnOnce(AppState) -> AppState) -> Setup {
     let idp = MockServer::start().await;
     let token_url = format!("{}/token", idp.uri());
     let revoke_url = format!("{}/revoke", idp.uri());
@@ -71,7 +77,7 @@ async fn setup() -> Setup {
             CONSOLE,
         )
         .unwrap();
-        state.with_console_sessions(sessions).with_mailer(mailer)
+        extra(state.with_console_sessions(sessions).with_mailer(mailer))
     })
     .await;
     Setup { world, idp, outbox }
@@ -102,30 +108,36 @@ impl Setup {
     /// Signs `subject` in through login and callback; returns the cookie pair (`name=value`).
     async fn sign_in(&self, subject: &str) -> String {
         self.issue(subject, 600).await;
-        let state = self.login("/secrets").await;
+        let started = self.login("/secrets").await;
         let r = self
-            .world
-            .anonymous()
-            .get(&format!("/v1/auth/callback?code=c0de&state={state}"))
+            .callback(&started, "c0de")
             .await
             .expect(StatusCode::FOUND);
         assert_eq!(r.headers["location"], "/secrets");
         cookie_of(&r)
     }
 
-    /// Starts a sign-in; returns its `state`.
-    async fn login(&self, return_to: &str) -> String {
+    /// Starts a sign-in; returns it.
+    async fn login(&self, return_to: &str) -> Started {
         let r = self
             .world
             .anonymous()
             .get(&format!("/v1/auth/login?return_to={return_to}"))
             .await
             .expect(StatusCode::FOUND);
-        let to = Url::parse(r.headers["location"].to_str().unwrap()).unwrap();
-        to.query_pairs()
-            .find(|(k, _)| k == "state")
-            .map(|(_, v)| v.into_owned())
-            .unwrap()
+        Started::of(&r)
+    }
+
+    /// The issuer sends the browser that started `started` back with `code`.
+    async fn callback(&self, started: &Started, code: &str) -> Reply {
+        self.world
+            .anonymous()
+            .header("cookie", &started.browser)
+            .get(&format!(
+                "/v1/auth/callback?code={code}&state={}",
+                started.state
+            ))
+            .await
     }
 
     async fn with_cookie(&self, cookie: &str, verb: Method, uri: &str, csrf: bool) -> Reply {
@@ -136,6 +148,46 @@ impl Setup {
         let body = (verb != Method::GET).then(|| json!({}));
         call.send(verb, uri, body).await
     }
+}
+
+/// A sign-in in progress: its OAuth state and the sign-in cookie its browser got.
+struct Started {
+    state: String,
+    /// `__Host-ls_signin=<value>`
+    browser: String,
+}
+
+impl Started {
+    fn of(login: &Reply) -> Self {
+        let to = Url::parse(login.headers["location"].to_str().unwrap()).unwrap();
+        let state = to
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.into_owned())
+            .unwrap();
+        let set = login.headers["set-cookie"].to_str().unwrap();
+        assert!(
+            set.starts_with("__Host-ls_signin=") && set.contains("HttpOnly"),
+            "{set}"
+        );
+        Self {
+            state,
+            browser: set.split(';').next().unwrap().to_owned(),
+        }
+    }
+}
+
+/// A callback that signed nobody in: back to the console's start page, with no session cookie.
+fn refused(r: &Reply) {
+    assert_eq!(r.status, StatusCode::FOUND, "{}", r.text);
+    assert_eq!(r.headers["location"], "/?sign_in=failed");
+    assert!(
+        r.headers
+            .get_all("set-cookie")
+            .iter()
+            .all(|v| !v.to_str().unwrap().starts_with("__Host-ls_session=")),
+        "no session"
+    );
 }
 
 fn cookie_of(r: &Reply) -> String {
@@ -170,14 +222,27 @@ async fn sign_in_with_a_cookie_then_use_it_like_a_bearer_token() {
     assert_eq!(q["login_hint"], "alice@acme.test");
     assert!(!r.text.contains("secret"));
 
-    let r = s
-        .world
-        .anonymous()
-        .get(&format!("/v1/auth/callback?code=c0de&state={}", q["state"]))
-        .await
-        .expect(StatusCode::FOUND);
-    let cookie = cookie_of(&r);
-    assert!(cookie.starts_with("__Host-ls_session="));
+    let started = Started::of(&r);
+    assert_eq!(started.state, q["state"]);
+    let r = s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
+    let cookie = r
+        .headers
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .find(|c| c.starts_with("__Host-ls_session="))
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert!(
+        r.headers
+            .get_all("set-cookie")
+            .iter()
+            .any(|v| v.to_str().unwrap().starts_with("__Host-ls_signin=;")),
+        "the sign-in cookie is cleared"
+    );
 
     // The code went to the issuer with the verifier that matches the challenge, and the secret.
     let sent = &s.idp.received_requests().await.unwrap()[0];
@@ -212,23 +277,44 @@ async fn sign_in_with_a_cookie_then_use_it_like_a_bearer_token() {
 async fn a_sign_in_state_works_once() {
     let s = setup().await;
     s.issue("alice", 600).await;
-    let state = s.login("/").await;
-    let callback = format!("/v1/auth/callback?code=c0de&state={state}");
-    s.world
-        .anonymous()
-        .get(&callback)
-        .await
-        .expect(StatusCode::FOUND);
-    s.world
-        .anonymous()
-        .get(&callback)
-        .await
-        .expect(StatusCode::BAD_REQUEST);
-    s.world
-        .anonymous()
-        .get("/v1/auth/callback?code=c0de&state=made-up")
-        .await
-        .expect(StatusCode::BAD_REQUEST);
+    let started = s.login("/").await;
+    s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
+    refused(&s.callback(&started, "c0de").await);
+    let made_up = Started {
+        state: "made-up".to_owned(),
+        browser: started.browser.clone(),
+    };
+    refused(&s.callback(&made_up, "c0de").await);
+}
+
+#[tokio::test]
+async fn a_callback_link_signs_in_only_the_browser_that_started_it() {
+    let s = setup().await;
+    s.issue("mallory", 600).await;
+    // Mallory starts a sign-in to her own account and sends the callback link to someone else.
+    let hers = s.login("/").await;
+    let victim = Started {
+        state: hers.state.clone(),
+        browser: "__Host-ls_signin=someone-elses".to_owned(),
+    };
+    refused(&s.callback(&victim, "c0de").await);
+    // No sign-in cookie at all: refused too.
+    let hers = s.login("/").await;
+    refused(
+        &s.world
+            .anonymous()
+            .get(&format!("/v1/auth/callback?code=c0de&state={}", hers.state))
+            .await,
+    );
+    assert!(
+        s.idp
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .all(|q| q.url.path() != "/token"),
+        "no code was exchanged"
+    );
 }
 
 #[tokio::test]
@@ -251,31 +337,33 @@ async fn the_return_path_stays_on_the_console() {
 #[tokio::test]
 async fn a_refused_code_signs_nobody_in() {
     let s = setup().await;
-    let state = s.login("/").await;
+    let started = s.login("/").await;
     Mock::given(method("POST"))
         .and(path("/token"))
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})))
         .mount(&s.idp)
         .await;
-    let r = s
-        .world
-        .anonymous()
-        .get(&format!("/v1/auth/callback?code=bad&state={state}"))
-        .await
-        .expect(StatusCode::UNAUTHORIZED);
-    assert!(r.headers.get("set-cookie").is_none());
+    refused(&s.callback(&started, "bad").await);
 }
 
 #[tokio::test]
 async fn a_cookie_and_a_bearer_token_together_are_refused() {
     let s = setup().await;
     let cookie = s.sign_in("alice").await;
-    s.world
+    let r = s
+        .world
         .as_("alice")
         .header("cookie", &cookie)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::UNAUTHORIZED);
+    // The cookie is cleared, so a console back on bearer tokens recovers on its next request.
+    assert!(
+        r.headers["set-cookie"]
+            .to_str()
+            .unwrap()
+            .starts_with("__Host-ls_session=;")
+    );
 }
 
 #[tokio::test]
@@ -360,31 +448,74 @@ async fn sign_out_everywhere_ends_every_session() {
         .expect(StatusCode::OK);
 }
 
+/// Signs `subject` in with an access token that has `life` seconds left.
+async fn signed_in_for(s: &Setup, subject: &str, life: i64) -> String {
+    s.issue(subject, life).await;
+    let started = s.login("/").await;
+    cookie_of(&s.callback(&started, "c0de").await.expect(StatusCode::FOUND))
+}
+
+fn refreshes(requests: &[wiremock::Request]) -> usize {
+    requests
+        .iter()
+        .filter(|q| String::from_utf8_lossy(&q.body).contains("grant_type=refresh_token"))
+        .count()
+}
+
 #[tokio::test]
-async fn an_expiring_token_is_refreshed_and_a_refused_refresh_signs_out() {
+async fn an_expiring_token_is_refreshed_first() {
     let s = setup().await;
-    s.issue("alice", 30).await;
-    let state = s.login("/").await;
-    let r = s
-        .world
-        .anonymous()
-        .get(&format!("/v1/auth/callback?code=c0de&state={state}"))
-        .await;
-    let cookie = cookie_of(&r);
+    let cookie = signed_in_for(&s, "alice", 30).await;
     s.with_cookie(&cookie, Method::GET, "/v1/orgs/current", false)
         .await
         .expect(StatusCode::OK);
-    let refreshes = s
-        .idp
-        .received_requests()
-        .await
-        .unwrap()
-        .iter()
-        .filter(|q| String::from_utf8_lossy(&q.body).contains("grant_type=refresh_token"))
-        .count();
-    assert_eq!(refreshes, 1, "under two minutes left: refreshed first");
+    assert_eq!(
+        refreshes(&s.idp.received_requests().await.unwrap()),
+        1,
+        "under two minutes left: refreshed first"
+    );
+}
 
-    // The issuer ends the refresh token: the session ends with it.
+#[tokio::test]
+async fn parallel_refreshes_with_a_rotating_issuer_keep_the_session() {
+    let s = setup().await;
+    let cookie = signed_in_for(&s, "alice", 30).await;
+    // The issuer rotates refresh tokens: the first refresh wins, the same token again is refused.
+    s.idp.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": s.world.token_with("alice", json!({ "sid": "issuer-session-1" })),
+            "refresh_token": "refresh-rotated-test-only",
+            "expires_in": 600,
+        })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&s.idp)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})))
+        .with_priority(2)
+        .mount(&s.idp)
+        .await;
+    let (a, b, c) = tokio::join!(
+        s.with_cookie(&cookie, Method::GET, "/v1/orgs/current", false),
+        s.with_cookie(&cookie, Method::GET, "/v1/orgs/current", false),
+        s.with_cookie(&cookie, Method::GET, "/v1/orgs/current", false),
+    );
+    for r in [a, b, c] {
+        r.expect(StatusCode::OK);
+    }
+    s.with_cookie(&cookie, Method::GET, "/v1/orgs/current", false)
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_refused_refresh_of_an_expired_token_signs_out() {
+    let s = setup().await;
+    let cookie = signed_in_for(&s, "alice", 0).await;
     s.idp.reset().await;
     Mock::given(method("POST"))
         .and(path("/token"))
@@ -395,6 +526,24 @@ async fn an_expiring_token_is_refreshed_and_a_refused_refresh_signs_out() {
     s.with_cookie(&cookie, Method::GET, "/v1/orgs/current", false)
         .await
         .expect(StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_store_or_issuer_outage_is_not_a_sign_out() {
+    let s = setup().await;
+    let cookie = signed_in_for(&s, "alice", 0).await;
+    // The token has expired and the issuer is down: 503, and the cookie stays.
+    s.idp.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&s.idp)
+        .await;
+    let r = s
+        .with_cookie(&cookie, Method::GET, "/v1/orgs/current", false)
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
+    assert!(r.headers.get("set-cookie").is_none());
 }
 
 #[tokio::test]
@@ -441,4 +590,135 @@ async fn the_2fa_code_moves_the_session_to_a_new_id() {
     s.with_cookie(&moved, Method::GET, "/v1/orgs/current", false)
         .await
         .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_mcp_consent_takes_the_cookie_and_the_agent_sign_in_does_not() {
+    let s = setup().await;
+    let cookie = s.sign_in("alice").await;
+    // The consent is the person's: signed in by the cookie, it gets past authentication (an empty body is a
+    // validation error, not a 401).
+    let r = s
+        .with_cookie(&cookie, Method::POST, "/v1/oauth/authorize", true)
+        .await;
+    assert!(
+        r.status.is_client_error() && r.status != StatusCode::UNAUTHORIZED,
+        "{}",
+        r.status
+    );
+    // The agent sign-in routes ignore the cookie.
+    let r = s
+        .with_cookie(&cookie, Method::POST, "/v1/oauth/token", false)
+        .await;
+    assert_ne!(
+        r.status,
+        StatusCode::FORBIDDEN,
+        "no CSRF check: the cookie is not read there"
+    );
+}
+
+/// A self-hosted install nobody has set up yet, and its setup token.
+async fn fresh_install() -> (Setup, serde_json::Value) {
+    let single = Arc::new(SingleWorkspace::new("Acme vault".into()));
+    let token = serde_json::to_value(single.open_setup().unwrap()).unwrap();
+    (
+        setup_with(move |s| s.with_single_workspace(single)).await,
+        token,
+    )
+}
+
+impl Setup {
+    async fn post_with_cookie(&self, cookie: &str, uri: &str, body: serde_json::Value) -> Reply {
+        self.world
+            .anonymous()
+            .header("cookie", cookie)
+            .header("x-locksmith-csrf", "1")
+            .post(uri, body)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn a_setup_link_signs_its_first_owner_in_by_cookie() {
+    let (s, token) = fresh_install().await;
+    s.issue("ada", 600).await;
+    let started = s.login("/%23/setup/tok-1").await;
+    let r = s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
+    assert_eq!(r.headers["location"], "/#/setup/tok-1");
+    let cookie = cookie_of(&r);
+    // Not admitted yet: only the link's own route lets them in.
+    s.with_cookie(&cookie, Method::GET, "/v1/me", false)
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    s.post_with_cookie(&cookie, "/v1/setup", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    s.with_cookie(&cookie, Method::GET, "/v1/me", false)
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_invite_link_lets_an_unverified_address_in_by_cookie() {
+    let (s, token) = fresh_install().await;
+    let done = s
+        .world
+        .as_("ada")
+        .post("/v1/setup", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    let org = s
+        .world
+        .internal_id(done.body["org_id"].as_str().unwrap())
+        .await;
+    let made = s
+        .world
+        .as_("ada")
+        .org(org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "xbob@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let invite = made.body["token"].as_str().unwrap().to_owned();
+    // `x` subjects have an address the issuer did not verify: only the link admits them.
+    s.issue("xbob", 600).await;
+    let started = s.login(&format!("/%23/invite/{invite}")).await;
+    let r = s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
+    assert_eq!(r.headers["location"], format!("/#/invite/{invite}"));
+    let cookie = cookie_of(&r);
+    s.post_with_cookie(&cookie, "/v1/invites/accept", json!({ "token": invite }))
+        .await
+        .expect(StatusCode::OK);
+    s.with_cookie(&cookie, Method::GET, "/v1/me", false)
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_goes_back_to_the_console_with_its_reason() {
+    let (s, token) = fresh_install().await;
+    s.world
+        .as_("ada")
+        .post("/v1/setup", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    s.issue("carol", 600).await;
+    let started = s.login("/").await;
+    let r = s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
+    assert_eq!(r.headers["location"], "/?sign_in=not-invited");
+    assert!(
+        r.headers
+            .get_all("set-cookie")
+            .iter()
+            .all(|v| !v.to_str().unwrap().starts_with("__Host-ls_session=")),
+        "no session"
+    );
+
+    let s = setup().await;
+    s.issue("xcarol", 600).await;
+    let started = s.login("/").await;
+    let r = s.callback(&started, "c0de").await.expect(StatusCode::FOUND);
+    assert_eq!(r.headers["location"], "/?sign_in=email-unverified");
 }

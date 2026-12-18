@@ -58,6 +58,44 @@ fn a_url_the_store_refuses_names_the_variable() {
         .err(),
         Some(SettingsError::Invalid(ENV_URL))
     );
+    let url = "rediss://default:pw@store.example:6379";
+    assert_eq!(
+        StoreSettings::from_lookup(lookup(&[
+            (ENV_URL, url),
+            (ENV_KEY, KEY),
+            (ENV_CLUSTER, "yes")
+        ]))
+        .err(),
+        Some(SettingsError::Invalid(ENV_CLUSTER))
+    );
+    assert_eq!(
+        StoreSettings::from_lookup(lookup(&[
+            (ENV_URL, "rediss://store.example:6379/2"),
+            (ENV_KEY, KEY),
+            (ENV_CLUSTER, "true")
+        ]))
+        .err(),
+        Some(SettingsError::Invalid(ENV_URL)),
+        "a cluster has database 0 only"
+    );
+    let iam = [
+        (ENV_URL, "rediss://locksmith-gateway@cache.example:6379"),
+        (ENV_KEY, KEY),
+        (ENV_IAM_CACHE, "locksmith-dev"),
+    ];
+    assert_eq!(
+        StoreSettings::from_lookup(lookup(&iam)).err(),
+        Some(SettingsError::Missing("AWS_REGION"))
+    );
+    let mut with_region = iam.to_vec();
+    with_region.push(("AWS_REGION", "us-east-1"));
+    assert!(StoreSettings::from_lookup(lookup(&with_region)).is_ok());
+    with_region[0] = (ENV_URL, "rediss://u:pw@cache.example:6379");
+    assert_eq!(
+        StoreSettings::from_lookup(lookup(&with_region)).err(),
+        Some(SettingsError::Invalid(ENV_URL)),
+        "IAM signs in without the URL's password"
+    );
 }
 
 #[test]
@@ -75,9 +113,16 @@ fn a_ca_bundle_must_hold_a_certificate() {
 }
 
 fn backend(url: &str, ca: Option<&str>) -> RedisTokens {
+    backend_in(url, ca, false)
+}
+
+fn backend_in(url: &str, ca: Option<&str>, cluster: bool) -> RedisTokens {
     let mut vars = vec![(ENV_URL, url), (ENV_KEY, KEY)];
     if let Some(ca) = ca {
         vars.push((ENV_CA_PEM, ca));
+    }
+    if cluster {
+        vars.push((ENV_CLUSTER, "true"));
     }
     RedisTokens::new(&StoreSettings::from_lookup(lookup(&vars)).unwrap().unwrap()).unwrap()
 }
@@ -194,11 +239,17 @@ struct Valkey {
     _container: ContainerAsync<GenericImage>,
     port: u16,
     ca: String,
+    cluster: bool,
 }
 
 impl Valkey {
     /// `valkey:8` with TLS only and a password.
     async fn start() -> Self {
+        Self::start_in(false).await
+    }
+
+    /// As [`Valkey::start`]; `cluster` makes it a one-node cluster spoken to in cluster mode.
+    async fn start_in(cluster: bool) -> Self {
         let (ca, cert, key) = tls_material();
         let container = GenericImage::new("valkey/valkey", "8-alpine")
             .with_exposed_port(6380.tcp())
@@ -231,17 +282,38 @@ impl Valkey {
                 "no",
                 "--requirepass",
                 PASSWORD,
+                "--cluster-enabled",
+                if cluster { "yes" } else { "no" },
+                "--tls-cluster",
+                "yes",
+                "--cluster-port",
+                "16380",
             ])
             .with_startup_timeout(StdDuration::from_secs(120))
             .start()
             .await
             .expect("start valkey:8 (is Docker running?)");
         let port = container.get_host_port_ipv4(6380.tcp()).await.unwrap();
-        Self {
+        let v = Self {
             _container: container,
             port,
             ca,
+            cluster,
+        };
+        if cluster {
+            let plain = ls_redis::Store::new(
+                "test",
+                &v.url(PASSWORD),
+                Some(&v.ca),
+                ls_redis::Mode::Plain,
+                None,
+            )
+            .unwrap();
+            ls_redis::form_test_cluster(&plain, "localhost", port)
+                .await
+                .expect("form a one-node cluster");
         }
+        v
     }
 
     fn url(&self, password: &str) -> String {
@@ -249,7 +321,11 @@ impl Valkey {
     }
 
     fn backend(&self) -> Arc<RedisTokens> {
-        Arc::new(backend(&self.url(PASSWORD), Some(&self.ca)))
+        Arc::new(backend_in(
+            &self.url(PASSWORD),
+            Some(&self.ca),
+            self.cluster,
+        ))
     }
 
     /// Two gateway instances: separate processes in production, separate stores here.
@@ -263,31 +339,33 @@ impl Valkey {
 
 #[tokio::test]
 async fn valkey_over_tls_shares_credentials_between_instances() {
-    let v = Valkey::start().await;
-    let (one, two) = v.instances();
-    let t = OffsetDateTime::now_utc();
-    let m = one
-        .mint(A, ORG, S, t + Duration::minutes(5), t)
-        .await
-        .unwrap();
-    one.insert(&m, t).await.unwrap();
-    let token = m.token().expose_secret().to_owned();
-    assert_eq!(
-        two.resolve(&token, t).await,
-        Ok(Some(m.scope)),
-        "honoured on another instance"
-    );
-    assert_eq!(two.live(t).await, Ok(1));
-    // Past its minutes the credential is gone everywhere.
-    assert_eq!(
-        two.resolve(&token, t + Duration::minutes(6)).await,
-        Ok(None)
-    );
-    assert_eq!(
-        one.resolve(&token, t).await,
-        Ok(None),
-        "destroyed, not just hidden"
-    );
+    for cluster in [false, true] {
+        let v = Valkey::start_in(cluster).await;
+        let (one, two) = v.instances();
+        let t = OffsetDateTime::now_utc();
+        let m = one
+            .mint(A, ORG, S, t + Duration::minutes(5), t)
+            .await
+            .unwrap();
+        one.insert(&m, t).await.unwrap();
+        let token = m.token().expose_secret().to_owned();
+        assert_eq!(
+            two.resolve(&token, t).await,
+            Ok(Some(m.scope)),
+            "honoured on another instance"
+        );
+        assert_eq!(two.live(t).await, Ok(1));
+        // Past its minutes the credential is gone everywhere.
+        assert_eq!(
+            two.resolve(&token, t + Duration::minutes(6)).await,
+            Ok(None)
+        );
+        assert_eq!(
+            one.resolve(&token, t).await,
+            Ok(None),
+            "destroyed, not just hidden"
+        );
+    }
 }
 
 #[tokio::test]
@@ -311,7 +389,7 @@ async fn valkey_keeps_no_token_and_refuses_a_forged_entry() {
         .unwrap();
     let mut dump = keys.join("\n").into_bytes();
     for k in &keys {
-        if k.contains(":c:") {
+        if k.contains(":cred:") {
             let v: Vec<u8> = redis::cmd("GET").arg(k).query_async(&mut c).await.unwrap();
             dump.extend(v);
         }
@@ -324,7 +402,7 @@ async fn valkey_keeps_no_token_and_refuses_a_forged_entry() {
     assert!(!dump.windows(32).any(|w| w == sha.as_slice()));
     assert!(!String::from_utf8_lossy(&dump).contains(&hex(&sha)));
     // Someone with write access swaps in another secret: the entry no longer resolves.
-    let entry = keys.iter().find(|k| k.contains(":c:")).unwrap().clone();
+    let entry = keys.iter().find(|k| k.contains(":cred:")).unwrap().clone();
     let mut v_: Vec<u8> = redis::cmd("GET")
         .arg(&entry)
         .query_async(&mut c)
@@ -342,87 +420,140 @@ async fn valkey_keeps_no_token_and_refuses_a_forged_entry() {
 
 #[tokio::test]
 async fn valkey_limit_and_revoke_hold_across_instances() {
-    let v = Valkey::start().await;
-    let (one, two) = v.instances();
-    let t = OffsetDateTime::now_utc();
-    for _ in 0..MAX_LIVE_PER_AGENT {
+    for cluster in [false, true] {
+        let v = Valkey::start_in(cluster).await;
+        let (one, two) = v.instances();
+        let t = OffsetDateTime::now_utc();
+        for _ in 0..MAX_LIVE_PER_AGENT {
+            let m = one
+                .mint(A, ORG, S, t + Duration::minutes(5), t)
+                .await
+                .unwrap();
+            one.insert(&m, t).await.unwrap();
+        }
+        assert_eq!(
+            two.mint(A, ORG, S, t + Duration::minutes(5), t).await.err(),
+            Some(StoreError::TooMany),
+            "the per-agent limit counts every instance's credentials"
+        );
+        let theirs = two
+            .mint(B, ORG, S, t + Duration::minutes(5), t)
+            .await
+            .unwrap();
+        two.insert(&theirs, t).await.unwrap();
+        assert_eq!(two.drop_agent(A).await, Ok(MAX_LIVE_PER_AGENT));
+        assert_eq!(one.live(t).await, Ok(1), "only B's credential is left");
+        assert_eq!(
+            one.resolve(theirs.token().expose_secret(), t).await,
+            Ok(Some(theirs.scope))
+        );
+        // A may issue again once the revoke has emptied its slots.
+        assert!(
+            one.mint(A, ORG, S, t + Duration::minutes(5), t)
+                .await
+                .is_ok()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_revoke_also_refuses_an_entry_stored_just_after() {
+    // An issue takes the agent's slot first and stores the entry next; a revoke in between must
+    // still refuse it, whatever the gateways' clocks say.
+    for cluster in [false, true] {
+        let v = Valkey::start_in(cluster).await;
+        let (one, two) = v.instances();
+        let t = OffsetDateTime::now_utc();
         let m = one
             .mint(A, ORG, S, t + Duration::minutes(5), t)
             .await
             .unwrap();
         one.insert(&m, t).await.unwrap();
-    }
-    assert_eq!(
-        two.mint(A, ORG, S, t + Duration::minutes(5), t).await.err(),
-        Some(StoreError::TooMany),
-        "the per-agent limit counts every instance's credentials"
-    );
-    let theirs = two
-        .mint(B, ORG, S, t + Duration::minutes(5), t)
-        .await
-        .unwrap();
-    two.insert(&theirs, t).await.unwrap();
-    assert_eq!(two.drop_agent(A).await, Ok(MAX_LIVE_PER_AGENT));
-    assert_eq!(one.live(t).await, Ok(1), "only B's credential is left");
-    assert_eq!(
-        one.resolve(theirs.token().expose_secret(), t).await,
-        Ok(Some(theirs.scope))
-    );
-    // A may issue again once the revoke has emptied its slots.
-    assert!(
-        one.mint(A, ORG, S, t + Duration::minutes(5), t)
+        let mut c = one_connection(&v).await;
+        let keys: Vec<String> = redis::cmd("KEYS")
+            .arg(format!("{PREFIX}cred:*"))
+            .query_async(&mut c)
             .await
-            .is_ok()
-    );
+            .unwrap();
+        let [entry] = keys.as_slice() else {
+            panic!("one entry: {keys:?}")
+        };
+        assert_keys_name_no_agent(&mut c, &["cred:", "agent:"]).await;
+        let value: Vec<u8> = redis::cmd("GET")
+            .arg(entry)
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        let _: i64 = redis::cmd("DEL")
+            .arg(entry)
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        two.drop_agent(A).await.unwrap();
+        let _: () = redis::cmd("SET")
+            .arg(entry)
+            .arg(value)
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        assert_keys_name_no_agent(&mut c, &["cred:", "revoked:"]).await;
+        assert_eq!(
+            one.resolve(m.token().expose_secret(), t).await,
+            Ok(None),
+            "cluster: {cluster}"
+        );
+    }
 }
 
 #[tokio::test]
 async fn valkey_refuses_a_copied_back_entry_after_a_revoke() {
-    let v = Valkey::start().await;
-    let (one, two) = v.instances();
-    let t = OffsetDateTime::now_utc();
-    let m = one
-        .mint(A, ORG, S, t + Duration::minutes(5), t)
-        .await
-        .unwrap();
-    one.insert(&m, t).await.unwrap();
-    let token = m.token().expose_secret().to_owned();
-    let raw = v.backend();
-    let (_, mut c) = raw.store.connection().await.unwrap();
-    let keys: Vec<String> = redis::cmd("KEYS")
-        .arg("*:c:*")
-        .query_async(&mut c)
-        .await
-        .unwrap();
-    let saved: Vec<u8> = redis::cmd("GET")
-        .arg(&keys[0])
-        .query_async(&mut c)
-        .await
-        .unwrap();
-    assert_eq!(two.drop_agent(A).await, Ok(1));
-    assert_eq!(one.resolve(&token, t).await, Ok(None));
-    let _: () = redis::cmd("SET")
-        .arg(&keys[0])
-        .arg(saved)
-        .query_async(&mut c)
-        .await
-        .unwrap();
-    assert_eq!(
-        one.resolve(&token, t).await,
-        Ok(None),
-        "the revocation mark refuses it"
-    );
-    // A credential issued after the revoke works.
-    let later = OffsetDateTime::now_utc() + Duration::milliseconds(5);
-    let next = one
-        .mint(A, ORG, S, later + Duration::minutes(5), later)
-        .await
-        .unwrap();
-    one.insert(&next, later).await.unwrap();
-    assert_eq!(
-        two.resolve(next.token().expose_secret(), later).await,
-        Ok(Some(next.scope))
-    );
+    for cluster in [false, true] {
+        let v = Valkey::start_in(cluster).await;
+        let (one, two) = v.instances();
+        let t = OffsetDateTime::now_utc();
+        let m = one
+            .mint(A, ORG, S, t + Duration::minutes(5), t)
+            .await
+            .unwrap();
+        one.insert(&m, t).await.unwrap();
+        let token = m.token().expose_secret().to_owned();
+        let raw = v.backend();
+        let (_, mut c) = raw.store.connection().await.unwrap();
+        let keys: Vec<String> = redis::cmd("KEYS")
+            .arg("*:cred:*")
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        let saved: Vec<u8> = redis::cmd("GET")
+            .arg(&keys[0])
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        assert_eq!(two.drop_agent(A).await, Ok(1));
+        assert_eq!(one.resolve(&token, t).await, Ok(None));
+        let _: () = redis::cmd("SET")
+            .arg(&keys[0])
+            .arg(saved)
+            .query_async(&mut c)
+            .await
+            .unwrap();
+        assert_eq!(
+            one.resolve(&token, t).await,
+            Ok(None),
+            "the revocation mark refuses it"
+        );
+        // A credential issued after the revoke works.
+        let later = OffsetDateTime::now_utc() + Duration::milliseconds(5);
+        let next = one
+            .mint(A, ORG, S, later + Duration::minutes(5), later)
+            .await
+            .unwrap();
+        one.insert(&next, later).await.unwrap();
+        assert_eq!(
+            two.resolve(next.token().expose_secret(), later).await,
+            Ok(Some(next.scope))
+        );
+    }
 }
 
 #[tokio::test]
@@ -481,6 +612,23 @@ async fn valkey_replaces_a_dropped_connection() {
     drop(one);
 }
 
-async fn one_connection(v: &Valkey) -> redis::aio::MultiplexedConnection {
+/// Every key is the gateway's, none names agent `A`, and each of `kinds` is present.
+async fn assert_keys_name_no_agent(c: &mut ls_redis::Conn, kinds: &[&str]) {
+    let all: Vec<String> = redis::cmd("KEYS").arg("*").query_async(c).await.unwrap();
+    assert!(
+        all.iter()
+            .all(|k| k.starts_with(PREFIX) && !k.contains(&A.to_string())),
+        "every key is the gateway's and none names the agent: {all:?}"
+    );
+    for kind in kinds {
+        let kind = format!("{PREFIX}{kind}");
+        assert!(
+            all.iter().any(|k| k.starts_with(&kind)),
+            "{kind} in {all:?}"
+        );
+    }
+}
+
+async fn one_connection(v: &Valkey) -> ls_redis::Conn {
     v.backend().store.connection().await.unwrap().1
 }

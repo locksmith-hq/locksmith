@@ -41,3 +41,10 @@ export async function mailedLink(to: string, after: number): Promise<string> {
   }
   throw new Error(`No email reached ${to}`);
 }
+
+/** The subject of the newest email to `to` sent at or after `after` (ms), waiting up to 15 seconds for it. */
+export async function mailedSubject(to: string, after: number): Promise<string> {
+  const m = await newest(to, after);
+  if (!m) throw new Error(`No email reached ${to}`);
+  return m.Subject;
+}

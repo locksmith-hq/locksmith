@@ -8,8 +8,22 @@ type E2EProject = Project & { name: string; stack: Stack };
 
 const projects: E2EProject[] = [
   // UI: one project per platform.
-  { name: "web", stack: "dev", testDir: "ui/web", use: { ...devices["Desktop Chrome"], baseURL: DEV.console } },
-  { name: "mobile", stack: "dev", testDir: "ui/mobile", use: { ...devices["Pixel 7"], baseURL: DEV.console } },
+  // A Keycloak user for each worker of the console projects (stacks/dev.setup.ts); the backend projects skip it.
+  { name: "dev-users", stack: "dev", testDir: "stacks", testMatch: "dev.setup.ts" },
+  {
+    name: "web",
+    stack: "dev",
+    testDir: "ui/web",
+    dependencies: ["dev-users"],
+    use: { ...devices["Desktop Chrome"], baseURL: DEV.console },
+  },
+  {
+    name: "mobile",
+    stack: "dev",
+    testDir: "ui/mobile",
+    dependencies: ["dev-users"],
+    use: { ...devices["Pixel 7"], baseURL: DEV.console },
+  },
   { name: "desktop", stack: "desktop", testDir: "ui/desktop", use: { ...devices["Desktop Chrome"] } },
   {
     name: "selfhost",
@@ -37,16 +51,16 @@ const projects: E2EProject[] = [
   { name: "docs", stack: "docs", testDir: "ui/docs", use: { ...devices["Desktop Chrome"], baseURL: DOCS.url } },
   // Backend: requests across the services, no browser.
   { name: "api", stack: "dev", testDir: "backend/api", use: { baseURL: DEV.api } },
-  { name: "gateway", stack: "dev", testDir: "backend/gateway", use: { baseURL: DEV.gateway } },
+  // Agents on gateways the fixtures start (fixtures/agents.ts). No traces: requests carry agent tokens and credentials.
+  { name: "gateway", stack: "dev", testDir: "backend/gateway", timeout: 90_000, use: { trace: "off" } },
 ];
 
 /** What differs between stacks: how many workers, how long a test may take, and what Playwright starts itself. */
 const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
   dev: {
-    // Each worker signs in as its own seeded user (stacks/dev.global-setup.ts), so tests share no workspace.
+    // Each worker signs in as its own seeded user (stacks/dev.setup.ts), so tests share no workspace.
     fullyParallel: true,
     workers: Number(process.env.E2E_WORKERS) || 4,
-    globalSetup: "./stacks/dev.global-setup.ts",
     timeout: 60_000,
     expect: { timeout: 10_000 },
     webServer: {

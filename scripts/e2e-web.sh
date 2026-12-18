@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Playwright end-to-end tests on the dev stack (tests/playwright, E2E_STACK=dev: the `web`, `mobile`, `api` and
-# `gateway` projects) against the local stack: Postgres, OpenBao, the core service and Keycloak from compose, plus the
+# Playwright end-to-end tests on the dev stack (tests/playwright, E2E_STACK=dev: the `web`, `mobile` and `api`
+# projects; the `gateway` project has its own stack, scripts/e2e-agents.sh) against the local stack: Postgres, OpenBao, the core service and Keycloak from compose, plus the
 # Rust API (`locksmith-api`, :8080) started here. Playwright starts the console's dev server, which sends every /v1
 # call to the API. Dev-only values from .env.example.
 # Usage: scripts/e2e-web.sh [playwright args...]   (`just e2e-web`)

@@ -37,7 +37,8 @@ const projects: E2EProject[] = [
   { name: "docs", stack: "docs", testDir: "ui/docs", use: { ...devices["Desktop Chrome"], baseURL: DOCS.url } },
   // Backend: requests across the services, no browser.
   { name: "api", stack: "dev", testDir: "backend/api", use: { baseURL: DEV.api } },
-  { name: "gateway", stack: "dev", testDir: "backend/gateway", use: { baseURL: DEV.gateway } },
+  // Agents on gateways the fixtures start (fixtures/agents.ts). No traces: requests carry agent tokens and credentials.
+  { name: "gateway", stack: "agents", testDir: "backend/gateway", use: { trace: "off" } },
 ];
 
 /** What differs between stacks: how many workers, how long a test may take, and what Playwright starts itself. */
@@ -63,6 +64,13 @@ const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
         API_PROXY: process.env.API_PROXY ?? DEV.api,
       },
     },
+  },
+  // Each test makes its own workspace through the API (fixtures/workspace.ts); each worker runs its own gateways.
+  agents: {
+    fullyParallel: true,
+    workers: Number(process.env.E2E_WORKERS) || 4,
+    timeout: 90_000,
+    expect: { timeout: 10_000 },
   },
   // One install, start to finish: one worker.
   selfhost: { workers: 1, timeout: 120_000, expect: { timeout: 15_000 } },

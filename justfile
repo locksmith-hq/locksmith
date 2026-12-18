@@ -315,10 +315,15 @@ api:
 auth-e2e:
     python3 -I scripts/auth-e2e.py
 
-# Playwright end-to-end tests on the dev stack (tests/playwright: projects web, mobile, api, gateway): brings up the
+# Playwright end-to-end tests on the dev stack (tests/playwright: projects web, mobile, api): brings up the
 # stack, starts the API, runs them. Pass Playwright arguments: `just e2e-web --project=api`.
 e2e-web *args:
     bash scripts/e2e-web.sh {{args}}
+
+# Playwright tests of agents on the gateway (tests/playwright, stack `agents`, project gateway): compose's Postgres,
+# OpenBao, core and Valkey, the API with dev auth, gateways and HTTPS mocks started by the tests. Main-only in CI.
+e2e-agents *args:
+    bash scripts/e2e-agents.sh {{args}}
 
 # Fetch and build everything `just e2e-web` needs (images, crates, Chromium) while online, so later runs work offline.
 e2e-web-prepare:

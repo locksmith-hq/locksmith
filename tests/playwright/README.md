@@ -1,7 +1,8 @@
 # Playwright end-to-end tests
 
 Every Playwright test in the repository lives here, as one package (`@locksmith/e2e-playwright`) with one config.
-Tests drive the real stack: nothing is mocked except where a folder's README says so.
+Tests drive the real stack. Only what we do not control in production is faked (outside services the gateway calls,
+agent frameworks), in `fixtures/mocks.ts` and `fixtures/agent-client.ts`; a folder's README says where.
 
 ## Layout
 
@@ -15,6 +16,13 @@ tests/playwright/
     mail.ts              emails from the dev stack (mailpit): Keycloak's links, the API's sign-in codes
     keycloak.ts          makes users in the local realm (global setup, `freshUser`)
     api.ts               request clients for the API and the gateway
+    agents.ts            agents on the gateway: `test` with ready-made setups (workspace, bound secret, gateways,
+                         upstream mock); see .claude/skills/e2e-playwright for the recipes
+    workspace.ts         a workspace of its own per test, filled through the API (dev-only org header)
+    gateways.ts          gateways a test starts, configured as the hosted shared gateway
+    agent-client.ts      an agent: the official MCP SDK client on /mcp, and the relay
+    mocks.ts             faked outside services (an HTTPS echo upstream), run in the test worker
+    valkey.ts            reads the stack's Valkey (the gateways' shared store)
     selfhost.ts          the self-hosted bundle: sign-up and sign-in, projects, secrets, invites
   ui/                    what a user sees, one folder per platform
     web/                 project `web`: the console in desktop Chromium            (dev stack)
@@ -26,7 +34,7 @@ tests/playwright/
                          made on the previous release, upgraded
   backend/               requests across the services, no browser, one folder per service
     api/                 project `api`: the Rust API                               (dev stack)
-    gateway/             project `gateway`: the agent gateway                      (dev stack)
+    gateway/             project `gateway`: agents on the gateway                  (agents stack)
 ```
 
 A folder with only a README has no tests yet; the README says how to start it.
@@ -38,7 +46,8 @@ projects that need it.
 
 | Stack | Brought up by | Projects | Command |
 |---|---|---|---|
-| `dev` (default) | `scripts/e2e-web.sh`: compose (Postgres, OpenBao, core, Keycloak, mailpit) and the Rust API on `:8080`; Playwright starts the console's dev server on `localhost:5173` | `web`, `mobile`, `api`, `gateway` | `just e2e-web` |
+| `dev` (default) | `scripts/e2e-web.sh`: compose (Postgres, OpenBao, core, Keycloak, mailpit) and the Rust API on `:8080`; Playwright starts the console's dev server on `localhost:5173` | `web`, `mobile`, `api` | `just e2e-web` |
+| `agents` | `scripts/e2e-agents.sh`: compose (Postgres, OpenBao, core, Valkey) and the Rust API with dev auth; the tests start their own gateways, upstream mocks (HTTPS, local CA from `stacks/mock-tls.sh`) and agents (MCP SDK) | `gateway` | `just e2e-agents` |
 | `selfhost` | `scripts/bundle-smoke.sh --e2e`: the self-hosted bundle (`infra/docker/compose.yaml`) | `selfhost` | `just e2e-selfhost` |
 | `upgrade` | `scripts/upgrade-smoke.sh --from <release>`: the bundle on the published `<release>` images (`upgrade-before`), then the same volumes on the local images (`upgrade-after`) | `upgrade-before`, `upgrade-after` | `just e2e-upgrade <release>` |
 | `docs` | Playwright's web server: `node build.mjs && node serve.mjs 4322` in `apps/docs` (the static docs site) | `docs` | `just e2e-docs` |
@@ -97,5 +106,6 @@ Logs of the services land in `target/e2e-web/`. A failed test keeps its trace an
 ## CI
 
 The `e2e-web` workflow runs the dev stack on pull requests that can affect it (`.github/affected.yml`, filter `e2e`).
+The `e2e-agents` workflow runs the agents stack after every merge to main (never on a pull request), or by hand.
 The `image` workflow runs the selfhost stack when it builds the self-hosted image, then the upgrade stack from the
 latest published release (skipped while there is none).

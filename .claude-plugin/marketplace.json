@@ -9,6 +9,11 @@
       "name": "locksmith",
       "source": "./integrations/claude-code",
       "description": "Credential broker for AI coding agents: agents perform authenticated operations without holding the credential."
+    },
+    {
+      "name": "locksmith-gateway",
+      "source": "./integrations/claude-gateway",
+      "description": "Locksmith Cloud for Claude: sign in through the Locksmith console once, then call APIs and your company's MCP servers with credentials Claude never sees. No local install."
     }
   ]
 }

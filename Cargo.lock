@@ -76,6 +76,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -1611,7 +1612,7 @@ dependencies = [
  "curve25519-dalek",
  "ed25519",
  "serde",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "signature",
  "subtle",
  "zeroize",
@@ -2255,7 +2256,7 @@ dependencies = [
  "hybrid-array",
  "ml-kem",
  "rand_core 0.10.1",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sha3",
  "shake",
  "subtle",
@@ -2891,7 +2892,7 @@ dependencies = [
  "rsa",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "signature",
  "zeroize",
 ]
@@ -3068,7 +3069,7 @@ dependencies = [
  "reqwest",
  "secrecy",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sqlx-core",
  "sqlx-postgres",
  "tempfile",
@@ -3124,7 +3125,7 @@ dependencies = [
  "ml-dsa",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "time",
  "utoipa",
  "uuid",
@@ -3141,7 +3142,7 @@ dependencies = [
  "ml-dsa",
  "proptest",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sqlx-core",
  "sqlx-postgres",
  "tokio",
@@ -3174,7 +3175,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "url",
  "zeroize",
 ]
@@ -3229,7 +3230,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "similar",
  "spki",
  "sqlx-core",
@@ -3306,7 +3307,7 @@ dependencies = [
  "hkdf 0.13.0",
  "ls-platform",
  "serde",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "trybuild",
  "zeroize",
 ]
@@ -3429,7 +3430,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "testcontainers",
  "time",
  "tokio",
@@ -3493,7 +3494,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "zeroize",
 ]
 
@@ -3521,7 +3522,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
  "tracing",
  "uuid",
@@ -3553,7 +3554,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "spki",
  "time",
  "uuid",
@@ -3570,7 +3571,7 @@ dependencies = [
  "futures-lite",
  "libc",
  "security-framework 3.7.0",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "windows-sys 0.61.2",
  "zbus 6.5.0",
  "zeroize",
@@ -3650,7 +3651,7 @@ dependencies = [
  "ls-http",
  "redis",
  "rustls",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "time",
  "tokio",
  "tokio-rustls",
@@ -3688,7 +3689,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sqlx-core",
  "tempfile",
  "tokio",
@@ -3740,7 +3741,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "ureq",
 ]
 
@@ -3759,7 +3760,7 @@ dependencies = [
  "ls-platform",
  "rusqlite",
  "serde",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -4292,7 +4293,7 @@ dependencies = [
  "elliptic-curve",
  "primefield",
  "primeorder",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -4306,7 +4307,7 @@ dependencies = [
  "fiat-crypto",
  "primefield",
  "primeorder",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -4634,7 +4635,7 @@ dependencies = [
  "md-5",
  "memchr",
  "rand 0.10.3",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "stringprep",
 ]
 
@@ -5120,7 +5121,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sse-stream",
  "thiserror 2.0.21",
  "tokio",
@@ -5159,7 +5160,7 @@ dependencies = [
  "pkcs1",
  "pkcs8",
  "rand_core 0.10.1",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "signature",
  "spki",
  "zeroize",
@@ -5744,9 +5745,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.1"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -6012,7 +6013,7 @@ dependencies = [
  "memchr",
  "percent-encoding",
  "rustls",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "smallvec",
  "thiserror 2.0.21",
  "time",
@@ -6048,7 +6049,7 @@ dependencies = [
  "md-5",
  "memchr",
  "rand 0.10.3",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "smallvec",
  "sqlx-core",
  "stringprep",
@@ -6239,7 +6240,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

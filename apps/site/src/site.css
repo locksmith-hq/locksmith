@@ -53,6 +53,7 @@
   .legal p, .legal li { color: var(--ink-soft); text-wrap: pretty; }
   .legal-list { display: grid; gap: 8px; list-style: disc; padding-left: 1.25em; }
   .legal-date { margin-top: 12px; color: var(--ink-soft); }
+  .legal-draft { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--border); border-left: 3px solid var(--brand); border-radius: 8px; background: var(--card); color: var(--foreground); }
   .legal-more { padding-top: 32px; border-top: 1px solid var(--border); }
   /* A legal table scrolls inside its own box on a phone, never the page. */
   .legal-table { overflow-x: auto; }

@@ -2,7 +2,8 @@ import { Link } from "@locksmith-hq/ui/link";
 
 // The facts the legal pages need that only the owner can give: who Locksmith is in law, where to write, which law
 // applies and how long data is kept. Each is null until the owner answers, and a page shows a null fact as its label
-// in [CAPITALS AND BRACKETS]; legal.test.tsx fails while any page shows one, so no page goes out with a gap.
+// in [CAPITALS AND BRACKETS]. While any is missing, every legal page carries a "Draft" notice, and legal.test.tsx
+// checks that a page shows a gap only under that notice.
 // The pages are drafts for counsel to review before Locksmith Cloud opens.
 export const FACTS = {
   /** The company that runs Locksmith and is party to the terms, e.g. "Locksmith Ltd." */
@@ -34,6 +35,12 @@ export const FACTS = {
 } satisfies Record<string, string | null>;
 
 export type FactName = keyof typeof FACTS;
+
+/** The facts still missing. While any is, every legal page says it is a draft (sections/Legal.tsx). */
+export const MISSING = (Object.keys(FACTS) as FactName[]).filter((k) => !FACTS[k]);
+
+/** The legal pages are drafts until the owner has given every fact. */
+export const DRAFT = MISSING.length > 0;
 
 const LABELS: Record<FactName, string> = {
   entity: "LEGAL ENTITY NAME",

@@ -1,5 +1,5 @@
 import { Link } from "@locksmith-hq/ui/link";
-import { F } from "../legal/facts";
+import { DRAFT, F } from "../legal/facts";
 import { LEGAL_DOCS, legalDoc } from "../legal/docs";
 import { sectionNumber } from "../legal/types";
 import { path } from "../path";
@@ -16,6 +16,11 @@ export function Legal() {
           <p className="legal-date">
             Effective <F name="effectiveDate" />
           </p>
+          {DRAFT ? (
+            <p className="legal-draft" role="note">
+              Draft: this page is not in effect yet. Details in [CAPITALS] are still to be filled in.
+            </p>
+          ) : null}
         </div>
         <div className="legal">
           {doc.sections.map((s, i) => (

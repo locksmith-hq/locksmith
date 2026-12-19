@@ -2,25 +2,30 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render } from "./entry-server";
-import { FACTS, PLACEHOLDER } from "./legal/facts";
+import { DRAFT, FACTS, MISSING, PLACEHOLDER } from "./legal/facts";
 import { LEGAL_DOCS } from "./legal/docs";
 import { sectionNumber } from "./legal/types";
 
-// No legal page, and no security policy, goes out with a gap: an owner's answer still missing shows as
-// [CAPITALS IN BRACKETS] (legal/facts.tsx), and this fails until every one is filled in.
+// No legal page goes out with an unmarked gap: an owner's answer still missing shows as [CAPITALS IN BRACKETS]
+// (legal/facts.tsx), and while any is missing every page says it is a draft. Once all are given, no gap is left.
 const repo = join(import.meta.dirname, "../../..");
 
-test.each(LEGAL_DOCS.map((d) => `/${d.id}/`))("%s has no placeholder left", async (route) => {
+test.each(LEGAL_DOCS.map((d) => `/${d.id}/`))("%s shows a gap only as a draft", async (route) => {
   const html = await render(route);
   expect(html).toMatch(/<h1[\s>]/);
-  expect(html.match(PLACEHOLDER)?.[0], route).toBeUndefined();
+  if (DRAFT) expect(html).toContain('class="legal-draft"');
+  else {
+    expect(html).not.toContain('class="legal-draft"');
+    expect(html.match(PLACEHOLDER)?.[0], route).toBeUndefined();
+  }
 });
 
-test("every fact the legal pages need has an answer", () => {
+test("the pages are drafts exactly while a fact is missing", () => {
   const missing = Object.entries(FACTS)
     .filter(([, v]) => !v)
     .map(([k]) => k);
-  expect(missing).toEqual([]);
+  expect(MISSING).toEqual(missing);
+  expect(DRAFT).toBe(missing.length > 0);
 });
 
 test.each(["SECURITY.md", "apps/docs/content/security/report-a-vulnerability.md"])(

@@ -139,3 +139,22 @@ fn a_skill_that_lists_another_skills_file_is_dropped_and_never_serves_it() {
         assert!(screen(vec![s], false).is_empty(), "{uri}");
     }
 }
+
+#[test]
+fn a_file_over_the_per_file_limit_drops_its_skill_and_is_refused_as_too_large() {
+    let big = vec![b'x'; MAX_FILE_BYTES as usize + 1];
+    let listed = vec![skill("big", &[("SKILL.md", b"# Big"), ("data.bin", &big)])];
+    assert!(screen(listed, false).is_empty());
+    // A dynamic skill's file has no promised size, so the answer itself is checked.
+    let body = "x".repeat(MAX_FILE_BYTES as usize + 1);
+    assert_eq!(
+        check(
+            &text("skill://live/SKILL.md", &body),
+            "skill://live/SKILL.md",
+            None
+        ),
+        Err(SkillError::TooLarge)
+    );
+    // A file at the limit still fits in one upstream answer, base64 included.
+    assert!((MAX_FILE_BYTES as usize).div_ceil(3) * 4 + 4096 < super::super::hop::MAX_MESSAGE);
+}

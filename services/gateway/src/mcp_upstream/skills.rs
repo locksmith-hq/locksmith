@@ -22,6 +22,9 @@ pub const MAX_LIST_BYTES: usize = 512 * 1024;
 pub const MAX_FILES: usize = 512;
 /// Most bytes of one skill's files together.
 pub const MAX_SKILL_BYTES: u64 = 16 * 1024 * 1024;
+/// Most bytes of one skill file. Every upstream answer is capped at [`super::hop::MAX_MESSAGE`] (1 MiB), and a binary
+/// file comes base64-encoded inside JSON, so a file this size still fits.
+pub const MAX_FILE_BYTES: u64 = 512 * 1024;
 /// Most bytes of a URI, and path segments after the skill's name.
 pub const MAX_URI_BYTES: usize = 400;
 pub const MAX_SEGMENTS: usize = 10;
@@ -97,7 +100,9 @@ pub fn screen(listed: Vec<Skill>, dynamic_allowed: bool) -> Vec<Skill> {
             SkillResources::Dynamic => dynamic_allowed,
             SkillResources::Files(files) => {
                 files.len() <= MAX_FILES
-                    && files.iter().all(|f| uri_ok(&f.uri) && own(&skill, &f.uri))
+                    && files
+                        .iter()
+                        .all(|f| uri_ok(&f.uri) && own(&skill, &f.uri) && f.size <= MAX_FILE_BYTES)
                     && files.iter().map(|f| f.size).sum::<u64>() <= MAX_SKILL_BYTES
             }
             _ => false,
@@ -172,7 +177,7 @@ pub fn check(
         }
         _ => return Err(SkillError::Changed),
     };
-    if bytes.len() as u64 > MAX_SKILL_BYTES {
+    if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(SkillError::TooLarge);
     }
     match expected {

@@ -204,6 +204,7 @@ pub struct AppState {
     checkpoint_key: Option<Arc<crate::checkpoint::CheckpointPublicKey>>,
     console_sessions: Option<Arc<crate::console_sessions::web::ConsoleSessions>>,
     code_store: Option<Arc<crate::console_sessions::RedisSessions>>,
+    terms: Option<Arc<crate::terms::Terms>>,
 }
 
 impl AppState {
@@ -241,7 +242,19 @@ impl AppState {
             checkpoint_key: None,
             console_sessions: None,
             code_store: None,
+            terms: None,
         }
+    }
+
+    /// The terms of service users accept here ([`crate::terms`]). Without them nothing is asked or recorded.
+    pub fn with_terms(mut self, terms: crate::terms::Terms) -> Self {
+        self.terms = Some(Arc::new(terms));
+        self
+    }
+
+    /// The terms of service users accept here, when this install has them.
+    pub fn terms(&self) -> Option<&crate::terms::Terms> {
+        self.terms.as_deref()
     }
 
     /// The key audit checkpoints are signed with, shown in `GET /v1/audit/status` so a copy of

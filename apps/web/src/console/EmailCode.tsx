@@ -187,7 +187,15 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
 }
 
 /** A page around the sign-in card: the mark, a title, a line and the content. */
-function CardPage({ title, lede, children }: { title: string; lede: React.ReactNode; children: React.ReactNode }) {
+export function CardPage({
+  title,
+  lede,
+  children,
+}: {
+  title: string;
+  lede: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <main className="relative grid min-h-screen place-items-center bg-[radial-gradient(60%_50%_at_50%_0%,color-mix(in_oklab,var(--brand)_14%,transparent),transparent_70%)] p-6">
       <Card className="animate-in fade-in-0 duration-300 motion-reduce:animate-none w-full max-w-[400px] items-center gap-3.5 rounded-[18px] px-7 pt-9 pb-6 text-center shadow-md">

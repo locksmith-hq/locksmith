@@ -669,6 +669,9 @@ struct Draft {
     config: BTreeMap<String, String>,
     credentials: BTreeMap<String, CredentialRef>,
     scope: BTreeMap<String, String>,
+    /// Whether the check may reach the install's internal hosts: what the saved connection will allow, so a check
+    /// never reaches further, or less far, than the syncs that follow it.
+    target_by_admin: bool,
 }
 
 /// Has the gateway sign in with `draft` (CV-1): `Ok` when it did, a 422 naming what to fix when the provider refused,
@@ -706,7 +709,7 @@ async fn verify(
                 .bind(to_json(&draft.config)?)
                 .bind(to_json(&draft.credentials)?)
                 .bind(to_json(&draft.scope)?)
-                .bind(decides_targets(org))
+                .bind(draft.target_by_admin)
                 .bind(org.user)
                 .fetch_one(&mut *c)
                 .await?;
@@ -860,6 +863,7 @@ pub async fn create_connection(
             config: config.clone(),
             credentials: creds.clone(),
             scope: target,
+            target_by_admin: decides_targets(org),
         },
     )
     .await?;
@@ -950,6 +954,18 @@ pub async fn update_connection(
                     let current = read_connection(c, connection_id).await?;
                     require_manager(c, &access, current.project_id).await?;
                     let m = manifest(&current.provider)?;
+                    // The saved permission changes only with the settings (see the UPDATE below), so a check of new
+                    // credentials alone runs with the permission the connection already has.
+                    let target_by_admin = if config.is_some() {
+                        decides_targets(org)
+                    } else {
+                        sql::query_scalar::<_, bool>(
+                            "SELECT target_by_admin FROM integration_connections WHERE id = $1",
+                        )
+                        .bind(connection_id)
+                        .fetch_one(&mut *c)
+                        .await?
+                    };
                     let config = match &config {
                         Some(cfg) => check_plain(&m.config, cfg, "config")?,
                         None => current.config.clone(),
@@ -982,6 +998,7 @@ pub async fn update_connection(
                             config,
                             credentials: creds,
                             scope,
+                            target_by_admin,
                         },
                     ))
                 })

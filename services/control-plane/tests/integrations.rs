@@ -1049,6 +1049,53 @@ async fn a_connection_is_saved_only_after_the_gateway_signed_in_with_it() {
 }
 
 #[tokio::test]
+async fn a_check_reaches_only_as_far_as_the_saved_connection_will() {
+    let s = setup("int-verify-reach").await;
+    let conn = make_connection(&s).await;
+    let mut c = s.w.pg.admin().await;
+    // A manager pointed this connection, so its syncs never reach internal hosts.
+    sql::query("UPDATE integration_connections SET target_by_admin = false WHERE id = $1")
+        .bind(conn)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let uri = format!("/v1/connections/{conn}");
+    let last_reach = async |c: &mut sql::PgConnection| -> bool {
+        sql::query_scalar(
+            "SELECT target_by_admin FROM integration_checks WHERE org_id = $1 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(s.org)
+        .fetch_one(c)
+        .await
+        .unwrap()
+    };
+    // An admin rotates the token alone: the check keeps the connection's reach, not the admin's.
+    s.w.anonymous()
+        .dev(s.org)
+        .patch(
+            &uri,
+            json!({ "credentials": { "api_key": { "secret_id": s.value_secret } } }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    assert!(!last_reach(&mut c).await);
+    // New settings from an admin set the reach anew, for the check and the saved connection alike.
+    s.w.anonymous()
+        .dev(s.org)
+        .patch(&uri, json!({ "config": {} }))
+        .await
+        .expect(StatusCode::OK);
+    assert!(last_reach(&mut c).await);
+    let saved: bool =
+        sql::query_scalar("SELECT target_by_admin FROM integration_connections WHERE id = $1")
+            .bind(conn)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert!(saved);
+}
+
+#[tokio::test]
 async fn a_provider_that_checks_on_a_target_needs_it_at_connect() {
     let s = setup("int-verify-target").await;
     let providers =

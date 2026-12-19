@@ -3010,7 +3010,7 @@
         "description": "The create response: the only place the invite token is ever returned (T6 decision 3). No\n`Debug`: it carries the token.",
         "properties": {
           "emailed": {
-            "description": "The link was emailed to the invited address (a self-hosted install that sends email). The inviter can still\npass it on themselves.",
+            "description": "The link was emailed to the invited address (a server that sends email). The inviter can still\npass it on themselves.",
             "type": "boolean"
           },
           "invite": {

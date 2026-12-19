@@ -101,8 +101,6 @@ impl Limits {
         }
     }
 
-    /// From a plan's `limits` column. A key that is absent, or whose value is not a whole
-    /// number of zero or more, is unlimited; an unknown key is ignored.
     /// A workspace's own limits (`org_plans.limits`, an Enterprise contract's quota) over its plan's: a key it names
     /// replaces the plan's value, `null` making it unlimited; a key it leaves out keeps the plan's. Anything that is not
     /// a non-negative whole number or `null` is ignored.
@@ -123,6 +121,8 @@ impl Limits {
         }
     }
 
+    /// From a plan's `limits` column. A key that is absent, or whose value is not a whole
+    /// number of zero or more, is unlimited; an unknown key is ignored.
     pub fn from_json(text: &str) -> Self {
         let mut limits = Self::default();
         let Ok(serde_json::Value::Object(map)) = serde_json::from_str(text) else {

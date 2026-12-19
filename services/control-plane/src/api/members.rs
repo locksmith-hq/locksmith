@@ -750,7 +750,12 @@ pub async fn invite(
                 .bind(&email)
                 .execute(&mut *c)
                 .await?;
-                // Each invite may send an email: a workspace makes at most so many a day, revoked ones included.
+                // Each invite may send an email: a workspace makes at most so many a day, revoked ones included. One
+                // invite of the workspace at a time counts and inserts, so concurrent requests cannot pass the cap.
+                sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                    .bind(format!("invites-per-day:{org_id}"))
+                    .execute(&mut *c)
+                    .await?;
                 let lately: i64 = sql::query_scalar(
                     "SELECT count(*) FROM invites WHERE org_id = $1 AND created_at > now() - interval '1 day'",
                 )

@@ -105,14 +105,35 @@ async fn a_shared_server_that_sends_email_mails_the_invite_link() {
 async fn a_workspace_makes_at_most_a_hundred_invites_a_day() {
     let w = World::start().await;
     let ada = w.person("ada").await;
-    // A hundred invites made today, all revoked (so no seat is held).
+    // 99 invites made today, all revoked (so no seat is held).
     w.exec(
         "INSERT INTO invites (org_id, email, role, token_hash, invited_by, expires_at, revoked_at) \
          SELECT $1, 'x' || n || '@acme.test', 'member', sha256(('t' || n)::bytea), $2, now() + interval '7 days', now() \
-         FROM generate_series(1, 100) n",
+         FROM generate_series(1, 99) n",
         &[ada.org, ada.id],
     )
     .await;
+    // Five at once with room for one: exactly one gets through.
+    let calls = (0..5).map(|i| {
+        w.as_("ada").post(
+            INVITES,
+            json!({ "email": format!("c{i}@acme.test"), "role": "member" }),
+        )
+    });
+    let statuses: Vec<StatusCode> = futures_util::future::join_all(calls)
+        .await
+        .into_iter()
+        .map(|r| r.status)
+        .collect();
+    let created = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::CREATED)
+        .count();
+    let refused = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::TOO_MANY_REQUESTS)
+        .count();
+    assert_eq!((created, refused), (1, 4), "{statuses:?}");
     let refused = w
         .as_("ada")
         .post(
@@ -125,7 +146,7 @@ async fn a_workspace_makes_at_most_a_hundred_invites_a_day() {
         refused.body["type"],
         "urn:locksmith:problem:too-many-requests"
     );
-    // Yesterday's do not count.
+    // Yesterday's do not count (the one made above is moved back too).
     w.exec(
         "UPDATE invites SET created_at = now() - interval '2 days' WHERE org_id = $1",
         &[ada.org],

@@ -119,10 +119,12 @@ pub enum Limit {
     KmsOperationsPerMonth,
     /// Single sign-on connections of a workspace. The open build has none; the paid build counts them.
     SsoConnections,
+    /// How far back a project can be restored to an earlier moment (point-in-time recovery), in days.
+    RestoreDays,
 }
 
 impl Limit {
-    pub const ALL: [Limit; 11] = [
+    pub const ALL: [Limit; 12] = [
         Limit::Users,
         Limit::Projects,
         Limit::EnvironmentsPerProject,
@@ -134,6 +136,7 @@ impl Limit {
         Limit::KmsKeys,
         Limit::KmsOperationsPerMonth,
         Limit::SsoConnections,
+        Limit::RestoreDays,
     ];
 
     pub fn key(self) -> &'static str {
@@ -149,6 +152,7 @@ impl Limit {
             Limit::KmsKeys => "kms_keys",
             Limit::KmsOperationsPerMonth => "kms_operations_per_month",
             Limit::SsoConnections => "sso_connections",
+            Limit::RestoreDays => "restore_days",
         }
     }
 

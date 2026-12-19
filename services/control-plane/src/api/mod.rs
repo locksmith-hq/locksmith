@@ -9,6 +9,7 @@
 //! rotation) and the short-lived agent token from `POST /v1/agent-tokens` (`agents.rs`).
 
 pub(crate) mod access_grants;
+pub(crate) mod agent_approvals;
 mod agent_control;
 mod agent_profiles;
 mod agent_reach;
@@ -177,6 +178,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_servers::rules_across))
         .routes(routes!(mcp_servers::decisions))
         .routes(routes!(mcp_servers::held::held_call))
+        .routes(routes!(agent_approvals::held_relay))
         .routes(routes!(mcp_servers::link_report))
         .routes(routes!(mcp_servers::check_spec))
         .routes(routes!(projects::roles))
@@ -226,6 +228,9 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(agents::delete_grant))
         .routes(routes!(agents::set_agent_limits))
         .routes(routes!(agents::set_grant_limits))
+        .routes(routes!(agent_approvals::list))
+        .routes(routes!(agent_approvals::approve))
+        .routes(routes!(agent_approvals::deny))
         .routes(routes!(agents::mint_token))
         .routes(routes!(agents::jwks))
         .routes(routes!(
@@ -479,6 +484,13 @@ pub struct PageParams {
     limit: Option<u32>,
     /// Opaque cursor: the `next` value of the previous page.
     cursor: Option<String>,
+}
+
+impl PageParams {
+    /// For a list query with filters of its own, which reads `limit` and `cursor` itself.
+    pub(crate) fn of(limit: Option<u32>, cursor: Option<String>) -> Self {
+        Self { limit, cursor }
+    }
 }
 
 /// Validated paging: fetch `limit + 1` rows after `after`.

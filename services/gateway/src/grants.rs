@@ -84,22 +84,23 @@ pub fn delegate_grant(grants: &[Grant], secret_id: Uuid, now: OffsetDateTime) ->
 }
 
 /// Why the limits on a grant refused a call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LimitRefusal {
     /// A rule denies it, or no rule allows it.
     Denied,
-    /// A rule wants a person's approval first.
-    ApprovalRequired,
+    /// A rule wants a person's approval first: the SHA-256 (lowercase hex) of that rule as read, so an approval of
+    /// the rule lets through the calls it holds, and no other.
+    ApprovalRequired { rule_sha256: String },
     /// An allowing rule's rate is used up for this window.
     RateLimited,
 }
 
 impl LimitRefusal {
     /// The error slug the agent sees.
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::Denied => "limit_denied",
-            Self::ApprovalRequired => "approval_required",
+            Self::ApprovalRequired { .. } => "approval_required",
             Self::RateLimited => "rate_limited",
         }
     }
@@ -189,7 +190,9 @@ pub fn limit_refusal(
 ) -> Option<LimitRefusal> {
     use ls_agent_token::limits::{Combined, decide_all};
     let mut rates: Vec<(LimitKey, ls_agent_token::limits::Rate)> = Vec::new();
-    let mut approve = false;
+    // The first rule that holds the call for approval, by its SHA-256 as read (lowercase hex), so an approval of
+    // that rule lets through the calls it holds, and no other.
+    let mut approve: Option<String> = None;
     for &secret_id in secret_ids {
         let Some(grant) = grants
             .iter()
@@ -199,7 +202,19 @@ pub fn limit_refusal(
         };
         match decide_all(&grant.limits, call) {
             Combined::Deny => return Some(LimitRefusal::Denied),
-            Combined::Approve { .. } => approve = true,
+            Combined::Approve { doc, rule } => {
+                if approve.is_none() {
+                    use sha2::Digest as _;
+                    let json = grant
+                        .limits
+                        .get(doc)
+                        .and_then(|d| d.rules.get(rule))
+                        .and_then(|r| serde_json::to_vec(r).ok())
+                        .unwrap_or_default();
+                    let digest = sha2::Sha256::digest(&json);
+                    approve = Some(digest.iter().map(|b| format!("{b:02x}")).collect());
+                }
+            }
             Combined::Allow { rates: allowed } => {
                 for (doc, rule, rate) in allowed {
                     let owner = if doc < grant.agent_docs {
@@ -215,8 +230,8 @@ pub fn limit_refusal(
             }
         }
     }
-    if approve {
-        return Some(LimitRefusal::ApprovalRequired);
+    if let Some(rule_sha256) = approve {
+        return Some(LimitRefusal::ApprovalRequired { rule_sha256 });
     }
     if rates.is_empty() {
         return None;

@@ -68,7 +68,7 @@ const SETTINGS_TABS: [id: string, label: string][] = [
 const groups: Record<string, [id: string, label: string, sections: string[]][]> = {
   access: [
     ["sessions", "Sessions", ["sessions", "activity"]],
-    ["agents", "Agents", ["agents", "platforms"]],
+    ["agents", "Agents", ["agents", "platforms", "approvals"]],
     ["grants", "Grants", ["grants"]],
     ["bindings", "Bindings", ["bindings"]],
     ["mcp-servers", "Smith MCP", ["mcp-servers", "mcp-access", "mcp-mine", "mcp-activity", "mcp-requests"]],

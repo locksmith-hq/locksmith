@@ -61,6 +61,8 @@ const KIND_LABEL: Record<string, string> = {
   "grant.created": "Access granted",
   "grant.revoked": "Access revoked",
   "agent.limited": "Agent limits changed",
+  "agent.approval_requested": "Agent asked for approval",
+  "agent.approval_decided": "Agent approval decided",
   "grant.limited": "Access limits changed",
   "agent.created": "Agent created",
   "agent.deleted": "Agent deleted",

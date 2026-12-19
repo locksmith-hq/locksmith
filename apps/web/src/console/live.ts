@@ -28,6 +28,7 @@ import {
   type KmsKey,
   type KmsKeyUpdate,
   type KmsKeyVersion,
+  type AgentApproval,
   type Limits,
   type ConnectionUpdate,
   type NewConnection,
@@ -1298,6 +1299,14 @@ export const remote = {
   async setAgentLimits(name: string, limits: Limits | null) {
     return (await api!.setAgentLimits(id("agent", name), limits)).limits;
   },
+  /** Lets an agent's held call through, once or for every call its rule holds for some hours. */
+  async approveAgentApproval(id: string, choice: { scope: "call" } | { scope: "rule"; hours: number }, note?: string) {
+    return api!.approveAgentApproval(id, choice, note);
+  },
+  /** Refuses an agent's held call. */
+  async denyAgentApproval(id: string, note?: string) {
+    return api!.denyAgentApproval(id, note);
+  },
   /** Ends an agent's block now. */
   async unblockAgent(name: string) {
     return api!.unblockAgent(id("agent", name));
@@ -1728,6 +1737,10 @@ export function send<T>(call: (r: typeof remote) => Promise<T>): Promise<T | und
 
 /** True when the console talks to an API, false on sample data. */
 export const isLive = () => api !== undefined;
+
+/** Agents' calls that wait, or waited, for a person's yes, newest first; none on sample data. */
+export const agentApprovals = async (state?: AgentApproval["state"]): Promise<AgentApproval[]> =>
+  api ? api.listAgentApprovals(state ? { state } : {}) : [];
 
 /** `orgId` is "current" for a signed-in person: the control plane takes the organization from the token. */
 export async function load(

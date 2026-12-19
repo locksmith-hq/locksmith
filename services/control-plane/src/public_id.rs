@@ -53,6 +53,7 @@ pub enum Kind {
     McpServer,
     McpRule,
     McpRequest,
+    Approval,
     CertificateAuthority,
     Certificate,
 }
@@ -71,7 +72,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -101,6 +102,7 @@ impl Kind {
         Self::McpServer,
         Self::McpRule,
         Self::McpRequest,
+        Self::Approval,
         Self::CertificateAuthority,
         Self::Certificate,
     ];
@@ -137,6 +139,7 @@ impl Kind {
             Self::McpServer => "mcs",
             Self::McpRule => "mcr",
             Self::McpRequest => "mrq",
+            Self::Approval => "apv",
             Self::CertificateAuthority => "ca",
             Self::Certificate => "crt",
         }
@@ -175,6 +178,7 @@ impl Kind {
             Self::McpServer => "mcp_servers",
             Self::McpRule => "mcp_access_rules",
             Self::McpRequest => "mcp_requests",
+            Self::Approval => "agent_approvals",
             Self::CertificateAuthority => "certificate_authorities",
             Self::Certificate => "certificates",
         }
@@ -399,6 +403,7 @@ mod tests {
             include_str!("../migrations/0073_kms_keys.sql"),
             include_str!("../migrations/0074_mcp_servers.sql"),
             include_str!("../migrations/0077_certificates.sql"),
+            include_str!("../migrations/0117_agent_approvals.sql"),
         ];
         for k in Kind::ALL {
             // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).

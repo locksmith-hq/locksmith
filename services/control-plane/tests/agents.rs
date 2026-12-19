@@ -441,6 +441,49 @@ async fn service_agents_have_a_kind_and_an_absolute_end() {
 
     // Before its end it works and is not blocked.
     assert_eq!(mint(&f.app, &secret).await.status, StatusCode::OK);
+
+    // A gateway heartbeat stamps its last use, at most once a minute.
+    let last_used = async || -> Option<OffsetDateTime> {
+        let mut c = f.pg.admin().await;
+        let t: Option<OffsetDateTime> =
+            sql::query_scalar("SELECT last_used_at FROM agents WHERE id = $1")
+                .bind(agent)
+                .fetch_one(&mut c)
+                .await
+                .unwrap();
+        c.close().await.unwrap();
+        t
+    };
+    let heartbeat = async || {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/internal/v1/agent-sessions")
+            .header("authorization", format!("Bearer {SERVICE_TOKEN}"))
+            .header("x-locksmith-org", f.a.org.to_string())
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"items": [{"agent_id": agent, "token_jti": Uuid::now_v7(), "kind": "http",
+                                  "slug": "api", "calls": 1}]})
+                .to_string(),
+            ))
+            .unwrap();
+        let r = send(&f.app, req).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    };
+    assert_eq!(last_used().await, None);
+    heartbeat().await;
+    let first = last_used().await.expect("stamped");
+    heartbeat().await;
+    assert_eq!(last_used().await, Some(first));
+    let mut c = f.pg.admin().await;
+    sql::query("UPDATE agents SET last_used_at = now() - interval '2 minutes' WHERE id = $1")
+        .bind(agent)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    heartbeat().await;
+    assert!(last_used().await.unwrap() > first - time::Duration::seconds(1));
     let access = internal(
         &f.app,
         "/internal/v1/agent-access",

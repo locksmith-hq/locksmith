@@ -1,5 +1,5 @@
 // What an agent may call through the gateway, by method, upstream host and path: each rule allows (at most so many
-// calls a second, minute or hour), asks a person first, or denies. The panel shows the rules; the form is a centred
+// calls a second, minute or hour), asks for approval first, or denies. The panel shows the rules; the form is a centred
 // modal (AGENTS.md, UI rules). The first rule that matches a call decides; with any rule set, a call that matches
 // none is refused.
 import { useState } from "react";
@@ -15,7 +15,7 @@ import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitl
 type Effect = LimitRule["effect"];
 type Per = NonNullable<LimitRule["rate"]>["per"];
 
-const EFFECT: Record<Effect, string> = { allow: "Allow", approve: "Ask a person first", deny: "Deny" };
+const EFFECT: Record<Effect, string> = { allow: "Allow", approve: "Ask for approval first", deny: "Deny" };
 const PER: Record<Per, string> = { second: "a second", minute: "a minute", hour: "an hour" };
 
 /** One rule as the form holds it: lists as comma-separated text, the rate as text until saved. */

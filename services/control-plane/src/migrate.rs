@@ -527,6 +527,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "changed_rows",
         include_str!("../migrations/0105_changed_rows.sql"),
     ),
+    (
+        106,
+        "version_restores",
+        include_str!("../migrations/0106_version_restores.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

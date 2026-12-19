@@ -594,6 +594,8 @@ pub mod attr {
     pub const AGENT_ID: Code = Code::new("agent_id");
     pub const SECRET_ID: Code = Code::new("secret_id");
     pub const VERSION: Code = Code::new("version");
+    /// The older version whose value a restore brought back as `version` (point-in-time recovery).
+    pub const RESTORED_FROM: Code = Code::new("restored_from");
     pub const MODE: Code = Code::new("mode");
     /// Unix seconds.
     pub const EXPIRES_AT: Code = Code::new("expires_at");

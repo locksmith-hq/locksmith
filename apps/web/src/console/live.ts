@@ -904,6 +904,16 @@ export const remote = {
     const { seal_ref } = await api!.getSecret(pid, eid, secretId);
     return writeSealed(pid, eid, secretId, seal_ref, current + 1, value);
   },
+  /** Brings back an older version's value as a new version. Returns the new version's number. */
+  async restoreVersion(project: string, env: string, secretId: string, version: number) {
+    const v = await api!.restoreSecretVersion(
+      id("project", project),
+      id("env", `${project}/${env}`),
+      secretId,
+      version,
+    );
+    return v.version;
+  },
   /** A secret's versions, newest first, with when each was written. Never a value. */
   async versions(project: string, env: string, secretId: string): Promise<{ version: number; at: number }[]> {
     const list = await api!.listSecretVersions(id("project", project), id("env", `${project}/${env}`), secretId);

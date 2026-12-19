@@ -266,6 +266,12 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
         unwrapper: shared.unwrapper.clone(),
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
     });
+    // Restore this version: the control plane asks this gateway to re-seal an older value as the newest version.
+    let restores = crate::version_restore::router(crate::version_restore::RestoreState {
+        control_plane: control_plane.clone(),
+        unwrapper: shared.unwrapper.clone(),
+        fixed_org: config.bindings.as_ref().map(|b| b.org_id),
+    });
     // Certificate authorities: the control plane asks this gateway to sign a certificate or a revocation list.
     let pki = crate::pki_sign::router(crate::pki_sign::PkiState {
         control_plane: control_plane.clone(),
@@ -341,6 +347,7 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
         router: crate::rate_limit::layer(
             router
                 .merge(rewrap)
+                .merge(restores)
                 .merge(pki)
                 .merge(syncs)
                 .merge(deliveries)

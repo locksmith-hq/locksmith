@@ -58,6 +58,7 @@ pub mod sync_run;
 pub mod terms;
 pub mod update_check;
 pub mod users;
+pub mod version_restore;
 
 // Moved to `ls-service` (shared with the gateway); re-exported so paths stay the same.
 pub use ls_oidc_verify::workload;

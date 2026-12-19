@@ -123,7 +123,7 @@ pub struct ResealKey {
 }
 
 /// The active key if it is an X-Wing key; `Ok(None)` for none or an X25519 key.
-async fn active_xwing(
+pub(super) async fn active_xwing(
     c: &mut sql::PgConnection,
     environment_id: Uuid,
 ) -> Result<Option<ResealKey>, ApiError> {
@@ -240,7 +240,7 @@ pub struct ResealedDek {
 }
 
 /// The decoded blob, if it is an `alg_id` 4 blob of the right length sealed to `key_id`.
-fn check(input: &ResealedDek) -> Result<Vec<u8>, ApiError> {
+pub(super) fn check(input: &ResealedDek) -> Result<Vec<u8>, ApiError> {
     let invalid = || ApiError::validation("`wrapped_dek` is not an X-Wing-sealed data key");
     if input.wrapped_dek.len() > MAX_WRAPPED_CHARS {
         return Err(invalid());

@@ -51,3 +51,4 @@ pub mod tenants;
 mod test_capture;
 pub mod ttl;
 pub mod upkeep;
+pub mod version_restore;

@@ -546,6 +546,8 @@ export interface Client {
   listSecrets(projectId: string, envId: string): Promise<Secret[]>;
   getSecret(projectId: string, envId: string, secretId: string): Promise<Secret>;
   listSecretVersions(projectId: string, envId: string, secretId: string): Promise<SecretVersion[]>;
+  /** Bring back an older version's value as a new version on top (the gateway re-seals it; no value passes here). */
+  restoreSecretVersion(projectId: string, envId: string, secretId: string, version: number): Promise<SecretVersion>;
   createSecret(projectId: string, envId: string, body: NewSecret): Promise<Secret>;
   deleteSecret(projectId: string, envId: string, secretId: string): Promise<void>;
   /** What uses a secret (MCP servers, bindings, integrations, grants, shares), to confirm a delete knowingly. */
@@ -1168,6 +1170,13 @@ export function createClient(
           }),
         )
       ).items,
+    restoreSecretVersion: (project_id, environment_id, secret_id, version) =>
+      run(
+        c.POST(
+          "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/versions/{version}/restore",
+          { params: { path: { project_id, environment_id, secret_id, version } } },
+        ),
+      ),
     createSecret: (project_id, environment_id, body) =>
       run(
         c.POST("/v1/projects/{project_id}/environments/{environment_id}/secrets", {

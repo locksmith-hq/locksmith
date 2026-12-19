@@ -190,6 +190,7 @@ pub struct AppState {
     sign_in_policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
+    version_reseal: Option<Arc<dyn crate::version_restore::VersionReseal>>,
     mcp_check: Option<Arc<dyn McpCheck>>,
     integration_check: Option<Arc<dyn IntegrationCheck>>,
     ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
@@ -232,6 +233,7 @@ impl AppState {
             sign_in_policy: Arc::new(crate::sign_in_policy::OpenSignIn),
             seal_keys: None,
             share_rewrap: None,
+            version_reseal: None,
             mcp_check: None,
             integration_check: None,
             ca_keys: None,
@@ -461,6 +463,20 @@ impl AppState {
 
     pub fn share_rewrap(&self) -> Option<&Arc<dyn ShareRewrap>> {
         self.share_rewrap.as_ref()
+    }
+
+    /// Where "Restore this version" re-seals an older value as a new version (the gateway). Without one, restoring
+    /// a version answers `503`.
+    pub fn with_version_reseal(
+        mut self,
+        source: Arc<dyn crate::version_restore::VersionReseal>,
+    ) -> Self {
+        self.version_reseal = Some(source);
+        self
+    }
+
+    pub fn version_reseal(&self) -> Option<&Arc<dyn crate::version_restore::VersionReseal>> {
+        self.version_reseal.as_ref()
     }
 
     /// The gateway that tries an MCP server before it is saved (CV-1). Without one, no server can be connected.

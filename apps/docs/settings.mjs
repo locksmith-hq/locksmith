@@ -137,7 +137,7 @@ export const settings = [
     group: "server",
     default: "*compose*: the `postgres` service",
     meaning:
-      "Postgres URL of the database's owner. The server applies migrations with it at start and gives the request role (`locksmith_app`) a password of its own.",
+      "Postgres URL of the database's owner. The server applies migrations with it at start, gives the request role (`locksmith_app`) a password of its own and takes away the development logins (see [Database roles](database-roles.md)).",
     secret: true,
   },
   {
@@ -145,7 +145,7 @@ export const settings = [
     group: "server",
     default: "built from `DATABASE_OWNER_URL` and `LOCKSMITH_APP_DB_PASSWORD`",
     meaning:
-      "Postgres URL the server uses for requests, as `locksmith_app`. Set it only when you manage that role's password yourself; the server then leaves the password alone.",
+      "Postgres URL the server uses for requests, as `locksmith_app`. Set it only when you manage that role's password yourself; the server then leaves the password alone, and does not start while it is the development password from Locksmith's source.",
     secret: true,
   },
   {

@@ -111,6 +111,7 @@ export const SECTIONS: NavSection[] = [
       {
         title: "Operate",
         items: [
+          { route: "/self-hosting/database-roles/" },
           { route: "/self-hosting/backup/" },
           { route: "/self-hosting/upgrade/" },
           { route: "/self-hosting/observability/" },

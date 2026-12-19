@@ -176,7 +176,8 @@ postgresql:
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 1Gi}
-  # Used when bundled is false. The user above must own both databases.
+  # Used when bundled is false. The user above must own both databases and have CREATEROLE; create the
+  # `audit_verifier` role first if it is not a superuser (docs: self-hosting/database-roles).
   external:
     host: ""
     port: 5432

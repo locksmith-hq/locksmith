@@ -9,8 +9,9 @@
 # Steps: 1. the old release starts and the `upgrade-before` Playwright project makes the owner (setup link), a
 # project, an environment and a secret with a random value, and an invite; 2. the new images start on the same
 # volumes: the database is migrated, no newer-schema error, the key files in /data/keys are unchanged, and the
-# `upgrade-after` project signs the owner in again, reads the secret's value back and answers the invites;
-# 3. the old release again must refuse to start on the newer schema (only when the new release added a migration).
+# `upgrade-after` project signs the owner in again, reads the secret's value back and answers the invites, and no
+# database role logs in with its public development password; 3. the old release again must refuse to start on the
+# newer schema (only when the new release added a migration).
 # Needs Docker, and Playwright with Chromium (npm ci, npx playwright install chromium).
 set -euo pipefail
 
@@ -120,6 +121,8 @@ if [ "$TO" = smoke ]; then
   newest=$((10#${newest%%_*}))
   [ "$after_migration" -eq "$newest" ] || fail "database at migration $after_migration, not $newest"
 fi
+# The public development passwords an earlier release left on the roles are gone after the upgrade (gap C-7).
+"$ROOT/scripts/db-roles-check.sh" "${PROJECT}_default" postgres || fail "a database role still logs in with its public password"
 logs="$(compose logs --no-log-prefix locksmith 2>&1)"
 if grep -q 'cannot start\|a newer Locksmith ran against this database\|migrations failed' <<<"$logs"; then
   fail "the server logged a start or migration error after the upgrade"

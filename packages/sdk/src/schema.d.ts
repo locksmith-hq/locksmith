@@ -2989,6 +2989,23 @@ export interface paths {
         patch: operations["update_environment"];
         trace?: never;
     };
+    "/v1/projects/{project_id}/environments/{environment_id}/integration-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store a connection's token, sealed in the browser (those who manage the project) */
+        post: operations["create_integration_credential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/environments/{environment_id}/restricted": {
         parameters: {
             query?: never;
@@ -4284,8 +4301,16 @@ export interface components {
             } | null;
             name?: string | null;
         };
-        /** @description One sign-in field of a connection: a secret of the project, or a plain value for a field that is not secret. */
+        /**
+         * @description One sign-in field of a connection: a token typed in and sealed in the browser, a secret of the project, or a plain
+         *     value for a field that is not secret.
+         */
         CredentialRef: {
+            /**
+             * @description A token typed in for this project and sealed in the browser (`POST
+             *     .../integration-credentials`), by the ref it was sealed to (for a secret field).
+             */
+            credential_ref?: string | null;
             /** @description A secret of the same project whose current value is the field (for a secret field). */
             secret_id?: string | null;
             /** @description The field itself, for a field that is not secret (a user name, an account id). */
@@ -4556,6 +4581,10 @@ export interface components {
             latest: string | null;
             /** @description That release's page, with its notes; null with `latest`. */
             url: string | null;
+        };
+        /** @description A stored token, by the ref a connection's sign-in field names it with. Never a value. */
+        IntegrationCredential: {
+            credential_ref: string;
         };
         /** @description An invite as it is listed: never its token, nor the token's hash. */
         Invite: {
@@ -5680,6 +5709,22 @@ export interface components {
             reason: string;
             /** @description `changes`, `agents`, `relay`, or a name a feature checks. */
             stops: string[];
+        };
+        /**
+         * @description A token typed in the connect dialog, sealed in the browser to the seal key of an environment of the project
+         *     (`GET .../seal-key`), as a secret's first version is: the A0-7 payload under a fresh data key, and that key
+         *     sealed with HPKE (X-Wing). The seal binds `credential_ref` as the secret and version 1. This API never sees the
+         *     token.
+         */
+        NewIntegrationCredential: {
+            /** @description A0-7 `secret-payload` blob, base64. */
+            ciphertext: string;
+            /** @description A fresh 16 bytes made in the browser before sealing, base64url: the token's id from now on. */
+            credential_ref: string;
+            /** @description The seal key the data key was sealed to (`SealKey.key_ref`). */
+            key_ref: string;
+            /** @description A0-7 `dek-wrap` blob with alg_id 4 (HPKE with X-Wing), 1188 bytes, base64. */
+            wrapped_dek: string;
         };
         NewInvite: {
             /** @description Trimmed and lower-cased before it is checked: an invite is bound to that exact form. */
@@ -22101,6 +22146,89 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_integration_credential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description The environment whose seal key sealed it */
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewIntegrationCredential"];
+            };
+        };
+        responses: {
+            /** @description Stored; the ref only */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationCredential"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -25,6 +25,7 @@ use crate::Provider;
 use crate::error::ProviderError;
 use crate::manifest::{Manifest, host_allowed};
 use crate::model::{AuthContext, Choice, Item, PutResult, RemoteKey, Scope};
+use crate::sealed_box;
 
 /// The API when the connection names none (GitHub Enterprise Server sets `api_url`).
 pub const DEFAULT_API: &str = "https://api.github.com";
@@ -320,15 +321,12 @@ impl GithubProvider {
 
 /// The value sealed to the target's public key, base64, as GitHub takes it.
 fn seal(key: &PublicKey, value: &[u8]) -> Result<String, ProviderError> {
-    let raw: [u8; crypto_box::KEY_SIZE] = B64
+    let raw: [u8; sealed_box::KEY_SIZE] = B64
         .decode(key.key.as_bytes())
         .ok()
         .and_then(|b| b.try_into().ok())
         .ok_or(ProviderError::Invalid)?;
-    let sealed = crypto_box::PublicKey::from(raw)
-        .seal(&mut rand_core::OsRng, value)
-        .map_err(|_| ProviderError::Invalid)?;
-    Ok(B64.encode(sealed))
+    Ok(B64.encode(sealed_box::seal(&raw, value)?))
 }
 
 #[async_trait]

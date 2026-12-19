@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
+use ls_providers::sealed_box;
 use ls_providers::testing::conformance;
 use ls_providers::{
     AuthContext, GithubProvider, Item, Provider, ProviderError, RemoteKey, Scope, SecretBytes,
@@ -28,7 +29,7 @@ const PAGE: usize = 100;
 /// Values (opened from their sealed boxes) by (collection path, name), and what each PUT carried besides.
 #[derive(Clone)]
 pub struct Github {
-    key: Arc<crypto_box::SecretKey>,
+    key: Arc<[u8; 32]>,
     pub secrets: Arc<Mutex<BTreeMap<(String, String), String>>>,
     pub visibility: Arc<Mutex<BTreeMap<String, String>>>,
     pub collections: Vec<String>,
@@ -39,7 +40,11 @@ const KEY_ID: &str = "568250167242549743";
 impl Github {
     pub fn new(collections: &[&str]) -> Self {
         Self {
-            key: Arc::new(crypto_box::SecretKey::generate(&mut rand_core::OsRng)),
+            key: Arc::new({
+                let mut k = [0u8; 32];
+                rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut k);
+                k
+            }),
             secrets: Arc::default(),
             visibility: Arc::default(),
             collections: collections.iter().map(|c| (*c).to_owned()).collect(),
@@ -91,7 +96,7 @@ impl Respond for Github {
         match (req.method.as_str(), rest) {
             ("GET", Some("public-key")) => ResponseTemplate::new(200).set_body_json(json!({
                 "key_id": KEY_ID,
-                "key": B64.encode(self.key.public_key().as_bytes()),
+                "key": B64.encode(sealed_box::public_key(&self.key)),
             })),
             ("GET", None) => {
                 let per: usize = query(req, "per_page")
@@ -129,7 +134,7 @@ impl Respond for Github {
                 else {
                     return message(422, "Bad encrypted_value");
                 };
-                let Ok(plain) = self.key.unseal(&sealed) else {
+                let Ok(plain) = sealed_box::open(&self.key, &sealed) else {
                     return message(422, "Bad encrypted_value");
                 };
                 if org {
@@ -145,7 +150,7 @@ impl Respond for Github {
                 }
                 let prev = self.secrets.lock().unwrap().insert(
                     (collection, decode(name)),
-                    String::from_utf8(plain).unwrap(),
+                    String::from_utf8(plain.to_vec()).unwrap(),
                 );
                 ResponseTemplate::new(if prev.is_some() { 204 } else { 201 })
             }

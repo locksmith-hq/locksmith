@@ -24,6 +24,7 @@ pub mod manifest;
 pub mod model;
 pub mod registry;
 pub mod runtime;
+pub mod sealed_box;
 pub mod template;
 #[cfg(feature = "testing")]
 pub mod testing;

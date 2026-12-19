@@ -141,6 +141,8 @@ function PlainField({ f, prefix }: { f: ProviderField; prefix: string }) {
 function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionId: string; listed: boolean }) {
   const [choices, setChoices] = useState<ConnectionChoice[] | null>(null);
   const [note, setNote] = useState("");
+  // A list can stop short (one page, or MAX_CHOICES): the id can always be typed instead.
+  const [typed, setTyped] = useState(false);
   useEffect(() => {
     if (!listed) return;
     let live = true;
@@ -159,7 +161,7 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
     };
   }, [connectionId, f.name, listed]);
   const name = `scope.${f.name}`;
-  if (listed && choices && choices.length > 0)
+  if (listed && !typed && choices && choices.length > 0)
     return (
       <Field>
         <FieldLabel>{f.label}</FieldLabel>
@@ -170,6 +172,12 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
             </Option>
           ))}
         </Dropdown>
+        <FieldDescription>
+          Not listed?{" "}
+          <Button type="button" variant="link" className="h-auto p-0" onClick={() => setTyped(true)}>
+            Type the id
+          </Button>
+        </FieldDescription>
       </Field>
     );
   return (

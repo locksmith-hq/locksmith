@@ -79,3 +79,10 @@ test("when the list cannot be read, the id is typed and the reason shown", async
   expect(await screen.findByText(/Could not list them: Render refused the sign-in/)).toBeTruthy();
   expect(screen.getByRole("textbox", { name: "Service ID" })).toBeTruthy();
 });
+
+test("a target past the list can still be typed", async () => {
+  open();
+  await screen.findByRole("combobox", { name: "Service ID" });
+  fireEvent.click(screen.getByRole("button", { name: "Type the id" }));
+  expect(screen.getByRole("textbox", { name: "Service ID" })).toBeTruthy();
+});

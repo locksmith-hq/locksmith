@@ -191,7 +191,7 @@ fn prepare(d: &Daemon, peer: &Peer, actor: &Actor, spec: &RunSpec) -> Result<Pre
             secrets.push(Secret::new(format!("{k}(opaque)"), v));
         }
     }
-    vars.extend(zeroizing(http_vars));
+    vars.extend(http_vars);
     // --aws: dummy keys and the relay endpoint; the dummy secret is redacted too (M7).
     if let Some(profile) = &spec.aws {
         let aws = crate::aws::for_run(
@@ -273,7 +273,7 @@ fn run_keys(
 }
 
 /// Child environment entries; each value is wiped when dropped, on every path.
-type EnvVars = Vec<(String, Zeroizing<Vec<u8>>)>;
+pub(crate) type EnvVars = Vec<(String, Zeroizing<Vec<u8>>)>;
 
 fn zeroizing(v: Vec<(String, Vec<u8>)>) -> EnvVars {
     v.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect()

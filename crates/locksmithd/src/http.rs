@@ -275,7 +275,7 @@ pub fn host_approved(b: &Binding, key: &str, host: &str) -> bool {
 }
 
 /// Variables for the child, and the key names they replace.
-pub type RunVars = (Vec<(String, Vec<u8>)>, Vec<String>);
+pub type RunVars = (crate::run::EnvVars, Vec<String>);
 
 /// `smith run`: opaque tokens and relay base URLs for the binding's `[http.keys]` (all of them,
 /// or those in `only`). Returns the variables and the key names they replace.
@@ -330,7 +330,7 @@ pub fn for_run(
         let r = catalog::resolve(b.http.keys.get(k), None, &hosts, None)
             .map_err(|e| err(ErrorCode::BadRequest, format!("[http.keys] {k}: {e}")))?;
         let token = mint(d, st, actor, lease, project, env, k, &r)?;
-        vars.push((k.clone(), token.into_bytes()));
+        vars.push((k.clone(), Zeroizing::new(token.into_bytes())));
         names.push(k.clone());
         if let Some(url) = r
             .base_url
@@ -338,7 +338,7 @@ pub fn for_run(
             .and_then(|u| catalog::relay_url(port, u))
         {
             for e in &r.base_url_env {
-                vars.push((e.clone(), url.clone().into_bytes()));
+                vars.push((e.clone(), Zeroizing::new(url.clone().into_bytes())));
             }
         }
     }

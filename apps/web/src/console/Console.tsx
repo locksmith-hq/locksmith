@@ -124,6 +124,7 @@ import { Diagnostics } from "./Diagnostics";
 import { Grants } from "./Grants";
 import { AgentPlatforms } from "./AgentPlatforms";
 import { ShareSheet, Sharing } from "./Sharing";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { GatewaySettings } from "./GatewaySettings";
 import { PictureTile, WorkspaceIcon } from "./WorkspaceIcon";
 import { GitHubMark, GoogleG } from "./SignIn";
@@ -3777,6 +3778,33 @@ function SecretDetail({
   const shown =
     versions ?? Array.from({ length: s.version }, (_, i) => ({ version: s.version - i, at: i ? null : s.updated }));
   const next = s.version + 1;
+  // "Restore this version": the older value comes back as a new version on top; nothing is rewritten.
+  const [restoring, setRestoring] = useState<number | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreError, setRestoreError] = useState<string>();
+  const closeRestore = () => {
+    if (restoreBusy) return;
+    setRestoring(null);
+    setRestoreError(undefined);
+  };
+  const restore = (from: number) => {
+    setRestoreBusy(true);
+    setRestoreError(undefined);
+    send((r) => r.restoreVersion(s.project, s.env, s.id, from)).then(
+      (version) => {
+        const v = version ?? next;
+        patch((x) => ({ ...x, version: v, updated: NOW }));
+        setVersions((vs) => (vs ? [{ version: v, at: NOW }, ...vs.filter((x) => x.version !== v)] : vs));
+        setRestoreBusy(false);
+        setRestoring(null);
+        db.say(`${s.name} is now v${v}, with the value of v${from}`);
+      },
+      (err: Error) => {
+        setRestoreBusy(false);
+        setRestoreError(`v${from} was not restored: ${err.message}`);
+      },
+    );
+  };
 
   const save = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -3877,6 +3905,40 @@ function SecretDetail({
         </Card>
       )}
 
+      {restoring !== null && (
+        <Modal onClose={closeRestore}>
+          <ModalHeader>
+            <ModalTitle>
+              Restore v{restoring} of {s.name}
+            </ModalTitle>
+            <ModalDescription>
+              The value of v{restoring} is saved again as v{next}, the new current version. v{s.version} and every older
+              version stay in the history.
+            </ModalDescription>
+          </ModalHeader>
+          <ModalBody className="grid gap-3 text-[13px]">
+            <p className="m-0 text-muted-foreground">
+              Agents get v{next} from now on, unless they ask for a version by number. The value is never shown, and the
+              restore is recorded in Activity.
+            </p>
+            {restoreError && (
+              <p role="alert" className="m-0 text-destructive">
+                {restoreError}
+              </p>
+            )}
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="outline" type="button" disabled={restoreBusy} onClick={closeRestore}>
+              Cancel
+            </Button>
+            <Button type="button" disabled={restoreBusy} onClick={() => restore(restoring)}>
+              {restoreBusy && <Spinner />}
+              {restoreBusy ? `Restoring as v${next}…` : `Restore as v${next}`}
+            </Button>
+          </ModalFooter>
+        </Modal>
+      )}
+
       <ol className="m-0 list-none overflow-hidden rounded-lg border border-border bg-card p-0">
         {shown.slice(0, 5).map((v, i) => (
           <li
@@ -3888,6 +3950,18 @@ function SecretDetail({
             <span className="ml-auto text-muted-foreground">
               {v.at !== null ? `Saved ${ago(v.at)}` : isLive() ? "" : "Earlier"}
             </span>
+            {canEdit && i > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                aria-label={`Restore v${v.version}`}
+                onClick={() => setRestoring(v.version)}
+              >
+                <Icon name="rotate" />
+                Restore
+              </Button>
+            )}
           </li>
         ))}
         {shown.length > 5 && (

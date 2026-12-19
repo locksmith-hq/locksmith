@@ -348,6 +348,19 @@ pub fn secret_created(
     )
 }
 
+/// `secret.version_created` for a restore: who brought an older version's value back as `version`. Ids and
+/// version numbers only, never the material.
+pub fn secret_version_restored(actor: Actor, secret_id: Uuid, version: u32, from: u32) -> Event {
+    admin(
+        kind::SECRET_VERSION_CREATED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .int(attr::VERSION, i64::from(version))
+            .int(attr::RESTORED_FROM, i64::from(from)),
+    )
+}
+
 /// `secret.deleted`: who deleted which secret, and where it was. Ids only.
 pub fn secret_deleted(
     actor: Actor,

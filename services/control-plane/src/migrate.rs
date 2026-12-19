@@ -529,18 +529,23 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         106,
-        "agent_credentials",
-        include_str!("../migrations/0106_agent_credentials.sql"),
+        "version_restores",
+        include_str!("../migrations/0106_version_restores.sql"),
     ),
     (
         107,
-        "agent_credential_limits",
-        include_str!("../migrations/0107_agent_credential_limits.sql"),
+        "agent_credentials",
+        include_str!("../migrations/0107_agent_credentials.sql"),
     ),
     (
         108,
+        "agent_credential_limits",
+        include_str!("../migrations/0108_agent_credential_limits.sql"),
+    ),
+    (
+        109,
         "agent_workload_credentials",
-        include_str!("../migrations/0108_agent_workload_credentials.sql"),
+        include_str!("../migrations/0109_agent_workload_credentials.sql"),
     ),
 ];
 

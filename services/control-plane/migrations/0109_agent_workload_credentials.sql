@@ -5,7 +5,7 @@
 --   0013). The credential names the trust and carries the claim conditions; the exchange reads them from here.
 -- * `platform`: one agent of a trusted agent platform (`platform_agents`, 0064), by the platform's `subject`.
 --
--- Expand only, like 0106: existing mappings and platform agents are backfilled, and triggers keep the credentials in
+-- Expand only, like 0107: existing mappings and platform agents are backfilled, and triggers keep the credentials in
 -- step with `workload_identities` and `platform_agents` (created, used, removed) until slice V7 moves the writers and
 -- drops `workload_identities.agent_id` / `conditions` and `platform_agents`. Removing a trust policy revokes its
 -- credential (kept, not deleted); a platform credential outlives its trust policy, as its platform agent does.

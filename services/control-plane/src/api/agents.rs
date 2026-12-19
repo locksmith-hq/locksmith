@@ -434,7 +434,7 @@ pub async fn create(
                 .await?;
                 let agent = agent_from_row(&row)?;
                 if let Some(cidrs) = cidrs {
-                    // On the secret credential the insert made (0106's trigger). A range with host bits set is
+                    // On the secret credential the insert made (0107's trigger). A range with host bits set is
                     // refused by the cast.
                     sql::query(
                         "UPDATE agent_credentials SET allowed_cidrs = $2::text[]::cidr[] \

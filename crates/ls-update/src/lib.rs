@@ -21,6 +21,7 @@ pub enum Error {
     BadSignature,
     BadManifest(String),
     NoTarget(String),
+    BadChannel(String),
     HashMismatch { expected: String, actual: String },
     SmokeTest(String),
     Io(std::io::Error),
@@ -33,6 +34,7 @@ impl fmt::Display for Error {
             Error::BadSignature => write!(f, "manifest signature is invalid"),
             Error::BadManifest(e) => write!(f, "manifest is malformed: {e}"),
             Error::NoTarget(t) => write!(f, "no build for target {t} in this release"),
+            Error::BadChannel(c) => write!(f, "unknown channel {c:?} (use stable or beta)"),
             Error::HashMismatch { expected, actual } => {
                 write!(f, "hash mismatch: expected sha256 {expected}, got {actual}")
             }
@@ -59,6 +61,46 @@ pub struct Artifact {
     /// Asset file name, resolved against the source.
     pub name: String,
     pub sha256: String,
+}
+
+/// Which releases an install follows. A stable release has no pre-release suffix (`0.1.1`); the beta channel also
+/// takes `-beta.N` and `-rc.N`. GitHub's pre-release flag can't tell them apart: every `0.x` release carries it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Stable,
+    Beta,
+}
+
+impl Channel {
+    /// `LOCKSMITH_CHANNEL` (`stable` or `beta`) when set, else the channel `current` came from, so a stable install
+    /// never moves to a beta.
+    pub fn resolve(setting: Option<&str>, current: &semver::Version) -> Result<Self, Error> {
+        match setting.map(str::trim) {
+            None | Some("") if current.pre.is_empty() => Ok(Channel::Stable),
+            None | Some("") => Ok(Channel::Beta),
+            Some("stable") => Ok(Channel::Stable),
+            Some("beta") => Ok(Channel::Beta),
+            Some(other) => Err(Error::BadChannel(other.to_string())),
+        }
+    }
+
+    pub fn accepts(self, v: &semver::Version) -> bool {
+        self == Channel::Beta || v.pre.is_empty()
+    }
+}
+
+/// The highest-versioned non-draft release of `channel` in a GitHub release list (listed by date, not version).
+pub fn pick_release(releases: &serde_json::Value, channel: Channel) -> Option<&serde_json::Value> {
+    releases
+        .as_array()?
+        .iter()
+        .filter(|r| r["draft"] == false)
+        .filter_map(|r| {
+            let v = semver::Version::parse(r["tag_name"].as_str()?.trim_start_matches('v')).ok()?;
+            channel.accepts(&v).then_some((v, r))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, r)| r)
 }
 
 /// Where release files come from.
@@ -98,7 +140,7 @@ impl Source {
             .into()
     }
 
-    fn open(&self, file: &str) -> Result<Box<dyn Read + Send>, Error> {
+    fn open(&self, file: &str, channel: Channel) -> Result<Box<dyn Read + Send>, Error> {
         let net = |e: ureq::Error| Error::Network(e.to_string());
         let agent = Self::agent();
         match self {
@@ -114,9 +156,8 @@ impl Source {
                     Some(t) => r.header("Authorization", &format!("Bearer {t}")),
                     None => r,
                 };
-                // `releases/latest` skips prereleases; M0 testers run alphas, so take the newest non-draft.
-                // shortcut: no channel filtering yet, M12 adds stable/beta/nightly channels.
-                let api = format!("https://api.github.com/repos/{repo}/releases?per_page=20");
+                // `releases/latest` skips GitHub pre-releases, and every 0.x release is one: pick from the list.
+                let api = format!("https://api.github.com/repos/{repo}/releases?per_page=100");
                 let mut resp = auth(
                     agent
                         .get(&api)
@@ -131,10 +172,9 @@ impl Source {
                     )));
                 }
                 let releases: serde_json::Value = resp.body_mut().read_json().map_err(net)?;
-                let release = releases
-                    .as_array()
-                    .and_then(|r| r.iter().find(|x| x["draft"] == false))
-                    .ok_or_else(|| Error::Network("no published release".into()))?;
+                let release = pick_release(&releases, channel).ok_or_else(|| {
+                    Error::Network(format!("no published release on the {channel:?} channel"))
+                })?;
                 let asset_url = release["assets"]
                     .as_array()
                     .and_then(|a| a.iter().find(|x| x["name"] == file))
@@ -168,9 +208,11 @@ impl Source {
         }
     }
 
-    fn read_small(&self, file: &str) -> Result<Vec<u8>, Error> {
+    fn read_small(&self, file: &str, channel: Channel) -> Result<Vec<u8>, Error> {
         let mut buf = Vec::new();
-        self.open(file)?.take(1 << 20).read_to_end(&mut buf)?;
+        self.open(file, channel)?
+            .take(1 << 20)
+            .read_to_end(&mut buf)?;
         Ok(buf)
     }
 }
@@ -180,6 +222,7 @@ pub struct Updater {
     pub pubkey_b64: String,
     pub target: String,
     pub current: semver::Version,
+    pub channel: Channel,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -192,8 +235,8 @@ pub enum Outcome {
 impl Updater {
     /// Download the manifest and its signature; return the manifest only if the signature verifies.
     pub fn verified_manifest(&self) -> Result<Manifest, Error> {
-        let body = self.source.read_small(MANIFEST)?;
-        let sig = self.source.read_small(MANIFEST_SIG)?;
+        let body = self.source.read_small(MANIFEST, self.channel)?;
+        let sig = self.source.read_small(MANIFEST_SIG, self.channel)?;
         let pk = minisign_verify::PublicKey::from_base64(self.pubkey_b64.trim())
             .map_err(|_| Error::BadSignature)?;
         let sig = std::str::from_utf8(&sig)
@@ -209,11 +252,16 @@ impl Updater {
         semver::Version::parse(&m.version).map_err(|e| Error::BadManifest(e.to_string()))
     }
 
+    /// Newer than what runs, and on this install's channel (a plain HTTP source serves one manifest, whatever it is).
+    fn wanted(&self, latest: &semver::Version) -> bool {
+        *latest > self.current && self.channel.accepts(latest)
+    }
+
     pub fn check(&self) -> Result<Outcome, Error> {
         let m = self.verified_manifest()?;
         let latest = self.latest(&m)?;
         let (current, l) = (self.current.to_string(), latest.to_string());
-        Ok(if latest > self.current {
+        Ok(if self.wanted(&latest) {
             Outcome::Available { current, latest: l }
         } else {
             Outcome::UpToDate { current, latest: l }
@@ -224,7 +272,7 @@ impl Updater {
     pub fn install(&self, exe: &Path) -> Result<Outcome, Error> {
         let m = self.verified_manifest()?;
         let latest = self.latest(&m)?;
-        if latest <= self.current {
+        if !self.wanted(&latest) {
             return Ok(Outcome::UpToDate {
                 current: self.current.to_string(),
                 latest: latest.to_string(),
@@ -251,7 +299,7 @@ impl Updater {
     }
 
     fn stage(&self, art: &Artifact, staged: &Path) -> Result<(), Error> {
-        let mut reader = self.source.open(&art.name)?;
+        let mut reader = self.source.open(&art.name, self.channel)?;
         let mut file = std::fs::File::create(staged)?;
         let mut hasher = Sha256::new();
         let mut buf = vec![0u8; 64 * 1024];
@@ -301,7 +349,7 @@ fn smoke_test(bin: &Path) -> Result<(), Error> {
 
 fn update_reachable() -> ls_diag::Outcome {
     let src = std::env::var("LOCKSMITH_UPDATE_URL").unwrap_or_else(|_| DEFAULT_SOURCE.to_string());
-    match Source::parse(&src).read_small(MANIFEST) {
+    match Source::parse(&src).read_small(MANIFEST, Channel::Beta) {
         Ok(_) => ls_diag::Outcome::ok(format!("update source reachable ({src})")),
         Err(e) => ls_diag::Outcome::warn(
             format!("update source unreachable: {e}"),
@@ -311,3 +359,66 @@ fn update_reachable() -> ls_diag::Outcome {
 }
 
 inventory::submit! { ls_diag::Check { id: "update.reachable", run: update_reachable } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(s: &str) -> semver::Version {
+        semver::Version::parse(s).unwrap()
+    }
+
+    #[test]
+    fn channel_follows_the_install_unless_set() {
+        assert_eq!(
+            Channel::resolve(None, &v("0.1.1")).unwrap(),
+            Channel::Stable
+        );
+        assert_eq!(
+            Channel::resolve(None, &v("0.2.0-beta.1")).unwrap(),
+            Channel::Beta
+        );
+        assert_eq!(
+            Channel::resolve(Some(""), &v("0.2.0-rc.1")).unwrap(),
+            Channel::Beta
+        );
+        assert_eq!(
+            Channel::resolve(Some("beta"), &v("0.1.1")).unwrap(),
+            Channel::Beta
+        );
+        assert_eq!(
+            Channel::resolve(Some("stable"), &v("0.2.0-beta.1")).unwrap(),
+            Channel::Stable
+        );
+        assert!(matches!(
+            Channel::resolve(Some("nightly"), &v("0.1.1")),
+            Err(Error::BadChannel(_))
+        ));
+    }
+
+    #[test]
+    fn pick_release_by_channel() {
+        let list = serde_json::json!([
+            {"tag_name": "v0.3.0", "draft": true},
+            {"tag_name": "v0.2.0-rc.1", "draft": false},
+            {"tag_name": "nightly", "draft": false},
+            {"tag_name": "v0.1.1", "draft": false},
+            {"tag_name": "v0.1.0", "draft": false},
+        ]);
+        let tag = |c| pick_release(&list, c).map(|r| r["tag_name"].as_str().unwrap());
+        assert_eq!(tag(Channel::Stable), Some("v0.1.1"));
+        assert_eq!(tag(Channel::Beta), Some("v0.2.0-rc.1"));
+        // A fix to an older line published after a newer beta: order by version, not by date.
+        let out_of_order = serde_json::json!([
+            {"tag_name": "v0.1.2", "draft": false},
+            {"tag_name": "v0.2.0-beta.1", "draft": false},
+            {"tag_name": "v0.2.0-beta.2", "draft": false},
+            {"tag_name": "v0.1.1", "draft": false},
+        ]);
+        let tag = |c| pick_release(&out_of_order, c).map(|r| r["tag_name"].as_str().unwrap());
+        assert_eq!(tag(Channel::Stable), Some("v0.1.2"));
+        assert_eq!(tag(Channel::Beta), Some("v0.2.0-beta.2"));
+        let betas = serde_json::json!([{"tag_name": "v0.1.0-beta.7", "draft": false}]);
+        assert!(pick_release(&betas, Channel::Stable).is_none());
+    }
+}

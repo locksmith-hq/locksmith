@@ -52,6 +52,8 @@ const KIND_LABEL: Record<string, string> = {
   "mcp.request_decided": "MCP access request decided",
   "agent.sign_in_ending": "Agent sign-in ends soon",
   "org.agent_sign_in_changed": "Agent sign-in length changed",
+  "org.agent_idle_changed": "Agent idle sign-out changed",
+  "org.service_credential_length_changed": "Service agent credential length changed",
   "mcp.issuer_revoke": "MCP client sign-in revoked",
   "secret.created": "Secret created",
   "secret.version_created": "Secret value saved",

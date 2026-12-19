@@ -987,6 +987,22 @@
             "format": "int32",
             "type": "integer"
           },
+          "idle_days": {
+            "description": "Idle sign-out: days without a new token after which an MCP client's sign-in ends. `null`: off.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "idle_presets": {
+            "description": "The idle limits a workspace may pick: 14, 30, 60 or 90 (or off).",
+            "items": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "presets": {
             "description": "The lengths a workspace may pick: 30, 60, 90, 180 or 365.",
             "items": {
@@ -999,13 +1015,29 @@
             "description": "Days before the end that the agent's person is told.",
             "format": "int32",
             "type": "integer"
+          },
+          "service_credential_days": {
+            "description": "Days a service agent's enrollment secret lasts from when it was made; rotating it renews it.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "service_credential_presets": {
+            "description": "The lengths a workspace may pick: 90, 180, 365 or 730.",
+            "items": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "array"
           }
         },
         "required": [
           "days",
           "presets",
           "default_days",
-          "remind_days"
+          "remind_days",
+          "idle_presets",
+          "service_credential_days",
+          "service_credential_presets"
         ],
         "type": "object"
       },
@@ -5649,6 +5681,13 @@
       "NewAgent": {
         "additionalProperties": false,
         "properties": {
+          "allowed_cidrs": {
+            "description": "Optional IP allow-list for the enrollment secret: addresses or CIDR ranges (`203.0.113.0/24`, `2001:db8::/32`),\nat most 20. A token is minted only for a caller inside one of them. Kept when the secret is rotated.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "description": {
             "type": "string"
           },
@@ -5848,16 +5887,33 @@
       },
       "NewAgentSignIn": {
         "additionalProperties": false,
+        "description": "Each field is optional; a field left out keeps its value.",
         "properties": {
           "days": {
             "description": "30, 60, 90, 180 or 365.",
             "format": "int32",
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "idle_days": {
+            "description": "14, 30, 60 or 90; 0 turns idle sign-out off.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "service_credential_days": {
+            "description": "90, 180, 365 or 730.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
-        "required": [
-          "days"
-        ],
         "type": "object"
       },
       "NewAuthority": {
@@ -25196,7 +25252,7 @@
         ]
       },
       "put": {
-        "description": "Applies to the next sign-in of each agent; agents signed in already keep their end.",
+        "description": "Each field is optional. `days` applies to the next sign-in of each agent; agents signed in already keep their end. `idle_days` (0: off) applies at once. `service_credential_days` applies to secrets made or rotated from now on.",
         "operationId": "set_agent_sign_in",
         "requestBody": {
           "content": {
@@ -25298,7 +25354,7 @@
             "dev_org": []
           }
         ],
-        "summary": "Set how long an MCP client's agent sign-in lasts",
+        "summary": "Set how long an MCP client's agent sign-in lasts, its idle sign-out and the service secret length",
         "tags": [
           "agents"
         ]

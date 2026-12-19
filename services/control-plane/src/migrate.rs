@@ -522,6 +522,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent_credentials",
         include_str!("../migrations/0104_agent_credentials.sql"),
     ),
+    (
+        105,
+        "agent_credential_limits",
+        include_str!("../migrations/0105_agent_credential_limits.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

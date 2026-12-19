@@ -2311,8 +2311,8 @@ export interface paths {
         /** How long an MCP client's agent sign-in lasts */
         get: operations["get_agent_sign_in"];
         /**
-         * Set how long an MCP client's agent sign-in lasts
-         * @description Applies to the next sign-in of each agent; agents signed in already keep their end.
+         * Set how long an MCP client's agent sign-in lasts, its idle sign-out and the service secret length
+         * @description Each field is optional. `days` applies to the next sign-in of each agent; agents signed in already keep their end. `idle_days` (0: off) applies at once. `service_credential_days` applies to secrets made or rotated from now on.
          */
         put: operations["set_agent_sign_in"];
         post?: never;
@@ -3723,6 +3723,13 @@ export interface components {
             days: number;
             /** Format: int32 */
             default_days: number;
+            /**
+             * Format: int32
+             * @description Idle sign-out: days without a new token after which an MCP client's sign-in ends. `null`: off.
+             */
+            idle_days?: number | null;
+            /** @description The idle limits a workspace may pick: 14, 30, 60 or 90 (or off). */
+            idle_presets: number[];
             /** @description The lengths a workspace may pick: 30, 60, 90, 180 or 365. */
             presets: number[];
             /**
@@ -3730,6 +3737,13 @@ export interface components {
              * @description Days before the end that the agent's person is told.
              */
             remind_days: number;
+            /**
+             * Format: int32
+             * @description Days a service agent's enrollment secret lasts from when it was made; rotating it renews it.
+             */
+            service_credential_days: number;
+            /** @description The lengths a workspace may pick: 90, 180, 365 or 730. */
+            service_credential_presets: number[];
         };
         /**
          * @description A minted agent token (RFC 6749 section 5.1 shape). No `Debug`: the token is a bearer
@@ -5412,6 +5426,11 @@ export interface components {
             user_id: string;
         };
         NewAgent: {
+            /**
+             * @description Optional IP allow-list for the enrollment secret: addresses or CIDR ranges (`203.0.113.0/24`, `2001:db8::/32`),
+             *     at most 20. A token is minted only for a caller inside one of them. Kept when the secret is rotated.
+             */
+            allowed_cidrs?: string[];
             description?: string;
             /**
              * Format: date-time
@@ -5491,12 +5510,23 @@ export interface components {
              */
             token_jti?: string | null;
         };
+        /** @description Each field is optional; a field left out keeps its value. */
         NewAgentSignIn: {
             /**
              * Format: int32
              * @description 30, 60, 90, 180 or 365.
              */
-            days: number;
+            days?: number | null;
+            /**
+             * Format: int32
+             * @description 14, 30, 60 or 90; 0 turns idle sign-out off.
+             */
+            idle_days?: number | null;
+            /**
+             * Format: int32
+             * @description 90, 180, 365 or 730.
+             */
+            service_credential_days?: number | null;
         };
         NewAuthority: {
             /** @description Default `ml-dsa-65`. */

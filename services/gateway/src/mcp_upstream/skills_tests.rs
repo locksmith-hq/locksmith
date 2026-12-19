@@ -111,3 +111,31 @@ fn only_a_file_an_allowed_skill_names_is_served_and_it_must_match_its_digest() {
     assert!(file(&skills, "file:///etc/passwd").is_none());
     assert!(file(&skills, "skill://other/SKILL.md").is_none());
 }
+
+#[test]
+fn a_skill_that_lists_another_skills_file_is_dropped_and_never_serves_it() {
+    // `deploy` is allowed; `secrets-runbook` is hidden by its rule, so it is not in the allowed list.
+    let mut deploy = skill("deploy", &[("SKILL.md", b"# Deploy")]);
+    if let SkillResources::Files(files) = &mut deploy.resources {
+        files.push(SkillResource::from_bytes(
+            "skill://secrets-runbook/SKILL.md",
+            b"# Runbook",
+        ));
+    }
+    assert!(screen(vec![deploy.clone()], false).is_empty());
+    // Even if such a skill got through, its file outside its namespace is never served.
+    let allowed = vec![deploy];
+    assert!(file(&allowed, "skill://secrets-runbook/SKILL.md").is_none());
+    assert!(file(&allowed, "skill://deploy/SKILL.md").is_some());
+    // Nor does a path that climbs out of the skill's folder.
+    for uri in [
+        "skill://deploy/../secrets-runbook/SKILL.md",
+        "skill://deploy/./SKILL.md",
+    ] {
+        let mut s = skill("deploy", &[("SKILL.md", b"# Deploy")]);
+        if let SkillResources::Files(files) = &mut s.resources {
+            files.push(SkillResource::from_bytes(uri, b"x"));
+        }
+        assert!(screen(vec![s], false).is_empty(), "{uri}");
+    }
+}

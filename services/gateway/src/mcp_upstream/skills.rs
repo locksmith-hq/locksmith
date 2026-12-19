@@ -67,8 +67,24 @@ fn uri_ok(uri: &str) -> bool {
             .is_some_and(|path| !path.is_empty() && path.split('/').count() <= MAX_SEGMENTS + 1)
 }
 
+/// Whether `uri` is inside the skill's own directory (the folder of its `SKILL.md`, which names the skill), so one
+/// skill can never serve another skill's files past that skill's access rule.
+fn own(skill: &Skill, uri: &str) -> bool {
+    let Some(dir) = skill.uri.strip_suffix("SKILL.md") else {
+        return false;
+    };
+    uri.strip_prefix(dir).is_some_and(|rest| {
+        !rest.is_empty()
+            && !rest.contains(['?', '#', '\\'])
+            && rest
+                .split('/')
+                .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+    })
+}
+
 /// The skills Smith MCP may offer from what the upstream listed: valid, first of their name, files within the
-/// limits, `dynamic` ones only when the server's settings allow them, and the list within its own limits.
+/// limits and inside the skill's own namespace, `dynamic` ones only when the server's settings allow them, and the
+/// list within its own limits.
 pub fn screen(listed: Vec<Skill>, dynamic_allowed: bool) -> Vec<Skill> {
     let mut names = HashSet::new();
     let mut kept = Vec::new();
@@ -81,7 +97,7 @@ pub fn screen(listed: Vec<Skill>, dynamic_allowed: bool) -> Vec<Skill> {
             SkillResources::Dynamic => dynamic_allowed,
             SkillResources::Files(files) => {
                 files.len() <= MAX_FILES
-                    && files.iter().all(|f| uri_ok(&f.uri))
+                    && files.iter().all(|f| uri_ok(&f.uri) && own(&skill, &f.uri))
                     && files.iter().map(|f| f.size).sum::<u64>() <= MAX_SKILL_BYTES
             }
             _ => false,
@@ -129,10 +145,9 @@ pub fn file<'a>(skills: &'a [Skill], uri: &str) -> Option<(&'a Skill, Option<&'a
         return None;
     }
     skills.iter().find_map(|s| match &s.resources {
+        _ if !own(s, uri) => None,
         SkillResources::Files(files) => files.iter().find(|f| f.uri == uri).map(|f| (s, Some(f))),
-        SkillResources::Dynamic => {
-            (rmcp::model::skill_name_from_uri(uri) == Some(s.name())).then_some((s, None))
-        }
+        SkillResources::Dynamic => Some((s, None)),
         _ => None,
     })
 }

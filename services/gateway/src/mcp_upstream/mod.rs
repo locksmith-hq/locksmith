@@ -689,7 +689,7 @@ impl ServerHandler for UpstreamMcp {
         let name = rmcp::model::skill_name_from_uri(&request.uri)
             .map(|n| format!("{}{n}", skills::PREFIX))
             .unwrap_or_else(|| "unknown".to_owned());
-        let Some((_, expected)) = skills::file(&allowed, &request.uri) else {
+        let Some((skill, expected)) = skills::file(&allowed, &request.uri) else {
             let reason = match decisions.tools.get(&name) {
                 Some(v) if v.decision == ToolDecision::Allow => {
                     McpUpstreamReason::Skill(skills::SkillError::Unknown)
@@ -701,6 +701,8 @@ impl ServerHandler for UpstreamMcp {
                 .await;
             return Err(unknown_skill());
         };
+        // A file is in its skill's own folder, so the skill that serves it names it in the audit log.
+        let name = skills::entry_name(skill);
         let answer =
             match hop::read_skill_file(&self.deps(), &self.upstream, agent, &request.uri).await {
                 Ok(a) => a,

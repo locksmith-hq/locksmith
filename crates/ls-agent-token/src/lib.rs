@@ -24,6 +24,7 @@
 //! changes the `kid` without any configuration.
 
 pub mod composite;
+pub mod limits;
 
 use std::time::Duration;
 

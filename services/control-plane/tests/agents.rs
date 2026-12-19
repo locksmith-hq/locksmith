@@ -269,6 +269,7 @@ async fn enrollment_secret_is_shown_once_and_stored_only_as_a_hash() {
             "id",
             "kind",
             "last_used_at",
+            "limits",
             "name",
             "owner_user_id",
             "updated_at"
@@ -303,6 +304,7 @@ async fn enrollment_secret_is_shown_once_and_stored_only_as_a_hash() {
             "id",
             "kind",
             "last_used_at",
+            "limits",
             "name",
             "owner_user_id",
             "updated_at"
@@ -786,6 +788,89 @@ async fn a_session_never_loses_a_token_that_still_verifies() {
     assert_eq!(r[1], (third, vec![]));
 }
 
+/// Agent data model v2, slice V5: limits on an agent and on one grant are validated, recorded and served to the
+/// gateway with the grant (the agent's first, then the grant's); `null` takes them off.
+#[tokio::test]
+async fn limits_on_an_agent_and_a_grant_reach_the_gateway() {
+    let f = Fixture::start().await;
+    let (agent, _) = f.agent(f.a.org, "limited").await;
+    let r = f
+        .grant(f.a.org, agent, json!({ "secret_id": f.a.secret }))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    assert!(r.body["limits"].is_null());
+    let grant: Uuid = r.body["id"].as_str().unwrap().parse().unwrap();
+    let put =
+        async |uri: String, body: Value| call(&f.app, "PUT", &uri, Some(f.a.org), Some(body)).await;
+    let agent_uri = format!("/v1/agents/{agent}/limits");
+    let grant_uri = format!("/v1/agents/{agent}/grants/{grant}/limits");
+    let only_get = json!({"v": 1, "rules": [{"methods": ["GET"], "effect": "allow"}]});
+    let approve_refunds = json!({"v": 1, "rules": [
+        {"methods": ["POST"], "paths": ["/v1/refunds*"], "effect": "approve"},
+        {"effect": "allow", "rate": {"max": 60, "per": "minute"}},
+    ]});
+    for bad in [
+        json!({"limits": {"v": 2, "rules": []}}),
+        json!({"limits": {"v": 1, "rules": [{"methods": ["TRACE"], "effect": "allow"}]}}),
+        json!({"limits": {"v": 1, "rules": [{"paths": ["no-slash"], "effect": "allow"}]}}),
+        json!({"limits": {"v": 1, "rules": [{"effect": "allow"}]}, "extra": 1}),
+    ] {
+        assert_problem(
+            &put(agent_uri.clone(), bad).await,
+            StatusCode::BAD_REQUEST,
+            "validation",
+        );
+    }
+    let r = put(agent_uri.clone(), json!({ "limits": only_get })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["limits"], only_get);
+    let r = put(grant_uri.clone(), json!({ "limits": approve_refunds })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["limits"], approve_refunds);
+    // An unknown grant is a 404.
+    let r = put(
+        format!("/v1/agents/{agent}/grants/{}/limits", Uuid::now_v7()),
+        json!({ "limits": null }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+
+    let lookup = internal(
+        &f.app,
+        &format!("/internal/v1/agents/{agent}/grants"),
+        f.a.org,
+        Some(SERVICE_TOKEN),
+    )
+    .await;
+    assert_eq!(lookup.status, StatusCode::OK, "{}", lookup.raw);
+    assert_eq!(
+        lookup.body["items"][0]["limits"],
+        json!([only_get, approve_refunds])
+    );
+
+    // Taking the agent's limits off leaves the grant's.
+    let r = put(agent_uri, json!({ "limits": null })).await;
+    assert!(r.body["limits"].is_null(), "{}", r.raw);
+    let lookup = internal(
+        &f.app,
+        &format!("/internal/v1/agents/{agent}/grants"),
+        f.a.org,
+        Some(SERVICE_TOKEN),
+    )
+    .await;
+    assert_eq!(lookup.body["items"][0]["limits"], json!([approve_refunds]));
+    let mut c = f.pg.admin().await;
+    let kinds: Vec<String> = sql::query_scalar(
+        "SELECT kind FROM audit_events WHERE org_id = $1 AND kind IN ('agent.limited', 'grant.limited') ORDER BY seq",
+    )
+    .bind(f.a.org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    assert_eq!(kinds, ["agent.limited", "grant.limited", "agent.limited"]);
+}
+
 /// Agent data model v2, slice V2b: a service agent's enrollment secret ends after the workspace's service secret
 /// length (365 days by default); past it no token; rotating renews it. An IP allow-list on the secret refuses callers
 /// outside it and survives rotation.
@@ -1205,6 +1290,7 @@ async fn grants_lifecycle_and_internal_lookup() {
             "created_at",
             "expires_at",
             "id",
+            "limits",
             "mode",
             "scope",
             "secret_id",
@@ -1269,6 +1355,7 @@ async fn grants_lifecycle_and_internal_lookup() {
             "environment_name",
             "expires_at",
             "grant_id",
+            "limits",
             "mode",
             "project_name",
             "scope",

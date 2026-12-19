@@ -187,6 +187,7 @@ impl Harness {
                 mode: "relay".to_owned(),
                 expires_at: None,
                 current_version: None,
+                limits: Vec::new(),
                 scope: None,
             }],
         );

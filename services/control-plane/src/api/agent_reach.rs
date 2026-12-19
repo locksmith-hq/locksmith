@@ -12,7 +12,7 @@ use sqlx_postgres::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::agents::{GrantMode, GrantScope, optional_utc, scope_from_row};
+use super::agents::{GrantMode, GrantScope, limits_from_row, optional_utc, scope_from_row};
 use crate::db::sql;
 use crate::policy;
 use crate::problem::ApiError;
@@ -28,6 +28,8 @@ pub struct Reached {
     pub mode: GrantMode,
     pub scope: Option<GrantScope>,
     pub expires_at: Option<OffsetDateTime>,
+    /// The grant's own limits (agent data model v2, V5); none for a key computed from its user's access.
+    pub limits: Option<ls_agent_token::limits::Limits>,
 }
 
 /// The agent's unexpired uses, one per secret and mode, ordered by grant then secret. Runs in the caller's tenant
@@ -42,12 +44,12 @@ pub async fn reached(
     // (restricted ones only when the giver managed the project; disabled ones never), except a key the agent holds
     // on its own. Each secret appears once per mode.
     let rows = sql::query(
-        "SELECT g.id, g.secret_id, g.mode, g.scope::text AS scope, g.expires_at \
+        "SELECT g.id, g.secret_id, g.mode, g.scope::text AS scope, g.expires_at, g.limits::text AS limits \
          FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
          WHERE g.agent_id = $1 AND g.secret_id IS NOT NULL \
            AND (g.expires_at IS NULL OR g.expires_at > now()) \
          UNION ALL \
-         (SELECT DISTINCT ON (s.id) g.id, s.id, 'relay', NULL::text, g.expires_at \
+         (SELECT DISTINCT ON (s.id) g.id, s.id, 'relay', NULL::text, g.expires_at, g.limits::text \
          FROM agent_grants g \
          JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
            AND (g.environment_id IS NULL OR s.environment_id = g.environment_id) \
@@ -71,6 +73,7 @@ pub async fn reached(
                 mode: GrantMode::parse(r.try_get::<&str, _>("mode")?)?,
                 scope: scope_from_row(r)?,
                 expires_at: optional_utc(r, "expires_at")?,
+                limits: limits_from_row(r)?,
             })
         })
         .collect::<sql::Result<Vec<_>>>()?;
@@ -104,6 +107,7 @@ pub async fn reached(
                         mode: GrantMode::Relay,
                         scope: None,
                         expires_at: None,
+                        limits: None,
                     }),
             );
         }

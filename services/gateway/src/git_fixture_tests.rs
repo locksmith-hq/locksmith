@@ -329,6 +329,7 @@ fn grant(secret_id: Uuid) -> Grant {
         scope: None,
         expires_at: None,
         current_version: None,
+        limits: Vec::new(),
     }
 }
 

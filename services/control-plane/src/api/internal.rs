@@ -223,6 +223,10 @@ pub struct ActiveGrant {
     /// The secret's newest version, so an agent can relay without naming one; `null` when the
     /// secret has no version yet.
     pub current_version: Option<i32>,
+    /// Limits every call through this grant must pass (agent data model v2, V5): the agent's own, then the
+    /// grant's, each present only when set. The gateway checks each and the strictest decides.
+    #[schema(value_type = Vec<ls_agent_token::limits::Limits>)]
+    pub limits: Vec<ls_agent_token::limits::Limits>,
 }
 
 /// An agent's unexpired grants at the time of the request.
@@ -268,6 +272,15 @@ pub async fn agent_grants(
                 // A person's agent gets what its person may use now (GP-2, DM-3): role changes, new secrets and
                 // policy changes reach the gateway within its grant cache.
                 let reached = super::agent_reach::reached(c, source, org_id, agent_id).await?;
+                let agent_limits: Option<String> =
+                    sql::query_scalar("SELECT limits::text FROM agents WHERE id = $1")
+                        .bind(agent_id)
+                        .fetch_one(&mut *c)
+                        .await?;
+                let agent_limits: Option<ls_agent_token::limits::Limits> = agent_limits
+                    .map(|t| serde_json::from_str(&t))
+                    .transpose()
+                    .map_err(|_| ApiError::bare(crate::problem::Kind::Internal))?;
                 let secrets: Vec<Uuid> = reached.iter().map(|g| g.secret_id).collect();
                 let rows = sql::query(
                     "SELECT s.id, s.public_id, s.name, pr.name AS project_name, en.name AS environment_name, \
@@ -311,6 +324,7 @@ pub async fn agent_grants(
                                 scope: g.scope,
                                 expires_at: g.expires_at,
                                 current_version: version,
+                                limits: agent_limits.iter().cloned().chain(g.limits).collect(),
                             })
                         })
                         .collect::<Vec<_>>(),

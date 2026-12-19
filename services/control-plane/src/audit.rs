@@ -888,6 +888,26 @@ pub fn scope_grant_created(
     admin(kind::GRANT_CREATED, actor, Target::Grant(grant_id), attrs)
 }
 
+/// `agent.limited`: limits were set on an agent, changed or (`rules` 0 and `cleared`) taken off. The rule count only,
+/// never the patterns.
+pub fn agent_limited(actor: Actor, agent_id: Uuid, rules: Option<usize>) -> Event {
+    let attrs = match rules {
+        Some(n) => Attrs::new().int(attr::COUNT, i64::try_from(n).unwrap_or(i64::MAX)),
+        None => Attrs::new().code(attr::REASON, Code::new("cleared")),
+    };
+    admin(kind::AGENT_LIMITED, actor, Target::Agent(agent_id), attrs)
+}
+
+/// `grant.limited`: limits were set on one of an agent's grants, changed or taken off.
+pub fn grant_limited(actor: Actor, grant_id: Uuid, agent_id: Uuid, rules: Option<usize>) -> Event {
+    let mut attrs = Attrs::new().id(attr::AGENT_ID, agent_id);
+    attrs = match rules {
+        Some(n) => attrs.int(attr::COUNT, i64::try_from(n).unwrap_or(i64::MAX)),
+        None => attrs.code(attr::REASON, Code::new("cleared")),
+    };
+    admin(kind::GRANT_LIMITED, actor, Target::Grant(grant_id), attrs)
+}
+
 /// `grant.revoked`.
 pub fn grant_revoked(actor: Actor, grant_id: Uuid, agent_id: Uuid) -> Event {
     admin(

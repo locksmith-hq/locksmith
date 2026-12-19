@@ -14,6 +14,9 @@ import {
 export type Agent = components["schemas"]["Agent"];
 export type AgentEnrollment = components["schemas"]["AgentEnrollment"];
 export type AgentSignIn = components["schemas"]["AgentSignIn"];
+/** Rules on what an agent may call through the gateway (method, host, path): allow, wait for approval, or deny. */
+export type Limits = components["schemas"]["AgentLimits"];
+export type LimitRule = components["schemas"]["LimitRule"];
 export type AgentGrant = components["schemas"]["AgentGrant"];
 export type NewAgent = components["schemas"]["NewAgent"];
 export type NewAgentGrant = components["schemas"]["NewAgentGrant"];
@@ -646,6 +649,8 @@ export interface Client {
   blockAgent(agentId: string, end: { duration: "1h" | "24h" | "indefinite" } | { until: string }): Promise<AgentBlock>;
   /** Ends an agent's block now. */
   unblockAgent(agentId: string): Promise<AgentBlock>;
+  /** Puts limits on every call the agent relays, or takes them off with `null`. */
+  setAgentLimits(agentId: string, limits: Limits | null): Promise<Agent>;
   /** Revoke every live session; returns how many. Agents keep their grants. */
   revokeAllAgentSessions(): Promise<number>;
   /** Whether every agent of the org is paused. */
@@ -1457,6 +1462,8 @@ export function createClient(
           params: { path: { agent_id } },
         }),
       ),
+    setAgentLimits: (agent_id, limits) =>
+      run(c.PUT("/v1/agents/{agent_id}/limits", { params: { path: { agent_id } }, body: { limits } })),
     revokeAllAgentSessions: async () => (await run(c.POST("/v1/agent-sessions/revoke-all"))).revoked,
     getAgentPause: async () => (await run(c.GET("/v1/orgs/current/agent-pause"))).paused,
     setAgentPause: async (paused) => (await run(c.PUT("/v1/orgs/current/agent-pause", { body: { paused } }))).paused,

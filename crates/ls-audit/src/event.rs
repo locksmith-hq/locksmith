@@ -104,6 +104,9 @@ pub mod kind {
     pub const AGENT_DELETED: Code = Code::new("agent.deleted");
     pub const GRANT_CREATED: Code = Code::new("grant.created");
     pub const GRANT_REVOKED: Code = Code::new("grant.revoked");
+    /// Limits were set on, changed on or taken off an agent or one of its grants (agent data model v2, V5).
+    pub const AGENT_LIMITED: Code = Code::new("agent.limited");
+    pub const GRANT_LIMITED: Code = Code::new("grant.limited");
     /// A workload identity trust policy was created or deleted (D4 task 1.3).
     pub const WORKLOAD_IDENTITY_CREATED: Code = Code::new("workload_identity.created");
     pub const WORKLOAD_IDENTITY_DELETED: Code = Code::new("workload_identity.deleted");
@@ -445,6 +448,8 @@ pub mod kind {
         AGENT_DELETED,
         GRANT_CREATED,
         GRANT_REVOKED,
+        AGENT_LIMITED,
+        GRANT_LIMITED,
         WORKLOAD_IDENTITY_CREATED,
         WORKLOAD_IDENTITY_DELETED,
         WORKLOAD_IDENTITY_EXCHANGED,

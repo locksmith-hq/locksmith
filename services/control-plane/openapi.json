@@ -341,6 +341,13 @@
             "format": "uuid",
             "type": "string"
           },
+          "limits": {
+            "description": "Limits every call through this grant must pass (agent data model v2, V5): the agent's own, then the\ngrant's, each present only when set. The gateway checks each and the strictest decides.",
+            "items": {
+              "$ref": "#/components/schemas/AgentLimits"
+            },
+            "type": "array"
+          },
           "mode": {
             "$ref": "#/components/schemas/GrantMode"
           },
@@ -378,7 +385,8 @@
           "secret_name",
           "project_name",
           "environment_name",
-          "mode"
+          "mode",
+          "limits"
         ],
         "type": "object"
       },
@@ -422,6 +430,17 @@
               "null"
             ]
           },
+          "limits": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentLimits",
+                "description": "Limits on everything the agent reaches (agent data model v2, V5); `null` for none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -443,7 +462,8 @@
           "description",
           "kind",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "limits"
         ],
         "type": "object"
       },
@@ -563,6 +583,17 @@
           "id": {
             "type": "string"
           },
+          "limits": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentLimits",
+                "description": "Limits on this grant (agent data model v2, V5); `null` for none. A key the agent gets from its person has\nnone of its own: the agent's limits apply."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "mode": {
             "$ref": "#/components/schemas/GrantMode"
           },
@@ -590,7 +621,8 @@
           "secret_id",
           "secret_name",
           "mode",
-          "created_at"
+          "created_at",
+          "limits"
         ],
         "type": "object"
       },
@@ -622,6 +654,30 @@
           "platform"
         ],
         "type": "string"
+      },
+      "AgentLimits": {
+        "additionalProperties": false,
+        "description": "A limits document.",
+        "properties": {
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/LimitRule"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "v": {
+            "description": "Always 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "v",
+          "rules"
+        ],
+        "type": "object"
       },
       "AgentMcpAccess": {
         "description": "What an agent gets on every server, by slug.",
@@ -847,6 +903,17 @@
             "description": "Restricted secrets are included (the giver managed the project); otherwise they are left out.",
             "type": "boolean"
           },
+          "limits": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentLimits",
+                "description": "Limits on this grant (agent data model v2, V5); `null` for none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "project_id": {
             "type": "string"
           },
@@ -861,7 +928,8 @@
           "includes_restricted",
           "active",
           "reason",
-          "created_at"
+          "created_at",
+          "limits"
         ],
         "type": "object"
       },
@@ -3077,6 +3145,33 @@
         ],
         "type": "object"
       },
+      "GrantLimits": {
+        "description": "What a grant's limits answer: its id and the limits now on it.",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "grant_id": {
+            "type": "string"
+          },
+          "limits": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "grant_id",
+          "agent_id",
+          "limits"
+        ],
+        "type": "object"
+      },
       "GrantMax": {
         "description": "The most a project admin may give their own project on a server.",
         "enum": [
@@ -4154,6 +4249,88 @@
           "urgent"
         ],
         "type": "string"
+      },
+      "LimitEffect": {
+        "description": "What a matching rule does with the call.",
+        "enum": [
+          "allow",
+          "approve",
+          "deny"
+        ],
+        "type": "string"
+      },
+      "LimitPer": {
+        "description": "The window of a rate limit.",
+        "enum": [
+          "second",
+          "minute",
+          "hour"
+        ],
+        "type": "string"
+      },
+      "LimitRate": {
+        "additionalProperties": false,
+        "description": "At most `max` matching calls per window.",
+        "properties": {
+          "max": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "per": {
+            "$ref": "#/components/schemas/LimitPer"
+          }
+        },
+        "required": [
+          "max",
+          "per"
+        ],
+        "type": "object"
+      },
+      "LimitRule": {
+        "additionalProperties": false,
+        "description": "One rule.",
+        "properties": {
+          "effect": {
+            "$ref": "#/components/schemas/LimitEffect"
+          },
+          "hosts": {
+            "description": "Upstream hosts: a name, or `*.` and a name for its subdomains. Empty: any.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "methods": {
+            "description": "HTTP methods, upper case. Empty: any.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "paths": {
+            "description": "Paths: start with `/`, may end in `*`. Empty: any.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LimitRate",
+                "description": "For `allow` only: at most this many matching calls per window."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "effect"
+        ],
+        "type": "object"
       },
       "Limits": {
         "description": "One entry per limit key. Null is unlimited.",
@@ -8140,6 +8317,17 @@
                     "null"
                   ]
                 },
+                "limits": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentLimits",
+                      "description": "Limits on everything the agent reaches (agent data model v2, V5); `null` for none."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "name": {
                   "type": "string"
                 },
@@ -8161,7 +8349,8 @@
                 "description",
                 "kind",
                 "created_at",
-                "updated_at"
+                "updated_at",
+                "limits"
               ],
               "type": "object"
             },
@@ -8203,6 +8392,17 @@
                 "id": {
                   "type": "string"
                 },
+                "limits": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentLimits",
+                      "description": "Limits on this grant (agent data model v2, V5); `null` for none. A key the agent gets from its person has\nnone of its own: the agent's limits apply."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "mode": {
                   "$ref": "#/components/schemas/GrantMode"
                 },
@@ -8230,7 +8430,8 @@
                 "secret_id",
                 "secret_name",
                 "mode",
-                "created_at"
+                "created_at",
+                "limits"
               ],
               "type": "object"
             },
@@ -10927,6 +11128,23 @@
           "kind",
           "slug"
         ],
+        "type": "object"
+      },
+      "SetLimits": {
+        "additionalProperties": false,
+        "description": "Limits to set; `null` takes them off.",
+        "properties": {
+          "limits": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "SetupClaim": {
@@ -18275,6 +18493,257 @@
           }
         ],
         "summary": "Revoke a grant",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/{agent_id}/grants/{grant_id}/limits": {
+      "put": {
+        "description": "The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own people.",
+        "operationId": "set_agent_grant_limits",
+        "parameters": [
+          {
+            "description": "Agent id",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Grant id",
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetLimits"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantLimits"
+                }
+              }
+            },
+            "description": "The grant's limits"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Limit what an agent can do with one grant",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agents/{agent_id}/limits": {
+      "put": {
+        "description": "Rules on every call the agent relays, whatever grant it uses (its person's access included): by method, upstream host and path, each allows (optionally at most so many calls a second, minute or hour), waits for a person's approval or denies. The first matching rule decides; once there is a rule, a call that matches none is denied. `null` takes the limits off. Workspace owners and admins, and the agent's own people. The gateway applies a change within its grant cache (10 seconds); a rate is counted by each gateway on its own.",
+        "operationId": "set_agent_limits",
+        "parameters": [
+          {
+            "description": "Agent id",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetLimits"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                }
+              }
+            },
+            "description": "The agent with its limits"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Limit what an agent can do",
         "tags": [
           "agents"
         ]

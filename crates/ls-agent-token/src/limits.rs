@@ -1,0 +1,407 @@
+//! Limits on what an agent may do with what it reaches (agent data model v2, slice V5): a versioned document on a
+//! grant, or on the agent itself, that the control plane validates and the gateway checks on every relayed call. The
+//! control plane never reads a request; it only stores and serves these rules.
+//!
+//! A document holds ordered rules. Each rule matches a call by its HTTP method, its upstream host and its path, and
+//! says what happens to a matching call: `allow` it (optionally at most `rate.max` calls per `rate.per`), wait for a
+//! person's `approve`al, or `deny` it. The first rule that matches decides; once a document has any rule, a call that
+//! matches none is denied. A grant's limits and its agent's limits both apply: a call goes through only when every
+//! document allows it.
+//!
+//! Patterns are a closed set, so a rule never runs arbitrary matching: a method is one of the HTTP methods; a host is
+//! a name (`api.stripe.com`) or a wildcard for its subdomains (`*.stripe.com`); a path starts with `/` and may end in
+//! `*` to match anything after it. A rule with no methods, hosts or paths matches every call on that count.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// The only document version.
+pub const VERSION: u8 = 1;
+/// Most rules in one document.
+pub const MAX_RULES: usize = 32;
+/// Most patterns of one kind in one rule.
+pub const MAX_PATTERNS: usize = 16;
+/// Longest host or path pattern.
+pub const MAX_PATTERN_LEN: usize = 256;
+/// Highest `rate.max`.
+pub const MAX_RATE: u32 = 100_000;
+
+const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+/// What a matching rule does with the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
+#[schema(as = LimitEffect)]
+#[serde(rename_all = "lowercase")]
+pub enum Effect {
+    Allow,
+    /// A person must approve it first.
+    Approve,
+    Deny,
+}
+
+/// The window of a rate limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[schema(as = LimitPer)]
+#[serde(rename_all = "lowercase")]
+pub enum Per {
+    Second,
+    Minute,
+    Hour,
+}
+
+impl Per {
+    pub fn seconds(self) -> u64 {
+        match self {
+            Per::Second => 1,
+            Per::Minute => 60,
+            Per::Hour => 3600,
+        }
+    }
+}
+
+/// At most `max` matching calls per window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[schema(as = LimitRate)]
+#[serde(deny_unknown_fields)]
+pub struct Rate {
+    pub max: u32,
+    pub per: Per,
+}
+
+/// One rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = LimitRule)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    /// HTTP methods, upper case. Empty: any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub methods: Vec<String>,
+    /// Upstream hosts: a name, or `*.` and a name for its subdomains. Empty: any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+    /// Paths: start with `/`, may end in `*`. Empty: any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    pub effect: Effect,
+    /// For `allow` only: at most this many matching calls per window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<Rate>,
+}
+
+/// A limits document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = AgentLimits)]
+#[serde(deny_unknown_fields)]
+pub struct Limits {
+    /// Always 1.
+    pub v: u8,
+    #[schema(max_items = 32)]
+    pub rules: Vec<Rule>,
+}
+
+/// A call as the gateway sees it.
+#[derive(Debug, Clone, Copy)]
+pub struct Call<'a> {
+    pub method: &'a str,
+    pub host: &'a str,
+    pub path: &'a str,
+}
+
+/// What a document decides for a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// Allowed; with the index of the rule and its rate, when it has one, for the caller to count.
+    Allow {
+        rule: usize,
+        rate: Option<Rate>,
+    },
+    Approve {
+        rule: usize,
+    },
+    /// Denied by a rule, or (`rule` is `None`) by matching none.
+    Deny {
+        rule: Option<usize>,
+    },
+}
+
+impl Limits {
+    /// Why the document is not acceptable, in a sentence that names no value.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.v != VERSION {
+            return Err("`v` must be 1".into());
+        }
+        if self.rules.len() > MAX_RULES {
+            return Err(format!("at most {MAX_RULES} rules"));
+        }
+        for (i, r) in self.rules.iter().enumerate() {
+            let n = i + 1;
+            if r.methods.len() > MAX_PATTERNS
+                || r.hosts.len() > MAX_PATTERNS
+                || r.paths.len() > MAX_PATTERNS
+            {
+                return Err(format!(
+                    "rule {n}: at most {MAX_PATTERNS} methods, hosts or paths"
+                ));
+            }
+            if let Some(m) = r.methods.iter().find(|m| !METHODS.contains(&m.as_str())) {
+                let _ = m;
+                return Err(format!(
+                    "rule {n}: a method must be one of {}",
+                    METHODS.join(", ")
+                ));
+            }
+            if !r.hosts.iter().all(|h| host_pattern_ok(h)) {
+                return Err(format!(
+                    "rule {n}: a host is a lowercase name, or `*.` and a name for its subdomains"
+                ));
+            }
+            if !r.paths.iter().all(|p| path_pattern_ok(p)) {
+                return Err(format!(
+                    "rule {n}: a path starts with `/`, has no spaces and may end in `*`"
+                ));
+            }
+            if let Some(rate) = r.rate {
+                if r.effect != Effect::Allow {
+                    return Err(format!("rule {n}: only an `allow` rule takes a rate"));
+                }
+                if rate.max == 0 || rate.max > MAX_RATE {
+                    return Err(format!("rule {n}: `rate.max` is 1 to {MAX_RATE}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The first matching rule's decision; no match denies once there is any rule.
+    pub fn decide(&self, call: Call<'_>) -> Decision {
+        for (i, r) in self.rules.iter().enumerate() {
+            if r.matches(call) {
+                return match r.effect {
+                    Effect::Allow => Decision::Allow {
+                        rule: i,
+                        rate: r.rate,
+                    },
+                    Effect::Approve => Decision::Approve { rule: i },
+                    Effect::Deny => Decision::Deny { rule: Some(i) },
+                };
+            }
+        }
+        if self.rules.is_empty() {
+            Decision::Allow {
+                rule: 0,
+                rate: None,
+            }
+        } else {
+            Decision::Deny { rule: None }
+        }
+    }
+}
+
+impl Rule {
+    fn matches(&self, call: Call<'_>) -> bool {
+        (self.methods.is_empty()
+            || self
+                .methods
+                .iter()
+                .any(|m| m.eq_ignore_ascii_case(call.method)))
+            && (self.hosts.is_empty() || self.hosts.iter().any(|h| host_matches(h, call.host)))
+            && (self.paths.is_empty() || self.paths.iter().any(|p| path_matches(p, call.path)))
+    }
+}
+
+fn host_pattern_ok(h: &str) -> bool {
+    let name = h.strip_prefix("*.").unwrap_or(h);
+    !name.is_empty()
+        && h.len() <= MAX_PATTERN_LEN
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+fn path_pattern_ok(p: &str) -> bool {
+    let body = p.strip_suffix('*').unwrap_or(p);
+    p.starts_with('/')
+        && p.len() <= MAX_PATTERN_LEN
+        && !body.contains('*')
+        && !p
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+}
+
+fn host_matches(pattern: &str, host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    match pattern.strip_prefix("*.") {
+        Some(base) => {
+            host.len() > base.len() + 1
+                && host.ends_with(base)
+                && host[..host.len() - base.len()].ends_with('.')
+        }
+        None => host == pattern,
+    }
+}
+
+fn path_matches(pattern: &str, path: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => path.starts_with(prefix),
+        None => path == pattern,
+    }
+}
+
+/// The decision of several documents that all apply (an agent's and its grant's): the strictest wins (deny, then
+/// approve, then allow). Allowed: every allowing rule's rate, with the document's index, for the caller to count.
+pub fn decide_all<'a>(docs: impl IntoIterator<Item = &'a Limits>, call: Call<'_>) -> Combined {
+    let mut out = Combined::Allow { rates: Vec::new() };
+    for (d, doc) in docs.into_iter().enumerate() {
+        match (doc.decide(call), &mut out) {
+            (Decision::Deny { .. }, _) => return Combined::Deny,
+            (Decision::Approve { rule }, Combined::Allow { .. }) => {
+                out = Combined::Approve { doc: d, rule }
+            }
+            (
+                Decision::Allow {
+                    rule,
+                    rate: Some(rate),
+                },
+                Combined::Allow { rates },
+            ) => rates.push((d, rule, rate)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// See [`decide_all`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Combined {
+    Allow { rates: Vec<(usize, usize, Rate)> },
+    Approve { doc: usize, rule: usize },
+    Deny,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(json: serde_json::Value) -> Limits {
+        let l: Limits = serde_json::from_value(json).unwrap();
+        l.validate().unwrap();
+        l
+    }
+
+    fn call<'a>(method: &'a str, host: &'a str, path: &'a str) -> Call<'a> {
+        Call { method, host, path }
+    }
+
+    #[test]
+    fn the_first_matching_rule_decides_and_no_match_denies() {
+        let l = doc(serde_json::json!({"v": 1, "rules": [
+            {"methods": ["GET"], "paths": ["/v1/charges*"], "effect": "allow", "rate": {"max": 120, "per": "minute"}},
+            {"methods": ["POST"], "paths": ["/v1/refunds"], "effect": "approve"},
+            {"hosts": ["*.example.com"], "effect": "deny"},
+        ]}));
+        assert_eq!(
+            l.decide(call("GET", "api.stripe.com", "/v1/charges/ch_1")),
+            Decision::Allow {
+                rule: 0,
+                rate: Some(Rate {
+                    max: 120,
+                    per: Per::Minute
+                })
+            }
+        );
+        assert_eq!(
+            l.decide(call("post", "api.stripe.com", "/v1/refunds")),
+            Decision::Approve { rule: 1 }
+        );
+        assert_eq!(
+            l.decide(call("GET", "a.example.com", "/x")),
+            Decision::Deny { rule: Some(2) }
+        );
+        assert_eq!(
+            l.decide(call("POST", "api.stripe.com", "/v1/refunds/x")),
+            Decision::Deny { rule: None }
+        );
+        assert_eq!(
+            Limits {
+                v: 1,
+                rules: vec![]
+            }
+            .decide(call("DELETE", "h", "/")),
+            Decision::Allow {
+                rule: 0,
+                rate: None
+            }
+        );
+    }
+
+    #[test]
+    fn hosts_match_by_name_or_subdomain_only() {
+        assert!(host_matches("api.stripe.com", "API.stripe.com."));
+        assert!(host_matches("*.stripe.com", "api.stripe.com"));
+        assert!(!host_matches("*.stripe.com", "stripe.com"));
+        assert!(!host_matches("*.stripe.com", "evilstripe.com"));
+        assert!(!host_matches("api.stripe.com", "api.stripe.com.evil.io"));
+    }
+
+    #[test]
+    fn only_closed_patterns_are_accepted() {
+        for bad in [
+            serde_json::json!({"v": 2, "rules": []}),
+            serde_json::json!({"v": 1, "rules": [{"methods": ["TRACE"], "effect": "allow"}]}),
+            serde_json::json!({"v": 1, "rules": [{"hosts": ["API.example.com"], "effect": "allow"}]}),
+            serde_json::json!({"v": 1, "rules": [{"hosts": ["a.*.com"], "effect": "allow"}]}),
+            serde_json::json!({"v": 1, "rules": [{"paths": ["v1/x"], "effect": "allow"}]}),
+            serde_json::json!({"v": 1, "rules": [{"paths": ["/a*/b"], "effect": "allow"}]}),
+            serde_json::json!({"v": 1, "rules": [{"effect": "deny", "rate": {"max": 1, "per": "second"}}]}),
+            serde_json::json!({"v": 1, "rules": [{"effect": "allow", "rate": {"max": 0, "per": "second"}}]}),
+        ] {
+            let l: Limits = serde_json::from_value(bad.clone()).unwrap();
+            assert!(l.validate().is_err(), "{bad}");
+        }
+        assert!(
+            serde_json::from_value::<Limits>(
+                serde_json::json!({"v": 1, "rules": [{"effect": "maybe"}]})
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<Limits>(serde_json::json!({"v": 1, "rules": [], "x": 1}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn every_document_must_allow_and_the_strictest_wins() {
+        let only_get =
+            doc(serde_json::json!({"v": 1, "rules": [{"methods": ["GET"], "effect": "allow"}]}));
+        let approve_all = doc(serde_json::json!({"v": 1, "rules": [{"effect": "approve"}]}));
+        let rated = doc(
+            serde_json::json!({"v": 1, "rules": [{"effect": "allow", "rate": {"max": 5, "per": "second"}}]}),
+        );
+        let get = call("GET", "h", "/");
+        assert_eq!(
+            decide_all([&only_get, &approve_all], get),
+            Combined::Approve { doc: 1, rule: 0 }
+        );
+        assert_eq!(
+            decide_all([&only_get, &approve_all], call("PUT", "h", "/")),
+            Combined::Deny
+        );
+        assert_eq!(
+            decide_all([&only_get, &rated], get),
+            Combined::Allow {
+                rates: vec![(
+                    1,
+                    0,
+                    Rate {
+                        max: 5,
+                        per: Per::Second
+                    }
+                )]
+            }
+        );
+    }
+}

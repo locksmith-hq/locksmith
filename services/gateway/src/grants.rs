@@ -53,6 +53,10 @@ pub struct Grant {
     /// version numbers; `None` from a control plane that does not report it, or with no version.
     #[serde(default)]
     pub current_version: Option<u32>,
+    /// Limits every call through this grant must pass (agent data model v2, V5): the agent's own, then the
+    /// grant's. Empty from a control plane that does not report them, or when none are set.
+    #[serde(default)]
+    pub limits: Vec<ls_agent_token::limits::Limits>,
 }
 
 impl Grant {
@@ -73,6 +77,106 @@ pub fn delegate_grant(grants: &[Grant], secret_id: Uuid, now: OffsetDateTime) ->
     grants
         .iter()
         .find(|g| g.secret_id == secret_id && g.mode == MODE_DELEGATE && g.active_at(now))
+}
+
+/// Why the limits on a grant refused a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitRefusal {
+    /// A rule denies it, or no rule allows it.
+    Denied,
+    /// A rule wants a person's approval first.
+    ApprovalRequired,
+    /// An allowing rule's rate is used up for this window.
+    RateLimited,
+}
+
+impl LimitRefusal {
+    /// The error slug the agent sees.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Denied => "limit_denied",
+            Self::ApprovalRequired => "approval_required",
+            Self::RateLimited => "rate_limited",
+        }
+    }
+}
+
+/// Calls counted against the rates of allowing rules: by agent, grant, document and rule, in fixed windows. Each
+/// gateway counts on its own, so with several gateways an agent may make up to that many times the rate.
+#[derive(Default)]
+pub struct LimitCounter {
+    windows: std::sync::Mutex<std::collections::HashMap<LimitKey, (u64, u32)>>,
+}
+
+/// Agent, grant, document and rule.
+type LimitKey = (Uuid, Uuid, usize, usize);
+
+/// Most windows kept before the ended ones are dropped.
+const MAX_WINDOWS: usize = 100_000;
+
+impl LimitCounter {
+    /// Count one call; `false` when the window's calls are used up (the call is not counted then).
+    pub fn take(
+        &self,
+        key: (Uuid, Uuid, usize, usize),
+        rate: ls_agent_token::limits::Rate,
+        now_secs: u64,
+    ) -> bool {
+        let per = rate.per.seconds();
+        let window = now_secs / per;
+        let mut w = self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if w.len() >= MAX_WINDOWS {
+            w.retain(|(_, _, _, _), (start, _)| *start * per >= now_secs.saturating_sub(3600));
+        }
+        let slot = w.entry(key).or_insert((window, 0));
+        if slot.0 != window {
+            *slot = (window, 0);
+        }
+        if slot.1 >= rate.max {
+            return false;
+        }
+        slot.1 += 1;
+        true
+    }
+}
+
+/// The counter every relay of this process shares.
+pub fn limit_counter() -> &'static LimitCounter {
+    static COUNTER: std::sync::OnceLock<LimitCounter> = std::sync::OnceLock::new();
+    COUNTER.get_or_init(LimitCounter::default)
+}
+
+/// Check the limits on the agent's relay grant for `secret_id` (the agent's and the grant's) for one call. `None`
+/// lets it through (and counts it against every rate that allowed it).
+pub fn limit_refusal(
+    counter: &LimitCounter,
+    agent_id: Uuid,
+    grants: &[Grant],
+    secret_id: Uuid,
+    now: OffsetDateTime,
+    call: ls_agent_token::limits::Call<'_>,
+) -> Option<LimitRefusal> {
+    use ls_agent_token::limits::{Combined, decide_all};
+    let grant = grants
+        .iter()
+        .find(|g| g.secret_id == secret_id && g.mode == MODE_RELAY && g.active_at(now))?;
+    if grant.limits.is_empty() {
+        return None;
+    }
+    match decide_all(&grant.limits, call) {
+        Combined::Deny => Some(LimitRefusal::Denied),
+        Combined::Approve { .. } => Some(LimitRefusal::ApprovalRequired),
+        Combined::Allow { rates } => {
+            let secs = u64::try_from(now.unix_timestamp()).unwrap_or(0);
+            let used_up = rates.into_iter().any(|(doc, rule, rate)| {
+                !counter.take((agent_id, grant.grant_id, doc, rule), rate, secs)
+            });
+            used_up.then_some(LimitRefusal::RateLimited)
+        }
+    }
 }
 
 /// Whether `grants` hold an unexpired relay grant for `secret_id` at `now`.
@@ -499,6 +603,7 @@ mod tests {
             scope: None,
             expires_at,
             current_version: None,
+            limits: Vec::new(),
         }
     }
 

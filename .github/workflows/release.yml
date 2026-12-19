@@ -185,10 +185,12 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
           IMAGE: ${{ env.REGISTRY }}/${{ matrix.image }}
+          ARCH: ${{ matrix.arch }}
+        # The pushed digest is an index: without --platform Trivy looks for linux/amd64 in it, so arm64 found no image.
         run: |
-          if [ "$DRY_RUN" = true ]; then ref="$IMAGE:scan"; else ref="$IMAGE@$DIGEST"; fi
-          trivy image --quiet --format sarif --output trivy.sarif --severity HIGH,CRITICAL "$ref"
-          trivy image --quiet --severity CRITICAL --ignore-unfixed --exit-code 1 "$ref"
+          if [ "$DRY_RUN" = true ]; then ref="$IMAGE:scan"; p=(); else ref="$IMAGE@$DIGEST"; p=(--platform "linux/$ARCH"); fi
+          trivy image --quiet "${p[@]}" --format sarif --output trivy.sarif --severity HIGH,CRITICAL "$ref"
+          trivy image --quiet "${p[@]}" --severity CRITICAL --ignore-unfixed --exit-code 1 "$ref"
 
       - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: always() && hashFiles('trivy.sarif') != ''

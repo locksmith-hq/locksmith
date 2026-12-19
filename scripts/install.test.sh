@@ -47,22 +47,33 @@ sign() { [ "$SIGN" = 1 ] || return 0; minisign -S -s "$tmp/sec" -m "$1/manifest.
 # release DIR VERSION [jq|nojq]: stub smith binaries and a manifest under DIR/vVERSION.
 release() {
   local d="$1/v$2"; mkdir -p "$d"
-  for t in $T; do printf '#!/bin/sh\necho "smith %s %s"\n' "$2" "$t" >"$d/smith-$t"; done
+  local files=() t b
+  for t in $T; do
+    printf '#!/bin/sh\necho "smith %s %s"\n' "$2" "$t" >"$d/smith-$t"
+    for b in locksmithd locksmith-mcp; do
+      printf '#!/bin/sh\necho "%s %s %s"\n' "$b" "$2" "$t" >"$d/$b-$t"
+      files+=(--file "$b-$t")
+    done
+  done
   if [ "${3:-jq}" = jq ]; then
     command -v jq >/dev/null 2>&1 || { echo "SKIP jq manifest: jq not installed" >&2; return 1; }
-    "$here/make-manifest.sh" "$2" "$d" >/dev/null
+    "$here/make-manifest.sh" "$2" "$d" "${files[@]}" >/dev/null
   else
-    PATH="$NOJQ" "$here/make-manifest.sh" "$2" "$d" >/dev/null
+    PATH="$NOJQ" "$here/make-manifest.sh" "$2" "$d" "${files[@]}" >/dev/null
   fi
   sign "$d"
 }
 run() { # run BASE VERSION BINDIR
   LOCKSMITH_DOWNLOAD_BASE="file://$1" LOCKSMITH_VERSION="$2" LOCKSMITH_BIN_DIR="$3" sh "$tmp/install.sh" 2>"$tmp/err"
 }
-installs() { # installs NAME BASE VERSION
+installs() { # installs NAME BASE VERSION [smith-only]
   local bin="$tmp/out-$1"
   run "$2" "$3" "$bin" || { cat "$tmp/err" >&2; fail "$1: install failed"; }
   "$bin/smith" | grep -q "smith $3" || fail "$1: installed binary is not $3"
+  if [ "${4:-}" != smith-only ]; then
+    "$bin/locksmithd" | grep -q "locksmithd $3" || fail "$1: locksmithd is not $3"
+    "$bin/locksmith-mcp" | grep -q "locksmith-mcp $3" || fail "$1: locksmith-mcp is not $3"
+  fi
   echo "ok   $1"
 }
 
@@ -84,7 +95,11 @@ m="$tmp/rel-odd/v2.0.0-beta.1/manifest.json"
   printf '\r\n\t}\r\n}\r\n'
 } >"$m"
 sign "$tmp/rel-odd/v2.0.0-beta.1"
-installs "tabs, CRLF and field order" "$tmp/rel-odd" 2.0.0-beta.1
+installs "tabs, CRLF and field order" "$tmp/rel-odd" 2.0.0-beta.1 smith-only
+# That manifest lists no companion binaries, like the releases up to 0.1.1: smith alone, with a warning.
+grep -q "has no locksmithd" "$tmp/err" || fail "release without locksmithd: no warning: $(cat "$tmp/err")"
+[ ! -e "$tmp/out-tabs, CRLF and field order/locksmithd" ] || fail "release without locksmithd: one installed"
+echo "ok   a release without the companion binaries installs smith and warns"
 
 # A binary that does not match the manifest is refused and nothing is installed.
 release "$tmp/rel-bad" 1.2.3 nojq
@@ -93,6 +108,14 @@ if run "$tmp/rel-bad" 1.2.3 "$tmp/out-bad"; then fail "tampered binary installed
 grep -q "SHA-256 mismatch" "$tmp/err" || fail "tampered binary: wrong error: $(cat "$tmp/err")"
 [ ! -e "$tmp/out-bad/smith" ] || fail "tampered binary left in place"
 echo "ok   tampered binary refused"
+
+# A tampered companion binary stops the install before anything is put in place.
+release "$tmp/rel-bad-mcp" 1.2.3 nojq
+for t in $T; do echo tampered >>"$tmp/rel-bad-mcp/v1.2.3/locksmith-mcp-$t"; done
+if run "$tmp/rel-bad-mcp" 1.2.3 "$tmp/out-bad-mcp"; then fail "tampered locksmith-mcp installed"; fi
+grep -q "SHA-256 mismatch for locksmith-mcp-" "$tmp/err" || fail "tampered locksmith-mcp: wrong error: $(cat "$tmp/err")"
+for b in smith locksmithd locksmith-mcp; do [ ! -e "$tmp/out-bad-mcp/$b" ] || fail "tampered locksmith-mcp: $b installed"; done
+echo "ok   tampered companion binary refused, nothing installed"
 
 # A manifest whose signature does not match is refused.
 if [ "$SIGN" = 1 ]; then

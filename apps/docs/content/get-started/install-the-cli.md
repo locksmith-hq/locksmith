@@ -8,15 +8,19 @@ nav: Install the CLI
 `smith` is the Locksmith command line. It runs commands with their secrets, starts agent sessions, sets up agents in
 a repository and reads the audit log. It works on macOS and Linux.
 
+Two more binaries come with it and live in the same folder: `locksmithd`, the local daemon `smith` starts for sessions,
+and `locksmith-mcp`, the MCP server `smith init` sets your agents up with. The daemon only trusts the `smith` and
+`locksmith-mcp` next to it, so keep the three together.
+
 ## Install with one command
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/locksmith-hq/locksmith/main/install.sh | sh
 ```
 
-The script picks your platform's binary from the newest stable release, checks its SHA-256 against the release's
-`manifest.json` and, when `minisign` is installed, the manifest's signature, then puts `smith` in `/usr/local/bin` (or
-`~/.local/bin`).
+The script picks your platform's binaries from the newest stable release, checks each SHA-256 against the release's
+`manifest.json` and, when `minisign` is installed, the manifest's signature, then puts `smith`, `locksmithd` and
+`locksmith-mcp` in `/usr/local/bin` (or `~/.local/bin`).
 
 | Setting | What it does |
 |---|---|
@@ -35,46 +39,55 @@ curl -fsSL https://raw.githubusercontent.com/locksmith-hq/locksmith/main/install
 
 ## Download by hand
 
-Each [release](https://github.com/locksmith-hq/locksmith/releases) has a `smith` binary per platform. Pick yours,
-download it and put it on your `PATH`.
+Each [release](https://github.com/locksmith-hq/locksmith/releases) has a `smith`, a `locksmithd` and a `locksmith-mcp`
+binary per platform. Download the three for yours and put them in one folder on your `PATH`.
 
 ```sh tab="macOS (Apple silicon)"
 VERSION=0.1.1   # the latest release
-curl -fLo smith "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/smith-aarch64-apple-darwin"
-chmod +x smith && sudo mv smith /usr/local/bin/
+for b in smith locksmithd locksmith-mcp; do
+  curl -fLo "$b" "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/$b-aarch64-apple-darwin"
+done
+chmod +x smith locksmithd locksmith-mcp && sudo mv smith locksmithd locksmith-mcp /usr/local/bin/
 ```
 
 ```sh tab="macOS (Intel)"
 VERSION=0.1.1   # the latest release
-curl -fLo smith "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/smith-x86_64-apple-darwin"
-chmod +x smith && sudo mv smith /usr/local/bin/
+for b in smith locksmithd locksmith-mcp; do
+  curl -fLo "$b" "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/$b-x86_64-apple-darwin"
+done
+chmod +x smith locksmithd locksmith-mcp && sudo mv smith locksmithd locksmith-mcp /usr/local/bin/
 ```
 
 ```sh tab="Linux (x86-64)"
 VERSION=0.1.1   # the latest release
-curl -fLo smith "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/smith-x86_64-unknown-linux-gnu"
-chmod +x smith && sudo mv smith /usr/local/bin/
+for b in smith locksmithd locksmith-mcp; do
+  curl -fLo "$b" "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/$b-x86_64-unknown-linux-gnu"
+done
+chmod +x smith locksmithd locksmith-mcp && sudo mv smith locksmithd locksmith-mcp /usr/local/bin/
 ```
 
 ```sh tab="Linux (Arm)"
 VERSION=0.1.1   # the latest release
-curl -fLo smith "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/smith-aarch64-unknown-linux-gnu"
-chmod +x smith && sudo mv smith /usr/local/bin/
+for b in smith locksmithd locksmith-mcp; do
+  curl -fLo "$b" "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/$b-aarch64-unknown-linux-gnu"
+done
+chmod +x smith locksmithd locksmith-mcp && sudo mv smith locksmithd locksmith-mcp /usr/local/bin/
 ```
 
 ## Verify the download
 
-Every release is signed. Its `manifest.json` lists the SHA-256 of each binary and is signed with minisign (and with
+Every release is signed. Its `manifest.json` lists the SHA-256 of each binary (`smith` under `targets`, the others under
+`files`) and is signed with minisign (and with
 cosign, keyless, from the release workflow). Check the signature, then compare the binary's hash with the manifest:
 
 ```sh
 curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/manifest.json"
 curl -fLO "https://github.com/locksmith-hq/locksmith/releases/download/v$VERSION/manifest.json.minisig"
 minisign -V -P RWRHF9QxvmYFb0KYv/ldkbN0BBRHzQX+HtJGDNr7Du2wns/68KSuLuhd -m manifest.json -x manifest.json.minisig
-shasum -a 256 /usr/local/bin/smith   # must equal the sha256 of your platform in manifest.json
+shasum -a 256 /usr/local/bin/smith /usr/local/bin/locksmithd /usr/local/bin/locksmith-mcp   # must match manifest.json
 ```
 
-`smith self update` makes the same checks by itself.
+`smith self update` makes the same checks by itself, and updates `locksmithd` and `locksmith-mcp` with `smith`.
 
 ## Check it
 

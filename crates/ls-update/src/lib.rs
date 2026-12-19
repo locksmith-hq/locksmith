@@ -14,6 +14,10 @@ pub const MANIFEST_SIG: &str = "manifest.json.minisig";
 /// Release signing key (minisign). The secret half never lives in this repo.
 pub const EMBEDDED_PUBKEY: &str = include_str!("../update-pubkey.txt");
 pub const DEFAULT_SOURCE: &str = "github://locksmith-hq/locksmith";
+/// Binaries installed next to `smith` that it needs: the daemon it starts for sessions, and the MCP server `smith init`
+/// points agents at. The daemon trusts only the copies beside it, so all three are updated together. A release lists
+/// each as `<name>-<target>` under the manifest's `files`; one that lists none (before 0.1.2) updates `smith` alone.
+pub const COMPANIONS: &[&str] = &["locksmithd", "locksmith-mcp"];
 
 #[derive(Debug)]
 pub enum Error {
@@ -54,6 +58,14 @@ impl From<std::io::Error> for Error {
 pub struct Manifest {
     pub version: String,
     pub targets: HashMap<String, Artifact>,
+    /// Other release files by name (the companion binaries among them).
+    #[serde(default)]
+    pub files: HashMap<String, FileHash>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FileHash {
+    pub sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -282,14 +294,38 @@ impl Updater {
             .targets
             .get(&self.target)
             .ok_or_else(|| Error::NoTarget(self.target.clone()))?;
-        let staged = staging_path(exe);
-        let result = self.stage(art, &staged).and_then(|()| {
-            smoke_test(&staged)?;
-            std::fs::rename(&staged, exe)?; // atomic on the same filesystem
-            Ok(())
-        });
+        // Every file is downloaded and checked before any is replaced; `smith` goes last.
+        let mut plan: Vec<(Artifact, PathBuf, PathBuf)> = Vec::new();
+        for c in COMPANIONS {
+            let name = format!("{c}-{}", self.target);
+            if let Some(f) = m.files.get(&name) {
+                let dest = exe.with_file_name(c);
+                let art = Artifact {
+                    name,
+                    sha256: f.sha256.clone(),
+                };
+                plan.push((art, staging_path(&dest), dest));
+            }
+        }
+        let smith = Artifact {
+            name: art.name.clone(),
+            sha256: art.sha256.clone(),
+        };
+        plan.push((smith, staging_path(exe), exe.to_path_buf()));
+        let result = plan
+            .iter()
+            .try_for_each(|(art, staged, _)| self.stage(art, staged))
+            .and_then(|()| smoke_test(&plan[plan.len() - 1].1))
+            .and_then(|()| {
+                for (_, staged, dest) in &plan {
+                    std::fs::rename(staged, dest)?; // atomic on the same filesystem
+                }
+                Ok(())
+            });
         if result.is_err() {
-            let _ = std::fs::remove_file(&staged);
+            for (_, staged, _) in &plan {
+                let _ = std::fs::remove_file(staged);
+            }
         }
         result?;
         Ok(Outcome::Installed {

@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 #
-# Install smith, the Locksmith command line, from a GitHub release.
+# Install smith, the Locksmith command line, from a GitHub release, with the two binaries it runs beside it: locksmithd
+# (the local daemon smith starts for sessions) and locksmith-mcp (the MCP server `smith init` points agents at).
 #
 #   curl -fsSL https://raw.githubusercontent.com/locksmith-hq/locksmith/main/install.sh | sh
 #
@@ -9,13 +10,13 @@
 #   LOCKSMITH_VERSION   the release to install, such as 0.1.1 or 0.2.0-beta.1 (default: the newest on the channel)
 #   LOCKSMITH_CHANNEL   stable (default: releases without a suffix, such as 0.1.1) or beta (also -beta.N and -rc.N)
 #   LOCKSMITH_REQUIRE_SIGNATURE  set to 1 to refuse to install unless minisign checks the manifest's signature
-#   LOCKSMITH_BIN_DIR   where to put smith (default: /usr/local/bin if writable, else ~/.local/bin)
+#   LOCKSMITH_BIN_DIR   where to put the binaries (default: /usr/local/bin if writable, else ~/.local/bin)
 #   LOCKSMITH_DOWNLOAD_BASE  where releases are downloaded from (default: this repository's GitHub releases; for
 #                       mirrors and scripts/install.test.sh)
 #   LOCKSMITH_RELEASES_URL   the release list to pick from (default: this repository's GitHub API; for
 #                       scripts/install.test.sh)
 #
-# The script checks the binary's SHA-256 against the release's manifest.json. When minisign is installed it also
+# The script checks each binary's SHA-256 against the release's manifest.json. When minisign is installed it also
 # checks the manifest's signature, and refuses to install if either check fails. Without minisign the SHA-256 comes
 # from the same place as the binary, so it only catches a broken download: install minisign, or set
 # LOCKSMITH_REQUIRE_SIGNATURE=1 to fail instead.
@@ -89,9 +90,15 @@ base="${LOCKSMITH_DOWNLOAD_BASE:-https://github.com/$REPO/releases/download}/v$v
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256() { sha256sum "$1" | cut -d ' ' -f 1; }
+else
+  need shasum
+  sha256() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
+fi
+
 say "downloading smith $version for $target"
-curl -fsSL -o "$tmp/smith" "$base/smith-$target" || die "no smith-$target in release v$version"
-curl -fsSL -o "$tmp/manifest.json" "$base/manifest.json"
+curl -fsSL -o "$tmp/manifest.json" "$base/manifest.json" || die "no manifest.json in release v$version"
 
 if command -v minisign >/dev/null 2>&1; then
   curl -fsSL -o "$tmp/manifest.json.minisig" "$base/manifest.json.minisig"
@@ -104,29 +111,55 @@ else
   say "WARNING: install minisign and run this again, or set LOCKSMITH_REQUIRE_SIGNATURE=1 to make this an error."
 fi
 
-# Read the target's SHA-256 from manifest.json without needing jq: take the target's object, whatever the whitespace
-# or the order of its fields, then its sha256.
-want="$(tr -d ' \t\r\n' <"$tmp/manifest.json" |
-  sed -n "s/.*\"$target\":{\([^}]*\)}.*/\1/p" |
-  sed -n 's/.*"sha256":"\([0-9a-f]\{64\}\)".*/\1/p')"
-[ -n "$want" ] || die "manifest.json has no entry for $target"
-if command -v sha256sum >/dev/null 2>&1; then
-  got="$(sha256sum "$tmp/smith" | cut -d ' ' -f 1)"
-else
-  need shasum
-  got="$(shasum -a 256 "$tmp/smith" | cut -d ' ' -f 1)"
-fi
-[ "$got" = "$want" ] || die "SHA-256 mismatch for smith-$target (got $got, want $want)"
-say "SHA-256 verified"
+# sha_of KEY: the sha256 of the manifest entry named KEY (a target triple under `targets`, or a file name under
+# `files`), read without jq: take the entry's object, whatever the whitespace or the order of its fields, then its
+# sha256. Keys are matched whole, so smith's x86_64-apple-darwin never matches locksmithd-x86_64-apple-darwin.
+compact="$(tr -d ' \t\r\n' <"$tmp/manifest.json")"
+sha_of() {
+  printf '%s' "$compact" |
+    sed -n "s/.*\"$1\":{\([^}]*\)}.*/\1/p" |
+    sed -n 's/.*"sha256":"\([0-9a-f]\{64\}\)".*/\1/p'
+}
+
+# fetch NAME ASSET KEY: download ASSET to $tmp/NAME and check it against the manifest entry KEY.
+fetch() {
+  want="$(sha_of "$3")"
+  [ -n "$want" ] || die "manifest.json has no entry for $3"
+  curl -fsSL -o "$tmp/$1" "$base/$2" || die "no $2 in release v$version"
+  got="$(sha256 "$tmp/$1")"
+  [ "$got" = "$want" ] || die "SHA-256 mismatch for $2 (got $got, want $want)"
+  chmod +x "$tmp/$1"
+}
+
+# Every binary is downloaded and checked before any is installed. smith starts the locksmithd beside it and the daemon
+# trusts only the smith and locksmith-mcp beside it, so the three always go into the same folder.
+fetch smith "smith-$target" "$target"
+bins=smith
+for b in locksmithd locksmith-mcp; do
+  if [ -n "$(sha_of "$b-$target")" ]; then
+    fetch "$b" "$b-$target" "$b-$target"
+    bins="$bins $b"
+  else
+    say "WARNING: release v$version has no $b; sessions and agent setup need it (it ships from the release after 0.1.1)"
+  fi
+done
+say "SHA-256 verified ($bins)"
 
 dir="${LOCKSMITH_BIN_DIR:-}"
 if [ -z "$dir" ]; then
   if [ -w /usr/local/bin ]; then dir=/usr/local/bin; else dir="$HOME/.local/bin"; fi
 fi
 mkdir -p "$dir"
-chmod +x "$tmp/smith"
-mv "$tmp/smith" "$dir/smith"
-say "installed $dir/smith"
+# smith last, so a failure part way never leaves a new smith beside an old daemon.
+for b in locksmithd locksmith-mcp smith; do
+  [ -f "$tmp/$b" ] || continue
+  mv "$tmp/$b" "$dir/$b"
+  say "installed $dir/$b"
+done
+# A running daemon keeps the binaries it pinned when it started, so it would not trust the new smith.
+if command -v pgrep >/dev/null 2>&1 && pgrep -x locksmithd >/dev/null 2>&1; then
+  say "locksmithd is running an older copy: restart it (smith lock, then pkill -x locksmithd; smith starts it again)"
+fi
 
 case ":$PATH:" in
   *":$dir:"*) ;;

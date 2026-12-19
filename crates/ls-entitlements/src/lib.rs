@@ -117,10 +117,12 @@ pub enum Limit {
     KmsKeys,
     /// Successful operations on those keys (encrypt, sign, MAC...) in a calendar month (UTC).
     KmsOperationsPerMonth,
+    /// Single sign-on connections of a workspace. The open build has none; the paid build counts them.
+    SsoConnections,
 }
 
 impl Limit {
-    pub const ALL: [Limit; 10] = [
+    pub const ALL: [Limit; 11] = [
         Limit::Users,
         Limit::Projects,
         Limit::EnvironmentsPerProject,
@@ -131,6 +133,7 @@ impl Limit {
         Limit::Decoys,
         Limit::KmsKeys,
         Limit::KmsOperationsPerMonth,
+        Limit::SsoConnections,
     ];
 
     pub fn key(self) -> &'static str {
@@ -145,6 +148,7 @@ impl Limit {
             Limit::Decoys => "decoys",
             Limit::KmsKeys => "kms_keys",
             Limit::KmsOperationsPerMonth => "kms_operations_per_month",
+            Limit::SsoConnections => "sso_connections",
         }
     }
 

@@ -3821,6 +3821,14 @@
               "null"
             ]
           },
+          "sso_connections": {
+            "description": "Single sign-on connections (counted by the paid build, which has them).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "users": {
             "format": "int64",
             "type": [
@@ -3846,7 +3854,8 @@
           "audit_days",
           "decoys",
           "kms_keys",
-          "kms_operations_per_month"
+          "kms_operations_per_month",
+          "sso_connections"
         ],
         "type": "object"
       },

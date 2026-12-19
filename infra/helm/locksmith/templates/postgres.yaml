@@ -31,10 +31,22 @@ spec:
       labels:
         {{- include "locksmith.selectorLabels" (dict "ctx" . "component" "postgres") | nindent 8 }}
     spec:
+      # The official image runs Postgres as uid 999 (postgres) and supports starting as that user: the entrypoint
+      # then skips its chown, and fsGroup makes the volume writable (gap H-14).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: postgres
           image: "{{ $pg.image.repository }}:{{ $pg.image.tag }}"
           imagePullPolicy: {{ $pg.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           env:
             - name: POSTGRES_USER
               value: {{ $pg.auth.username | quote }}

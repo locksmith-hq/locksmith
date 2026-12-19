@@ -151,6 +151,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "certificate_authorities",
             "certificate_issuances",
             "certificates",
+            "changed_rows",
             "default_environments",
             "deleted_rows",
             "email_codes",
@@ -223,7 +224,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 76);
+    assert_eq!(policies, 77);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -925,6 +926,252 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
         "SELECT count(*) FROM deleted_rows",
         "DELETE FROM deleted_rows",
         "INSERT INTO deleted_rows (org_id, table_name, row) SELECT current_org_id(), 'secrets', '{}'",
+    ] {
+        let err = db
+            .with_org(a, move |c| {
+                Box::pin(async move { sql::query(stmt).execute(c).await })
+            })
+            .await
+            .expect_err(stmt);
+        assert_eq!(sqlstate(&err).as_deref(), Some("42501"), "{stmt}: {err}");
+    }
+    db.close().await;
+}
+
+/// Point-in-time recovery P0 (migration 0105): an update of a restorable table keeps the old row in
+/// `changed_rows`, and every kept row (changed or deleted, cascades included) names its project and the
+/// transaction that made the change. Bookkeeping-only updates are not kept.
+#[tokio::test]
+async fn updates_are_kept_with_project_and_transaction() {
+    let pg = Pg::migrated().await;
+    let db = pg.app_db(PoolSettings {
+        max_connections: 2,
+        ..PoolSettings::default()
+    });
+    let a = create_org(&db, "org-a").await;
+    let pa = create_project(&db, a, "p").await;
+    let ea = create_env(&db, a, pa, "dev").await.unwrap();
+    let sa: Uuid = db
+        .with_org(a, move |c| {
+            Box::pin(async move {
+                let id: Uuid = sql::query_scalar(
+                    "INSERT INTO secrets (org_id, project_id, environment_id, name)
+                     VALUES ($1, $2, $3, 'K') RETURNING id",
+                )
+                .bind(a)
+                .bind(pa)
+                .bind(ea)
+                .fetch_one(&mut *c)
+                .await?;
+                sql::query(
+                    "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id)
+                     VALUES ($1, $2, 1, $3, $4, 'gateway:v1')",
+                )
+                .bind(a)
+                .bind(id)
+                .bind(vec![0u8; 50])
+                .bind(vec![0u8; 80])
+                .execute(&mut *c)
+                .await?;
+                Ok::<Uuid, sql::Error>(id)
+            })
+        })
+        .await
+        .unwrap();
+
+    // One transaction renames the environment and describes the secret; it also stamps a use, and
+    // re-saves the environment's name unchanged. Only the two real changes are kept.
+    let rename_xact: String = db
+        .with_org(a, move |c| {
+            Box::pin(async move {
+                sql::query("UPDATE environments SET name = 'qa' WHERE id = $1")
+                    .bind(ea)
+                    .execute(&mut *c)
+                    .await?;
+                sql::query("UPDATE environments SET name = 'qa' WHERE id = $1")
+                    .bind(ea)
+                    .execute(&mut *c)
+                    .await?;
+                sql::query("UPDATE secrets SET description = 'payments' WHERE id = $1")
+                    .bind(sa)
+                    .execute(&mut *c)
+                    .await?;
+                sql::query_scalar("SELECT pg_current_xact_id()::text")
+                    .fetch_one(&mut *c)
+                    .await
+            })
+        })
+        .await
+        .unwrap();
+    // A use of the secret, in its own transaction: bookkeeping only.
+    db.with_org(a, move |c| {
+        Box::pin(async move {
+            sql::query("UPDATE secrets SET last_used_at = now(), updated_at = now() WHERE id = $1")
+                .bind(sa)
+                .execute(c)
+                .await
+                .map(|_| ())
+        })
+    })
+    .await
+    .unwrap();
+
+    let mut admin = pg.admin().await;
+    let changed: Vec<(String, Option<Uuid>, Option<String>, String)> = sql::query_as(
+        "SELECT table_name, project_id, row->>'name', xact_id::text FROM changed_rows ORDER BY id",
+    )
+    .fetch_all(&mut admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        changed,
+        [
+            (
+                "environments".to_owned(),
+                Some(pa),
+                Some("dev".to_owned()),
+                rename_xact.clone()
+            ),
+            (
+                "secrets".to_owned(),
+                Some(pa),
+                Some("K".to_owned()),
+                rename_xact.clone()
+            ),
+        ],
+        "the old rows, under their project and transaction"
+    );
+
+    // A sync's runs write only bookkeeping columns, which are not kept; a change to its settings is.
+    db.with_org(a, move |c| {
+            Box::pin(async move {
+                let conn: Uuid = sql::query_scalar(
+                    "INSERT INTO integration_connections (org_id, project_id, name, provider, auth_method)
+                     VALUES ($1, $2, 'gh', 'github', 'token') RETURNING id",
+                )
+                .bind(a)
+                .bind(pa)
+                .fetch_one(&mut *c)
+                .await?;
+                let sync: Uuid = sql::query_scalar(
+                    "INSERT INTO integration_syncs (org_id, project_id, environment_id, connection_id, name)
+                     VALUES ($1, $2, $3, $4, 'to gh') RETURNING id",
+                )
+                .bind(a)
+                .bind(pa)
+                .bind(ea)
+                .bind(conn)
+                .fetch_one(&mut *c)
+                .await?;
+                sql::query(
+                    "UPDATE integration_syncs SET state = 'ok', stale = false, stale_since = NULL,
+                            last_run_at = now(), last_error = NULL, last_report = '{\"created\": 1}',
+                            attempts = attempts + 1, retry_at = NULL, managed = '[\"A\"]', updated_at = now()
+                      WHERE id = $1",
+                )
+                .bind(sync)
+                .execute(&mut *c)
+                .await?;
+                sql::query("UPDATE integration_syncs SET options = '{\"prefix\": \"APP_\"}' WHERE id = $1")
+                    .bind(sync)
+                    .execute(&mut *c)
+                    .await?;
+                Ok::<(), sql::Error>(())
+            })
+        })
+        .await
+        .unwrap();
+    let syncs: Vec<(String, String)> = sql::query_as(
+        "SELECT row->>'options', row->>'state' FROM changed_rows WHERE table_name = 'integration_syncs'",
+    )
+    .fetch_all(&mut admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        syncs,
+        [("{}".to_owned(), "ok".to_owned())],
+        "a run keeps nothing; a settings change keeps the row before it"
+    );
+
+    // Deleting the project keeps the project, its environment, secret and version, each under the
+    // project and the one transaction, though the cascade removed the secret before its version.
+    let delete_xact: String = db
+        .with_org(a, move |c| {
+            Box::pin(async move {
+                // Its secrets (the cascade takes their versions), its environments, then the project.
+                sql::query("DELETE FROM secrets WHERE project_id = $1")
+                    .bind(pa)
+                    .execute(&mut *c)
+                    .await?;
+                sql::query("DELETE FROM environments WHERE project_id = $1")
+                    .bind(pa)
+                    .execute(&mut *c)
+                    .await?;
+                sql::query("DELETE FROM projects WHERE id = $1")
+                    .bind(pa)
+                    .execute(&mut *c)
+                    .await?;
+                sql::query_scalar("SELECT pg_current_xact_id()::text")
+                    .fetch_one(&mut *c)
+                    .await
+            })
+        })
+        .await
+        .unwrap();
+    let deleted: Vec<(String, Option<Uuid>, Option<String>)> = sql::query_as(
+        "SELECT table_name, project_id, xact_id::text FROM deleted_rows
+         WHERE table_name IN ('projects', 'environments', 'secrets', 'secret_versions')
+         ORDER BY table_name COLLATE \"C\"",
+    )
+    .fetch_all(&mut admin)
+    .await
+    .unwrap();
+    let x = Some(delete_xact);
+    assert_eq!(
+        deleted,
+        [
+            ("environments".to_owned(), Some(pa), x.clone()),
+            ("projects".to_owned(), Some(pa), x.clone()),
+            ("secret_versions".to_owned(), Some(pa), x.clone()),
+            ("secrets".to_owned(), Some(pa), x.clone()),
+        ]
+    );
+
+    // Every restorable table keeps its updates; a table added later that a restore brings back joins this list.
+    let covered: Vec<String> = sql::query_scalar(
+        "SELECT event_object_table::text FROM information_schema.triggers
+         WHERE trigger_name = 'keep_changed_row' ORDER BY event_object_table::text COLLATE \"C\"",
+    )
+    .fetch_all(&mut admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        covered,
+        [
+            "access_grants",
+            "agent_grants",
+            "agent_scope_grants",
+            "default_environments",
+            "environment_seal_keys",
+            "environments",
+            "gateway_binding_defs",
+            "gateway_bindings",
+            "integration_connections",
+            "integration_syncs",
+            "policy_settings",
+            "production_access",
+            "project_members",
+            "projects",
+            "secrets"
+        ]
+    );
+    admin.close().await.unwrap();
+
+    // The app role can neither read the kept rows nor remove or forge one.
+    for stmt in [
+        "SELECT count(*) FROM changed_rows",
+        "DELETE FROM changed_rows",
+        "INSERT INTO changed_rows (org_id, table_name, row) SELECT current_org_id(), 'secrets', '{}'",
     ] {
         let err = db
             .with_org(a, move |c| {

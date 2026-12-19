@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { projects } from "../data";
 import { send } from "../live";
 import { AddConnection } from "../AddConnection";
+import { SyncModal } from "./syncs";
 import { Empty, Head, Icon, plural } from "../kit";
 
 type Row = Connection & { project: string };
@@ -26,6 +27,8 @@ export function LiveIntegrations() {
   // Set when the API refused a project's connections (403): the viewer is not that project's admin.
   const [refused, setRefused] = useState(false);
   const [adding, setAdding] = useState(false);
+  // The connection just made: its sync is set up next, in the same flow.
+  const [syncTo, setSyncTo] = useState<Row>();
 
   useEffect(() => {
     let live = true;
@@ -75,12 +78,30 @@ export function LiveIntegrations() {
           onClose={() => setAdding(false)}
           onConnect={async ({ project, body }) => {
             const c = await send((r) => r.createConnection(project, body));
-            if (c)
+            if (c) {
               setRows((rs) =>
                 [...rs, { ...c, project }].sort(
                   (a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name),
                 ),
               );
+              setSyncTo({ ...c, project });
+            }
+          }}
+        />
+      )}
+      {syncTo && (
+        <SyncModal
+          project={syncTo.project}
+          connections={[syncTo]}
+          providers={providers}
+          connectionId={syncTo.id}
+          fresh
+          onClose={() => setSyncTo(undefined)}
+          onMade={(y) => {
+            setRows((rs) => rs.map((c) => (c.id === y.connection_id ? { ...c, syncs: c.syncs + 1 } : c)));
+            setSyncTo(undefined);
+            // Its first run starts now, as on the project's Syncs page.
+            send((r) => r.runSync(syncTo.project, y.id)).catch(() => {});
           }}
         />
       )}

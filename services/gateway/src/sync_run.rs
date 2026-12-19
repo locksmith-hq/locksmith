@@ -30,7 +30,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use ls_providers::manifest::{Granularity, Manifest};
 use ls_providers::runtime::{self, Deletion, Existing, Retry, SyncNames, SyncOptions};
-use ls_providers::{AuthContext, HttpProvider, Provider, ProviderError, Scope, SecretBytes};
+use ls_providers::{
+    AuthContext, Choice, HttpProvider, Provider, ProviderError, Scope, SecretBytes,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -216,14 +218,20 @@ struct CheckSpec {
     scope: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     internal_allowed: bool,
+    /// Set when the console asks for a picker's choices (`ops.options`) rather than a check.
+    #[serde(default)]
+    options_field: Option<String>,
 }
 
-/// The answer: the check, and a fixed reason when it did not pass. Never the provider's own text.
+/// The answer: the check, and a fixed reason when it did not pass. Never the provider's own text. A picker's run
+/// carries its choices: ids and names, never a value.
 #[derive(Serialize)]
 struct CheckReport {
     check_id: Uuid,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    choices: Option<Vec<Choice>>,
 }
 
 /// `POST /internal/v1/integration-checks/{check_id}/run`: the provider's one read-only check call, with the
@@ -241,20 +249,29 @@ async fn check(
         Err(status) => return status.into_response(),
     };
     let org_ref = std::sync::Mutex::new(String::from("-"));
-    let error = tokio::time::timeout(
+    let (choices, error) = match tokio::time::timeout(
         CHECK_LIMIT,
         carry_out_check(&state, org, check_id, &org_ref),
     )
     .await
     .unwrap_or(Err("transient"))
-    .err();
+    {
+        Ok(choices) => (choices, None),
+        Err(e) => (None, Some(e)),
+    };
     let org_ref = org_ref.lock().map(|g| g.clone()).unwrap_or_default();
     tracing::info!(
         org.id = %org_ref,
         outcome = error.unwrap_or("ok"),
+        picker = choices.is_some(),
         "integration connection checked"
     );
-    Json(CheckReport { check_id, error }).into_response()
+    Json(CheckReport {
+        check_id,
+        error,
+        choices,
+    })
+    .into_response()
 }
 
 async fn carry_out_check(
@@ -262,7 +279,7 @@ async fn carry_out_check(
     org: Uuid,
     check_id: Uuid,
     org_ref: &std::sync::Mutex<String>,
-) -> Result<(), &'static str> {
+) -> Result<Option<Vec<Choice>>, &'static str> {
     let cp = Arc::new(state.control_plane.for_org(org));
     let body = cp
         .internal_get(
@@ -319,13 +336,21 @@ async fn carry_out_check(
     for (k, v) in &spec.config {
         scope = scope.config(k, v);
     }
-    provider.check(&scope).await.map_err(|e| {
+    let refusal = |e: ProviderError| {
         if refused.load(Ordering::Relaxed) {
             "egress_denied"
         } else {
             e.slug()
         }
-    })
+    };
+    match &spec.options_field {
+        Some(field) => provider
+            .options(field, &scope)
+            .await
+            .map(Some)
+            .map_err(refusal),
+        None => provider.check(&scope).await.map(|()| None).map_err(refusal),
+    }
 }
 
 async fn run(
@@ -712,6 +737,13 @@ headers = { Authorization = "Bearer {{auth.token}}" }
 [ops.check]
 request = { path = "/apps/{{scope.app}}/env" }
 
+[[ops.options]]
+field = "app"
+request = { path = "/apps" }
+items = "$.apps[*]"
+value = "$.id"
+label = "$.name"
+
 [ops.list]
 request = { path = "/apps/{{scope.app}}/env" }
 items = "$.items[*]"
@@ -848,6 +880,15 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
         credential: serde_json::Value,
         url: &str,
     ) -> serde_json::Value {
+        spec_answer(server, credential, url, None).await
+    }
+
+    async fn spec_answer(
+        server: &MockServer,
+        credential: serde_json::Value,
+        url: &str,
+        options_field: Option<&str>,
+    ) -> serde_json::Value {
         Mock::given(method("GET"))
             .and(path(format!("/internal/v1/integration-checks/{CHECK}")))
             .and(header("x-locksmith-org", ORG.to_string().as_str()))
@@ -859,6 +900,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
                 "config": { "url": url },
                 "credentials": [credential],
                 "scope": { "app": "web" },
+                "options_field": options_field,
             })))
             .mount(server)
             .await;
@@ -889,6 +931,33 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
         );
         assert!(store.0.lock().unwrap().is_empty(), "a check writes nothing");
         serde_json::from_str(&text).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_picker_lists_choices_with_the_sealed_credential() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        Mock::given(method("GET"))
+            .and(path("/apps"))
+            .and(header("authorization", "Bearer canary-sync-value"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "apps": [{ "id": "a2", "name": "web" }, { "id": "a1", "name": "api" }]
+            })))
+            .mount(&server)
+            .await;
+        let r = spec_answer(
+            &server,
+            serde_json::json!({ "field": "token", "secret_id": SECRET, "version": 2 }),
+            &uri,
+            Some("app"),
+        )
+        .await;
+        assert_eq!(
+            r,
+            serde_json::json!({ "check_id": CHECK, "choices": [
+                { "value": "a1", "label": "api" }, { "value": "a2", "label": "web" }
+            ] })
+        );
     }
 
     #[tokio::test]

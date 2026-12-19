@@ -2077,6 +2077,13 @@
             "description": "An owner or admin set where the connection points, so the gateway may reach a host on the install's internal\nlist for it.",
             "type": "boolean"
           },
+          "options_field": {
+            "description": "Set when the run lists a picker's choices (`ops.options`) rather than checks the sign-in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "org_public_id": {
             "description": "The workspace's public id, for the gateway's log (never a uuid there).",
             "type": "string"
@@ -2104,6 +2111,37 @@
           "credentials",
           "scope",
           "internal_allowed"
+        ],
+        "type": "object"
+      },
+      "Choice": {
+        "description": "One choice: what the scope field stores (the provider's id for it) and the name shown.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "ChoiceList": {
+        "description": "A picker's choices: what a sync's scope field may name.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Choice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -9506,6 +9544,13 @@
           "name": {
             "type": "string"
           },
+          "options": {
+            "description": "The scope fields with a picker: `GET /v1/connections/{id}/options/{field}` lists their choices.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "scope": {
             "description": "What a sync picks on the provider's side (a repository, an app, a path).",
             "items": {
@@ -9523,6 +9568,7 @@
           "config",
           "scope",
           "check_scope",
+          "options",
           "available"
         ],
         "type": "object"
@@ -18114,6 +18160,95 @@
           }
         ],
         "summary": "Rename a connection or change its settings or sign-in (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/connections/{connection_id}/options/{field}": {
+      "get": {
+        "operationId": "connection_options",
+        "parameters": [
+          {
+            "description": "Connection id",
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A scope field the provider lists in `options`",
+            "in": "path",
+            "name": "field",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoiceList"
+                }
+              }
+            },
+            "description": "The choices, sorted by name"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "List what a sync's target field may name, through the connection (those who manage the project)",
         "tags": [
           "integrations"
         ]

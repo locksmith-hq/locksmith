@@ -21,14 +21,16 @@ use uuid::Uuid;
 
 use crate::share_rewrap::ORG_HEADER;
 
-/// Largest answer read: a check id and a short reason.
-const MAX_ANSWER: usize = 4 * 1024;
+/// Largest answer read: a check id and a short reason, or a picker's choices (at most `ls_providers::MAX_CHOICES`).
+const MAX_ANSWER: usize = 256 * 1024;
 
 /// What the check found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// The gateway signed in with these settings.
     Passed,
+    /// A picker's run: the gateway signed in and listed these choices (ids and names, never a value).
+    Listed(Vec<ls_providers::Choice>),
     /// The provider refused, or could not be reached: the gateway's fixed reason (`auth`, `not_found`...).
     Failed(String),
 }
@@ -66,6 +68,8 @@ struct Wire {
     check_id: Uuid,
     #[serde(default)]
     error: Option<String>,
+    #[serde(default)]
+    choices: Option<Vec<ls_providers::Choice>>,
 }
 
 /// Whether `s` is one of the gateway's fixed reasons (lowercase letters and `_`, at most 40).
@@ -80,7 +84,11 @@ pub fn parse(body: &[u8], check_id: Uuid) -> Result<Outcome, CheckError> {
         return Err(CheckError::Malformed);
     }
     match w.error {
-        None => Ok(Outcome::Passed),
+        None => match w.choices {
+            Some(c) if c.len() <= ls_providers::MAX_CHOICES => Ok(Outcome::Listed(c)),
+            Some(_) => Err(CheckError::Malformed),
+            None => Ok(Outcome::Passed),
+        },
         Some(e) if is_reason(&e) => Ok(Outcome::Failed(e)),
         Some(_) => Err(CheckError::Malformed),
     }
@@ -160,6 +168,15 @@ mod tests {
     fn parses_a_pass_and_reasons() {
         let body = serde_json::json!({ "check_id": CHECK }).to_string();
         assert_eq!(parse(body.as_bytes(), CHECK).unwrap(), Outcome::Passed);
+        let listed =
+            format!(r#"{{"check_id":"{CHECK}","choices":[{{"value":"prj_1","label":"api"}}]}}"#);
+        assert_eq!(
+            parse(listed.as_bytes(), CHECK).unwrap(),
+            Outcome::Listed(vec![ls_providers::Choice {
+                value: "prj_1".into(),
+                label: "api".into()
+            }])
+        );
         let body = serde_json::json!({ "check_id": CHECK, "error": "auth" }).to_string();
         assert_eq!(
             parse(body.as_bytes(), CHECK).unwrap(),

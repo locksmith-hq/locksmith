@@ -6,7 +6,7 @@
 -- * An end for service secrets: `orgs.service_credential_days` (90, 180, 365 or 730; 365 by default). A `secret`
 --   credential ends that long after it was made; rotating the secret ("renew") starts a new one. Until now these
 --   never ended. Secrets made before this migration end `service_credential_days` from now.
--- * IP allow-list: `agent_credentials.allowed_cidrs`, checked at token mint (already a column since 0104). Rotation
+-- * IP allow-list: `agent_credentials.allowed_cidrs`, checked at token mint (already a column since 0106). Rotation
 --   keeps it.
 SET LOCAL ROLE locksmith_owner;
 
@@ -23,7 +23,7 @@ UPDATE agent_credentials cr
 ALTER TABLE orgs FORCE ROW LEVEL SECURITY;
 ALTER TABLE agent_credentials FORCE ROW LEVEL SECURITY;
 
--- 0104's trigger, now giving a new `secret` credential its end and carrying the allow-list over a rotation. A sign-in
+-- 0106's trigger, now giving a new `secret` credential its end and carrying the allow-list over a rotation. A sign-in
 -- length change moves only an `oauth` credential's end.
 CREATE OR REPLACE FUNCTION agent_credential_from_agent() RETURNS trigger
     LANGUAGE plpgsql SECURITY INVOKER

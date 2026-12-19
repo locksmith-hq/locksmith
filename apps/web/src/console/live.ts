@@ -21,6 +21,7 @@ import {
   type DiagnosticLogFilter,
   type Connection,
   type IntegrationProvider,
+  type ConnectionChoice,
   type KmsGrant,
   type KmsKey,
   type KmsKeyUpdate,
@@ -928,6 +929,10 @@ export const remote = {
   },
   deleteConnection(connectionId: string): Promise<void> {
     return api!.deleteConnection(connectionId);
+  },
+  /** A picker's choices for a sync's target field, listed through the connection. */
+  connectionOptions(connectionId: string, field: string): Promise<ConnectionChoice[]> {
+    return api!.connectionOptions(connectionId, field);
   },
   /** A project's syncs, each with its environment's name. */
   async listSyncs(project: string): Promise<(Sync & { env: string })[]> {

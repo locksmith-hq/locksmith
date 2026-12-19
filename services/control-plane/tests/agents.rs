@@ -523,6 +523,73 @@ async fn service_agents_have_a_kind_and_an_absolute_end() {
     assert_eq!(blocked, [agent.to_string()]);
 }
 
+/// Agent data model v2, slice V2a: an agent's enrollment secret is its live `secret` credential; rotating it revokes
+/// that credential (kept, not deleted) and starts a new one; minting stamps the live one's `last_used_at`.
+#[tokio::test]
+async fn enrollment_secrets_are_agent_credentials() {
+    let f = Fixture::start().await;
+    let (agent, secret) = f.agent(f.a.org, "ci").await;
+    let creds = async || -> Vec<(String, String, bool, bool)> {
+        let mut c = f.pg.admin().await;
+        let rows = sql::query_as(
+            "SELECT cr.kind, cr.public_id, cr.revoked_at IS NOT NULL, cr.last_used_at IS NOT NULL \
+             FROM agent_credentials cr WHERE cr.agent_id = $1 ORDER BY cr.created_at, cr.id",
+        )
+        .bind(agent)
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        rows
+    };
+    let first = creds().await;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].0, "secret");
+    assert!(first[0].1.starts_with("acr_"));
+    assert!(!first[0].2 && !first[0].3);
+
+    assert_eq!(mint(&f.app, &secret).await.status, StatusCode::OK);
+    assert!(creds().await[0].3, "minting stamps last_used_at");
+
+    let rotated = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agents/{agent}/enrollment-secret"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.raw);
+    let new_secret = rotated.body["enrollment_secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let after = creds().await;
+    assert_eq!(after.len(), 2);
+    assert!(after[0].2, "the old credential is revoked");
+    assert!(!after[1].2 && after[1].0 == "secret");
+    assert_problem(
+        &mint(&f.app, &secret).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+    assert_eq!(mint(&f.app, &new_secret).await.status, StatusCode::OK);
+
+    // A credential revoked directly stops the secret too.
+    let mut c = f.pg.admin().await;
+    sql::query("UPDATE agent_credentials SET revoked_at = now() WHERE agent_id = $1")
+        .bind(agent)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    assert_problem(
+        &mint(&f.app, &new_secret).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+}
+
 /// The exchange returns a 15-minute ML-DSA-44-Ed25519 JWT for audience `gateway` that verifies with the
 /// served JWKS and carries only agent id, org id, audience and times.
 #[tokio::test]

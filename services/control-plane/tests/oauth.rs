@@ -669,6 +669,16 @@ async fn a_sign_in_ends_after_the_workspaces_sign_in_length() {
     .await
     .unwrap();
     assert!((89.9..=90.0).contains(&days), "{days}");
+    // Agent data model v2: the sign-in is the agent's live `oauth` credential, ending with it.
+    let (kind, same_end): (String, bool) = sql::query_as(
+        "SELECT cr.kind, cr.expires_at = a.signed_in_until FROM agent_credentials cr \
+         JOIN agents a ON a.id = cr.agent_id WHERE cr.agent_id = $1 AND cr.revoked_at IS NULL",
+    )
+    .bind(a.agent)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!((kind.as_str(), same_end), ("oauth", true));
     let again = [
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh.as_str()),

@@ -1057,13 +1057,16 @@ pub(super) async fn mint_for(
     span.record("agent.id", tracing::field::display(agent_id));
     span.record("org.id", tracing::field::display(org_id));
 
-    let row: Option<(String, bool, bool)> = state
+    // The agent's live enrollment secret or sign-in (agent data model v2, `agent_credentials`).
+    let row: Option<(String, bool, bool, Uuid)> = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 sql::query_as(
-                    "SELECT enrollment_hash, coalesce(signed_in_until <= now(), false), \
-                       coalesce(expires_at <= now(), false) FROM agents WHERE id = $1",
+                    "SELECT cr.secret_hash, coalesce(cr.expires_at <= now(), false), \
+                       coalesce(a.expires_at <= now(), false), cr.id \
+                     FROM agent_credentials cr JOIN agents a ON a.id = cr.agent_id \
+                     WHERE cr.agent_id = $1 AND cr.kind IN ('secret', 'oauth') AND cr.revoked_at IS NULL",
                 )
                 .bind(agent_id)
                 .fetch_optional(c)
@@ -1072,9 +1075,10 @@ pub(super) async fn mint_for(
         })
         .await
         .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
-    let ended = row.as_ref().is_some_and(|(_, ended, _)| *ended);
-    let expired = row.as_ref().is_some_and(|(_, _, expired)| *expired);
-    let hash = row.map(|(hash, _, _)| hash);
+    let ended = row.as_ref().is_some_and(|(_, ended, _, _)| *ended);
+    let expired = row.as_ref().is_some_and(|(_, _, expired, _)| *expired);
+    let credential = row.as_ref().map(|(_, _, _, id)| *id);
+    let hash = row.map(|(hash, _, _, _)| hash);
     let found = hash.is_some();
     let verified = tokio::task::spawn_blocking(move || match hash {
         Some(phc) => presented.verify(&phc),
@@ -1114,6 +1118,24 @@ pub(super) async fn mint_for(
             .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
         if left {
             return Err(Outcome::PersonLeft);
+        }
+        // The credential's last use, at most once a minute.
+        if let Some(credential) = credential {
+            state
+                .db()
+                .with_org(org_id, move |c| {
+                    Box::pin(async move {
+                        sql::query(
+                            "UPDATE agent_credentials SET last_used_at = now() WHERE id = $1 \
+                               AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+                        )
+                        .bind(credential)
+                        .execute(c)
+                        .await
+                    })
+                })
+                .await
+                .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
         }
     }
     match (found, verified) {

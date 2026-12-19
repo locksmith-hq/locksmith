@@ -21,6 +21,7 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};
+use tracing::Instrument as _;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -70,118 +71,126 @@ pub async fn restore(
     org: OrgBinding,
     ApiPath((project_id, environment_id, secret_id, version)): ApiPath<(Uuid, Uuid, Uuid, i32)>,
 ) -> Result<Response, ApiError> {
-    let Some(reseal) = state.version_reseal().cloned() else {
-        return Err(ApiError::new(
-            Kind::Unavailable,
-            "Restoring a version needs the gateway, and this server is not connected to one.",
-        ));
-    };
-    let org_id = org.org_id;
-    let actor = org.actor();
-    let access = state.access(org);
-    // 1. The request, with the version it will become.
-    let (restore_id, to_version) = state
-        .db()
-        .with_org(org, move |c| {
-            Box::pin(async move {
-                access
-                    .require_secret_write(c, project_id, environment_id, secret_id)
-                    .await?;
-                let newest: Option<i32> = sql::query_scalar(
-                    "SELECT (SELECT max(v.version) FROM secret_versions v \
-                             WHERE v.org_id = s.org_id AND v.secret_id = s.id) \
-                     FROM secrets s WHERE s.id = $1 AND s.project_id = $2 AND s.environment_id = $3 \
-                     FOR UPDATE OF s",
-                )
-                .bind(secret_id)
-                .bind(project_id)
-                .bind(environment_id)
-                .fetch_optional(&mut *c)
-                .await?
-                .ok_or_else(ApiError::not_found)?;
-                let newest = newest.unwrap_or(0);
-                if version < 1 || version > newest {
-                    return Err(ApiError::not_found());
-                }
-                if version == newest {
-                    return Err(ApiError::conflict("This is already the current version."));
-                }
-                // Security watch: touching a decoy names who did; the gateway then refuses its material.
-                if crate::security::decoy::is_decoy(c, secret_id).await? {
-                    crate::security::decoy::trip(
-                        c,
-                        org_id,
-                        actor,
-                        secret_id,
-                        ls_audit::kind::SECRET_VERSION_CREATED,
-                        crate::security::decoy::Touch::Direct,
-                    )
-                    .await?;
-                }
-                let id: Uuid = sql::query_scalar(
-                    "INSERT INTO version_restores (org_id, project_id, environment_id, secret_id, \
-                         from_version, to_version, requested_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
-                )
-                .bind(org_id)
-                .bind(project_id)
-                .bind(environment_id)
-                .bind(secret_id)
-                .bind(version)
-                .bind(newest + 1)
-                .bind(org.user)
-                .fetch_one(&mut *c)
-                .await?;
-                Ok::<_, ApiError>((id, newest + 1))
-            })
-        })
-        .await?;
-
-    // 2. The gateway opens the old version and stores the new one (it reads the request back from us).
-    if let Err(e) = reseal.reseal(org_id, restore_id).await {
-        tracing::warn!(reason = e.reason(), secret.id = %secret_id, "version restore failed");
-        return Err(match e {
-            ResealError::Conflict => ApiError::conflict(
-                "The secret changed while this version was restored. Nothing was restored; try again.",
-            ),
-            ResealError::Setup | ResealError::Unavailable => ApiError::new(
+    // secret.write (ls-flows), as on every other write: a server error is a failure, a caller error a refusal.
+    let flow = ls_flows::catalog::SECRET_WRITE.start();
+    let result = async move {
+        let Some(reseal) = state.version_reseal().cloned() else {
+            return Err(ApiError::new(
                 Kind::Unavailable,
-                "The gateway could not restore this version. Nothing changed; try again.",
-            ),
-        });
-    }
-
-    // 3. The version it stored.
-    let stored = state
-        .db()
-        .with_org(org_id, move |c| {
-            Box::pin(async move {
-                let row = sql::query(
-                    "SELECT v.version, v.key_id, v.created_at FROM version_restores r \
-                     JOIN secret_versions v ON v.org_id = r.org_id AND v.secret_id = r.secret_id \
-                          AND v.version = r.to_version \
-                     WHERE r.id = $1 AND r.stored_at IS NOT NULL",
-                )
-                .bind(restore_id)
-                .fetch_optional(&mut *c)
-                .await?
-                .ok_or_else(|| ApiError::bare(Kind::Internal))?;
-                Ok::<_, ApiError>(versions::from_row(secret_id, &row)?)
+                "Restoring a version needs the gateway, and this server is not connected to one.",
+            ));
+        };
+        let org_id = org.org_id;
+        let actor = org.actor();
+        let access = state.access(org);
+        // 1. The request, with the version it will become.
+        let (restore_id, to_version) = state
+            .db()
+            .with_org(org, move |c| {
+                Box::pin(async move {
+                    access
+                        .require_secret_write(c, project_id, environment_id, secret_id)
+                        .await?;
+                    let newest: Option<i32> = sql::query_scalar(
+                        "SELECT (SELECT max(v.version) FROM secret_versions v \
+                                 WHERE v.org_id = s.org_id AND v.secret_id = s.id) \
+                         FROM secrets s WHERE s.id = $1 AND s.project_id = $2 AND s.environment_id = $3 \
+                         FOR UPDATE OF s",
+                    )
+                    .bind(secret_id)
+                    .bind(project_id)
+                    .bind(environment_id)
+                    .fetch_optional(&mut *c)
+                    .await?
+                    .ok_or_else(ApiError::not_found)?;
+                    let newest = newest.unwrap_or(0);
+                    if version < 1 || version > newest {
+                        return Err(ApiError::not_found());
+                    }
+                    if version == newest {
+                        return Err(ApiError::conflict("This is already the current version."));
+                    }
+                    // Security watch: touching a decoy names who did; the gateway then refuses its material.
+                    if crate::security::decoy::is_decoy(c, secret_id).await? {
+                        crate::security::decoy::trip(
+                            c,
+                            org_id,
+                            actor,
+                            secret_id,
+                            ls_audit::kind::SECRET_VERSION_CREATED,
+                            crate::security::decoy::Touch::Direct,
+                        )
+                        .await?;
+                    }
+                    let id: Uuid = sql::query_scalar(
+                        "INSERT INTO version_restores (org_id, project_id, environment_id, secret_id, \
+                             from_version, to_version, requested_by) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+                    )
+                    .bind(org_id)
+                    .bind(project_id)
+                    .bind(environment_id)
+                    .bind(secret_id)
+                    .bind(version)
+                    .bind(newest + 1)
+                    .bind(org.user)
+                    .fetch_one(&mut *c)
+                    .await?;
+                    Ok::<_, ApiError>((id, newest + 1))
+                })
             })
-        })
-        .await?;
-    tracing::info!(
-        secret.id = %secret_id,
-        secret.version = to_version,
-        restored_from = version,
-        "secret version restored"
-    );
-    Ok(created(
-        format!(
-            "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/versions"
-        ),
-        stored,
-    ))
+            .await?;
+
+        // 2. The gateway opens the old version and stores the new one (it reads the request back from us).
+        if let Err(e) = reseal.reseal(org_id, restore_id).await {
+            tracing::warn!(reason = e.reason(), secret.id = %secret_id, "version restore failed");
+            return Err(match e {
+                ResealError::Conflict => ApiError::conflict(
+                    "The secret changed while this version was restored. Nothing was restored; try again.",
+                ),
+                ResealError::Setup | ResealError::Unavailable => ApiError::new(
+                    Kind::Unavailable,
+                    "The gateway could not restore this version. Nothing changed; try again.",
+                ),
+            });
+        }
+
+        // 3. The version it stored.
+        let stored = state
+            .db()
+            .with_org(org_id, move |c| {
+                Box::pin(async move {
+                    let row = sql::query(
+                        "SELECT v.version, v.key_id, v.created_at FROM version_restores r \
+                         JOIN secret_versions v ON v.org_id = r.org_id AND v.secret_id = r.secret_id \
+                              AND v.version = r.to_version \
+                         WHERE r.id = $1 AND r.stored_at IS NOT NULL",
+                    )
+                    .bind(restore_id)
+                    .fetch_optional(&mut *c)
+                    .await?
+                    .ok_or_else(|| ApiError::bare(Kind::Internal))?;
+                    Ok::<_, ApiError>(versions::from_row(secret_id, &row)?)
+                })
+            })
+            .await?;
+        tracing::info!(
+            secret.id = %secret_id,
+            secret.version = to_version,
+            restored_from = version,
+            "secret version restored"
+        );
+        Ok::<Response, ApiError>(created(
+            format!(
+                "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/versions"
+            ),
+            stored,
+        ))
+    }
+    .instrument(flow.span().clone())
+    .await;
+    crate::flows::end_api(flow, &result);
+    result
 }
 
 /// A waiting restore, as the gateway needs it. Ids and numbers only.

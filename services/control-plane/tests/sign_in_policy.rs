@@ -101,7 +101,10 @@ impl SignInPolicy for Connection {
         identity: &'a HumanIdentity,
         org_id: Uuid,
     ) -> PolicyFuture<'a, Admit> {
-        let own = through_connection(identity) && *self.owner.lock().unwrap() == Some(org_id);
+        // Like the paid policy, it vouches only for a verified (or vouched) address.
+        let own = through_connection(identity)
+            && identity.email_verified
+            && *self.owner.lock().unwrap() == Some(org_id);
         let jit = *self.jit.lock().unwrap();
         Box::pin(async move {
             Ok(Admit {
@@ -708,4 +711,28 @@ async fn an_unverified_email_the_policy_vouches_for_counts_as_verified() {
         role_of(&w, org, "dana-sso").await.as_deref(),
         Some("member")
     );
+}
+
+#[tokio::test]
+async fn an_invite_is_taken_with_an_email_the_policy_vouches_for() {
+    let (w, policy) = world().await;
+    let (_, org) = acme(&w).await;
+    *policy.owner.lock().unwrap() = Some(org);
+    *policy.vouches.lock().unwrap() = true;
+    let invite = w
+        .as_("alice")
+        .org(org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "erin@acme.test", "role": "admin" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let token = invite.body["token"].as_str().unwrap().to_owned();
+    let sso = json!({ "email": "erin@acme.test", "email_verified": false, "identity_provider": CONNECTION });
+    w.as_with("erin-sso", sso)
+        .post("/v1/invites/accept", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(role_of(&w, org, "erin-sso").await.as_deref(), Some("admin"));
 }

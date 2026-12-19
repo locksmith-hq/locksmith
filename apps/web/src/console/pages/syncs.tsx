@@ -14,7 +14,7 @@ import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { Switch } from "@locksmith-hq/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import type { Connection, IntegrationProvider, Sync } from "@locksmith/control-plane-client";
+import type { Connection, ConnectionChoice, IntegrationProvider, Sync } from "@locksmith/control-plane-client";
 import { providerIcon } from "@locksmith/integrations";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../../Dropdown";
@@ -134,6 +134,63 @@ function PlainField({ f, prefix }: { f: ProviderField; prefix: string }) {
   );
 }
 
+/**
+ * A sync's target field. When the provider lists it (`options`), the choices come from the provider through the
+ * connection and the field is a picker; while they load, or when they cannot be listed, the id is typed.
+ */
+function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionId: string; listed: boolean }) {
+  const [choices, setChoices] = useState<ConnectionChoice[] | null>(null);
+  const [note, setNote] = useState("");
+  // A list can stop short (one page, or MAX_CHOICES): the id can always be typed instead.
+  const [typed, setTyped] = useState(false);
+  useEffect(() => {
+    if (!listed) return;
+    let live = true;
+    setChoices(null);
+    setNote("");
+    send((r) => r.connectionOptions(connectionId, f.name)).then(
+      (c) => live && setChoices(c ?? []),
+      (err: Error) => {
+        if (!live) return;
+        setChoices([]);
+        setNote(`Could not list them: ${err.message}. Type the id instead.`);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [connectionId, f.name, listed]);
+  const name = `scope.${f.name}`;
+  if (listed && !typed && choices && choices.length > 0)
+    return (
+      <Field>
+        <FieldLabel>{f.label}</FieldLabel>
+        {/* Nothing is chosen for the person: secrets go only where they pick. */}
+        <Dropdown name={name} placeholder={`Choose a ${f.label.toLowerCase()}`} required aria-label={f.label}>
+          {choices.map((c) => (
+            <Option key={c.id} value={c.id}>
+              {c.name === c.id ? c.name : `${c.name} (${c.id})`}
+            </Option>
+          ))}
+        </Dropdown>
+        <FieldDescription>
+          Not listed?{" "}
+          <Button type="button" variant="link" className="h-auto p-0" onClick={() => setTyped(true)}>
+            Type the id
+          </Button>
+        </FieldDescription>
+      </Field>
+    );
+  return (
+    <div className="grid gap-1.5">
+      <PlainField f={f} prefix="scope" />
+      {listed && choices === null && <FieldDescription>Listing them…</FieldDescription>}
+      {listed && choices?.length === 0 && !note && <FieldDescription>None found. Type the id.</FieldDescription>}
+      {note && <FieldDescription>{note}</FieldDescription>}
+    </div>
+  );
+}
+
 /** The plain values a form gave for `fields` under `prefix`. Empty ones are left out. */
 const valuesOf = (form: FormData, fields: ProviderField[], prefix: string) =>
   Object.fromEntries(
@@ -161,6 +218,8 @@ function ConnectModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const own = secrets.filter((s) => s.project === project);
+  // The target a provider checks the sign-in on (a repository): asked here so the connection is tested first.
+  const target = provider?.scope.filter((f) => provider.check_scope.includes(f.name)) ?? [];
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!provider || !auth) return;
@@ -180,6 +239,7 @@ function ConnectModal({
         auth_method: auth.method,
         config: valuesOf(form, provider.config, "config"),
         credentials,
+        ...(target.length ? { check_scope: valuesOf(form, target, "check") } : {}),
       }),
     ).then(
       (c) => c && onMade(c),
@@ -195,7 +255,8 @@ function ConnectModal({
         <ModalHeader>
           <ModalTitle>Connect a system</ModalTitle>
           <ModalDescription>
-            Locksmith signs in with a secret you already keep in {project}. You never paste the key here.
+            Locksmith signs in with a secret you already keep in {project} and checks it before saving. You never paste
+            the key here.
           </ModalDescription>
           <DocsLink topic="integrations" />
         </ModalHeader>
@@ -277,6 +338,9 @@ function ConnectModal({
           {provider?.config.map((f) => (
             <PlainField key={`${providerId}.${f.name}`} f={f} prefix="config" />
           ))}
+          {target.map((f) => (
+            <PlainField key={`${providerId}.check.${f.name}`} f={f} prefix="check" />
+          ))}
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
@@ -285,7 +349,7 @@ function ConnectModal({
         </ModalBody>
         <ModalFooter>
           <Button type="submit" disabled={busy || !provider}>
-            Connect
+            {busy ? "Checking…" : "Connect"}
           </Button>
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
@@ -296,21 +360,26 @@ function ConnectModal({
   );
 }
 
-function SyncModal({
+/** Add a sync. `connectionId` picks the connection, as right after connecting one; `fresh` says it was just made. */
+export function SyncModal({
   project,
   connections,
   providers,
+  connectionId,
+  fresh,
   onClose,
   onMade,
 }: {
   project: string;
   connections: Connection[];
   providers: IntegrationProvider[];
+  connectionId?: string;
+  fresh?: boolean;
   onClose: () => void;
   onMade: (y: LiveSync) => void;
 }) {
   const envs = envsOf(project);
-  const [connId, setConnId] = useState(connections[0]?.id ?? "");
+  const [connId, setConnId] = useState(connectionId ?? connections[0]?.id ?? "");
   const conn = connections.find((c) => c.id === connId);
   const provider = providers.find((p) => p.id === conn?.provider);
   const [keep, setKeep] = useState(false);
@@ -349,10 +418,11 @@ function SyncModal({
     <Modal onClose={onClose}>
       <form className="contents" onSubmit={submit} aria-label="Add a sync">
         <ModalHeader>
-          <ModalTitle>Add a sync</ModalTitle>
+          <ModalTitle>{fresh && conn ? `Sync to ${conn.name}` : "Add a sync"}</ModalTitle>
           <ModalDescription>
-            Copy one environment to a place in a connected system. Locksmith reads the values there only to skip the
-            ones that did not change; they stay in the gateway and are never stored.
+            {fresh ? "Connected and checked. " : ""}Copy one environment to a place in a connected system. Locksmith
+            reads the values there only to skip the ones that did not change; they stay in the gateway and are never
+            stored.
           </ModalDescription>
           <DocsLink topic="integrations" />
         </ModalHeader>
@@ -376,7 +446,12 @@ function SyncModal({
             </Dropdown>
           </Field>
           {provider?.scope.map((f) => (
-            <PlainField key={`${connId}.${f.name}`} f={f} prefix="scope" />
+            <ScopeField
+              key={`${connId}.${f.name}`}
+              f={f}
+              connectionId={connId}
+              listed={provider.options.includes(f.name)}
+            />
           ))}
           <Field>
             <FieldLabel htmlFor="sync-name">Name</FieldLabel>
@@ -420,7 +495,7 @@ function SyncModal({
             Add sync
           </Button>
           <Button type="button" variant="ghost" onClick={onClose}>
-            Cancel
+            {fresh ? "Later" : "Cancel"}
           </Button>
         </ModalFooter>
       </form>
@@ -439,6 +514,8 @@ export function LiveSyncs({ project, say }: PageProps) {
   // Managing syncs needs the project's admin (or a workspace owner or admin): anyone else gets a 403 and a note.
   const [denied, setDenied] = useState(false);
   const [sheet, setSheet] = useState<"connect" | "sync" | null>(null);
+  // The connection just made, so the sync step opens on it.
+  const [justMade, setJustMade] = useState<string>();
   const [running, setRunning] = useState<string | null>(null);
   const [removing, setRemoving] = useState<{ kind: "sync"; y: LiveSync } | { kind: "connection"; c: Connection }>();
 
@@ -725,8 +802,10 @@ export function LiveSyncs({ project, say }: PageProps) {
           onClose={() => setSheet(null)}
           onMade={(c) => {
             setConnections((all) => [...all, c].sort((a, b) => a.name.localeCompare(b.name)));
-            setSheet(null);
             say(`Connected ${c.name}`);
+            // One flow: the sync to it is the next step.
+            setJustMade(c.id);
+            setSheet("sync");
           }}
         />
       )}
@@ -735,11 +814,16 @@ export function LiveSyncs({ project, say }: PageProps) {
           project={p}
           connections={connections}
           providers={providers}
-          onClose={() => setSheet(null)}
+          {...(justMade ? { connectionId: justMade, fresh: true } : {})}
+          onClose={() => {
+            setSheet(null);
+            setJustMade(undefined);
+          }}
           onMade={(y) => {
             setSyncs((all) => [...all, y]);
             setConnections((all) => all.map((c) => (c.id === y.connection_id ? { ...c, syncs: c.syncs + 1 } : c)));
             setSheet(null);
+            setJustMade(undefined);
             say("Added the sync. Running it now.");
             run(y);
           }}

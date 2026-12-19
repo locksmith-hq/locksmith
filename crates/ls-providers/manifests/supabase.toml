@@ -32,6 +32,14 @@ fields = [{ name = "project_ref", label = "Project ref", pattern = "[a-z0-9]{20}
 [ops.check]
 request = { path = "/projects" }
 
+# The projects the token may see, for the Project picker (https://supabase.com/docs/reference/api/v1-list-all-projects).
+[[ops.options]]
+field = "project_ref"
+request = { path = "/projects" }
+items = "$[*]"
+value = "$.id"
+label = "$.name"
+
 [ops.list]
 request = { path = "/projects/{{scope.project_ref}}/secrets" }
 items = "$[*]"

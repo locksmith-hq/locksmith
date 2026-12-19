@@ -107,6 +107,8 @@ pub struct ProviderInfo {
     /// The scope fields the connection check needs (a repository-scoped token is checked on its repository): a new
     /// connection gives them in `check_scope`. Empty when the sign-in is checked alone.
     pub check_scope: Vec<String>,
+    /// The scope fields with a picker: `GET /v1/connections/{id}/options/{field}` lists their choices.
+    pub options: Vec<String>,
     /// The gateway can run syncs for it today.
     pub available: bool,
 }
@@ -167,6 +169,7 @@ fn provider_info(m: &Manifest) -> ProviderInfo {
         config: m.config.iter().map(field_info).collect(),
         scope: m.scope.fields.iter().map(field_info).collect(),
         check_scope: m.check_scope_fields().into_iter().collect(),
+        options: m.option_fields(),
         available: m.adapter == Adapter::Http,
     }
 }
@@ -670,6 +673,8 @@ struct Draft {
     config: BTreeMap<String, String>,
     credentials: BTreeMap<String, CredentialRef>,
     scope: BTreeMap<String, String>,
+    /// Set for a picker's run (`ops.options`): the scope field whose choices are listed.
+    options_field: Option<String>,
     /// Whether the check may reach the install's internal hosts: what the saved connection will allow, so a check
     /// never reaches further, or less far, than the syncs that follow it.
     target_by_admin: bool,
@@ -682,7 +687,7 @@ async fn verify(
     org: OrgBinding,
     m: &Manifest,
     draft: Draft,
-) -> Result<(), ApiError> {
+) -> Result<Vec<ls_providers::Choice>, ApiError> {
     let checker = state.integration_check().cloned().ok_or_else(|| {
         ApiError::new(
             Kind::Unavailable,
@@ -691,6 +696,7 @@ async fn verify(
     })?;
     let org_id = org.org_id;
     let access = state.access(org);
+    let picker = draft.options_field.is_some();
     let check_id = state
         .db()
         .with_org(org, move |c| {
@@ -699,8 +705,8 @@ async fn verify(
                 check_credential_secrets(c, draft.project_id, &draft.credentials).await?;
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO integration_checks (org_id, project_id, connection_id, provider, auth_method, \
-                         config, credentials, scope, target_by_admin, created_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9, $10) RETURNING id",
+                         config, credentials, scope, target_by_admin, created_by, options_field) \
+                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9, $10, $11) RETURNING id",
                 )
                 .bind(org_id)
                 .bind(draft.project_id)
@@ -712,6 +718,7 @@ async fn verify(
                 .bind(to_json(&draft.scope)?)
                 .bind(draft.target_by_admin)
                 .bind(org.user)
+                .bind(&draft.options_field)
                 .fetch_one(&mut *c)
                 .await?;
                 Ok::<_, ApiError>(id)
@@ -719,7 +726,16 @@ async fn verify(
         })
         .await?;
     let (outcome, result) = match checker.run(org_id, check_id).await {
-        Ok(crate::integration_check::Outcome::Passed) => ("ok".to_owned(), Ok(())),
+        // A gateway older than pickers ignores the field and only checks: that is no list, not an empty one.
+        Ok(crate::integration_check::Outcome::Passed) if picker => (
+            "gateway_outdated".to_owned(),
+            Err(ApiError::new(
+                Kind::Unavailable,
+                "this gateway is older than the API and cannot list choices: update it, or type the id",
+            )),
+        ),
+        Ok(crate::integration_check::Outcome::Passed) => ("ok".to_owned(), Ok(Vec::new())),
+        Ok(crate::integration_check::Outcome::Listed(choices)) => ("ok".to_owned(), Ok(choices)),
         Ok(crate::integration_check::Outcome::Failed(reason)) => {
             let msg = check_refused(&m.name, &reason);
             (reason, Err(ApiError::unprocessable(msg)))
@@ -766,6 +782,9 @@ pub struct CheckSpec {
     /// An owner or admin set where the connection points, so the gateway may reach a host on the install's internal
     /// list for it.
     pub internal_allowed: bool,
+    /// Set when the run lists a picker's choices (`ops.options`) rather than checks the sign-in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options_field: Option<String>,
 }
 
 #[utoipa::path(
@@ -803,7 +822,7 @@ pub async fn integration_check_spec(
                        AND k.created_at > now() - make_interval(secs => $3) \
                      RETURNING k.provider, k.auth_method, k.config::text AS config, \
                          k.credentials::text AS credentials, k.scope::text AS scope, k.target_by_admin, \
-                         o.public_id AS org_public_id",
+                         k.options_field, o.public_id AS org_public_id",
                 )
                 .bind(check_id)
                 .bind(org_id)
@@ -821,6 +840,7 @@ pub async fn integration_check_spec(
                     credentials: spec_credentials(c, &creds).await?,
                     scope: from_json(row.try_get("scope")?),
                     internal_allowed: row.try_get("target_by_admin")?,
+                    options_field: row.try_get("options_field")?,
                 })
             })
         })
@@ -866,6 +886,7 @@ pub async fn create_connection(
             config: config.clone(),
             credentials: creds.clone(),
             scope: target,
+            options_field: None,
             target_by_admin: decides_targets(org),
         },
     )
@@ -1001,6 +1022,7 @@ pub async fn update_connection(
                             config,
                             credentials: creds,
                             scope,
+                            options_field: None,
                             target_by_admin,
                         },
                     ))
@@ -1067,6 +1089,86 @@ pub async fn update_connection(
         })
         .await?;
     Ok(Json(conn))
+}
+
+/// A picker's choices: what a sync's scope field may name.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ChoiceList {
+    pub items: Vec<Choice>,
+}
+
+/// One choice: what the scope field stores (the provider's id for it) and the name shown.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/connections/{connection_id}/options/{field}",
+    operation_id = "connection_options",
+    tag = "integrations",
+    summary = "List what a sync's target field may name, through the connection (those who manage the project)",
+    params(
+        ("connection_id" = Uuid, Path, description = "Connection id"),
+        ("field" = String, Path, description = "A scope field the provider lists in `options`"),
+    ),
+    responses(
+        (status = 200, description = "The choices, sorted by name", body = ChoiceList),
+        ReadErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn connection_options(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath((connection_id, field)): ApiPath<(Uuid, String)>,
+) -> Result<Json<ChoiceList>, ApiError> {
+    let access = state.access(org);
+    let (m, draft) = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let current = read_connection(c, connection_id).await?;
+                require_manager(c, &access, current.project_id).await?;
+                let m = manifest(&current.provider)?;
+                if !m.option_fields().contains(&field) {
+                    return Err(ApiError::not_found());
+                }
+                // The run reaches only as far as the connection's syncs may.
+                let target_by_admin: bool = sql::query_scalar(
+                    "SELECT target_by_admin FROM integration_connections WHERE id = $1",
+                )
+                .bind(connection_id)
+                .fetch_one(&mut *c)
+                .await?;
+                Ok::<_, ApiError>((
+                    m,
+                    Draft {
+                        project_id: current.project_id,
+                        connection_id: Some(connection_id),
+                        provider: current.provider,
+                        auth_method: current.auth_method,
+                        config: current.config,
+                        credentials: current.credentials,
+                        scope: BTreeMap::new(),
+                        options_field: Some(field),
+                        target_by_admin,
+                    },
+                ))
+            })
+        })
+        .await?;
+    let items = verify(&state, org, &m, draft)
+        .await?
+        .into_iter()
+        .map(|c| Choice {
+            id: c.value,
+            name: c.label,
+        })
+        .collect();
+    Ok(Json(ChoiceList { items }))
 }
 
 #[utoipa::path(

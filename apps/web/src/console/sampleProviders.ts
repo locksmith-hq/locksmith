@@ -48,6 +48,7 @@ export const sampleProviders: IntegrationProvider[] = [
       },
     ],
     check_scope: ["workspace", "repo_slug"],
+    options: [],
     available: true,
   },
   {
@@ -103,6 +104,7 @@ export const sampleProviders: IntegrationProvider[] = [
       },
     ],
     check_scope: [],
+    options: [],
     available: true,
   },
   {
@@ -151,6 +153,7 @@ export const sampleProviders: IntegrationProvider[] = [
       },
     ],
     check_scope: [],
+    options: ["script"],
     available: true,
   },
   {
@@ -201,6 +204,7 @@ export const sampleProviders: IntegrationProvider[] = [
       },
     ],
     check_scope: [],
+    options: ["secret_scope"],
     available: true,
   },
   {
@@ -258,6 +262,7 @@ export const sampleProviders: IntegrationProvider[] = [
       },
     ],
     check_scope: [],
+    options: ["project_id"],
     available: true,
   },
   {
@@ -299,6 +304,7 @@ export const sampleProviders: IntegrationProvider[] = [
       },
     ],
     check_scope: [],
+    options: ["service_id"],
     available: true,
   },
   {
@@ -340,6 +346,7 @@ export const sampleProviders: IntegrationProvider[] = [
       },
     ],
     check_scope: [],
+    options: ["project_ref"],
     available: true,
   },
   {
@@ -381,6 +388,7 @@ export const sampleProviders: IntegrationProvider[] = [
       },
     ],
     check_scope: ["workspace_id"],
+    options: [],
     available: true,
   },
   {
@@ -439,6 +447,7 @@ export const sampleProviders: IntegrationProvider[] = [
       },
     ],
     check_scope: [],
+    options: ["project"],
     available: true,
   },
 ];

@@ -3513,8 +3513,21 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             description: string;
+            /**
+             * Format: date-time
+             * @description The agent's absolute end: at or after it no token is minted and nothing renews it. `null`: none.
+             */
+            expires_at?: string | null;
             id: string;
+            kind: components["schemas"]["AgentKind"];
+            /**
+             * Format: date-time
+             * @description The last gateway heartbeat for the agent (at most a minute old); `null` before its first use.
+             */
+            last_used_at?: string | null;
             name: string;
+            /** @description The user a `user` agent acts for; `null` for the other kinds. */
+            owner_user_id?: string | null;
             /** Format: date-time */
             updated_at: string;
         };
@@ -3591,6 +3604,11 @@ export interface components {
             agent_id: string;
             items: components["schemas"]["ActiveGrant"][];
         };
+        /**
+         * @description Whose agent it is (agent data model v2, DM-1).
+         * @enum {string}
+         */
+        AgentKind: "user" | "service" | "platform";
         /** @description What an agent gets on every server, by slug. */
         AgentMcpAccess: {
             agent_id: string;
@@ -5423,6 +5441,11 @@ export interface components {
         };
         NewAgent: {
             description?: string;
+            /**
+             * Format: date-time
+             * @description Optional absolute end, in the future. After it the agent can never get a token again.
+             */
+            expires_at?: string | null;
             name: string;
         };
         /**
@@ -6185,8 +6208,21 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 description: string;
+                /**
+                 * Format: date-time
+                 * @description The agent's absolute end: at or after it no token is minted and nothing renews it. `null`: none.
+                 */
+                expires_at?: string | null;
                 id: string;
+                kind: components["schemas"]["AgentKind"];
+                /**
+                 * Format: date-time
+                 * @description The last gateway heartbeat for the agent (at most a minute old); `null` before its first use.
+                 */
+                last_used_at?: string | null;
                 name: string;
+                /** @description The user a `user` agent acts for; `null` for the other kinds. */
+                owner_user_id?: string | null;
                 /** Format: date-time */
                 updated_at: string;
             }[];

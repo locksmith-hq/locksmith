@@ -316,25 +316,23 @@ pub async fn access(
                 .bind(org_id)
                 .fetch_all(&mut *c)
                 .await?;
-                // Blocked on their own, the agents of a person whose agents are blocked (a
-                // reconnected client is a new agent, and the person's block covers it too), and
-                // the agents of a person who is no longer a member: their agents end with them.
+                // Blocked on their own, past their absolute end (`agents.expires_at`), the agents of
+                // a person whose agents are blocked (a reconnected client is a new agent, and the
+                // person's block covers it too), and the agents of a person who is no longer a
+                // member: their agents end with them.
                 let blocked: Vec<(Uuid, bool)> = sql::query_as(
-                    "SELECT a.id, (w.person IS NOT NULL AND NOT EXISTS ( \
+                    "SELECT a.id, (a.owner_user_id IS NOT NULL AND NOT EXISTS ( \
                        SELECT 1 FROM memberships m \
-                       WHERE m.org_id = a.org_id AND m.user_id = w.person)) AS removed \
+                       WHERE m.org_id = a.org_id AND m.user_id = a.owner_user_id)) AS removed \
                      FROM agents a \
-                     LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-                     CROSS JOIN LATERAL (SELECT coalesce(p.connected_by, \
-                       (SELECT o.created_by FROM agent_oauth_codes o \
-                        WHERE o.agent_id = a.id ORDER BY o.created_at LIMIT 1)) AS person) w \
-                     WHERE a.org_id = $1 AND (a.blocked_until > now() OR EXISTS ( \
+                     WHERE a.org_id = $1 AND (a.blocked_until > now() OR a.expires_at <= now() \
+                       OR EXISTS ( \
                        SELECT 1 FROM memberships m \
                        WHERE m.org_id = a.org_id AND m.agents_blocked_until > now() \
-                         AND m.user_id = w.person) \
-                       OR (w.person IS NOT NULL AND NOT EXISTS ( \
+                         AND m.user_id = a.owner_user_id) \
+                       OR (a.owner_user_id IS NOT NULL AND NOT EXISTS ( \
                          SELECT 1 FROM memberships m \
-                         WHERE m.org_id = a.org_id AND m.user_id = w.person))) \
+                         WHERE m.org_id = a.org_id AND m.user_id = a.owner_user_id))) \
                      ORDER BY a.id",
                 )
                 .bind(org_id)

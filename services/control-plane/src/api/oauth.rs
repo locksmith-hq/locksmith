@@ -442,14 +442,18 @@ pub async fn authorize(
                 plans::room(c, org_id, Counted::Agents).await?;
                 let name = free_name(c, &a.client.name).await?;
                 sql::query(
-                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash) \
-                     VALUES ($1, $2, $3, $4, $5)",
+                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash, kind, owner_user_id) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
                 )
                 .bind(agent_id)
                 .bind(org_id)
                 .bind(&name)
                 .bind(format!("Connected from {} on the console", a.client.name))
                 .bind(enrollment_hash)
+                // The person who allowed it owns it; the dev org header has no person, so its agent is a
+                // service agent.
+                .bind(if org.user.is_some() { "user" } else { "service" })
+                .bind(org.user)
                 .execute(&mut *c)
                 .await?;
                 audit::append(c, org_id, &audit::agent_created(org.actor(), agent_id)).await?;
@@ -708,6 +712,17 @@ async fn exchange(
                 // The person who approved it has left the workspace since: their agents end with
                 // them. The refusal rolls back, so the code stays unused, as for a hold.
                 if crate::agent_rights::person_left(&mut *c, agent_id).await? {
+                    return Err(TokenError::Grant(BAD_CODE));
+                }
+                // Past the agent's absolute end nothing signs it in again (agent data model v2).
+                let expired: bool = sql::query_scalar(
+                    "SELECT coalesce(expires_at <= now(), false) FROM agents WHERE id = $1",
+                )
+                .bind(agent_id)
+                .fetch_optional(&mut *c)
+                .await?
+                .unwrap_or(false);
+                if expired {
                     return Err(TokenError::Grant(BAD_CODE));
                 }
                 let (secret, hash) = agents::new_enrollment(org_id, agent_id).await?;

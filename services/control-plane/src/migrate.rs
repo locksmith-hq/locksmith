@@ -514,8 +514,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         103,
+        "agent_kind_owner",
+        include_str!("../migrations/0103_agent_kind_owner.sql"),
+    ),
+    (
+        104,
         "integration_check_options",
-        include_str!("../migrations/0103_integration_check_options.sql"),
+        include_str!("../migrations/0104_integration_check_options.sql"),
     ),
 ];
 

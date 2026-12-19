@@ -643,6 +643,25 @@ async fn workload_exchange_policy_delete_and_grant_revoke_cut_access() {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
 }
 
+/// Agent data model v2: past the mapped agent's absolute end (`agents.expires_at`) a valid workload token gets no
+/// agent token, with the same 401 as every other refusal.
+#[tokio::test]
+async fn workload_exchange_refuses_an_agent_past_its_end() {
+    let f = Fixture::start().await;
+    let ok = exchange(&f.app, &f.handle(), &f.token("refs/heads/main")).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+
+    let mut c = f.pg.admin().await;
+    sql::query("UPDATE agents SET expires_at = now() - interval '1 second' WHERE id = $1")
+        .bind(f.agent)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    let r = exchange(&f.app, &f.handle(), &f.token("refs/heads/main")).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+}
+
 #[tokio::test]
 async fn workload_exchange_unconfigured_is_503_and_private_issuers_are_refused_at_create() {
     // No verifier: the exchange answers 503 before touching the database.

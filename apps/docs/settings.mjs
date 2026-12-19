@@ -403,6 +403,33 @@ export const settings = [
       "Other origins, comma-separated, whose pages may call the API from a browser. Not needed for the console, which is served on the API's own origin.",
   },
   {
+    name: "LOCKSMITH_RATE_LIMIT_PER_IP",
+    group: "server",
+    default: "`1200`",
+    meaning:
+      "Requests a minute the API accepts from one client address before it answers `429` with `Retry-After`. Behind a reverse proxy the address is the right-most `X-Forwarded-For` entry; loopback and private addresses are not limited. `0` turns the limit off.",
+  },
+  {
+    name: "LOCKSMITH_RATE_LIMIT_PER_TOKEN",
+    group: "server",
+    default: "`1200`",
+    meaning: "Requests a minute the API accepts with one token or console session. `0` turns the limit off.",
+  },
+  {
+    name: "LOCKSMITH_RATE_LIMIT_SIGN_IN",
+    group: "server",
+    default: "`60`",
+    meaning:
+      "Requests a minute to the sign-in routes (sign-in, OAuth, password reset, invites, 2FA codes) from one client address. `0` turns the limit off.",
+  },
+  {
+    name: "LOCKSMITH_HSTS",
+    group: "server",
+    default: "`1`",
+    meaning:
+      "`1` sends `Strict-Transport-Security: max-age=31536000` with every answer when `LOCKSMITH_CONSOLE_URL` is `https`. `0` never sends it. See [Reverse proxy and TLS](reverse-proxy.md).",
+  },
+  {
     name: "LOCKSMITH_WORKLOAD_RATE_PER_POLICY",
     group: "server",
     default: "`60`",
@@ -696,6 +723,24 @@ export const settings = [
     default: "*compose*: `LOCKSMITH_INTERNAL_HOSTS`; otherwise empty",
     meaning:
       "The internal hosts and networks bindings may reach (see `LOCKSMITH_INTERNAL_HOSTS`). A wrong entry stops the gateway at start, naming this setting.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_RATE_LIMIT_PER_IP",
+    group: "gateway",
+    default: "`1200`",
+    meaning: "Requests a minute the gateway accepts from one client address. `0` turns the limit off.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_RATE_LIMIT_PER_TOKEN",
+    group: "gateway",
+    default: "`1200`",
+    meaning: "Requests a minute the gateway accepts with one agent token. `0` turns the limit off.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_RATE_LIMIT_SIGN_IN",
+    group: "gateway",
+    default: "`60`",
+    meaning: "Requests a minute to the gateway's OAuth routes from one client address. `0` turns the limit off.",
   },
   {
     name: "LOCKSMITH_GATEWAY_PUBLIC_URL",

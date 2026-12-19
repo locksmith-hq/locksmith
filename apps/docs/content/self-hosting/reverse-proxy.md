@@ -52,6 +52,16 @@ Then run `docker compose up -d`.
 
 The proxy must pass the original host and send `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`: the
 sign-in service builds its links from them.
+Locksmith also limits requests per client address (see the `LOCKSMITH_RATE_LIMIT_*` settings), and behind a proxy it
+takes that address from the right-most `X-Forwarded-For` entry. A proxy that sends none leaves requests unlimited by
+address.
+
+### HSTS
+
+When `LOCKSMITH_URL` starts with `https://`, the server sends `Strict-Transport-Security: max-age=31536000` with the
+console and the API, so browsers use https for that host only, for a year. It sets no `includeSubDomains` and no
+`preload`: add those at your proxy only if every host under your domain serves https. Set `LOCKSMITH_HSTS: "0"` under
+the `locksmith` service to stop sending it, for example when your proxy sets the header itself.
 
 ## Caddy
 

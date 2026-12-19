@@ -55,10 +55,13 @@ pub async fn serve(
                         "this process makes no seal keys, so the console cannot save a secret value"
                     );
                 }
-                let c = Console::load(&dir, &public).map_err(|e| {
-                    tracing::error!("{e}");
-                    StartFailed
-                })?;
+                let hsts = ls_control_plane::config::hsts_from(env).map_err(|_| StartFailed)?;
+                let c = Console::load(&dir, &public)
+                    .map_err(|e| {
+                        tracing::error!("{e}");
+                        StartFailed
+                    })?
+                    .with_hsts(hsts);
                 let _ = for_embed.set(c);
                 tracing::info!("serving the web console");
             } else {

@@ -19,6 +19,7 @@ pub mod enrollment;
 mod flows;
 pub mod gateway_binding_spec;
 pub mod holds;
+pub mod http_guard;
 pub mod install;
 pub mod invite_token;
 pub mod issuer_admin;

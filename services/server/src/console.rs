@@ -144,6 +144,8 @@ pub struct Console {
     config: bytes::Bytes,
     /// The Content-Security-Policy every console answer carries.
     csp: HeaderValue,
+    /// `Strict-Transport-Security` on every console answer, when the console's address is https.
+    hsts: Option<HeaderValue>,
 }
 
 /// Why the console directory could not be loaded. Names only.
@@ -193,7 +195,15 @@ impl Console {
             files: Arc::new(files),
             config: config.into(),
             csp,
+            hsts: None,
         })
+    }
+
+    /// Send `Strict-Transport-Security` with every console answer
+    /// ([`ls_control_plane::config::hsts_from`]).
+    pub fn with_hsts(mut self, hsts: Option<HeaderValue>) -> Self {
+        self.hsts = hsts;
+        self
     }
 
     fn file_for(&self, path: &str) -> Option<&File> {
@@ -345,18 +355,24 @@ pub async fn serve(State(console): State<Console>, req: Request, next: Next) -> 
         return next.run(req).await;
     }
     let path = req.uri().path();
-    if path == "/config.json" {
-        return respond(console.config.clone(), "application/json", false);
-    }
-    match console.file_for(path) {
-        Some(f) => {
-            let mut res = respond(f.body.clone(), f.content_type, f.immutable);
-            res.headers_mut()
-                .insert(header::CONTENT_SECURITY_POLICY, console.csp.clone());
-            res
+    let mut res = if path == "/config.json" {
+        respond(console.config.clone(), "application/json", false)
+    } else {
+        match console.file_for(path) {
+            Some(f) => {
+                let mut res = respond(f.body.clone(), f.content_type, f.immutable);
+                res.headers_mut()
+                    .insert(header::CONTENT_SECURITY_POLICY, console.csp.clone());
+                res
+            }
+            None => return next.run(req).await,
         }
-        None => next.run(req).await,
+    };
+    if let Some(v) = &console.hsts {
+        res.headers_mut()
+            .insert(header::STRICT_TRANSPORT_SECURITY, v.clone());
     }
+    res
 }
 
 fn respond(body: bytes::Bytes, content_type: &'static str, immutable: bool) -> Response {
@@ -542,6 +558,33 @@ mod tests {
         let (s, body, _) = call(&app, Method::GET, "/config.json").await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(body, r#"{"apiUrl":"/","oidcClientId":"console"}"#);
+        let res = app
+            .clone()
+            .oneshot(Request::get("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert!(
+            !res.headers()
+                .contains_key(header::STRICT_TRANSPORT_SECURITY)
+        );
+        let hsts = ls_control_plane::config::hsts_from(|k| {
+            (k == ls_control_plane::config::ENV_CONSOLE_URL)
+                .then(|| "https://ls.example.com".to_owned())
+        })
+        .unwrap();
+        let secure = self::app(
+            Console::load(dir.path(), &settings)
+                .unwrap()
+                .with_hsts(hsts),
+        );
+        let res = secure
+            .oneshot(Request::get("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            res.headers()[header::STRICT_TRANSPORT_SECURITY],
+            "max-age=31536000"
+        );
 
         assert_eq!(call(&app, Method::GET, "/v1/orgs").await.1, "api");
         assert_eq!(call(&app, Method::GET, "/missing.js").await.1, "api 404");

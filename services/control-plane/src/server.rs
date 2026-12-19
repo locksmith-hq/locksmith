@@ -365,6 +365,10 @@ where
     }
     let mut state = state
         .with_workload_limits(config.workload_limits)
+        .with_http_guard(crate::http_guard::HttpGuard::new(
+            config.rate_limits,
+            config.hsts.clone(),
+        ))
         .with_web_origins(&config.web_origins);
     if let (Some(human), Some(resource)) = (&config.human_auth, &config.mcp_resource_url) {
         match crate::mcp_endpoint::McpEndpoint::new(human, resource) {

@@ -36,6 +36,7 @@ pub mod org_app;
 pub mod pg;
 pub mod pin;
 pub mod pki_sign;
+pub mod rate_limit;
 pub mod relay;
 pub mod reseal;
 pub mod server;

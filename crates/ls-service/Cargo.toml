@@ -33,6 +33,10 @@ rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs
 # Runs the blocking metrics push of `flush_metrics` off the request's task, with a time limit.
 tokio = { workspace = true, features = ["rt", "time"] }
 
+# Per-caller rate limits (`rate_limit`): GCRA keyed limiters. No dashmap, quanta or jitter: a std `HashMap`
+# store and the std monotonic clock are enough for one limiter per service.
+governor = { version = "0.10.4", default-features = false, features = ["std"] }
+
 [dev-dependencies]
 opentelemetry_sdk = { version = "0.33.1", features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

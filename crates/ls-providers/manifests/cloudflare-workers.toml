@@ -33,6 +33,13 @@ fields = [{ name = "script", label = "Worker name", example = "api-worker" }]
 [ops.check]
 request = { path = "/accounts/{{config.account_id}}/workers/scripts" }
 
+# The account's Workers, for the Worker picker (https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/list/).
+[[ops.options]]
+field = "script"
+request = { path = "/accounts/{{config.account_id}}/workers/scripts" }
+items = "$.result[*]"
+value = "$.id"
+
 [ops.list]
 request = { path = "/accounts/{{config.account_id}}/workers/scripts/{{scope.script}}/secrets" }
 items = "$.result[*]"

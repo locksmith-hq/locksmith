@@ -34,6 +34,13 @@ fields = [{ name = "secret_scope", label = "Secret scope", pattern = "[A-Za-z0-9
 [ops.check]
 request = { path = "/secrets/scopes/list" }
 
+# The workspace's secret scopes, for the Secret scope picker (https://docs.databricks.com/api/workspace/secrets/listscopes).
+[[ops.options]]
+field = "secret_scope"
+request = { path = "/secrets/scopes/list" }
+items = "$.scopes[*]"
+value = "$.name"
+
 [ops.list]
 request = { path = "/secrets/list", query = { scope = "{{scope.secret_scope}}" } }
 items = "$.secrets[*]"

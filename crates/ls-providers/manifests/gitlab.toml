@@ -39,6 +39,14 @@ fields = [
 [ops.check]
 request = { path = "/personal_access_tokens/self" }
 
+# Projects the token may change variables of (Maintainer or more), for the Project picker (https://docs.gitlab.com/api/projects/#list-all-projects).
+[[ops.options]]
+field = "project_id"
+request = { path = "/projects", query = { membership = "true", min_access_level = "40", per_page = "100", order_by = "last_activity_at" } }
+items = "$[*]"
+value = "$.id"
+label = "$.path_with_namespace"
+
 [ops.list]
 request = { path = "/projects/{{scope.project_id}}/variables", query = { per_page = "100" } }
 items = "$[*]"

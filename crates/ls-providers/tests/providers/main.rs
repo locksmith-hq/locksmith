@@ -8,6 +8,7 @@ mod check;
 mod circleci;
 mod cloudflare_workers;
 mod databricks;
+mod options;
 mod render;
 mod supabase;
 mod terraform_cloud;

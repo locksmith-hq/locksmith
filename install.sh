@@ -28,6 +28,19 @@ say() { printf 'locksmith: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required"; }
 
+# highest: the highest of the versions on stdin by SemVer precedence (https://semver.org/#spec-item-11): a release sorts
+# above its pre-releases (0.2.0-beta.1 < 0.2.0), and pre-releases of the form <word>.<number> compare word, then number.
+# shortcut: pre-releases with more than two parts compare by their first two only; ours are -beta.N and -rc.N.
+highest() {
+  awk '{
+    v = $0; sub(/\+.*/, "", v)
+    core = v; sub(/-.*/, "", core); split(core, c, ".")
+    pre = v; if (!sub(/^[^-]*-/, "", pre)) pre = ""
+    n = split(pre, p, ".")
+    print c[1] + 0, c[2] + 0, c[3] + 0, (pre == "" ? 1 : 0), (n >= 1 ? p[1] : "~"), (n >= 2 ? p[2] + 0 : 0), $0
+  }' | sort -k1,1n -k2,2n -k3,3n -k4,4n -k5,5 -k6,6n | tail -n 1 | awk '{ print $NF }'
+}
+
 need curl
 need uname
 
@@ -43,9 +56,12 @@ case "$(uname -m)" in
 esac
 target="$arch-$os"
 
-if [ "${LOCKSMITH_REQUIRE_SIGNATURE:-0}" = 1 ] && ! command -v minisign >/dev/null 2>&1; then
-  die "LOCKSMITH_REQUIRE_SIGNATURE=1 but minisign is not installed (https://jedisct1.github.io/minisign/)"
-fi
+case "${LOCKSMITH_REQUIRE_SIGNATURE:-0}" in
+  0 | "") ;;
+  1) command -v minisign >/dev/null 2>&1 ||
+    die "LOCKSMITH_REQUIRE_SIGNATURE=1 but minisign is not installed (https://jedisct1.github.io/minisign/)" ;;
+  *) die "LOCKSMITH_REQUIRE_SIGNATURE must be 0 or 1, not $LOCKSMITH_REQUIRE_SIGNATURE" ;;
+esac
 
 channel="${LOCKSMITH_CHANNEL:-stable}"
 case "$channel" in
@@ -55,17 +71,14 @@ esac
 
 version="${LOCKSMITH_VERSION:-}"
 if [ -z "$version" ]; then
-  # /releases/latest skips GitHub pre-releases, and every 0.x release is one, so read the list (newest first). A stable
-  # release is a tag without a suffix (v0.1.1); beta takes the newest of any kind.
+  # /releases/latest skips GitHub pre-releases, and every 0.x release is one, so read the list. A stable release is a
+  # tag without a suffix (v0.1.1); beta takes any. The list is by date, so take the highest version.
   tags="$(curl -fsSL "${LOCKSMITH_RELEASES_URL:-https://api.github.com/repos/$REPO/releases?per_page=100}" |
     sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')"
   [ -n "$tags" ] || die "could not list the releases; set LOCKSMITH_VERSION"
-  if [ "$channel" = stable ]; then
-    version="$(printf '%s\n' "$tags" | grep -v -- - | head -n 1)"
-    [ -n "$version" ] || die "no stable release yet; use LOCKSMITH_CHANNEL=beta or set LOCKSMITH_VERSION"
-  else
-    version="$(printf '%s\n' "$tags" | head -n 1)"
-  fi
+  [ "$channel" = beta ] || tags="$(printf '%s\n' "$tags" | grep -v -- -)" || true
+  [ -n "$tags" ] || die "no stable release yet; use LOCKSMITH_CHANNEL=beta or set LOCKSMITH_VERSION"
+  version="$(printf '%s\n' "$tags" | highest)"
 fi
 version="${version#v}"
 case "$version" in

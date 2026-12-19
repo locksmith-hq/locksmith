@@ -108,20 +108,24 @@ if run "$tmp/rel-nojq" '1.2.3;id' "$tmp/out-ver"; then fail "unsafe version acce
 grep -q "unexpected version" "$tmp/err" || fail "unsafe version: wrong error: $(cat "$tmp/err")"
 echo "ok   unsafe version refused"
 
-# Without LOCKSMITH_VERSION the channel picks from the release list (newest first): stable skips suffixed tags.
-release "$tmp/rel-nojq" 2.0.0-beta.1 nojq
-printf '[\n  {\n    "tag_name": "v2.0.0-beta.1",\n    "draft": false\n  },\n  {\n    "tag_name": "v1.2.3"\n  }\n]\n' \
-  >"$tmp/releases.json"
+# Without LOCKSMITH_VERSION the channel picks the highest version from the release list, which GitHub orders by date:
+# stable skips suffixed tags, beta.2 beats beta.1 listed above it, and 1.2.3 beats 1.2.2 published after it.
+release "$tmp/rel-nojq" 2.0.0-beta.2 nojq
+{
+  echo '['
+  for t in v1.2.2 v2.0.0-beta.1 v2.0.0-beta.2; do printf '  {\n    "tag_name": "%s",\n    "draft": false\n  },\n' "$t"; done
+  printf '  {\n    "tag_name": "v1.2.3",\n    "draft": false\n  }\n]\n'
+} >"$tmp/releases.json"
 pick() { # pick CHANNEL BINDIR
   LOCKSMITH_RELEASES_URL="file://$tmp/releases.json" LOCKSMITH_DOWNLOAD_BASE="file://$tmp/rel-nojq" \
     LOCKSMITH_CHANNEL="$1" LOCKSMITH_BIN_DIR="$2" sh "$tmp/install.sh" 2>"$tmp/err"
 }
 pick stable "$tmp/out-stable" || { cat "$tmp/err" >&2; fail "stable channel: install failed"; }
 "$tmp/out-stable/smith" | grep -q "smith 1.2.3" || fail "stable channel did not pick 1.2.3"
-echo "ok   stable channel skips a beta"
+echo "ok   stable channel takes the highest stable"
 pick beta "$tmp/out-beta" || { cat "$tmp/err" >&2; fail "beta channel: install failed"; }
-"$tmp/out-beta/smith" | grep -q "smith 2.0.0-beta.1" || fail "beta channel did not pick 2.0.0-beta.1"
-echo "ok   beta channel takes the newest"
+"$tmp/out-beta/smith" | grep -q "smith 2.0.0-beta.2" || fail "beta channel did not pick 2.0.0-beta.2"
+echo "ok   beta channel takes the highest version"
 if pick nightly "$tmp/out-nightly"; then fail "unknown channel accepted"; fi
 grep -q "unknown LOCKSMITH_CHANNEL" "$tmp/err" || fail "unknown channel: wrong error: $(cat "$tmp/err")"
 printf '[{"tag_name": "v2.0.0-beta.1"}]' >"$tmp/releases.json"
@@ -139,6 +143,9 @@ fi
 grep -q "minisign is not installed" "$tmp/err" || fail "required signature: wrong error: $(cat "$tmp/err")"
 [ ! -e "$tmp/out-req/smith" ] || fail "required signature: smith installed"
 echo "ok   LOCKSMITH_REQUIRE_SIGNATURE=1 fails closed"
+if LOCKSMITH_REQUIRE_SIGNATURE=yes run "$tmp/rel-nojq" 1.2.3 "$tmp/out-req-yes"; then fail "LOCKSMITH_REQUIRE_SIGNATURE=yes accepted"; fi
+grep -q "must be 0 or 1" "$tmp/err" || fail "bad LOCKSMITH_REQUIRE_SIGNATURE: wrong error: $(cat "$tmp/err")"
+echo "ok   LOCKSMITH_REQUIRE_SIGNATURE other than 0 or 1 refused"
 if [ "$SIGN" = 1 ]; then
   LOCKSMITH_REQUIRE_SIGNATURE=1 run "$tmp/rel-nojq" 1.2.3 "$tmp/out-req-ok" || { cat "$tmp/err" >&2; fail "signed install failed"; }
   echo "ok   LOCKSMITH_REQUIRE_SIGNATURE=1 installs a signed release"

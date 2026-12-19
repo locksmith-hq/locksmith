@@ -89,15 +89,18 @@ impl Channel {
     }
 }
 
-/// The newest non-draft release of `channel` in a GitHub release list (newest first).
+/// The highest-versioned non-draft release of `channel` in a GitHub release list (listed by date, not version).
 pub fn pick_release(releases: &serde_json::Value, channel: Channel) -> Option<&serde_json::Value> {
-    releases.as_array()?.iter().find(|r| {
-        r["draft"] == false
-            && r["tag_name"]
-                .as_str()
-                .and_then(|t| semver::Version::parse(t.trim_start_matches('v')).ok())
-                .is_some_and(|v| channel.accepts(&v))
-    })
+    releases
+        .as_array()?
+        .iter()
+        .filter(|r| r["draft"] == false)
+        .filter_map(|r| {
+            let v = semver::Version::parse(r["tag_name"].as_str()?.trim_start_matches('v')).ok()?;
+            channel.accepts(&v).then_some((v, r))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, r)| r)
 }
 
 /// Where release files come from.
@@ -405,6 +408,16 @@ mod tests {
         let tag = |c| pick_release(&list, c).map(|r| r["tag_name"].as_str().unwrap());
         assert_eq!(tag(Channel::Stable), Some("v0.1.1"));
         assert_eq!(tag(Channel::Beta), Some("v0.2.0-rc.1"));
+        // A fix to an older line published after a newer beta: order by version, not by date.
+        let out_of_order = serde_json::json!([
+            {"tag_name": "v0.1.2", "draft": false},
+            {"tag_name": "v0.2.0-beta.1", "draft": false},
+            {"tag_name": "v0.2.0-beta.2", "draft": false},
+            {"tag_name": "v0.1.1", "draft": false},
+        ]);
+        let tag = |c| pick_release(&out_of_order, c).map(|r| r["tag_name"].as_str().unwrap());
+        assert_eq!(tag(Channel::Stable), Some("v0.1.2"));
+        assert_eq!(tag(Channel::Beta), Some("v0.2.0-beta.2"));
         let betas = serde_json::json!([{"tag_name": "v0.1.0-beta.7", "draft": false}]);
         assert!(pick_release(&betas, Channel::Stable).is_none());
     }

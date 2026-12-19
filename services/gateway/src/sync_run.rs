@@ -41,6 +41,10 @@ use crate::internal_hosts::InternalHosts;
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/syncs/{sync_id}/run";
+/// Connect means verified (CV-1): sign in with a connection the control plane is about to save.
+pub const CHECK_PATH: &str = "/internal/v1/integration-checks/{check_id}/run";
+/// A whole check: one call of at most [`CALL_LIMIT`], with room for reading the spec and opening secrets.
+const CHECK_LIMIT: Duration = Duration::from_secs(20);
 
 /// Largest spec read from the control plane.
 const MAX_SPEC: usize = 1024 * 1024;
@@ -190,7 +194,137 @@ fn written_secrets(written: &[runtime::Written], entries: &[SpecSecret]) -> Vec<
 }
 
 pub fn router(state: SyncState) -> Router {
-    Router::new().route(PATH, post(run)).with_state(state)
+    Router::new()
+        .route(PATH, post(run))
+        .route(CHECK_PATH, post(check))
+        .with_state(state)
+}
+
+/// What the control plane serves for a check: a connection that is not saved yet. Ids, names and settings only.
+#[derive(Deserialize)]
+struct CheckSpec {
+    check_id: Uuid,
+    #[serde(default)]
+    org_public_id: String,
+    provider: String,
+    auth_method: String,
+    #[serde(default)]
+    config: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    credentials: Vec<SpecCredential>,
+    #[serde(default)]
+    scope: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    internal_allowed: bool,
+}
+
+/// The answer: the check, and a fixed reason when it did not pass. Never the provider's own text.
+#[derive(Serialize)]
+struct CheckReport {
+    check_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'static str>,
+}
+
+/// `POST /internal/v1/integration-checks/{check_id}/run`: the provider's one read-only check call, with the
+/// connection's settings and sign-in, through the same egress rules as a sync run. Nothing is written anywhere.
+async fn check(
+    State(state): State<SyncState>,
+    Path(check_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Response {
+    let org = match state
+        .control_plane
+        .admit_internal(state.fixed_org, &headers)
+    {
+        Ok(org) => org,
+        Err(status) => return status.into_response(),
+    };
+    let org_ref = std::sync::Mutex::new(String::from("-"));
+    let error = tokio::time::timeout(
+        CHECK_LIMIT,
+        carry_out_check(&state, org, check_id, &org_ref),
+    )
+    .await
+    .unwrap_or(Err("transient"))
+    .err();
+    let org_ref = org_ref.lock().map(|g| g.clone()).unwrap_or_default();
+    tracing::info!(
+        org.id = %org_ref,
+        outcome = error.unwrap_or("ok"),
+        "integration connection checked"
+    );
+    Json(CheckReport { check_id, error }).into_response()
+}
+
+async fn carry_out_check(
+    state: &SyncState,
+    org: Uuid,
+    check_id: Uuid,
+    org_ref: &std::sync::Mutex<String>,
+) -> Result<(), &'static str> {
+    let cp = Arc::new(state.control_plane.for_org(org));
+    let body = cp
+        .internal_get(
+            &format!("internal/v1/integration-checks/{check_id}"),
+            MAX_SPEC,
+        )
+        .await
+        .map_err(|e| match e {
+            Internal::NotFound => "not_found",
+            _ => "spec",
+        })?;
+    let spec: CheckSpec = serde_json::from_slice(&body).map_err(|_| "spec")?;
+    if spec.check_id != check_id {
+        return Err("spec");
+    }
+    if let Ok(mut g) = org_ref.lock() {
+        *g = spec.org_public_id.clone();
+    }
+    let manifest = (state.manifests)(&spec.provider).ok_or("unsupported")?;
+    let internal = if spec.internal_allowed {
+        state.internal_hosts.clone()
+    } else {
+        Arc::new(InternalHosts::default())
+    };
+    if !config_hosts_allowed(&spec.config, state.local_test_provider, &internal) {
+        return Err("egress_denied");
+    }
+    let refused = Arc::new(AtomicBool::new(false));
+    let decryptor = Decryptor::new(
+        org,
+        cp.clone(),
+        state.unwrapper.clone(),
+        Arc::new(DekCache::new(CacheSettings::default())),
+    );
+    let mut auth = AuthContext::new(&spec.auth_method);
+    for c in &spec.credentials {
+        let value = match (c.secret_id, c.version, &c.text) {
+            (Some(id), Some(v), _) => text(decryptor.decrypt(id, v).await.map_err(|_| "decrypt")?)?,
+            (None, _, Some(v)) => Zeroizing::new(v.clone()),
+            _ => return Err("spec"),
+        };
+        auth = auth.with(&c.field, value);
+    }
+    let http = client(state.local_test_provider, internal, refused.clone())?;
+    let mut provider = HttpProvider::new(manifest, http, auth).map_err(|e| e.slug())?;
+    if state.local_test_provider {
+        provider = provider.allow_http_for_tests();
+    }
+    let mut scope = Scope::new();
+    for (k, v) in &spec.scope {
+        scope = scope.field(k, v);
+    }
+    for (k, v) in &spec.config {
+        scope = scope.config(k, v);
+    }
+    provider.check(&scope).await.map_err(|e| {
+        if refused.load(Ordering::Relaxed) {
+            "egress_denied"
+        } else {
+            e.slug()
+        }
+    })
 }
 
 async fn run(
@@ -574,6 +708,9 @@ method = "api-key"
 fields = [{ name = "token", label = "Token", secret = true }]
 headers = { Authorization = "Bearer {{auth.token}}" }
 
+[ops.check]
+request = { path = "/apps/{{scope.app}}/env" }
+
 [ops.list]
 request = { path = "/apps/{{scope.app}}/env" }
 items = "$.items[*]"
@@ -700,6 +837,92 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             Some("y"),
             "an entry it did not write stays"
         );
+    }
+
+    const CHECK: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000e5);
+
+    /// Serves check `CHECK` signing in with `credential` (a secret by id, or a plain text field).
+    async fn check_answer(
+        server: &MockServer,
+        credential: serde_json::Value,
+        url: &str,
+    ) -> serde_json::Value {
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/integration-checks/{CHECK}")))
+            .and(header("x-locksmith-org", ORG.to_string().as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "check_id": CHECK,
+                "org_public_id": "org_test",
+                "provider": "fake",
+                "auth_method": "api-key",
+                "config": { "url": url },
+                "credentials": [credential],
+                "scope": { "app": "web" },
+            })))
+            .mount(server)
+            .await;
+        let (app, store) = app(server, url, &[]).await;
+        // Anything the right token does not open is refused, as a provider refuses a wrong token.
+        Mock::given(path_regex("^/apps/"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(server)
+            .await;
+        let resp = app
+            .oneshot(
+                Request::post(format!("/internal/v1/integration-checks/{CHECK}/run"))
+                    .header("x-locksmith-org", ORG.to_string())
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(
+            !text.contains("canary-sync-value"),
+            "the answer carries no value"
+        );
+        assert!(store.0.lock().unwrap().is_empty(), "a check writes nothing");
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_check_signs_in_with_the_sealed_credential_and_writes_nothing() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        let r = check_answer(
+            &server,
+            serde_json::json!({ "field": "token", "secret_id": SECRET, "version": 2 }),
+            &uri,
+        )
+        .await;
+        assert_eq!(r, serde_json::json!({ "check_id": CHECK }));
+    }
+
+    #[tokio::test]
+    async fn a_check_reports_a_refused_credential_and_a_private_address() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        let r = check_answer(
+            &server,
+            serde_json::json!({ "field": "token", "text": "wrong" }),
+            &uri,
+        )
+        .await;
+        assert_eq!(r["error"], "auth");
+
+        let server = MockServer::start().await;
+        let r = check_answer(
+            &server,
+            serde_json::json!({ "field": "token", "secret_id": SECRET, "version": 2 }),
+            "http://169.254.169.254",
+        )
+        .await;
+        assert_eq!(r["error"], "egress_denied");
     }
 
     #[tokio::test]

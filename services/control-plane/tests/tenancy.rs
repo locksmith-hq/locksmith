@@ -160,6 +160,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "gateway_bindings",
             "group_members",
             "groups",
+            "integration_checks",
             "integration_connections",
             "integration_sync_jobs",
             "integration_syncs",
@@ -221,7 +222,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 74);
+    assert_eq!(policies, 75);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -878,6 +879,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "gateway_binding_defs",
             "group_members",
             "groups",
+            "integration_checks",
             "integration_connections",
             "integration_syncs",
             "kms_key_grants",

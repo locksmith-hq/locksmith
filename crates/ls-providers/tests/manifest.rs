@@ -19,6 +19,9 @@ method = "api-key"
 fields = [{ name = "token", label = "API token", secret = true }]
 headers = { Authorization = "Bearer {{auth.token}}" }
 
+[ops.check]
+request = { path = "/me" }
+
 [ops.list]
 request = { path = "/v1/{{scope.project}}/env" }
 items = "$.envs[*]"
@@ -152,8 +155,9 @@ method = "aws-role"
 fields = [{ name = "role_arn", label = "Role ARN" }]
 "#;
     Manifest::parse(native).unwrap();
-    let with_ops =
-        format!("{native}\n[ops.list]\nrequest = {{ path = \"/\" }}\nitems = \"$\"\nkey = \"$\"\n");
+    let with_ops = format!(
+        "{native}\n[ops.check]\nrequest = {{ path = \"/me\" }}\n[ops.list]\nrequest = {{ path = \"/\" }}\nitems = \"$\"\nkey = \"$\"\n"
+    );
     assert!(Manifest::parse(&with_ops).is_err());
 }
 
@@ -193,4 +197,40 @@ fn a_request_by_id_needs_the_listing_to_give_ids() {
     let with_ids = by_id.replace("key = \"$.key\"", "key = \"$.key\"\nremote_id = \"$.id\"");
     let m = Manifest::parse(&with_ids).unwrap();
     assert!(m.ops.unwrap().get.unwrap().request.uses_remote_id());
+}
+
+#[test]
+fn every_http_manifest_checks_its_connection_with_settings_and_sign_in_only() {
+    let missing = with("[ops.check]\nrequest = { path = \"/me\" }\n\n", "");
+    let err = Manifest::parse(&missing).unwrap_err().to_string();
+    assert!(err.contains("ops.check"), "{err}");
+    for (what, from, to) in [
+        ("a key", "path = \"/me\"", "path = \"/me/{{key}}\""),
+        (
+            "a value",
+            "path = \"/me\"",
+            "path = \"/me\", body = { v = \"{{value}}\" }",
+        ),
+        (
+            "a credential in a URL",
+            "path = \"/me\"",
+            "path = \"/me?t={{auth.token}}\"",
+        ),
+    ] {
+        assert!(
+            Manifest::parse(&with(from, to)).is_err(),
+            "a check naming {what} is refused"
+        );
+    }
+    // A check may look at the sync's target (a repository-scoped token), and says so.
+    let targeted =
+        Manifest::parse(&with("path = \"/me\"", "path = \"/v1/{{scope.project}}\"")).unwrap();
+    assert_eq!(
+        targeted
+            .check_scope_fields()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["project"]
+    );
+    assert!(Manifest::parse(OK).unwrap().check_scope_fields().is_empty());
 }

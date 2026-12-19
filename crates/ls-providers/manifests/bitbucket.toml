@@ -27,6 +27,10 @@ fields = [
   { name = "repo_slug", label = "Repository", example = "web" },
 ]
 
+# A repository access token works on its repository only, so the check reads that repository.
+[ops.check]
+request = { path = "/repositories/{{scope.workspace}}/{{scope.repo_slug}}" }
+
 [ops.list]
 request = { path = "/repositories/{{scope.workspace}}/{{scope.repo_slug}}/pipelines_config/variables", query = { pagelen = "100" } }
 items = "$.values[*]"

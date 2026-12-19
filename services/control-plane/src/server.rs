@@ -273,6 +273,14 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        // Connect means verified for integrations too: the gateway signs in to the other system before it is saved.
+        match crate::integration_check::GatewayIntegrationCheck::new(url, token) {
+            Ok(g) => state = state.with_integration_check(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
         // Certificate authorities sign after the root at the gateway, the only service that unwraps their keys.
         match crate::pki::GatewayCaSigner::new(url, token) {
             Ok(g) => state = state.with_ca_signer(Arc::new(g)),

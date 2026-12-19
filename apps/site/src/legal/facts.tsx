@@ -6,33 +6,31 @@ import { Link } from "@locksmith-hq/ui/link";
 // The pages are drafts for counsel to review before Locksmith Cloud opens.
 export const FACTS = {
   /** The company that runs Locksmith and is party to the terms, e.g. "Locksmith Ltd." */
-  entity: null,
+  entity: "Locksmith",
   /** Its registered address, one line. */
   address: null,
   /** Where people write about privacy and data protection requests. */
-  privacyEmail: null,
+  privacyEmail: "legal@withlocksmith.com",
   /** Where customers send legal notices and questions about these terms. */
-  legalEmail: null,
+  legalEmail: "legal@withlocksmith.com",
   /** The law that governs the terms and the DPA, e.g. "the laws of the State of Israel". */
   governingLaw: null,
   /** The courts that hear disputes, e.g. "the competent courts of Tel Aviv-Jaffa". */
   courts: null,
   /** How long a waiting list address is kept after Locksmith Cloud opens and we have told its owner. */
-  waitlistRetention: null,
+  waitlistRetention: "6 months",
   /** How long deleted Cloud data is kept before the purge removes it (the purge is not built yet, see Privacy). */
-  purgeAfter: null,
+  purgeAfter: "30 days",
   /** How long production database backups are kept (`aurora_backup_retention_days` in the prod tfvars), e.g. "7 days". */
-  backupRetention: null,
+  backupRetention: "7 days",
   /** How long logs, traces and error reports are kept at Grafana Cloud and Sentry. */
-  telemetryRetention: null,
-  /** Whether our Sentry projects store the IP address of a report (Sentry's "Prevent storing of IP addresses"). */
-  sentryIpStored: null,
+  telemetryRetention: "14 days",
   /** Where our Grafana Cloud stack keeps data (its region in the Grafana Cloud portal), e.g. "United States". */
-  grafanaRegion: null,
+  grafanaRegion: "United States (us-east-1)",
   /** Where the production Upstash database runs (not created yet: pick it next to AWS us-east-1). */
-  upstashRegion: null,
+  upstashRegion: "United States (us-east-1)",
   /** The date the published versions take effect, e.g. "1 February 2027". */
-  effectiveDate: null,
+  effectiveDate: "1 February 2027",
 } satisfies Record<string, string | null>;
 
 export type FactName = keyof typeof FACTS;
@@ -48,7 +46,6 @@ const LABELS: Record<FactName, string> = {
   purgeAfter: "PURGE PERIOD",
   backupRetention: "BACKUP RETENTION",
   telemetryRetention: "LOG AND ERROR REPORT RETENTION",
-  sentryIpStored: "WHETHER SENTRY STORES IP ADDRESSES",
   grafanaRegion: "GRAFANA CLOUD REGION",
   upstashRegion: "UPSTASH REGION",
   effectiveDate: "EFFECTIVE DATE",

@@ -206,7 +206,7 @@ export const PRIVACY: LegalDoc = {
             structure, not their text), messages the page wrote to the browser console, the pages you moved between and
             the addresses the page fetched. Everything is scrubbed for secret-shaped values before it leaves your
             browser. It holds no cookies and no request headers or bodies. Sentry receives your IP address with each
-            report; it is stored: <F name="sentryIpStored" />.
+            report; our Sentry organization is set not to store it.
           </p>
           <p>
             Around an error, Sentry also records a session replay: a reconstruction of the page in the moments before

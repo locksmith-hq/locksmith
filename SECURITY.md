@@ -8,12 +8,12 @@ Please include affected component and version or commit, steps to reproduce, and
 ## Supported versions
 Locksmith is in beta (releases below 1.0). Until 1.0, only the latest published release is supported: the newest `v0.x.y` on the [releases page](https://github.com/locksmith-hq/locksmith/releases) and its images. Older betas get no fixes, so when you can, check that a problem still occurs on the latest release (or on `main`).
 
-From 1.0, the latest minor release of the current major version gets security fixes. When a new major version ships, the last minor of the previous major also gets security fixes for [N] months.
+From 1.0, the latest minor release of the current major version gets security fixes. When a new major version ships, the last minor of the previous major also gets security fixes for 6 months.
 
 | Version | Supported |
 |---|---|
 | Latest release (below 1.0: the latest beta) | Yes |
-| From 1.0: the last minor of the previous major, for [N] months after a new major | Security fixes only |
+| From 1.0: the last minor of the previous major, for 6 months after a new major | Security fixes only |
 | Older releases and betas | No |
 | Unreleased commits on `main` | Not a release, but reports are welcome: fixes land there first and ship in the next release |
 
